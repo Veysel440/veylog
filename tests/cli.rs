@@ -2322,3 +2322,94 @@ fn dosya_olan_standart_girdi_kopyalanmaz() {
         metin(&beklenen.stdout).split_once(": ").unwrap().1
     );
 }
+
+#[test]
+fn hata_ver_kosul_tutunca_3_koduyla_cikar() {
+    // Rapor her zamanki gibi yazılır; tutan koşullar standart hataya
+    let cikti = veylog(&["--hata-ver", "critical", "ornekler/laravel.log"]);
+    assert_eq!(cikti.status.code(), Some(3));
+    let duz = veylog(&["ornekler/laravel.log"]);
+    assert_eq!(cikti.stdout, duz.stdout);
+    assert_eq!(
+        metin(&cikti.stderr),
+        "veylog: --hata-ver: en az CRITICAL seviyesinde 2 kayıt\n"
+    );
+
+    // Tutmayan koşul: başarı, standart hata boş
+    let cikti = veylog(&["--hata-ver", "emergency", "ornekler/laravel.log"]);
+    assert!(cikti.status.success());
+    assert!(cikti.stderr.is_empty());
+
+    // Karşılaştırma ve ani artış koşulları; İngilizce adlar ve büyük harf de geçerli
+    let cikti = varsayilan_komut()
+        .args(["--compare", "16:11", "--fail-on", "NEW, increased,spike"])
+        .args(["--spikes", "10", "ornekler/laravel.log"])
+        .output()
+        .unwrap();
+    assert_eq!(cikti.status.code(), Some(3));
+    assert_eq!(
+        metin(&cikti.stderr),
+        "veylog: --fail-on: 3 new patterns, 1 increased pattern and 1 spike\n"
+    );
+
+    // Koşullar raporun kapsadığı kayıtlara bakar: iki CRITICAL kayıt 17:05'tedir
+    let cikti = veylog(&[
+        "--hata-ver",
+        "critical",
+        "--bitis",
+        "17:00",
+        "ornekler/laravel.log",
+    ]);
+    assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+
+    // JSON çıktısı da değişmez, çıkış kodu aynı
+    let cikti = veylog(&["-b", "json", "--hata-ver", "error", "ornekler/laravel.log"]);
+    assert_eq!(cikti.status.code(), Some(3));
+    serde_json::from_slice::<serde_json::Value>(&cikti.stdout).expect("geçerli JSON");
+}
+
+#[test]
+fn hata_ver_kullanim_hatalari() {
+    // Karşılaştırma olmadan "yeni" hiç tutmazdı: kullanım hatası
+    let cikti = veylog(&["--hata-ver", "yeni", "ornekler/laravel.log"]);
+    assert_eq!(cikti.status.code(), Some(2));
+    assert!(
+        metin(&cikti.stderr).contains(
+            "veylog: --hata-ver için geçersiz değer \"yeni\": --karsilastir ile birlikte verilmeli"
+        ),
+        "{}",
+        metin(&cikti.stderr)
+    );
+    // Gereken seçenek sonra da yazılabilir
+    let cikti = veylog(&[
+        "--hata-ver",
+        "ani-artış",
+        "-a",
+        "10",
+        "ornekler/laravel.log",
+    ]);
+    assert_eq!(cikti.status.code(), Some(3), "{}", metin(&cikti.stderr));
+
+    // Bilinmeyen koşul: geçerli adlar listelenir
+    let cikti = varsayilan_komut()
+        .args(["--fail-on", "error,gone", "ornekler/laravel.log"])
+        .output()
+        .unwrap();
+    assert_eq!(cikti.status.code(), Some(2));
+    assert!(
+        metin(&cikti.stderr).contains(
+            "invalid value \"error,gone\" for --fail-on: must be one of: debug, info, notice, warning, error, critical, alert, emergency, new, increased, spike"
+        ),
+        "{}",
+        metin(&cikti.stderr)
+    );
+
+    // İzleme bitmez: çıkış koduna hiç ulaşılmaz
+    let cikti = veylog(&["--izle", "--hata-ver", "error", "ornekler/laravel.log"]);
+    assert_eq!(cikti.status.code(), Some(2));
+    assert!(
+        metin(&cikti.stderr).contains("--hata-ver ile --izle birlikte kullanılamaz"),
+        "{}",
+        metin(&cikti.stderr)
+    );
+}

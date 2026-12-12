@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `--fail-on` (`--hata-ver`): exit with code `3` after writing the report if any of the given
+  comma-separated conditions holds: a level (`--fail-on error`: any record at ERROR or above),
+  `new` and `increased` (rows of `--compare`) or `spike` (rows of `--spikes`). The conditions
+  that held are written to standard error; the report itself does not change. A condition that
+  needs `--compare` or `--spikes` without it is a usage error, and so is `--fail-on` with
+  `--watch`. Lets a CI or deploy step stop on the report without `jq`.
+
 ### Fixes
 
 - Characters that change how text is displayed without being control characters reached the

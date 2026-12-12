@@ -220,6 +220,7 @@ veylog [SEÇENEKLER] <log-dosyası>
 | `--desen <desen>` | Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi (`"%datetime% [%level_name%] %message% %context%"`) ya da adlandırılmış gruplu bir düzenli ifade. | Laravel'in biçimi |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
+| `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir) ya da `ani-artis` (`--ani-artis` gerekir). `--izle` ile kullanılamaz. | |
 | `--aralik <süre>` | İzlemede girdiye bu sıklıkla bak; raporu en sık bu kadarda bir çiz. Süre `--son` gibi, `ms` de olur (`500ms`); 100 ms ile 1 sa arası. | `2sn` |
 | `--dil <dil>` | Arayüzün dili: `en` ya da `tr`. `VEYLOG_LANG` (ya da `VEYLOG_DIL`) ortam değişkeniyle de seçilir. | `en` |
 | `-h`, `--yardim` | Yardımı göster (`--help` da olur). | |
@@ -341,7 +342,16 @@ bulunur. Aynı fonksiyonun iki satırındaki hataları ayırmak için `--konum s
 
 Çıkış kodları betiklerin hatanın türünü ayırt edebilmesi içindir: `0` başarılı, `1` dosya
 okunamadı ya da çıktı yazılamadı, `2` kullanım hatası (bilinmeyen seçenek, geçersiz değer,
-logun dışında kalan bir karşılaştırma noktası, boş bir filtre aralığı).
+logun dışında kalan bir karşılaştırma noktası, boş bir filtre aralığı), `3` bir `--hata-ver`
+koşulu tuttu. `--hata-ver` verildiğinde rapor her zamanki gibi yazılır, tutan koşullar standart
+hataya yazılır:
+
+```text
+$ veylog --dil tr --karsilastir 16:11 --hata-ver error,yeni ornekler/laravel.log > rapor.txt
+veylog: --hata-ver: en az ERROR seviyesinde 18 kayıt ve 3 yeni kalıp
+$ echo $?
+3
+```
 
 ## Örnekler
 
@@ -448,11 +458,15 @@ veylog --bicim json --hepsi laravel.log | jq -r '.patterns.rows[]
   | select(.level == "CRITICAL" or .level == "ERROR")
   | "\(.count)\t\(.exception.file // "-")\t\(.exception.method // "-")\t\(.pattern)"'
 
-# CI adımı: logda CRITICAL varsa başarısız ol
-veylog --bicim json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
+# CI adımı: logda CRITICAL varsa başarısız ol (3 koduyla)
+veylog --hata-ver critical laravel.log
 
-# CI adımı: bir ani artış varsa başarısız ol
-veylog --bicim json --ani-artis 5 laravel.log | jq -e '.spikes.count == 0'
+# CI adımı: son bir saatte ani artış ya da dağıtımdan sonra yeni bir kalıp varsa başarısız ol
+veylog --son 1sa --ani-artis 5 --hata-ver ani-artis laravel.log
+veylog --karsilastir "2026-10-24 15:00" --hata-ver yeni,artan laravel.log
+
+# --hata-ver'in kapsamadığı koşullar için jq ile
+veylog --bicim json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 ```
 
 `--bicim markdown` aynı özeti GitHub issue ve PR açıklamalarına yapıştırılabilecek tablolar
@@ -594,6 +608,7 @@ src/
 ├── okuyucu.rs       girdiyi satır satır okur; bir kaydı yeniden okumak için seyrek dizin
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
 ├── filtre.rs        --seviye, --baslangic, --bitis, --son: sınırların logun sonuna göre çözülmesi
+├── gate.rs          --hata-ver: rapordan sonra denetlenen koşullar, 3 çıkış kodu
 ├── kayit.rs         satırları kayıtlara toplar: başlık ya da JSON satırı, seviye, mesaj
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
 ├── time_format.rs   --zaman-bicimi: PHP'nin date() dizgesiyle yazılmış zamanları okur
