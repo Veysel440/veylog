@@ -76,13 +76,19 @@ fn metric(run: &RunResult, name: &str) -> Ratio {
     }
 }
 
+/// The engine settings in a payload. `semantic_codes` is written only when it is on, so the
+/// payload of the default engine is the same as before the setting existed.
 pub fn settings_json(settings: &Settings) -> Value {
-    json!({
+    let mut value = json!({
         "prefix_depth": settings.prefix_depth,
         "similarity_threshold": settings.similarity_threshold,
         "max_children": settings.max_children,
         "flexible_threshold": settings.flexible_threshold,
-    })
+    });
+    if settings.semantic_codes {
+        value["semantic_codes"] = json!(true);
+    }
+    value
 }
 
 /// Exactness and template hits per family and per tag (a group counts under every tag any of

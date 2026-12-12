@@ -147,8 +147,18 @@ fn lab_payload(
     profile: &str,
     orders: &[Order],
 ) -> (Dataset, Value, Vec<RunResult>, Duration) {
+    lab_payload_with(lab, profile, orders, &Settings::default())
+}
+
+/// `lab_payload` with other engine settings (the experiments).
+fn lab_payload_with(
+    lab: Lab,
+    profile: &str,
+    orders: &[Order],
+    settings: &Settings,
+) -> (Dataset, Value, Vec<RunResult>, Duration) {
     let dataset = load(lab.dir);
-    let settings = Settings::default();
+    let settings = settings.clone();
     let started = Instant::now();
     let runs = run_all(&dataset, orders, &settings);
     let elapsed = started.elapsed();
@@ -354,6 +364,171 @@ fn second_pass_full_profile() {
         "second-pass full gate failed:\n{}",
         gate.errors.join("\n")
     );
+}
+
+/// Faz 02A experiment: v1 with semantic codes (`Settings::semantic_codes`), all eight orders,
+/// next to the accepted baseline. The engine settings differ, so the gate would call it
+/// INCOMPARABLE; this test compares run by run itself and never touches the gate or the tracked
+/// baseline. It writes `<target>/tmp/accuracy-lab/semantic-02a/` (the candidate payload and
+/// `semantic-02a-diff.json`) and fails if a case that passes in the baseline run fails in the
+/// candidate run, or if a run has more false splits than in the baseline. Manual:
+/// `cargo test --test accuracy_lab semantic_codes_experiment -- --ignored --exact --nocapture`
+#[test]
+#[ignore = "experiment; run with --ignored"]
+fn semantic_codes_experiment() {
+    use serde_json::json;
+    use std::collections::BTreeSet;
+    let settings = Settings {
+        semantic_codes: true,
+        ..Settings::default()
+    };
+    let (_, payload, runs, elapsed) =
+        lab_payload_with(V1_LAB, "experiment-semantic-02a", &Order::full(), &settings);
+    let BaselineFile::Document(baseline) = baseline_file(V1) else {
+        panic!("the v1 baseline must be readable");
+    };
+    let before_runs = baseline["payload"]["runs"].as_array().unwrap();
+    let key = |run: &Value| {
+        (
+            run["split"].as_str().unwrap().to_owned(),
+            run["order_id"].as_str().unwrap().to_owned(),
+        )
+    };
+    let cases = |run: &Value, list: &str| -> BTreeSet<String> {
+        run["cases"][list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap().to_owned())
+            .collect()
+    };
+    // The baseline view keeps ratios as integers only (numerator and denominator)
+    let metric = |run: &Value, name: &str| {
+        let ratio = &run["metrics"][name];
+        let number = |field: &str| match &ratio[field] {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.parse::<f64>().ok(),
+            _ => None,
+        };
+        match (number("numerator"), number("denominator")) {
+            (Some(n), Some(d)) if d > 0.0 => Some(n / d),
+            _ => None,
+        }
+    };
+    let mut rows = Vec::new();
+    let mut problems = Vec::new();
+    for after in payload["runs"].as_array().unwrap() {
+        let before = before_runs
+            .iter()
+            .find(|b| key(b) == key(after))
+            .expect("the baseline has every run");
+        let (split, order) = key(after);
+        let broken: Vec<_> = cases(before, "passed")
+            .intersection(&cases(after, "failed"))
+            .cloned()
+            .collect();
+        let fixed: Vec<_> = cases(before, "failed")
+            .intersection(&cases(after, "passed"))
+            .cloned()
+            .collect();
+        let count = |run: &Value, field: &str| run[field].as_u64().unwrap();
+        if !broken.is_empty() {
+            problems.push(format!(
+                "{split} {order}: cases that passed now fail: {broken:?}"
+            ));
+        }
+        if count(after, "false_split_count") > count(before, "false_split_count") {
+            problems.push(format!("{split} {order}: more false splits"));
+        }
+        let mut row = serde_json::Map::new();
+        row.insert("split".into(), json!(split));
+        row.insert("order_id".into(), json!(order));
+        for name in [
+            "precision",
+            "recall",
+            "f1",
+            "cannot_link",
+            "must_link",
+            "exact_groups",
+            "strict_template",
+            "rare_groups",
+            "singletons",
+        ] {
+            row.insert(
+                name.into(),
+                json!({"before": metric(before, name), "after": metric(after, name)}),
+            );
+        }
+        for field in ["clusters", "false_merge_count", "false_split_count"] {
+            row.insert(
+                field.into(),
+                json!({"before": count(before, field), "after": count(after, field)}),
+            );
+        }
+        row.insert("cases_fixed".into(), json!(fixed));
+        row.insert("cases_broken".into(), json!(broken));
+        row.insert(
+            "cases_failed_after".into(),
+            json!(cases(after, "failed").into_iter().collect::<Vec<_>>()),
+        );
+        rows.push(Value::Object(row));
+        println!(
+            "  {split:<12} {order:<16} F1 {:.4} -> {:.4}  P {:.4} -> {:.4}  R {:.4} -> {:.4}  failed {} -> {}  fixed {fixed:?}",
+            metric(before, "f1").unwrap(),
+            metric(after, "f1").unwrap(),
+            metric(before, "precision").unwrap(),
+            metric(after, "precision").unwrap(),
+            metric(before, "recall").unwrap(),
+            metric(after, "recall").unwrap(),
+            cases(before, "failed").len(),
+            cases(after, "failed").len(),
+        );
+    }
+    // The legacy set with both engines: reported, not asserted (its historical numbers stay the
+    // contract of the default engine, `legacy_profile_matches_the_historical_test`)
+    let legacy = dataset::legacy(include_str!("data/accuracy.txt"));
+    let legacy_scores = |settings: &Settings| {
+        let s = runner::run(&legacy, &[], Order::Canonical, settings)
+            .unwrap()
+            .scores;
+        let four = |r: Ratio| r.value().map(|v| (v * 10_000.0).round() / 10_000.0);
+        json!({
+            "clusters": s.clusters,
+            "precision": four(s.pairs.precision()),
+            "recall": four(s.pairs.recall()),
+            "f1": four(s.pairs.f1().unwrap()),
+            "legacy_template": four(s.legacy_template),
+            "false_merges": s.false_merges.len(),
+            "false_splits": s.false_splits.len(),
+        })
+    };
+    let legacy_diff = json!({
+        "before": legacy_scores(&Settings::default()),
+        "after": legacy_scores(&settings),
+    });
+    println!("  legacy set: {legacy_diff}");
+    let dir = output_dir("semantic-02a");
+    report::write(&dir, &payload, None, None, "experiment-semantic-02a").expect("report written");
+    let diff = json!({
+        "legacy": legacy_diff,
+        "experiment": "semantic-02a",
+        "settings": report::settings_json(&settings),
+        "baseline_payload_sha256": baseline["payload_sha256"],
+        "candidate_payload_sha256": accuracy_lab::sha256::sha256_hex(report::canonical(&payload).as_bytes()),
+        "runs": rows,
+        "problems": problems,
+    });
+    std::fs::write(
+        dir.join("semantic-02a-diff.json"),
+        serde_json::to_string_pretty(&diff).unwrap() + "\n",
+    )
+    .expect("diff written");
+    println!(
+        "semantic-02a: {} runs in {elapsed:.2?}, report in {}",
+        runs.len(),
+        dir.display()
+    );
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// Writes a baseline candidate (full profile) of a dataset into `<target>/tmp/accuracy-lab/
