@@ -24,9 +24,9 @@ Faz yine de tamamlanmış sayılmaz. Bunun iki nedeni var:
 | Başlangıç HEAD | `971cae00a615b6db077faada8df131e43f786bbd` (`origin/main`), çalışma ağacı temiz |
 | Ölçüm ortamı | WSL2 Ubuntu, Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 |
 | Rust | `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1`; MSRV için `rustc 1.88.0 (6b00bc388 2025-06-23)` |
-| Windows yerel derleme | `NOT_RUN`: x86_64-pc-windows-gnu araç zinciri bu makinede derleyemedi (dlltool/LTO eklentisi ve yoldaki `İ` sorunu). Bütün koşular WSL'de yapıldı. |
-| macOS | `NOT_RUN` (makine yok) |
-| CI | `NOT_RUN`: dal push edilmedi |
+| Windows yerel derleme | Bu makinede derlenemedi: x86_64-pc-windows-gnu araç zinciri dlltool/LTO eklentisi ve yoldaki `İ` nedeniyle hata verdi. Yerel koşular WSL'de yapıldı; Windows CI'da doğrulandı. |
+| macOS | Yerelde makine yok; CI'da doğrulandı |
+| CI | PASS: PR #2, çalıştırma [48972331438](https://github.com/Veysel440/veylog/actions/runs/48972331438); 5 kontrolün 5'i geçti (§8) |
 
 Tarihsel dosyaların hash'leri başta ve sonda aynı:
 
@@ -215,7 +215,13 @@ Kategori yalnızca kanıt olduğunda atanıyor:
 | `cargo test --test accuracy_lab stress_1m -- --ignored` | 0 | PASS |
 | `cargo test --release --test accuracy_lab stress_profile -- --ignored --exact --nocapture` | 0 | PASS |
 | `cargo test --bin veylog accuracy_parity` | 0 | PASS (4 test) |
-| Windows/macOS yerel, GitHub CI | — | NOT_RUN |
+| GitHub CI: Biçim ve Clippy | 0 | PASS (24 sn) |
+| GitHub CI: En düşük Rust sürümü (1.88) | 0 | PASS (1 dk 5 sn) |
+| GitHub CI: Testler (ubuntu-latest) | 0 | PASS (43 sn) |
+| GitHub CI: Testler (macos-latest) | 0 | PASS (49 sn) |
+| GitHub CI: Testler (windows-latest) | 0 | PASS (1 dk 38 sn) |
+
+CI satırları PR #2'nin [48972331438](https://github.com/Veysel440/veylog/actions/runs/48972331438) numaralı çalıştırmasından (commit `66ebfd0`). CI `cargo test --locked --no-fail-fast` çalıştırır; `#[ignore]`'lu full, baseline ve stres profilleri CI'da çalışmaz.
 
 ## 9. Performans
 
@@ -245,7 +251,7 @@ Smoke profili debug derlemede yaklaşık 40 ms, full profili yaklaşık 120 ms s
 | Smoke ve full koşuldu, deterministiklik kanıtlandı | PASS |
 | JSON/Markdown, baseline hash, sessiz güncelleme yok | PASS; baseline REVIEW_PENDING |
 | Runtime, çıktı sözleşmesi ve bağımlılıklar korundu | PASS |
-| fmt, clippy, test, MSRV | PASS (WSL); CI ve yerel Windows/macOS NOT_RUN |
+| fmt, clippy, test, MSRV | PASS (WSL ve CI: ubuntu, macOS, Windows, MSRV 1.88) |
 | Dokümandaki komutlar çalışıyor | PASS (§8) |
 | İnsan incelemesi bekleniyorsa REVIEW_PENDING | Evet |
 
@@ -253,7 +259,7 @@ Smoke profili debug derlemede yaklaşık 40 ms, full profili yaklaşık 120 ms s
 
 1. Veri seti etiketlerinin ve `baseline.json`'un insan tarafından incelenmesi ve kabulü.
 2. §4'teki politika kararlarının netleştirilmesi.
-3. Dalın push edilip CI'da üç platformda koşulması (kullanıcı onayıyla).
+3. ~~Dalın push edilip CI'da üç platformda koşulması~~: yapıldı, bütün kontroller geçti (PR #2).
 
 **Faz 02 için öneri.** Ölçümler bağlama duyarlı maskelemenin (semantik kodların korunması) ve semantik kelime birleşmelerinin en büyük kayıp kaynakları olduğunu gösteriyor. Faz 02 ancak yukarıdaki inceleme ve kabulden sonra başlamalı. Ayrıca ikinci turu ve sıra duyarlılığını ölçen, 100'den fazla değer içeren bir veri ailesinin v2'ye eklenmesi önerilir.
 
