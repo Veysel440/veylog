@@ -165,7 +165,9 @@ them the lab measures what a Monolog JSON log would give, not a text log.
 comparison reads (`comparison::view`: identity, and per run the order digest, counts, metrics as
 exact integer ratios, merged groups, split groups, case outcomes and template misses), one run
 per line, with its SHA-256 and `review: REVIEW_PENDING` until a person accepts it. A payload
-that does not match its digest is an error. Tests never write it: `baseline_candidate` writes
+that does not match its digest is an error, and so is a missing or unreadable baseline
+for the smoke and full profiles: the gate cannot be turned off by deleting the file. Only
+`baseline_candidate` runs without one, so that a first baseline can be made. Tests never write it: `baseline_candidate` writes
 `<target>/tmp/accuracy-lab/baseline/baseline-candidate.json`, and a person copies it after
 review. Two payloads are comparable only with the same report schema, protocol (metric,
 ordering and adapter versions, template rule), engine settings and dataset manifest digest;
