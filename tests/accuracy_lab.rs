@@ -367,23 +367,61 @@ fn second_pass_full_profile() {
 }
 
 /// Faz 02A experiment: v1 with semantic codes (`Settings::semantic_codes`), all eight orders,
-/// next to the accepted baseline. The engine settings differ, so the gate would call it
-/// INCOMPARABLE; this test compares run by run itself and never touches the gate or the tracked
-/// baseline. It writes `<target>/tmp/accuracy-lab/semantic-02a/` (the candidate payload and
-/// `semantic-02a-diff.json`) and fails if a case that passes in the baseline run fails in the
-/// candidate run, or if a run has more false splits than in the baseline. Manual:
+/// next to the accepted baseline (`settings_experiment`). Manual:
 /// `cargo test --test accuracy_lab semantic_codes_experiment -- --ignored --exact --nocapture`
 #[test]
 #[ignore = "experiment; run with --ignored"]
 fn semantic_codes_experiment() {
+    settings_experiment(
+        "semantic-02a",
+        &Settings {
+            semantic_codes: true,
+            ..Settings::default()
+        },
+    );
+}
+
+/// Faz 02B experiment: v1 with the structured context alone (`Settings::structured_context`),
+/// all eight orders, next to the accepted baseline (`settings_experiment`). Manual:
+/// `cargo test --test accuracy_lab structured_context_experiment -- --ignored --exact --nocapture`
+#[test]
+#[ignore = "experiment; run with --ignored"]
+fn structured_context_experiment() {
+    settings_experiment(
+        "context-02b",
+        &Settings {
+            structured_context: true,
+            ..Settings::default()
+        },
+    );
+}
+
+/// Faz 02A and 02B together: semantic codes and structured context, all eight orders, next to the
+/// accepted baseline (`settings_experiment`). Manual:
+/// `cargo test --test accuracy_lab semantic_and_context_experiment -- --ignored --exact --nocapture`
+#[test]
+#[ignore = "experiment; run with --ignored"]
+fn semantic_and_context_experiment() {
+    settings_experiment(
+        "semantic-context-02ab",
+        &Settings {
+            semantic_codes: true,
+            structured_context: true,
+            ..Settings::default()
+        },
+    );
+}
+
+/// An experiment: v1 with `settings`, all eight orders, next to the accepted baseline. The engine
+/// settings differ, so the gate would call it INCOMPARABLE; this compares run by run itself and
+/// never touches the gate or the tracked baseline. It writes `<target>/tmp/accuracy-lab/<name>/`
+/// (the candidate payload and `<name>-diff.json`) and fails if a case that passes in the baseline
+/// run fails in the candidate run, or if a run has more false splits than in the baseline.
+fn settings_experiment(name: &str, settings: &Settings) {
     use serde_json::json;
     use std::collections::BTreeSet;
-    let settings = Settings {
-        semantic_codes: true,
-        ..Settings::default()
-    };
-    let (_, payload, runs, elapsed) =
-        lab_payload_with(V1_LAB, "experiment-semantic-02a", &Order::full(), &settings);
+    let profile = format!("experiment-{name}");
+    let (_, payload, runs, elapsed) = lab_payload_with(V1_LAB, &profile, &Order::full(), settings);
     let BaselineFile::Document(baseline) = baseline_file(V1) else {
         panic!("the v1 baseline must be readable");
     };
@@ -504,27 +542,27 @@ fn semantic_codes_experiment() {
     };
     let legacy_diff = json!({
         "before": legacy_scores(&Settings::default()),
-        "after": legacy_scores(&settings),
+        "after": legacy_scores(settings),
     });
     println!("  legacy set: {legacy_diff}");
-    let dir = output_dir("semantic-02a");
-    report::write(&dir, &payload, None, None, "experiment-semantic-02a").expect("report written");
+    let dir = output_dir(name);
+    report::write(&dir, &payload, None, None, &profile).expect("report written");
     let diff = json!({
         "legacy": legacy_diff,
-        "experiment": "semantic-02a",
-        "settings": report::settings_json(&settings),
+        "experiment": name,
+        "settings": report::settings_json(settings),
         "baseline_payload_sha256": baseline["payload_sha256"],
         "candidate_payload_sha256": accuracy_lab::sha256::sha256_hex(report::canonical(&payload).as_bytes()),
         "runs": rows,
         "problems": problems,
     });
     std::fs::write(
-        dir.join("semantic-02a-diff.json"),
+        dir.join(format!("{name}-diff.json")),
         serde_json::to_string_pretty(&diff).unwrap() + "\n",
     )
     .expect("diff written");
     println!(
-        "semantic-02a: {} runs in {elapsed:.2?}, report in {}",
+        "{name}: {} runs in {elapsed:.2?}, report in {}",
         runs.len(),
         dir.display()
     );

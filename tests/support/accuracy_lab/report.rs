@@ -76,8 +76,9 @@ fn metric(run: &RunResult, name: &str) -> Ratio {
     }
 }
 
-/// The engine settings in a payload. `semantic_codes` is written only when it is on, so the
-/// payload of the default engine is the same as before the setting existed.
+/// The engine settings in a payload. `semantic_codes` and `structured_context` are written only
+/// when they are on, so the payload of the default engine is the same as before the settings
+/// existed.
 pub fn settings_json(settings: &Settings) -> Value {
     let mut value = json!({
         "prefix_depth": settings.prefix_depth,
@@ -87,6 +88,9 @@ pub fn settings_json(settings: &Settings) -> Value {
     });
     if settings.semantic_codes {
         value["semantic_codes"] = json!(true);
+    }
+    if settings.structured_context {
+        value["structured_context"] = json!(true);
     }
     value
 }

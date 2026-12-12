@@ -355,6 +355,59 @@ fn semantic_codes_match_the_store() {
     assert_eq!(cluster(12), cluster(13), "user IDs are not codes");
 }
 
+/// Faz 02B, structured context (alone and with semantic codes): the store masks and clusters
+/// with the settings as the adapter does.
+#[test]
+fn structured_context_matches_the_store() {
+    let messages = [
+        r#"203.0.113.5 "GET /api/v1/orders/15 HTTP/1.1" 200 1532 18ms"#,
+        r#"198.51.100.7 "GET /api/v1/orders/16 HTTP/1.1" 200 1498 22ms"#,
+        r#"203.0.113.5 "GET /api/v1/orders/999999 HTTP/1.1" 404 112 4ms"#,
+        r#"Validation failed: {"field": "email", "rule": "required"}"#,
+        r#"Validation failed: {"field": "slug", "rule": "unique"}"#,
+        r#"Order created {"order_id":15,"user_id":381}"#,
+        r#"Order created {"order_id":17,"user_id":12,"coupon":"YAZ10"}"#,
+        r#"Order deleted {"order_id":18,"user_id":381}"#,
+        "HTTP request to https://api.test/v1/x returned status 404",
+        "HTTP request to https://api.test/v1/x returned status 500",
+    ];
+    for semantic_codes in [false, true] {
+        let settings = Settings {
+            semantic_codes,
+            structured_context: true,
+            ..Settings::default()
+        };
+        let mut all: Vec<&str> = messages.to_vec();
+        all.extend(messages);
+        // Monolog JSON lines: in Laravel's text format a trailing ` {...}` is the context, which
+        // the parser splits off (policy P10); here the whole text is the message
+        let log: String = all
+            .iter()
+            .enumerate()
+            .map(|(i, message)| {
+                format!(
+                    "{{\"message\":{},\"context\":{{}},\"level\":400,\"level_name\":\"ERROR\",\
+                     \"channel\":\"local\",\"datetime\":\"2026-10-24T09:02:{i:02}.000000+00:00\",\
+                     \"extra\":{{}}}}\n",
+                    serde_json::to_string(message).unwrap()
+                )
+            })
+            .collect();
+        let lab = assert_text_parity_with("structured context", &log, &all, &settings);
+        let a = &lab.assignment;
+        assert_eq!(a[0], a[1], "same access status");
+        assert_ne!(a[0], a[2], "200 and 404");
+        assert_ne!(a[3], a[4], "required and unique");
+        assert_eq!(a[5], a[6], "an extra JSON key");
+        assert_ne!(a[5], a[7], "created and deleted");
+        assert_eq!(
+            a[8] == a[9],
+            !semantic_codes,
+            "semantic codes only with their setting"
+        );
+    }
+}
+
 #[test]
 fn context_multiline_exception_and_json_logs() {
     // Laravel text with context JSON: the parser keeps the message before ` {"`
