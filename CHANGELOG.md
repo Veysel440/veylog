@@ -19,6 +19,16 @@ All notable changes to this project are documented in this file. The format is b
   orders, with pairwise, exact-group, template, rare-group and critical-case metrics, a
   versioned JSON and Markdown report, and a baseline comparison. The binary, its output and the
   clustering are unchanged. See `docs/accuracy-lab.md`.
+- Accuracy Lab hardening (test-only, Faz 01.1): a fail-closed quality gate that validates the
+  baseline and the current report (complete run matrix, no duplicate or unknown runs, every
+  metric and critical case, consistent ratios, matching digests) and reports separate execution,
+  dataset review, baseline review, comparison and overall statuses; JSON files with a key
+  written twice are rejected; a `REVIEWED` baseline needs a clean commit and a review record; a
+  separate second-pass experiment set (`second-pass-v1`) where Drain's second pass really runs;
+  a source-format fixture (`source-formats-v1`) that measures the real reading path on raw
+  Laravel and Monolog logs; review worksheets and a labeling-policy v2 decision table under
+  `docs/review/`. The v1 dataset, its baseline, the historical accuracy test and the binary are
+  unchanged; a missing metric in a comparison is now `INCOMPARABLE` instead of `CHANGED`.
 
 ### Fixes
 
