@@ -64,7 +64,7 @@ const SECOND_PASS: &str = "tests/data/accuracy_lab/second-pass-v1";
 const LIMITATIONS: [&str; 8] = [
     "Synthetic, fictional messages; not a guarantee of accuracy on real logs.",
     "Measures masking + Drain on messages; report rows are further split by level and exception fingerprint (see the production parity tests).",
-    "Labels are REVIEW_PENDING until a person reviews them; the dataset was authored with AI help.",
+    "Labels were authored with AI help and accepted by a person on 2026-12-12; the review status is the manifest's.",
     "Default engine settings only; no parameter tuning in Faz 01.",
     "Diagnostic categories are assigned only with evidence; the rest is `unknown`.",
     "B-cubed metrics are not computed (optional in the specification).",
