@@ -247,3 +247,83 @@ fn pair_counts() {
     assert_eq!(pairs(&[7, 7, 9, 9], &[0, 0, 0, 1]), (1, 2, 3));
     assert_eq!(pairs(&[], &[]), (0, 0, 0));
 }
+
+/// The messages the parser gives the store, before masking (`Kayit::mesaj`), in record order.
+struct RawMessages(Vec<String>);
+
+impl crate::kayit::KayitAlici for RawMessages {
+    fn kayit(&mut self, kayit: &crate::kayit::Kayit<'_>, _: crate::kayit::KayitBilgisi) {
+        self.0.push(kayit.mesaj().to_owned());
+    }
+}
+
+/// Faz 02B: the parser check on the raw messages, next to the masked check of
+/// `source_format_profile`. The store keeps only masked messages, so the profile compares masks
+/// and cannot see a difference in a masked number. Here the real reading path (the format the
+/// store detected, `okuyucu::oku`) gives each record's message before masking, and it is compared
+/// with the expected message byte for byte. Reported apart; the tracked baseline is not touched.
+/// The numbers are asserted: a change in the reading path that only masking hid shows here.
+#[test]
+fn raw_parsed_messages() {
+    let expected = read_json("expected.json");
+    let mut totals = (0usize, 0usize, 0usize);
+    let mut lines = Vec::new();
+    for scenario in expected["scenarios"].as_array().expect("scenarios") {
+        let name = scenario["name"].as_str().unwrap();
+        let text = std::fs::read_to_string(fixture_path(scenario["log"].as_str().unwrap()))
+            .expect("scenario log file");
+        let messages: Vec<&str> = scenario["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["message"].as_str().unwrap())
+            .collect();
+        let store = depo::metinden(&text);
+        let mut raw = RawMessages(Vec::new());
+        crate::okuyucu::oku(text.as_bytes(), store.satir_bicimi(), &mut raw).expect("in memory");
+        // The raw messages are those the store masked
+        let masked: Vec<String> = store
+            .kayitlar()
+            .map(|(_, sub)| {
+                let sub = &store.alt_gruplar()[sub as usize];
+                store.maskeli_mesaj(sub.maskeli()).to_owned()
+            })
+            .collect();
+        assert_eq!(
+            raw.0
+                .iter()
+                .map(|m| mask(m).into_owned())
+                .collect::<Vec<_>>(),
+            masked,
+            "{name}: the raw messages are not the ones the store masked"
+        );
+        let aligned = raw.0.len().min(messages.len());
+        let raw_exact = (0..aligned).filter(|&i| raw.0[i] == messages[i]).count();
+        let masked_exact = (0..aligned)
+            .filter(|&i| masked[i] == mask(messages[i]).as_ref())
+            .count();
+        lines.push(format!(
+            "  {name:<18} records {}/{} raw exact {raw_exact}/{aligned} masked exact {masked_exact}/{aligned}",
+            raw.0.len(),
+            messages.len(),
+        ));
+        totals.0 += aligned;
+        totals.1 += raw_exact;
+        totals.2 += masked_exact;
+    }
+    for line in &lines {
+        println!("{line}");
+    }
+    println!(
+        "  total: raw exact {}/{} masked exact {}/{}",
+        totals.1, totals.0, totals.2, totals.0
+    );
+    // A raw match is always a masked match; the difference is what masking hides
+    assert!(totals.1 <= totals.2);
+    assert_eq!(totals, RAW_PARSED_TOTALS, "the raw parser check changed");
+}
+
+/// (messages compared, raw exact, masked exact) over all scenarios of the fixture, measured in
+/// Faz 02B (the reading path is that of the start commit, `8417664`). The one miss is O2: the
+/// broken JSON line of `broken-json` joins the previous record (policy P12, not changed).
+const RAW_PARSED_TOTALS: (usize, usize, usize) = (30, 29, 29);

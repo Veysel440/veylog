@@ -49,7 +49,7 @@ use crate::distinct::DistinctCounter;
 use crate::drain::{self, Cluster, Clusterer};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
-use crate::mask::mask;
+use crate::mask::mask_semantic;
 use crate::okuyucu::{self, DIZIN_ARALIGI, OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::parmak_izi::{Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
@@ -775,7 +775,7 @@ impl Depo {
     /// Mesajı maskeler: maskeli mesajın numarası ve maskelemenin mesajı değiştirip
     /// değiştirmediği. Maskeli mesaj ilk kez görülüyorsa yeni bir numara verilir.
     fn maskeli_no(&mut self, mesaj: &str) -> (u32, bool) {
-        let maskeli = mask(mesaj);
+        let maskeli = mask_semantic(mesaj, self.kumeleyici.settings().detect());
         let maskelendi = matches!(maskeli, Cow::Owned(_));
         if let Some(&no) = self.maskeli_sirasi.get(&*maskeli) {
             return (no, maskelendi);

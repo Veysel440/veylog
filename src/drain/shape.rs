@@ -30,6 +30,10 @@ pub(super) enum Shape {
     /// table and column names (`` `products` ``) do not count: if two queries differ by their
     /// table, they are different queries.
     Quoted,
+    /// A JSON object written without spaces, a single token: `{"order_id":<NUM>,"user_id":<NUM>}`.
+    /// Only with `Settings::structured_context` (Faz 02B, policy P04): such a token is a payload,
+    /// a variable as a whole, whatever its keys; two of them differ like two values.
+    JsonObject,
     /// An ordinary word made only of letters: `Payment`, `received`, `GET`
     Word,
     /// Everything else: placeholders (`<NUM>`), punctuation, tokens that mix letters and digits
@@ -53,6 +57,91 @@ pub fn token_core(token: &str) -> &str {
         .trim_start_matches(['(', '[', '{'])
         .trim_end_matches([')', ']', '}', ',', ';', ':', '.']);
     if stripped.is_empty() { token } else { stripped }
+}
+
+/// The shape of the token (`token_shape`); with `json_objects`, a JSON object written without
+/// spaces is `Shape::JsonObject` (`is_json_object`).
+pub(super) fn shape_of(token: &str, json_objects: bool) -> Shape {
+    if json_objects && is_json_object(token) {
+        Shape::JsonObject
+    } else {
+        token_shape(token)
+    }
+}
+
+/// The longest token looked at as a JSON object, in bytes: a longer one is not one
+/// (`is_json_object` reads every byte, once).
+const JSON_OBJECT_MAX_LEN: usize = 8 * 1024;
+
+/// The deepest nesting of objects and arrays in a token looked at as a JSON object.
+const JSON_OBJECT_MAX_DEPTH: usize = 32;
+
+/// Is the token a JSON object written without spaces, as masking leaves it? It starts with `{`,
+/// ends with the `}` that closes it, has at least one key (`"key":`), closes every object and
+/// array in order outside of strings, and its strings end and have only valid escapes. The values
+/// are not checked any further: masking has put placeholders (`<NUM>`) where numbers were, so the
+/// token is no longer strict JSON. Duplicate keys do not matter here. Longer than
+/// `JSON_OBJECT_MAX_LEN` or deeper than `JSON_OBJECT_MAX_DEPTH`: not a JSON object, the token
+/// keeps its ordinary shape.
+pub(super) fn is_json_object(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.len() < 2
+        || bytes.len() > JSON_OBJECT_MAX_LEN
+        || bytes[0] != b'{'
+        || bytes[bytes.len() - 1] != b'}'
+    {
+        return false;
+    }
+    let mut closers: Vec<u8> = Vec::new();
+    let mut has_key = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' | b'[' => {
+                if closers.len() == JSON_OBJECT_MAX_DEPTH {
+                    return false;
+                }
+                closers.push(if bytes[i] == b'{' { b'}' } else { b']' });
+            }
+            b'}' | b']' => {
+                if closers.pop() != Some(bytes[i]) {
+                    return false;
+                }
+                // The first object closes only at the end
+                if closers.is_empty() && i != bytes.len() - 1 {
+                    return false;
+                }
+            }
+            b'"' => {
+                // A string: up to its closing quote
+                i += 1;
+                loop {
+                    match bytes.get(i) {
+                        None => return false,
+                        Some(b'"') => break,
+                        Some(b'\\') => match bytes.get(i + 1) {
+                            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => i += 2,
+                            Some(b'u')
+                                if bytes
+                                    .get(i + 2..i + 6)
+                                    .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)) =>
+                            {
+                                i += 6
+                            }
+                            _ => return false,
+                        },
+                        Some(_) => i += 1,
+                    }
+                }
+                if bytes.get(i + 1) == Some(&b':') {
+                    has_key = true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    closers.is_empty() && has_key
 }
 
 /// The shape of the token, looked at with the brackets and punctuation that come from the
@@ -163,4 +252,70 @@ fn is_class_name(name: &str) -> bool {
             part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
+}
+
+#[cfg(test)]
+mod json_object_tests {
+    use super::*;
+
+    #[test]
+    fn json_objects_written_without_spaces() {
+        assert!(is_json_object(r#"{"order_id":<NUM>,"user_id":<NUM>}"#));
+        assert!(is_json_object(
+            r#"{"order_id":<NUM>,"user_id":<NUM>,"coupon":"YAZ10"}"#
+        ));
+        // Nested objects and arrays, escaped quotes, a \u escape, duplicate keys
+        assert!(is_json_object(r#"{"a":{"b":[1,{"c":null}]},"d":[]}"#));
+        assert!(is_json_object(r#"{"msg":"say \"hi\" \\ \/ \n","u":"ç"}"#));
+        assert!(is_json_object(r#"{"a":1,"a":2}"#));
+        assert!(is_json_object(r#"{"brace":"} inside {"}"#));
+    }
+
+    #[test]
+    fn what_is_not_a_json_object() {
+        for token in [
+            "{}",
+            "{,}",
+            r#"{"a"}"#,
+            "[1,2]",
+            r#"["a":1]"#,
+            r#"{"a":1}}"#,
+            r#"{"a":1}{"b":2}"#,
+            r#"{"a":1"#,
+            r#"{"a":[1}"#,
+            r#"{"a":"unterminated}"#,
+            r#"{"a":"bad \x escape"}"#,
+            r#"{"a":"short \u12"}"#,
+            r#"{"a":"end \"#,
+            "{name}",
+            "{",
+            "}",
+            "",
+            "Order",
+        ] {
+            assert!(!is_json_object(token), "{token}");
+        }
+    }
+
+    #[test]
+    fn json_object_limits() {
+        let deep = |n: usize| format!(r#"{{"a":{}1{}}}"#, "[".repeat(n), "]".repeat(n));
+        assert!(is_json_object(&deep(JSON_OBJECT_MAX_DEPTH - 1)));
+        assert!(!is_json_object(&deep(JSON_OBJECT_MAX_DEPTH)));
+        let long = |n: usize| format!(r#"{{"a":"{}"}}"#, "x".repeat(n - 8));
+        assert_eq!(long(JSON_OBJECT_MAX_LEN).len(), JSON_OBJECT_MAX_LEN);
+        assert!(is_json_object(&long(JSON_OBJECT_MAX_LEN)));
+        assert!(!is_json_object(&long(JSON_OBJECT_MAX_LEN + 1)));
+        // Ten thousand levels are rejected without recursion
+        assert!(!is_json_object(&deep(10_000)));
+    }
+
+    #[test]
+    fn json_objects_have_their_shape_only_with_the_setting() {
+        let token = r#"{"order_id":<NUM>}"#;
+        assert_eq!(shape_of(token, true), Shape::JsonObject);
+        assert_eq!(shape_of(token, false), token_shape(token));
+        assert!(Shape::JsonObject.is_code());
+        assert_eq!(shape_of("received", true), Shape::Word);
+    }
 }

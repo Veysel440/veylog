@@ -2,7 +2,7 @@
 
 use super::Settings;
 use super::cluster::{Cluster, WILDCARD_SPAN};
-use super::shape::{Shape, has_digit, token_shape};
+use super::shape::{Shape, has_digit, shape_of};
 use super::tree::Position;
 
 /// The result of comparing a pattern and a message position by position.
@@ -81,7 +81,7 @@ pub(super) fn compare(
                 let p = p.unwrap_or_else(|| cluster.token_text(span));
                 (
                     digit_t && has_digit(p),
-                    shape_t.is_code() && token_shape(p) == shape_t,
+                    shape_t.is_code() && shape_of(p, shapes.json_objects) == shape_t,
                 )
             } else {
                 (false, false)
@@ -176,19 +176,23 @@ pub(super) fn may_pass(
 pub(super) struct Shapes<'a> {
     tokens: &'a [&'a str],
     shapes: Vec<Option<Shape>>,
+    /// Are JSON objects written without spaces a shape of their own (`Settings::structured_context`)?
+    json_objects: bool,
 }
 
 impl<'a> Shapes<'a> {
-    pub(super) fn new(tokens: &'a [&'a str]) -> Self {
+    pub(super) fn new(tokens: &'a [&'a str], json_objects: bool) -> Self {
         Shapes {
             tokens,
             shapes: vec![None; tokens.len()],
+            json_objects,
         }
     }
 
     /// The shape of token `i`.
     pub(super) fn shape(&mut self, i: usize) -> Shape {
-        *self.shapes[i].get_or_insert_with(|| token_shape(self.tokens[i]))
+        let json_objects = self.json_objects;
+        *self.shapes[i].get_or_insert_with(|| shape_of(self.tokens[i], json_objects))
     }
 }
 

@@ -1,8 +1,8 @@
 //! The engine adapter: runs veylog's own masking and Drain on a list of messages, following the
 //! rules of the store (`src/depo.rs`) when a log is read to its end:
 //!
-//! 1. each message is masked (`mask::mask`); the same masked text gets the same message ID, in
-//!    order of first appearance (`Depo::maskeli_no`);
+//! 1. each message is masked (`mask::mask_semantic`, with what the settings detect); the same
+//!    masked text gets the same message ID, in order of first appearance (`Depo::maskeli_no`);
 //! 2. every occurrence is clustered in order with that ID (`Clusterer::add`; the clusterer's
 //!    per-ID cache is part of the engine and is used as the store uses it);
 //! 3. if Drain found a variable position (`needs_second_pass`), every occurrence is clustered
@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::drain::{Clusterer, Settings};
-use crate::mask::mask;
+use crate::mask::mask_semantic;
 
 /// The result of clustering one ordered list of messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +51,7 @@ pub fn run(messages: &[&str], settings: &Settings) -> EngineRun {
     let masked_ids: Vec<usize> = messages
         .iter()
         .map(|message| {
-            let masked = mask(message);
+            let masked = mask_semantic(message, settings.detect());
             if let Some(&id) = ids_by_text.get(masked.as_ref()) {
                 return id;
             }

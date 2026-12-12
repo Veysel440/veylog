@@ -1078,12 +1078,11 @@ fn single_token_shortcut_matches_a_full_scan() {
                 _ => format!("{}{}", name(rng.below(5)), rng.below(3)),
             };
             let tokens = [message.as_str()];
-            let full_scan = drain
-                .by_length
-                .get(&1)
-                .and_then(|leaf| drain.most_similar(&leaf.cluster_ids, &tokens, &leaf.positions));
+            let full_scan = drain.by_length.get(&1).and_then(|leaf| {
+                drain.most_similar(&leaf.cluster_ids, &tokens, &[], &leaf.positions)
+            });
             assert_eq!(
-                drain.search(&tokens),
+                drain.search(&tokens, &[]),
                 full_scan.map_or(Search::NotFound, Search::Found),
                 "{message}"
             );
@@ -1228,7 +1227,7 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
                         digit_diffs,
                     };
                     let passes = passes_threshold(&settings, &reference, tokens.len());
-                    let mut shapes = Shapes::new(tokens);
+                    let mut shapes = Shapes::new(tokens, false);
                     let result = compare(
                         &settings,
                         cluster,
@@ -1277,7 +1276,7 @@ fn early_rejection_by_the_best_so_far_keeps_every_possible_winner() {
             }
             let (equal, ..) = compare_to_the_end(cluster, tokens, &positions);
             for best in 0..=tokens.len() {
-                let mut shapes = Shapes::new(tokens);
+                let mut shapes = Shapes::new(tokens, false);
                 let result = compare(
                     &settings,
                     cluster,
@@ -1291,7 +1290,7 @@ fn early_rejection_by_the_best_so_far_keeps_every_possible_winner() {
                     // Could still win (or tie): must not be dropped for the best so far. It may be
                     // dropped for the threshold, which `None` does not distinguish; so check the
                     // threshold side separately
-                    let mut shapes = Shapes::new(tokens);
+                    let mut shapes = Shapes::new(tokens, false);
                     let unbounded = compare(
                         &settings,
                         cluster,
@@ -1329,7 +1328,7 @@ fn early_rejection_at_the_threshold_boundary() {
         let tokens: Vec<&str> = message.split_whitespace().collect();
         for flexible in [true, false] {
             let settings = settings_with(0.7, flexible);
-            let mut shapes = Shapes::new(&tokens);
+            let mut shapes = Shapes::new(&tokens, false);
             let result = compare(
                 &settings,
                 &cluster,
@@ -1347,7 +1346,7 @@ fn early_rejection_at_the_threshold_boundary() {
     for t in [1.5, f64::NAN, f64::INFINITY] {
         let settings = settings_with(t, true);
         let tokens: Vec<&str> = "x y z w v f g h i j".split_whitespace().collect();
-        let mut shapes = Shapes::new(&tokens);
+        let mut shapes = Shapes::new(&tokens, false);
         let result = compare(
             &settings,
             &cluster,
@@ -1370,7 +1369,7 @@ fn early_rejection_with_variable_differences_and_wildcards() {
     let positions: Vec<Position> = Vec::new();
     for t in [0.5, 0.7, 1.0] {
         let settings = settings_with(t, true);
-        let mut shapes = Shapes::new(&tokens);
+        let mut shapes = Shapes::new(&tokens, false);
         let result = compare(
             &settings,
             &cluster,
@@ -1390,7 +1389,7 @@ fn early_rejection_with_variable_differences_and_wildcards() {
     let all_wild = pattern_cluster("a b c d e f g h i j", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     let words: Vec<&str> = "k l m n o p q r s t".split_whitespace().collect();
     let settings = settings_with(0.7, true);
-    let mut shapes = Shapes::new(&words);
+    let mut shapes = Shapes::new(&words, false);
     assert!(
         compare(
             &settings,
@@ -1405,7 +1404,7 @@ fn early_rejection_with_variable_differences_and_wildcards() {
     );
     // ... but with t = 0 everything passes, and the full result comes back
     let settings = settings_with(0.0, true);
-    let mut shapes = Shapes::new(&words);
+    let mut shapes = Shapes::new(&words, false);
     let r = compare(
         &settings,
         &all_wild,
@@ -1650,8 +1649,8 @@ fn reading_the_pattern_text_only_when_needed_changes_no_comparison() {
         let digits = digit_bits(&tokens);
         for settings in &all_settings {
             // One `Shapes` per message, shared by the clusters, as in `most_similar`
-            let mut shapes_before = Shapes::new(&tokens);
-            let mut shapes_now = Shapes::new(&tokens);
+            let mut shapes_before = Shapes::new(&tokens, false);
+            let mut shapes_now = Shapes::new(&tokens, false);
             for cluster in &clusters {
                 for best_equal in [None, Some(rng.below(message_len + 2))] {
                     let before = compare_reading_every_token(
@@ -1786,7 +1785,7 @@ fn tokens_at_and_after_the_64th_are_compared_as_before() {
                 let fields = |c: Option<Comparison>| {
                     c.map(|c| (c.equal, c.wildcards, c.variable_diffs, c.digit_diffs))
                 };
-                let mut shapes = Shapes::new(&tokens);
+                let mut shapes = Shapes::new(&tokens, false);
                 let now = fields(compare(
                     &settings,
                     &cluster,
@@ -1805,7 +1804,7 @@ fn tokens_at_and_after_the_64th_are_compared_as_before() {
                 );
                 let case = format!("len {len}, token {at}: {pattern_token} / {message_token}");
                 assert_eq!(now, Some(expected), "{case}");
-                let mut shapes = Shapes::new(&tokens);
+                let mut shapes = Shapes::new(&tokens, false);
                 let before = fields(compare_reading_every_token(
                     &settings,
                     &cluster,

@@ -48,8 +48,19 @@ fn assert_store_parity(name: &str, records: &[(&str, &str)]) -> adapter::EngineR
 /// Store-level parity of a raw log `text` whose records carry, in order, the messages
 /// `messages` (what the parser keeps: no context, no continuation lines).
 fn assert_text_parity(name: &str, text: &str, messages: &[&str]) -> adapter::EngineRun {
-    let store = depo::metinden(text);
-    let lab = adapter::run(messages, &Settings::default());
+    assert_text_parity_with(name, text, messages, &Settings::default())
+}
+
+/// `assert_text_parity` with other engine settings: the store reads the log with them, the
+/// adapter clusters with them.
+fn assert_text_parity_with(
+    name: &str,
+    text: &str,
+    messages: &[&str],
+    settings: &Settings,
+) -> adapter::EngineRun {
+    let store = depo::metinden_ayarlarla(text, settings);
+    let lab = adapter::run(messages, settings);
 
     assert_eq!(store.kayit_sayisi(), messages.len(), "{name}: record count");
     let subgroups = store.alt_gruplar();
@@ -294,6 +305,107 @@ fn legacy_messages_match_the_store() {
         messages.len()
     );
     assert_store_parity("legacy messages", &error(&messages));
+}
+
+/// Faz 02A, semantic codes: the store masks and clusters with the setting as the adapter does,
+/// on the legacy messages and on messages with every family of codes.
+#[test]
+fn semantic_codes_match_the_store() {
+    let settings = Settings {
+        semantic_codes: true,
+        ..Settings::default()
+    };
+    let text = include_str!("../tests/data/accuracy.txt");
+    let mut messages: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("== "))
+        .filter(|l| !l.contains("\\x") && !l.contains("\\e") && !l.contains(" {\""))
+        .filter(|l| l.trim() == *l && !l.chars().any(char::is_control))
+        .collect();
+    let coded = [
+        "HTTP request to https://api.catalog.test/v1/products/15 returned status 404",
+        "HTTP request to https://api.payments.test/v1/charges returned status 500",
+        "HTTP request to https://api.payments.test/v1/charges returned status 503",
+        "HTTP request to https://api.catalog.test/v1/products/99 returned status 404",
+        "Retrying transaction after SQLSTATE[40001] (1213) attempt 1 of 3",
+        "Retrying transaction after SQLSTATE[HY000] (1205) attempt 2 of 3",
+        "Import row 15 rejected: SQLSTATE[23000] code 1062",
+        "Import row 17 rejected: SQLSTATE[23000] code 1452",
+        "cURL error 28: Operation timed out after 5001 milliseconds",
+        "cURL error 7: Operation timed out after 5001 milliseconds",
+        "SMTP error 550 for ayse@example.test: mailbox unavailable",
+        "SMTP error 421 for ayse@example.test: mailbox unavailable",
+        "User 404 not found",
+        "User 500 not found",
+    ];
+    // Twice, so that the cache of the clusterer is used too
+    messages.extend(coded);
+    messages.extend(coded);
+    let records = error(&messages);
+    let lab = assert_text_parity_with("semantic codes", &log_of(&records), &messages, &settings);
+    let n = messages.len();
+    let cluster = |offset: usize| lab.assignment[n - coded.len() + offset];
+    assert_eq!(cluster(0), cluster(3), "same HTTP 404");
+    assert_ne!(cluster(0), cluster(1), "404 and 500");
+    assert_ne!(cluster(1), cluster(2), "500 and 503");
+    assert_ne!(cluster(4), cluster(5), "SQLSTATE 40001 and HY000");
+    assert_ne!(cluster(6), cluster(7), "driver code 1062 and 1452");
+    assert_ne!(cluster(8), cluster(9), "cURL 28 and 7");
+    assert_ne!(cluster(10), cluster(11), "SMTP 550 and 421");
+    assert_eq!(cluster(12), cluster(13), "user IDs are not codes");
+}
+
+/// Faz 02B, structured context (alone and with semantic codes): the store masks and clusters
+/// with the settings as the adapter does.
+#[test]
+fn structured_context_matches_the_store() {
+    let messages = [
+        r#"203.0.113.5 "GET /api/v1/orders/15 HTTP/1.1" 200 1532 18ms"#,
+        r#"198.51.100.7 "GET /api/v1/orders/16 HTTP/1.1" 200 1498 22ms"#,
+        r#"203.0.113.5 "GET /api/v1/orders/999999 HTTP/1.1" 404 112 4ms"#,
+        r#"Validation failed: {"field": "email", "rule": "required"}"#,
+        r#"Validation failed: {"field": "slug", "rule": "unique"}"#,
+        r#"Order created {"order_id":15,"user_id":381}"#,
+        r#"Order created {"order_id":17,"user_id":12,"coupon":"YAZ10"}"#,
+        r#"Order deleted {"order_id":18,"user_id":381}"#,
+        "HTTP request to https://api.test/v1/x returned status 404",
+        "HTTP request to https://api.test/v1/x returned status 500",
+    ];
+    for semantic_codes in [false, true] {
+        let settings = Settings {
+            semantic_codes,
+            structured_context: true,
+            ..Settings::default()
+        };
+        let mut all: Vec<&str> = messages.to_vec();
+        all.extend(messages);
+        // Monolog JSON lines: in Laravel's text format a trailing ` {...}` is the context, which
+        // the parser splits off (policy P10); here the whole text is the message
+        let log: String = all
+            .iter()
+            .enumerate()
+            .map(|(i, message)| {
+                format!(
+                    "{{\"message\":{},\"context\":{{}},\"level\":400,\"level_name\":\"ERROR\",\
+                     \"channel\":\"local\",\"datetime\":\"2026-10-24T09:02:{i:02}.000000+00:00\",\
+                     \"extra\":{{}}}}\n",
+                    serde_json::to_string(message).unwrap()
+                )
+            })
+            .collect();
+        let lab = assert_text_parity_with("structured context", &log, &all, &settings);
+        let a = &lab.assignment;
+        assert_eq!(a[0], a[1], "same access status");
+        assert_ne!(a[0], a[2], "200 and 404");
+        assert_ne!(a[3], a[4], "required and unique");
+        assert_eq!(a[5], a[6], "an extra JSON key");
+        assert_ne!(a[5], a[7], "created and deleted");
+        assert_eq!(
+            a[8] == a[9],
+            !semantic_codes,
+            "semantic codes only with their setting"
+        );
+    }
 }
 
 #[test]
