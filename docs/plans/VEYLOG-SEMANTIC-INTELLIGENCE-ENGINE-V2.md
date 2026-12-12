@@ -11,8 +11,8 @@ vardır. Bir paket kapısını geçmeden sonraki pakete geçilmez.
 | Paket | Konu | Durum |
 |---|---|---|
 | 00 | Faz 01 kapanışı, PR #3 | **Tamam.** v1 toplu inceleme ve baseline kabulü (Veysel Tülü, 2026-12-12), PR #3 birleşti (`20bb5df`), birleşme sonrası CI başarılı |
-| 02A | Semantic Code Protection | **Uygulandı, kabul bekliyor.** Deney kipinde 9/9 hedef vaka 8/8 sırada geçiyor. Rapor: `docs/semantic-intelligence-phase-02a-report.md` |
-| 02B | Structured Context Masking | Başlamadı. 02A kabul edilmeden başlamaz |
+| 02A | Semantic Code Protection | **Deneysel özellik olarak kabul edildi** (2026-12-12). `semantic_codes` varsayılan `false`. 9/9 hedef vaka 8/8 sırada geçiyor. Rapor: `docs/semantic-intelligence-phase-02a-report.md` |
+| 02B | Structured Context Masking | **Sürüyor** |
 | 03 | Semantic Weighted Drain | Başlamadı |
 
 ## Değişmez kurallar
@@ -35,16 +35,20 @@ Varsayılana geçiş ayrı bir adımdır ve şunları gerektirir:
 2. Ayarı açık olan yeni bir baseline adayı.
 3. Kullanıcının açık kabulü.
 
-## Paket 02A — sonraki adımlar
+## Paket 02A — varsayılana geçiş engelleri
 
-- **Kabul kararı:** kullanıcı veriyor.
-- **Varsayılana geçmeden önce yapılması gerekenler:**
-  - Deney kipinin performans maliyeti profil alınarak düşürüldü (realistic +%35 → +%27, kodlu
-    iş yükü +%82 → +%51 komut). Kalan maliyet hâlâ %5 eşiğinin üstünde; kabul edilmeli ya da
-    algılama yeniden tasarlanmalı (rapor §12).
-  - Örnek kayıt arayan iki yol (`okuyucu.rs`, `rapor.rs`) ayarı izlemeli (rapor §16).
-- **02B'ye bırakılanlar:** JSON içindeki `status` ve `error_code` alanları, access log durum
-  kodları (cl-032, cl-033).
+Hiçbiri bu fazda yapılmayacak; geçiş kararı ayrıca verilecek.
+
+1. **Maskeleme ayarı uyumsuzluğu:** `src/okuyucu.rs:394`, `src/okuyucu.rs:699` ve
+   `src/rapor.rs:2510` ayardan bağımsız `mask` kullanıyor; ayarı izlemeleri gerekiyor.
+2. **Performans:** deney kipinin maliyeti %5 eşiğinin üstünde (realistic +%27, kodlu iş yükü
+   +%51 komut). Algılamanın kapsamlı yeniden tasarımı Faz 03 sonrasına bırakıldı.
+3. **Teknik borç:** bilinen yanlış pozitif `User 404 Not Found`
+   (`known_false_positive_user_404_not_found`).
+4. **Baseline:** ayarı açık yeni bir baseline adayı ve onun ayrı kabulü.
+
+**02B'ye bırakılanlar:** JSON içindeki `status` ve `error_code` alanları, access log durum
+kodları (cl-032, cl-033).
 
 ## Paket 02B — Structured Context Masking (taslak)
 

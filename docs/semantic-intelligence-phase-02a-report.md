@@ -1,8 +1,9 @@
 # Semantic Intelligence — Paket 02A raporu: Semantic Code Protection
 
 **Tarih:** 12 Aralık 2026 · **Dal:** `feat/semantic-intelligence-engine`
-**Nihai durum:** **Deney kipinde uygulandı; kabul bekliyor.** Varsayılan motor, CLI çıktısı ve
-kabul edilmiş baseline değişmedi.
+**Nihai durum:** **Deneysel özellik olarak kabul edildi** (kullanıcı, 12 Aralık 2026).
+`semantic_codes` varsayılan olarak kapalı kalıyor. Varsayılan motor, CLI çıktısı ve kabul
+edilmiş baseline değişmedi. Varsayılana geçiş, §16'daki engeller kalkmadan yapılmayacak.
 
 Bu raporu yapay zeka hazırladı. Ölçümler bu dalın koduyla, aynı makinede (WSL2 Ubuntu,
 x86_64) alındı.
@@ -360,7 +361,17 @@ Yapılan değişiklikler; hepsi çıktıyı değiştirmiyor:
 
 Eşdeğerlik kanıtı:
 
-- **Geçici farksal test:** 267.210 metin, eski ve yeni `find` ile `mask_with` karşılaştırıldı.
+- **Tekrar üretilebilir farksal test:** `tests/semantic_equivalence.rs` (ignored) ve
+  `scripts/semantic-equivalence/compare.py`. Betik, referans commit'i geçici bir git worktree'ye
+  açar, testi iki tarafta da çalıştırır ve çıktıları satır satır karşılaştırır; depoda hiçbir
+  şeyi değiştirmez. `--reference 99efa92` (optimizasyondan önceki commit) ile sonuç:
+  `identical: 267210 texts`. Kodlu ham metin sayısı 29.972.
+  - Karşılaştırmanın farkı gerçekten yakaladığı da denendi: bir kuralın `Take`'i geçici olarak
+    bozulunca betik farklı satırları gösterip 1 ile çıktı.
+  - Test yalnızca genel API'yi kullanıyor: ham metindeki kodlar, `mask_with(_, true)` çıktısı
+    ve `Cow` sahipliği, maskeli metinde yeniden bulunan kodlar (Drain'in gördüğü).
+- **İlk, geçici farksal test** (optimizasyon sırasında): 267.210 metin, eski ve yeni `find` ile
+  `mask_with` karşılaştırıldı.
   Kaynaklar: bütün benchmark iş yükleri, v1 ve second-pass verisi, tarihsel set ve 200.000
   rastgele birleşim. Rastgele birleşimlerde `statusmtp`, `ſtatus`, `\u{a0}` gibi zorlayıcı
   parçalar da vardı. Ham ve yapısı maskelenmiş metinde kodlar ve aralıklar aynı çıktı; maske
@@ -439,6 +450,7 @@ cargo test --locked --test accuracy_lab semantic_codes_experiment -- --ignored -
 # main ve dal için derlenmiş drain benchmark ikilileri, 5 tur dönüşümlü:
 <ikili> --bench '^(mask/…|drain/|passes/)' --noplot --warm-up-time 1 --measurement-time 2 --discard-baseline
 cargo bench --bench drain --locked -- semantic
+python3 scripts/semantic-equivalence/compare.py --reference 99efa92
 # profil (WSL; release, strip kapalı, satır tabloları açık; ölçüm fonksiyonu dışı sayılmaz):
 CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
   valgrind --tool=callgrind --collect-atstart=no --toggle-collect='*measure_pipeline*' <test ikilisi> ...
@@ -451,12 +463,28 @@ Sonuçlar:
 
   | Takım | Önce | Sonra |
   |---|---|---|
-  | Birim | 413 | 432 |
-  | `accuracy` | 57 | 75 |
-  | `accuracy_lab` | 129 (6 ignored) | 147 (7 ignored) |
+  | Birim | 413 | 433 |
+  | `accuracy` | 57 | 76 |
+  | `accuracy_lab` | 129 (6 ignored) | 148 (7 ignored) |
   | `cli` | 56 | 56 |
+  | `semantic_equivalence` | — | 16 (1 ignored) |
+
+  `accuracy`, `accuracy_lab` ve `semantic_equivalence` kaynakları `#[path]` ile içerdiği için
+  `semantic` ve `mask` birim testleri o takımlarda da sayılıyor.
 
 - MSRV 1.88 ile aynı sayılar.
+- Kabul öncesi son doğrulama (12 Aralık 2026, kod `ada7808` ve bu belgedeki ek test):
+  - rustfmt, clippy `-D warnings`, stable ve 1.88 testleri geçti.
+  - v1 full kapısı PASS / IDENTICAL; second-pass full kapısı IDENTICAL.
+  - Üretim pariteti testleri (`accuracy_parity`, 5 test) geçti.
+  - `semantic_codes_experiment`: 16 koşunun hepsinde 9 hedef vaka düzeliyor, önceden geçen
+    vakalardan hiçbiri bozulmuyor, yanlış bölünme artmıyor. Aday payload özeti `0b2b1f3f…`.
+  - `main`'e göre `tests/data` (baseline'lar, tarihsel fixture, gold etiketler), `Cargo.toml`
+    ve `Cargo.lock` değişmedi. `git diff --check` temiz.
+- **Ortam notu, branch:** Uygulama arayüzü bu oturumda branch olarak `feat/accuracy-lab-hardening`
+  gösterebilir. Bunun nedeni, oturumun birleşmiş PR #3'e bağlı kalması; o PR'ın head'i bu
+  branch. Yerel git (Windows ve WSL) `feat/semantic-intelligence-engine` üzerinde. Commit'ler
+  doğru branch'te.
 
 ## 14. MSRV ve bağımlılıklar
 
@@ -490,14 +518,27 @@ Testle kapsanan kenar durumlar:
 - **Performans:** profil ile yapılan optimizasyondan sonra da deney kipinin maliyeti inceleme
   eşiğinin üstünde (realistic +%27, kodlu iş yükü +%51 komut; §12). Varsayılana geçiş bu
   maliyetin kabulünü ya da algılamanın yeniden tasarımını gerektiriyor.
-- **Örnek kayıt arama yolları:** `okuyucu.rs` (örnek kaydı dosyadan yeniden bulma) ve
-  `rapor.rs` (v0.1.0 başvuru tablosu, yalnızca testte) mesajları ayardan bağımsız `mask` ile
-  yeniden maskeliyor. Deney kipi CLI'dan açılamadığı için bugün etkisi yok. Varsayılana
-  geçmeden önce bu iki yol da ayarı izlemeli.
+- **Varsayılana geçiş engeli: maskeleme ayarı uyumsuzluğu.** Üç yer mesajları ayardan bağımsız
+  `mask` ile yeniden maskeliyor:
+  - `src/okuyucu.rs:394`: örnek kaydı dosyadan yeniden bulurken maskeli metinleri
+    karşılaştırıyor.
+  - `src/okuyucu.rs:699`: aynı yolun toplu hali.
+  - `src/rapor.rs:2510`: v0.1.0 başvuru tablosu, yalnızca testte.
+
+  Ayar açıkken depo kodları koruyarak maskeliyor, bu yollar ise korumadan maskeliyor. Bu
+  yüzden kodlu bir mesajın örnek kaydı bulunamaz. Deney kipi CLI'dan açılamadığı için bugün
+  etkisi yok. `semantic_codes` varsayılan yapılmadan önce bu yollar ayarı izlemeli ve kodlu
+  mesajlar için örnek kayıt testi eklenmeli.
 - **Bağlam kelimeleri ve gerekçe ifadeleri sabit listeler:**
   - Listede olmayan biçimler korunmuyor; örneğin JSON içindeki `"status":404` Paket 02B'de ele
     alınacak.
-  - `User 404 Not Found` gibi büyük harfli bir metin HTTP kodu sayılır.
+  - **Açık teknik borç: bilinen yanlış pozitif.** Gerekçe ifadeleri yalnızca büyük harfleriyle
+    tanınıyor. Bu yüzden `User 404 Not Found` ve `Order 201 Created` HTTP kodu sayılıyor;
+    küçük harfli `User 404 not found` sayılmıyor. Bugünkü davranışı
+    `known_false_positive_user_404_not_found` testi kayıt altına alıyor. Borç ödendiğinde bu
+    test "kod yok" bekleyecek biçimde değişmeli. Olası çözüm: gerekçe ifadesini yalnızca HTTP
+    bağlamı olan mesajlarda ya da tırnak/parantez içinde kabul etmek. v1'de bu kalıba uyan
+    etiketli vaka yok.
 - **Tek taraflı kod politikası:** biri kodlu, diğeri kodsuz iki mesaj artık ayrı tutuluyor.
   v1'de must-link kaybı yok, ama gerçek günlüklerde bölünme artabilir.
 - **Etiket kaynağı:** v1 etiketleri yapay zeka yardımıyla hazırlandı ve kullanıcı tarafından
@@ -516,19 +557,20 @@ Testle kapsanan kenar durumlar:
 
 ## 18. Karar
 
-**Kabul önerisi (kullanıcının kararına bağlı).** Paket 02A doğruluk hedeflerini karşılıyor:
+**Deneysel özellik olarak kabul edildi** (kullanıcı, 12 Aralık 2026). Kabul kapsamı:
 
-- 9/9 hedef vaka 8/8 sırada geçiyor.
-- Gerileme yok. Varsayılan motor ve CLI birebir aynı.
-- Varsayılan kipte performans ve bellek değişmedi.
+- 9/9 hedef vaka 8/8 sırada geçiyor; önceden geçen vakalardan hiçbiri bozulmuyor.
+- Varsayılan motor, CLI ve baseline birebir aynı; varsayılan kipte performans ve bellek değişmedi.
 - Deney kipinin maliyeti profil alınarak düşürüldü (realistic +%35 → +%27, kodlu iş yükü
-  +%82 → +%51 komut), sonuçlar baytı baytına aynı.
+  +%82 → +%51 komut), sonuçlar baytı baytına aynı; eşdeğerlik tekrar üretilebilir.
+- Algılama şu anda yeniden tasarlanmayacak; kapsamlı performans çalışması Faz 03 sonrasına
+  bırakıldı.
 
-Deney kipi **henüz varsayılan yapılmamalı**:
+`semantic_codes` varsayılan olarak `false` kalıyor. **Varsayılana geçiş engelleri:**
 
-1. Kalan maliyet (%5 eşiğinin üstünde) ya kabul edilmeli ya da algılama yeniden tasarlanmalı
-   (§12, kalan maliyet).
-2. Örnek kayıt arama yolları ayarı izlemeli.
+1. `okuyucu.rs` ve `rapor.rs` içindeki maskeleme ayarı uyumsuzluğu (§16).
+2. Deney kipinin %5 eşiğinin üstündeki maliyeti (§12).
+3. Bilinen yanlış pozitif `User 404 Not Found` (§16, teknik borç).
+4. Ayarı açık yeni bir baseline adayı ve onun ayrı kabulü (§17).
 
-Önerilen sıra: 02A kabul edilirse Paket 02B'ye geçmek. 02B de aynı deney ayarı üzerine kurulur.
-Varsayılana geçiş ve baseline değişimi ise ayrı bir kararla ele alınır.
+Sonraki adım: Paket 02B (Structured Context Masking), aynı deney ayarı düzeninde.
