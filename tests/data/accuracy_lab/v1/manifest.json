@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "dataset_version": "v1",
+  "labeling_policy_version": "1",
+  "created": "2026-12-12",
+  "review_status": "REVIEW_PENDING",
+  "provenance": "Fully synthetic records and labels authored with an AI assistant from labeling policy v1 (README.md), declared by hand in scripts/accuracy-lab/generate_dataset_v1.py. veylog was not run and its source was not read while labeling. Not yet reviewed by a human.",
+  "license": "MIT, same as the project; all records are synthetic and fictional",
+  "generator": {
+    "script": "scripts/accuracy-lab/generate_dataset_v1.py",
+    "seed": null
+  },
+  "splits": [
+    {
+      "name": "development",
+      "file": "development.jsonl",
+      "records": 313,
+      "groups": 78,
+      "sha256": "47d7bc4852bcbe46b29045ff0baa5c2d02cedcf05b7d08c1c70bb837526f24bd"
+    },
+    {
+      "name": "evaluation",
+      "file": "evaluation.jsonl",
+      "records": 270,
+      "groups": 71,
+      "sha256": "d961d408085b4b852a62fb0db14c17db5237bea1fdfd60fbd73cc9d2cb120a3c"
+    }
+  ],
+  "cases": {
+    "file": "cases.json",
+    "count": 93,
+    "sha256": "a3da6b11f147d699d4b0861a77353707ca69de1e4f4a9368c17329ed8b38a483"
+  }
+}
