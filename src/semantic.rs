@@ -65,14 +65,70 @@ impl Code {
     }
 }
 
-/// A detection rule: the code is the capture group `group` of `pattern`; `context`, if set, must
+/// A detection rule: the code is the part `take` of a match of `pattern`; `context`, if set, must
 /// match somewhere in the text; `valid` checks the value.
 struct Rule {
     kind: CodeKind,
     pattern: &'static str,
-    group: usize,
-    context: Option<&'static LazyLock<Regex>>,
+    take: Take,
+    context: Option<Context>,
     valid: fn(&str) -> bool,
+}
+
+/// Where the code is in a match of its rule's pattern. Every pattern has the code in a fixed
+/// place, so it is cut out of the match instead of being captured: finding the capture groups
+/// took about as long again as finding the matches (profiled). The patterns still show the code
+/// as a group, and a test checks that the two agree.
+#[derive(Clone, Copy)]
+enum Take {
+    /// The last `n` bytes: `status code 404`.
+    Last(usize),
+    /// The `n` bytes before the last byte: `SQLSTATE[HY000]`, `ERROR 1045 (28000)`.
+    BeforeLast(usize),
+    /// The digits before the last byte: `SQLSTATE[HY000] [2002]`, `[curl 28]`.
+    DigitsBeforeLast,
+    /// The digits at the end: `cURL error 28`.
+    LastDigits,
+    /// The digits and dots at the end: the enhanced SMTP code in `550 5.1.1`.
+    LastDigitsAndDots,
+    /// `n` bytes from the first digit: `404 Not Found`, `ERROR 1213 (40001)`, `550 5.1.1`.
+    FirstDigits(usize),
+}
+
+impl Take {
+    /// The place of the code in `matched`, a match of the rule's pattern.
+    fn span(self, matched: &str) -> Range<usize> {
+        let bytes = matched.as_bytes();
+        let end = bytes.len();
+        let digits_before = |end: usize, also: u8| {
+            end - bytes[..end]
+                .iter()
+                .rev()
+                .take_while(|&&b| b.is_ascii_digit() || b == also)
+                .count()
+        };
+        match self {
+            Take::Last(n) => end - n..end,
+            Take::BeforeLast(n) => end - 1 - n..end - 1,
+            Take::DigitsBeforeLast => digits_before(end - 1, b'0')..end - 1,
+            Take::LastDigits => digits_before(end, b'0')..end,
+            Take::LastDigitsAndDots => digits_before(end, b'.')..end,
+            Take::FirstDigits(n) => {
+                let start = bytes
+                    .iter()
+                    .position(u8::is_ascii_digit)
+                    .expect("the pattern has digits");
+                start..start + n
+            }
+        }
+    }
+}
+
+/// A context a rule needs somewhere in the message.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Context {
+    Http,
+    Mail,
 }
 
 static HTTP_CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
@@ -118,49 +174,49 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule {
             kind: CodeKind::SmtpStatus,
             pattern: r#"(?:^|[\s"'(:\[])([2-5][0-9]{2})[\s-]([245]\.[0-9]{1,3}\.[0-9]{1,3})(?-u:\b)"#,
-            group: 1,
-            context: Some(&MAIL_CONTEXT),
+            take: Take::FirstDigits(3),
+            context: Some(Context::Mail),
             valid: smtp_status,
         },
         Rule {
             kind: CodeKind::SmtpStatus,
             pattern: r#"(?:^|[\s"'(:\[])[2-5][0-9]{2}[\s-]([245]\.[0-9]{1,3}\.[0-9]{1,3})(?-u:\b)"#,
-            group: 1,
-            context: Some(&MAIL_CONTEXT),
+            take: Take::LastDigitsAndDots,
+            context: Some(Context::Mail),
             valid: smtp_enhanced,
         },
         Rule {
             kind: CodeKind::SmtpStatus,
             pattern: r#"(?i)(?-u:\b)code[:=]?\s+"?([0-9]{3})(?-u:\b)"#,
-            group: 1,
-            context: Some(&MAIL_CONTEXT),
+            take: Take::Last(3),
+            context: Some(Context::Mail),
             valid: smtp_status,
         },
         Rule {
             kind: CodeKind::SmtpStatus,
             pattern: r"(?i)(?-u:\b)smtp(?:\s+(?:error|status|code|reply|response))?[:=]?\s+([0-9]{3})(?-u:\b)",
-            group: 1,
+            take: Take::Last(3),
             context: None,
             valid: smtp_status,
         },
         Rule {
             kind: CodeKind::SqlState,
             pattern: r"SQLSTATE\[([0-9A-Z]{5})\]",
-            group: 1,
+            take: Take::BeforeLast(5),
             context: None,
             valid: sql_state,
         },
         Rule {
             kind: CodeKind::SqlState,
             pattern: r"(?-u:\b)SQLSTATE[:=]?\s+([0-9A-Z]{5})(?-u:\b)",
-            group: 1,
+            take: Take::Last(5),
             context: None,
             valid: sql_state,
         },
         Rule {
             kind: CodeKind::SqlState,
             pattern: r"(?-u:\b)ERROR\s+[0-9]{4}\s+\(([0-9A-Z]{5})\)",
-            group: 1,
+            take: Take::BeforeLast(5),
             context: None,
             valid: sql_state,
         },
@@ -168,7 +224,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             kind: CodeKind::DriverCode,
             // `SQLSTATE[23000]: Integrity constraint violation: 1062`, `SQLSTATE[HY000]: General error: 1205`
             pattern: r"SQLSTATE\[[0-9A-Z]{5}\]:\s[^:\[\]]{1,80}?:\s([0-9]{1,5})(?-u:\b)",
-            group: 1,
+            take: Take::LastDigits,
             context: None,
             valid: driver_code,
         },
@@ -176,7 +232,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             kind: CodeKind::DriverCode,
             // `SQLSTATE[HY000] [2002]`, `SQLSTATE[40001] (1213)`: two alternative groups
             pattern: r"SQLSTATE\[[0-9A-Z]{5}\]\s+(?:\[([0-9]{1,5})\]|\(([0-9]{1,5})\))",
-            group: 1,
+            take: Take::DigitsBeforeLast,
             context: None,
             valid: driver_code,
         },
@@ -184,64 +240,64 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             kind: CodeKind::DriverCode,
             // `SQLSTATE[23000] code 1062`
             pattern: r"(?i)SQLSTATE\[[0-9A-Z]{5}\]\s+(?:error\s+)?code[:=]?\s+([0-9]{1,5})(?-u:\b)",
-            group: 1,
+            take: Take::LastDigits,
             context: None,
             valid: driver_code,
         },
         Rule {
             kind: CodeKind::DriverCode,
             pattern: r"(?-u:\b)ERROR\s+([0-9]{4})\s+\([0-9A-Z]{5}\)",
-            group: 1,
+            take: Take::FirstDigits(4),
             context: None,
             valid: driver_code,
         },
         Rule {
             kind: CodeKind::CurlError,
             pattern: r"(?i)(?-u:\b)curl\s+error\s+([0-9]{1,3})(?-u:\b)",
-            group: 1,
+            take: Take::LastDigits,
             context: None,
             valid: curl_error,
         },
         Rule {
             kind: CodeKind::CurlError,
             pattern: r"(?i)\[curl\s+([0-9]{1,3})\]",
-            group: 1,
+            take: Take::DigitsBeforeLast,
             context: None,
             valid: curl_error,
         },
         Rule {
             kind: CodeKind::CurlError,
             pattern: r"(?i)(?-u:\b)curl_?errno[:=]?\s*([0-9]{1,3})(?-u:\b)",
-            group: 1,
+            take: Take::LastDigits,
             context: None,
             valid: curl_error,
         },
         Rule {
             kind: CodeKind::HttpStatus,
             pattern: r#"(?i)(?-u:\b)status[ _-]?code[:=]?\s*"?([0-9]{3})(?-u:\b)"#,
-            group: 1,
+            take: Take::Last(3),
             context: None,
             valid: http_status,
         },
         Rule {
             kind: CodeKind::HttpStatus,
             pattern: r"(?-u:\b)HTTP(?:/[0-9](?:\.[0-9])?)?\s+(?:status\s+)?([0-9]{3})(?-u:\b)",
-            group: 1,
+            take: Take::Last(3),
             context: None,
             valid: http_status,
         },
         Rule {
             kind: CodeKind::HttpStatus,
             pattern: r"(?i)(?-u:\b)status[:=]?\s+([0-9]{3})(?-u:\b)",
-            group: 1,
-            context: Some(&HTTP_CONTEXT),
+            take: Take::Last(3),
+            context: Some(Context::Http),
             valid: http_status,
         },
         Rule {
             kind: CodeKind::HttpStatus,
             // `404 Not Found` (case-sensitive: `User 404 not found` is not a status)
             pattern: r"(?-u:\b)([1-5][0-9]{2})\s+(?:Continue|OK|Created|Accepted|No Content|Moved Permanently|Found|See Other|Not Modified|Bad Request|Unauthorized|Payment Required|Forbidden|Not Found|Method Not Allowed|Not Acceptable|Request Timeout|Conflict|Gone|Payload Too Large|Unprocessable (?:Entity|Content)|Too Many Requests|Internal Server Error|Not Implemented|Bad Gateway|Service Unavailable|Gateway Time-?out)(?-u:\b)",
-            group: 1,
+            take: Take::FirstDigits(3),
             context: None,
             valid: http_status,
         },
@@ -255,6 +311,23 @@ struct Compiled {
     /// All the patterns at once: which rules can match at all (one pass over the text).
     set: RegexSet,
     patterns: Vec<Regex>,
+}
+
+/// Whether the message has each context: looked up once, the first time a rule needs it.
+#[derive(Default)]
+struct Contexts {
+    http: Option<bool>,
+    mail: Option<bool>,
+}
+
+impl Contexts {
+    fn has(&mut self, context: Context, text: &str) -> bool {
+        let (known, regex) = match context {
+            Context::Http => (&mut self.http, &*HTTP_CONTEXT),
+            Context::Mail => (&mut self.mail, &*MAIL_CONTEXT),
+        };
+        *known.get_or_insert_with(|| regex.is_match(text))
+    }
 }
 
 static COMPILED: LazyLock<Compiled> = LazyLock::new(|| {
@@ -293,21 +366,19 @@ pub fn find(text: &str) -> Vec<Code> {
         return Vec::new();
     }
     let mut codes: Vec<Code> = Vec::new();
+    let mut contexts = Contexts::default();
     for index in matched.iter() {
         let rule = &RULES[index];
-        if rule.context.is_some_and(|context| !context.is_match(text)) {
+        if rule
+            .context
+            .is_some_and(|context| !contexts.has(context, text))
+        {
             continue;
         }
-        for captures in compiled.patterns[index].captures_iter(text) {
-            // The bracket rule has two alternative groups; the others have one
-            let Some(found) = captures
-                .get(rule.group)
-                .or_else(|| captures.get(rule.group + 1))
-            else {
-                continue;
-            };
-            let span = found.range();
-            if !(rule.valid)(found.as_str()) || !ends_cleanly(text, &span) {
+        for found in compiled.patterns[index].find_iter(text) {
+            let within = rule.take.span(found.as_str());
+            let span = found.start() + within.start..found.start() + within.end;
+            if !(rule.valid)(&text[span.clone()]) || !ends_cleanly(text, &span) {
                 continue;
             }
             if codes
@@ -467,6 +538,50 @@ mod tests {
         // No mail context: a bare `code 550` is nothing
         assert_eq!(codes("Coupon code 550 applied"), []);
         assert_eq!(codes("SMTP 199 odd"), []);
+    }
+
+    /// `find` cuts the code out of each match (`Take`); the patterns keep the code in a capture
+    /// group, and the two must agree. Unicode whitespace (`\u{a0}`) is wider than a byte.
+    #[test]
+    fn the_part_taken_is_the_capture_group() {
+        let texts = [
+            "SMTP error 550 for <EMAIL> (smtp)",
+            "smtp: 550 5.1.1 User unknown",
+            "Mail server replied 421\u{a0}4.7.0 Try again",
+            r#"Expected response code "250" but got code "550" (smtp)"#,
+            "SMTP status 500",
+            "SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry",
+            "SQLSTATE: HY000 and SQLSTATE[40001] (1213) and SQLSTATE[HY000] [2002]",
+            "Import row 15 rejected: SQLSTATE[23000] error code 1452",
+            "ERROR 1045\u{a0}(28000): Access denied",
+            "cURL error 28, [curl 6], curl_errno=7, curlerrno 99",
+            "status code 404, Status-Code: \"502\", HTTP/1.1 404, HTTP status 500",
+            "HTTP request returned status 503 with `404 Not Found` and 504 Gateway Time-out",
+        ];
+        let mut checked = vec![false; RULES.len()];
+        for text in texts {
+            for (index, (rule, pattern)) in RULES.iter().zip(&COMPILED.patterns).enumerate() {
+                for captures in pattern.captures_iter(text) {
+                    let whole = captures.get(0).expect("group 0 is the whole match");
+                    let group = captures
+                        .get(1)
+                        .or_else(|| captures.get(2))
+                        .expect("the code is captured");
+                    let taken = rule.take.span(whole.as_str());
+                    assert_eq!(
+                        whole.start() + taken.start..whole.start() + taken.end,
+                        group.range(),
+                        "{} in {text:?}",
+                        rule.pattern
+                    );
+                    checked[index] = true;
+                }
+            }
+        }
+        assert!(
+            checked.iter().all(|&c| c),
+            "every rule is checked: {checked:?}"
+        );
     }
 
     #[test]

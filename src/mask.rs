@@ -128,7 +128,7 @@ pub fn mask(message: &str) -> Cow<'_, str> {
 /// is inserted into the text. Without `semantic_codes`, the result is the same as before.
 pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
     let (numbers, structures) = RULES.split_last().expect("there are rules");
-    let mut result = apply(Cow::Borrowed(message), structures);
+    let result = apply(Cow::Borrowed(message), structures);
     if !semantic_codes {
         return apply(result, std::slice::from_ref(numbers));
     }
@@ -136,21 +136,32 @@ pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
     if codes.is_empty() {
         return apply(result, std::slice::from_ref(numbers));
     }
+    // Like `apply` for the number rule, but a number that is a code stays: the codes are ordered
+    // and do not overlap, so one pass over both is enough. The result is owned whenever there is
+    // a number, as with `replace_all`.
     let text: &str = &result;
-    let replaced = numbers
-        .pattern
-        .replace_all(text, |captures: &Captures<'_>| {
-            let matched = captures.get(0).expect("group 0 is the whole match");
-            if codes.iter().any(|code| code.span == matched.range()) {
-                matched.as_str().to_owned()
-            } else {
-                numbers.placeholder.to_owned()
-            }
-        });
-    if let Cow::Owned(replaced) = replaced {
-        result = Cow::Owned(replaced);
+    let mut numbers_found = numbers.pattern.find_iter(text).peekable();
+    if numbers_found.peek().is_none() {
+        return result;
     }
-    result
+    let mut replaced = String::with_capacity(text.len());
+    let mut codes = codes.iter().peekable();
+    let mut last = 0;
+    for number in numbers_found {
+        replaced.push_str(&text[last..number.start()]);
+        while codes
+            .next_if(|code| code.span.end <= number.start())
+            .is_some()
+        {}
+        if codes.peek().is_some_and(|code| code.span == number.range()) {
+            replaced.push_str(number.as_str());
+        } else {
+            replaced.push_str(numbers.placeholder);
+        }
+        last = number.end();
+    }
+    replaced.push_str(&text[last..]);
+    Cow::Owned(replaced)
 }
 
 /// Applies the rules in order.

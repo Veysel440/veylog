@@ -219,6 +219,9 @@ pub struct Clusterer {
     drain: Drain,
     /// Message ID → the result of its last arrival.
     cache: Vec<Option<CachedResult>>,
+    /// Only with semantic codes: message ID → the message's codes by token, found when it first
+    /// arrives (they depend on its text only). Empty without semantic codes.
+    codes: Vec<Option<TokenCodes>>,
 }
 
 /// The last clustering of a message.
@@ -236,6 +239,7 @@ impl Clusterer {
         Clusterer {
             drain: Drain::new(settings),
             cache: Vec::new(),
+            codes: Vec::new(),
         }
     }
 
@@ -253,7 +257,7 @@ impl Clusterer {
             .iter()
             .map(|&(start, end)| &message[start..end])
             .collect();
-        let codes = self.drain.token_codes(message, &bounds);
+        let codes = self.token_codes(id, message, &bounds);
         let cluster = self.drain.add_tokens(message, &bounds, &tokens, codes);
         if self.cache.len() <= id {
             self.cache.resize(id + 1, None);
@@ -264,6 +268,22 @@ impl Clusterer {
             cluster,
         });
         cluster
+    }
+
+    /// The message's codes by token (`Drain::token_codes`), found once for each message ID.
+    fn token_codes(&mut self, id: usize, message: &str, bounds: &[(usize, usize)]) -> TokenCodes {
+        if !self.drain.settings.semantic_codes {
+            return TokenCodes::default();
+        }
+        if let Some(Some(codes)) = self.codes.get(id) {
+            return codes.clone();
+        }
+        let codes = self.drain.token_codes(message, bounds);
+        if self.codes.len() <= id {
+            self.codes.resize(id + 1, None);
+        }
+        self.codes[id] = Some(codes.clone());
+        codes
     }
 
     /// In tests: the message from a string.
@@ -295,6 +315,8 @@ impl Clusterer {
                 ..Drain::new(self.drain.settings.clone())
             },
             cache: Vec::new(),
+            // The same IDs are the same messages in the next pass
+            codes: self.codes.clone(),
         }
     }
 
@@ -308,6 +330,7 @@ impl Clusterer {
                 ..Drain::new(self.drain.settings.clone())
             },
             cache: Vec::new(),
+            codes: Vec::new(),
         }
     }
 
