@@ -57,6 +57,8 @@ use serde_json::Value;
 
 /// The v1 dataset, relative to the package root.
 const V1: &str = "tests/data/accuracy_lab/v1";
+/// The second-pass experiment set (Faz 01.1, H05), relative to the package root.
+const SECOND_PASS: &str = "tests/data/accuracy_lab/second-pass-v1";
 
 /// Known limits, written into every report.
 const LIMITATIONS: [&str; 8] = [
@@ -70,6 +72,31 @@ const LIMITATIONS: [&str; 8] = [
     "On v1 no leaf position exceeds max_children, so the second pass never runs and every order gives the same result; order sensitivity is covered by the parity tests, not by v1.",
 ];
 
+/// Known limits of the second-pass set, written into its reports.
+const SECOND_PASS_LIMITATIONS: [&str; 5] = [
+    "Synthetic, fictional messages; the names are made-up two-syllable words.",
+    "Built to make Drain's second pass run: each family sits in its own leaf with 99, 100, 101, 105, 110 or 150 different values at one position.",
+    "Labels are REVIEW_PENDING until a person reviews them; the dataset was authored with AI help.",
+    "Default engine settings only; the limit (max_children = 100) is measured, not tuned.",
+    "Messages are clustered as given; no source-format parsing (see the source-format fixture).",
+];
+
+/// A labeled dataset of the lab and the limits written into its reports.
+#[derive(Clone, Copy)]
+struct Lab {
+    dir: &'static str,
+    limitations: &'static [&'static str],
+}
+
+const V1_LAB: Lab = Lab {
+    dir: V1,
+    limitations: &LIMITATIONS,
+};
+const SECOND_PASS_LAB: Lab = Lab {
+    dir: SECOND_PASS,
+    limitations: &SECOND_PASS_LIMITATIONS,
+};
+
 fn package_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
 }
@@ -81,9 +108,9 @@ fn output_dir(profile: &str) -> PathBuf {
         .join(profile)
 }
 
-fn load_v1() -> Dataset {
-    dataset::load_dir(&package_path(V1)).unwrap_or_else(|errors| {
-        panic!("dataset {V1} is invalid:\n{}", errors.join("\n"));
+fn load(dir: &str) -> Dataset {
+    dataset::load_dir(&package_path(dir)).unwrap_or_else(|errors| {
+        panic!("dataset {dir} is invalid:\n{}", errors.join("\n"));
     })
 }
 
@@ -100,10 +127,10 @@ fn run_all(dataset: &Dataset, orders: &[Order], settings: &Settings) -> Vec<RunR
     runs
 }
 
-/// The tracked v1 baseline file. A file that cannot be read, has a key twice or is not JSON is
-/// invalid, which fails the gated profiles; only a missing file can be `Missing`.
-fn baseline_file() -> BaselineFile {
-    let path = package_path(&format!("{V1}/baseline.json"));
+/// The tracked baseline file of a dataset. A file that cannot be read, has a key twice or is not
+/// JSON is invalid, which fails the gated profiles; only a missing file can be `Missing`.
+fn baseline_file(dir: &str) -> BaselineFile {
+    let path = package_path(&format!("{dir}/baseline.json"));
     match std::fs::read_to_string(&path) {
         Ok(text) => BaselineFile::from_text(Some(&text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => BaselineFile::Missing,
@@ -111,14 +138,18 @@ fn baseline_file() -> BaselineFile {
     }
 }
 
-/// The payload of one profile on v1, made twice from scratch to check determinism.
-fn v1_payload(profile: &str, orders: &[Order]) -> (Dataset, Value, Vec<RunResult>, Duration) {
-    let dataset = load_v1();
+/// The payload of one profile on a dataset, made twice from scratch to check determinism.
+fn lab_payload(
+    lab: Lab,
+    profile: &str,
+    orders: &[Order],
+) -> (Dataset, Value, Vec<RunResult>, Duration) {
+    let dataset = load(lab.dir);
     let settings = Settings::default();
     let started = Instant::now();
     let runs = run_all(&dataset, orders, &settings);
     let elapsed = started.elapsed();
-    // The measurement status before the gate; `v1_profile` replaces it with the overall status
+    // The measurement status before the gate; `lab_profile` replaces it with the overall status
     let status = "REVIEW_PENDING";
     let dataset_json = report::dataset_json(&dataset);
     let payload = report::payload(
@@ -127,7 +158,7 @@ fn v1_payload(profile: &str, orders: &[Order]) -> (Dataset, Value, Vec<RunResult
         &dataset_json,
         &settings,
         &runs,
-        &LIMITATIONS,
+        lab.limitations,
     );
     let again = run_all(&dataset, orders, &settings);
     let second = report::payload(
@@ -136,7 +167,7 @@ fn v1_payload(profile: &str, orders: &[Order]) -> (Dataset, Value, Vec<RunResult
         &dataset_json,
         &settings,
         &again,
-        &LIMITATIONS,
+        lab.limitations,
     );
     assert_eq!(
         report::canonical(&payload),
@@ -146,13 +177,19 @@ fn v1_payload(profile: &str, orders: &[Order]) -> (Dataset, Value, Vec<RunResult
     (dataset, payload, runs, elapsed)
 }
 
-/// Runs one profile on v1, puts it through the gate, writes the report (payload, comparison and
-/// statuses) into its own directory `output`, and returns the payload and the gate. The
-/// payload's `status` is the gate's overall status.
-fn v1_profile(profile: &str, output: &str, orders: &[Order], need: Need) -> (Value, Gate) {
-    let (dataset, mut payload, runs, elapsed) = v1_payload(profile, orders);
+/// Runs one profile on a dataset, puts it through the gate, writes the report (payload,
+/// comparison and statuses) into its own directory `output`, and returns the payload and the
+/// gate. The payload's `status` is the gate's overall status.
+fn lab_profile(
+    lab: Lab,
+    profile: &str,
+    output: &str,
+    orders: &[Order],
+    need: Need,
+) -> (Value, Gate) {
+    let (dataset, mut payload, runs, elapsed) = lab_payload(lab, profile, orders);
     let gate = gate::evaluate(
-        &baseline_file(),
+        &baseline_file(lab.dir),
         &payload,
         orders,
         &Expectation::from_dataset(&dataset),
@@ -253,7 +290,7 @@ fn legacy_profile_matches_the_historical_test() {
 /// compared with it (`gate::evaluate`).
 #[test]
 fn smoke_profile() {
-    let (payload, gate) = v1_profile("smoke", "smoke", &Order::smoke(), Need::Required);
+    let (payload, gate) = lab_profile(V1_LAB, "smoke", "smoke", &Order::smoke(), Need::Required);
     assert_eq!(payload["runs"].as_array().unwrap().len(), 4);
     assert!(
         gate.passes(),
@@ -268,7 +305,7 @@ fn smoke_profile() {
 #[test]
 #[ignore = "full order matrix; run with --ignored"]
 fn full_profile() {
-    let (payload, gate) = v1_profile("full", "full", &Order::full(), Need::Required);
+    let (payload, gate) = lab_profile(V1_LAB, "full", "full", &Order::full(), Need::Required);
     assert_eq!(payload["runs"].as_array().unwrap().len(), 16);
     assert!(
         gate.passes(),
@@ -277,22 +314,20 @@ fn full_profile() {
     );
 }
 
-/// Writes a baseline candidate (full profile) into the target directory. It never writes the
-/// tracked baseline: a person reviews the candidate and copies it to
-/// `tests/data/accuracy_lab/v1/baseline.json`.
-/// `cargo test --test accuracy_lab baseline_candidate -- --ignored --exact --nocapture`
-#[test]
-#[ignore = "writes a baseline candidate for review; run with --ignored"]
-fn baseline_candidate() {
-    // The only profile that may run without a baseline, so that a first one can be made. Its
-    // gate is reported, not asserted: a candidate after a deliberate engine change differs from
-    // the accepted baseline by design.
-    let (dataset, payload, _, _) = v1_payload("full", &Order::full());
+/// Writes a baseline candidate (full profile) of a dataset into `<target>/tmp/accuracy-lab/
+/// <output>/baseline-candidate.json`. It never writes a tracked baseline: a person reviews the
+/// candidate and copies it into the dataset directory (see the baseline protocol in
+/// `docs/accuracy-lab.md`). The only profile that may run without a baseline, so that a first one
+/// can be made; its gate is reported, not asserted, because a candidate after a deliberate engine
+/// change differs from the accepted baseline by design.
+fn write_candidate(lab: Lab, output: &str) {
+    let (dataset, payload, _, _) = lab_payload(lab, "full", &Order::full());
+    let expected = Expectation::from_dataset(&dataset);
     let gate = gate::evaluate(
-        &baseline_file(),
+        &baseline_file(lab.dir),
         &payload,
         &Order::full(),
-        &Expectation::from_dataset(&dataset),
+        &expected,
         Need::Optional,
     );
     println!(
@@ -302,14 +337,21 @@ fn baseline_candidate() {
     // Only what the comparison reads: small enough to review
     let payload = comparison::view(&payload);
     let text = report::canonical(&payload);
+    let environment = report::environment("full");
+    if environment["dirty"] != Value::Bool(false) {
+        println!(
+            "WARNING: measured on a working tree with uncommitted changes (or unknown); such a \
+             candidate can never be accepted as REVIEWED"
+        );
+    }
     let document = serde_json::json!({
         "review": "REVIEW_PENDING",
         "note": "Measured on the commit in `environment`; not approved until a person reviews it.",
         "payload_sha256": accuracy_lab::sha256::sha256_hex(text.as_bytes()),
-        "environment": report::environment("full"),
+        "environment": environment,
         "payload": payload,
     });
-    let path = output_dir("baseline").join("baseline-candidate.json");
+    let path = output_dir(output).join("baseline-candidate.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     // Pretty, except one run per line: a change to a run is one changed line in a diff
     let mut skeleton = document.clone();
@@ -328,7 +370,7 @@ fn baseline_candidate() {
     let reparsed: Value = serde_json::from_str(&json).expect("the written baseline parses");
     assert_eq!(reparsed, document, "the written baseline is the document");
     // The candidate is itself a valid, complete baseline
-    if let Err(errors) = gate::validate_baseline(&reparsed, &Expectation::from_dataset(&dataset)) {
+    if let Err(errors) = gate::validate_baseline(&reparsed, &expected) {
         panic!(
             "the candidate is not a valid baseline:\n{}",
             errors.join("\n")
@@ -336,6 +378,237 @@ fn baseline_candidate() {
     }
     std::fs::write(&path, json + "\n").unwrap();
     println!("baseline candidate: {}", path.display());
+}
+
+/// `cargo test --test accuracy_lab baseline_candidate -- --ignored --exact --nocapture`
+#[test]
+#[ignore = "writes a baseline candidate for review; run with --ignored"]
+fn baseline_candidate() {
+    write_candidate(V1_LAB, "baseline");
+}
+
+/// `cargo test --test accuracy_lab second_pass_baseline_candidate -- --ignored --exact --nocapture`
+#[test]
+#[ignore = "writes a baseline candidate for review; run with --ignored"]
+fn second_pass_baseline_candidate() {
+    write_candidate(SECOND_PASS_LAB, "second-pass-baseline");
+}
+
+/// Faz 01.1 (H05): the second pass and the orders on the second-pass set. For every split, order
+/// and family: clusters after the first and after the final pass, and the records whose cluster
+/// changed (the set of records sharing their cluster is not the same after the two passes).
+/// Writes `second-pass-experiments.json` and `.md`; asserts only that the second pass really runs
+/// and moves records, and that the experiment is deterministic. The numbers are measured and
+/// guarded by the set's baseline, not asserted here.
+#[test]
+fn second_pass_experiments() {
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    let dataset = load(SECOND_PASS);
+    let settings = Settings::default();
+    let mut rows = Vec::new();
+    /// The final clusters of one family in record IDs, by order ID.
+    type PartitionsByOrder = BTreeMap<String, Vec<Vec<String>>>;
+    // (split, family group) → final partition per order, to find order-dependent differences
+    let mut partitions: BTreeMap<(String, String), PartitionsByOrder> = BTreeMap::new();
+    let mut triggered = BTreeMap::new();
+    for split in &dataset.splits {
+        let file_groups: Vec<&str> = split.records.iter().map(|r| r.group_id.as_str()).collect();
+        for order in Order::full() {
+            let permutation = order.permutation(&file_groups);
+            let messages: Vec<&str> = permutation
+                .iter()
+                .map(|&i| split.records[i].message.as_str())
+                .collect();
+            let run = accuracy_lab::adapter::run(&messages, &settings);
+            triggered.insert((split.name.clone(), order.id()), run.second_pass);
+            // Members of each cluster, by record position in this order
+            let members = |assignment: &[usize]| -> HashMap<usize, BTreeSet<usize>> {
+                let mut m: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+                for (k, &c) in assignment.iter().enumerate() {
+                    m.entry(c).or_default().insert(k);
+                }
+                m
+            };
+            let (first, last) = (
+                members(&run.first_pass_assignment),
+                members(&run.assignment),
+            );
+            let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+            for (k, &i) in permutation.iter().enumerate() {
+                groups
+                    .entry(split.records[i].group_id.as_str())
+                    .or_default()
+                    .push(k);
+            }
+            for (group, positions) in groups {
+                let count = |a: &[usize]| {
+                    positions
+                        .iter()
+                        .map(|&k| a[k])
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                };
+                let reassigned = positions
+                    .iter()
+                    .filter(|&&k| first[&run.first_pass_assignment[k]] != last[&run.assignment[k]])
+                    .count();
+                let values = positions
+                    .iter()
+                    .map(|&k| messages[k])
+                    .collect::<BTreeSet<_>>()
+                    .len();
+                rows.push(serde_json::json!({
+                    "split": split.name, "order_id": order.id(), "group_id": group,
+                    "records": positions.len(), "different_messages": values,
+                    "second_pass_triggered": run.second_pass,
+                    "first_pass_clusters": count(&run.first_pass_assignment),
+                    "final_clusters": count(&run.assignment),
+                    "reassigned_records": reassigned,
+                }));
+                // The final partition of the family in record IDs, order-independent
+                let mut by_cluster: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+                for &k in &positions {
+                    by_cluster
+                        .entry(run.assignment[k])
+                        .or_default()
+                        .push(split.records[permutation[k]].record_id.clone());
+                }
+                let mut partition: Vec<Vec<String>> = by_cluster
+                    .into_values()
+                    .map(|mut v| {
+                        v.sort();
+                        v
+                    })
+                    .collect();
+                partition.sort();
+                partitions
+                    .entry((split.name.clone(), group.to_owned()))
+                    .or_default()
+                    .insert(order.id(), partition);
+            }
+        }
+    }
+    // Scores, critical cases and order sensitivity through the lab's own runner
+    let runs = run_all(&dataset, &Order::full(), &settings);
+    let summary: Vec<Value> = runs
+        .iter()
+        .map(|r| {
+            let s = &r.scores;
+            let ratio = |x: Ratio| report::ratio(x);
+            serde_json::json!({
+                "split": r.split, "order_id": r.order.id(), "second_pass": r.second_pass,
+                "first_pass_clusters": r.first_pass_clusters, "clusters": s.clusters,
+                "precision": ratio(s.pairs.precision()), "recall": ratio(s.pairs.recall()),
+                "f1": ratio(s.pairs.f1().unwrap()), "exact_groups": ratio(s.exact_groups),
+                "cases_failed": r.cases.iter().filter(|c| !c.passed).map(|c| c.case_id.clone()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let order_dependent: Vec<Value> = partitions
+        .iter()
+        .filter(|(_, by_order)| by_order.values().collect::<BTreeSet<_>>().len() > 1)
+        .map(|((split, group), by_order)| {
+            serde_json::json!({
+                "split": split, "group_id": group,
+                "final_clusters_by_order": by_order.iter().map(|(o, p)| (o.clone(), Value::from(p.len()))).collect::<serde_json::Map<_, _>>(),
+            })
+        })
+        .collect();
+    let document = serde_json::json!({
+        "dataset": report::dataset_json(&dataset),
+        "engine": {"settings": report::settings_json(&settings)},
+        "families": rows,
+        "runs": summary,
+        "order_dependent_families": order_dependent,
+    });
+    // Deterministic: the same experiment from scratch gives the same bytes
+    let again = run_all(&dataset, &Order::full(), &settings);
+    let first_bytes: Vec<String> = runs
+        .iter()
+        .map(|r| report::canonical(&report::run_json(r)))
+        .collect();
+    let second_bytes: Vec<String> = again
+        .iter()
+        .map(|r| report::canonical(&report::run_json(r)))
+        .collect();
+    assert_eq!(
+        first_bytes, second_bytes,
+        "the second-pass runs are not deterministic"
+    );
+
+    let dir = output_dir("second-pass");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("second-pass-experiments.json"),
+        serde_json::to_string_pretty(&document).unwrap() + "\n",
+    )
+    .unwrap();
+    let mut md = String::from(
+        "# Second-pass experiments\n\n| split | order | group | records | values | 2nd pass | 1st-pass clusters | final clusters | reassigned |\n|---|---|---|---|---|---|---|---|---|\n",
+    );
+    for row in document["families"].as_array().unwrap() {
+        md += &format!(
+            "| {} | {} | `{}` | {} | {} | {} | {} | {} | {} |\n",
+            row["split"].as_str().unwrap(),
+            row["order_id"].as_str().unwrap(),
+            row["group_id"].as_str().unwrap(),
+            row["records"],
+            row["different_messages"],
+            row["second_pass_triggered"],
+            row["first_pass_clusters"],
+            row["final_clusters"],
+            row["reassigned_records"],
+        );
+    }
+    md += &format!("\nOrder-dependent families: {}\n", order_dependent.len());
+    std::fs::write(dir.join("second-pass-experiments.md"), md).unwrap();
+    for row in document["families"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["order_id"] == "canonical")
+    {
+        println!(
+            "  {:<12} {:<30} records {:>3} values {:>3} 2nd pass {:<5} clusters {:>3} -> {:>3} reassigned {:>3}",
+            row["split"].as_str().unwrap(),
+            row["group_id"].as_str().unwrap(),
+            row["records"],
+            row["different_messages"],
+            row["second_pass_triggered"],
+            row["first_pass_clusters"],
+            row["final_clusters"],
+            row["reassigned_records"],
+        );
+    }
+    for run in &summary {
+        println!(
+            "  {:<12} {:<16} 2nd pass {:<5} clusters {:>3} -> {:>3} F1 {} cases failed {}",
+            run["split"].as_str().unwrap(),
+            run["order_id"].as_str().unwrap(),
+            run["second_pass"],
+            run["first_pass_clusters"],
+            run["clusters"],
+            run["f1"]["value"],
+            run["cases_failed"],
+        );
+    }
+    println!("  order-dependent families: {}", order_dependent.len());
+    println!("  report in {}", dir.display());
+
+    // The point of the set: the second pass really runs, in every order of both splits, and
+    // really moves records
+    assert_eq!(triggered.len(), 16);
+    assert!(
+        triggered.values().all(|&t| t),
+        "the second pass did not run everywhere: {triggered:?}"
+    );
+    let moved: usize = document["families"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["reassigned_records"].as_u64().unwrap() as usize)
+        .sum();
+    assert!(moved > 0, "the second pass moved no record");
 }
 
 /// Cost of the scorer alone at 10k, 100k and 1M assignments, and the 100k/10k ratio (near 10
@@ -393,11 +666,11 @@ mod gate_scenarios {
     fn fixture() -> &'static Fixture {
         static FIXTURE: OnceLock<Fixture> = OnceLock::new();
         FIXTURE.get_or_init(|| {
-            let BaselineFile::Document(document) = baseline_file() else {
+            let BaselineFile::Document(document) = baseline_file(V1) else {
                 panic!("the tracked baseline must be a readable document");
             };
-            let (dataset, full, _, _) = v1_payload("full", &Order::full());
-            let (_, smoke, _, _) = v1_payload("smoke", &Order::smoke());
+            let (dataset, full, _, _) = lab_payload(V1_LAB, "full", &Order::full());
+            let (_, smoke, _, _) = lab_payload(V1_LAB, "smoke", &Order::smoke());
             Fixture {
                 document,
                 full,
