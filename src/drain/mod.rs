@@ -139,6 +139,23 @@ pub struct Settings {
     /// overflow clusters, so a code is never generalized into a wildcard. Masking must follow the
     /// same setting (`mask::mask_with`).
     pub semantic_codes: bool,
+    /// Experimental (Faz 02B), off by default: the structured context of a message. The status of
+    /// an access log line and the event fields of a JSON written with spaces (`"rule":
+    /// "required"`) are kept like semantic codes and guarded the same way; a JSON object written
+    /// without spaces, a single token, counts as a variable (`shape::Shape::JsonObject`).
+    /// Independent of `semantic_codes`; masking must follow both (`mask::mask_semantic`,
+    /// `Settings::detect`).
+    pub structured_context: bool,
+}
+
+impl Settings {
+    /// What masking and the semantic guard look for (`semantic::find_with`).
+    pub fn detect(&self) -> crate::semantic::Detect {
+        crate::semantic::Detect {
+            codes: self.semantic_codes,
+            context: self.structured_context,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -149,6 +166,7 @@ impl Default for Settings {
             max_children: 100,
             flexible_threshold: true,
             semantic_codes: false,
+            structured_context: false,
         }
     }
 }
@@ -272,7 +290,7 @@ impl Clusterer {
 
     /// The message's codes by token (`Drain::token_codes`), found once for each message ID.
     fn token_codes(&mut self, id: usize, message: &str, bounds: &[(usize, usize)]) -> TokenCodes {
-        if !self.drain.settings.semantic_codes {
+        if !self.drain.settings.detect().any() {
             return TokenCodes::default();
         }
         if let Some(Some(codes)) = self.codes.get(id) {
@@ -440,10 +458,11 @@ impl Drain {
     /// The semantic codes of the message, by token (`TokenCodes`); empty when semantic codes are
     /// off. A code never contains whitespace, so it lies inside one token.
     fn token_codes(&self, message: &str, bounds: &[(usize, usize)]) -> TokenCodes {
-        if !self.settings.semantic_codes {
+        let detect = self.settings.detect();
+        if !detect.any() {
             return TokenCodes::default();
         }
-        crate::semantic::find(message)
+        crate::semantic::find_with(message, detect)
             .into_iter()
             .filter_map(|code| {
                 let token = bounds.partition_point(|&(_, end)| end <= code.span.start);
@@ -632,10 +651,10 @@ impl Drain {
         positions: &[Position],
     ) -> Option<usize> {
         let mut best: Option<(usize, (usize, usize))> = None;
-        let mut shapes = Shapes::new(tokens);
+        let mut shapes = Shapes::new(tokens, self.settings.structured_context);
         let digits = digit_bits(tokens);
         for &id in candidates {
-            if self.settings.semantic_codes && !self.compatible(id, tokens, codes) {
+            if self.settings.detect().any() && !self.compatible(id, tokens, codes) {
                 continue;
             }
             let best_equal = best.map(|(_, (equal, _))| equal);

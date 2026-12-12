@@ -48,6 +48,35 @@ pub enum CodeKind {
     DriverCode,
     CurlError,
     SmtpStatus,
+    /// Structured context (Faz 02B): the value of a JSON field that names the event, in a JSON
+    /// written with spaces (`{"field": "email", "rule": "required"}`): `event`, `action`, `rule`,
+    /// `type`, `status`, `error_code`.
+    ContextField,
+}
+
+/// What `find_with` looks for: the semantic codes of Faz 02A (`drain::Settings::semantic_codes`)
+/// and the structured context of Faz 02B (`drain::Settings::structured_context`). Each is an
+/// experiment of its own and can be measured alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Detect {
+    /// HTTP statuses, SQLSTATEs, driver codes, cURL errors and SMTP replies.
+    pub codes: bool,
+    /// The status of an access log line and the event fields of a JSON written with spaces.
+    pub context: bool,
+}
+
+impl Detect {
+    /// Semantic codes only: what `find` looks for.
+    #[cfg(test)]
+    pub const CODES: Detect = Detect {
+        codes: true,
+        context: false,
+    };
+
+    /// Is anything looked for?
+    pub fn any(self) -> bool {
+        self.codes || self.context
+    }
 }
 
 /// A semantic code found in a text: its kind and its place (in bytes; on character boundaries).
@@ -93,6 +122,8 @@ enum Take {
     LastDigitsAndDots,
     /// `n` bytes from the first digit: `404 Not Found`, `ERROR 1213 (40001)`, `550 5.1.1`.
     FirstDigits(usize),
+    /// The quoted string at the end, with its quotes: `"required"` in `"rule": "required"`.
+    LastQuoted,
 }
 
 impl Take {
@@ -113,6 +144,13 @@ impl Take {
             Take::DigitsBeforeLast => digits_before(end - 1, b'0')..end - 1,
             Take::LastDigits => digits_before(end, b'0')..end,
             Take::LastDigitsAndDots => digits_before(end, b'.')..end,
+            Take::LastQuoted => {
+                let start = bytes[..end - 1]
+                    .iter()
+                    .rposition(|&b| b == b'"')
+                    .expect("the pattern ends with a quoted string");
+                start..end
+            }
             Take::FirstDigits(n) => {
                 let start = bytes
                     .iter()
@@ -304,6 +342,50 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     ]
 });
 
+/// Any value: the pattern says all there is to check.
+fn any_value(_: &str) -> bool {
+    true
+}
+
+/// The rules of the structured context (Faz 02B), in order of precedence. They come after the
+/// semantic codes: when both are looked for, a code found by `RULES` wins an overlap.
+///
+/// A JSON field is an event field only in a JSON written with spaces, where each field is a token
+/// of its own (policy P05: `required` ≠ `unique`). A JSON without spaces is one token and a
+/// variable as a whole (policy P04, `drain::shape`); the patterns need a space after the colon,
+/// so they never look inside it. The name of a key alone does not make a value an identity: the
+/// value must also look like a name (letters first, at most 64 characters) or, for `status` and
+/// `error_code`, like a code (1–5 digits).
+static CONTEXT_RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
+    vec![
+        Rule {
+            kind: CodeKind::HttpStatus,
+            // An access log line: `"GET /api/v1/orders/15 HTTP/1.1" 200 1532`. The status comes
+            // right after the request in quotes; the protocol version is not a code. The version
+            // is looked for both as written and masked (`HTTP/<NUM>`): the Drain guard looks for
+            // the codes in the masked message (`drain::Clusterer::token_codes`)
+            pattern: r#""(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) [^"\s]+ HTTP/(?:[0-9](?:\.[0-9])?|<NUM>)" ([1-5][0-9]{2})(?-u:\b)"#,
+            take: Take::Last(3),
+            context: None,
+            valid: http_status,
+        },
+        Rule {
+            kind: CodeKind::ContextField,
+            pattern: r#""(?:event|action|rule|type|status|error_code)"\s*:\s+("[A-Za-z][A-Za-z0-9_.:-]{0,63}")"#,
+            take: Take::LastQuoted,
+            context: None,
+            valid: any_value,
+        },
+        Rule {
+            kind: CodeKind::ContextField,
+            pattern: r#""(?:status|error_code)"\s*:\s+([0-9]{1,5})(?-u:\b)"#,
+            take: Take::LastDigits,
+            context: None,
+            valid: driver_code,
+        },
+    ]
+});
+
 struct Compiled {
     /// Every rule needs one of these words (or a reason phrase): most messages have none, and
     /// a search for literals is much faster than the set of all the patterns.
@@ -330,6 +412,19 @@ impl Contexts {
     }
 }
 
+static CONTEXT_COMPILED: LazyLock<Compiled> = LazyLock::new(|| {
+    let sources: Vec<&str> = CONTEXT_RULES.iter().map(|r| r.pattern).collect();
+    Compiled {
+        prefilter: Regex::new(r#"HTTP/|"(?:event|action|rule|type|status|error_code)""#)
+            .expect("valid pattern"),
+        set: RegexSet::new(&sources).expect("valid patterns"),
+        patterns: sources
+            .iter()
+            .map(|p| Regex::new(p).expect("valid pattern"))
+            .collect(),
+    }
+});
+
 static COMPILED: LazyLock<Compiled> = LazyLock::new(|| {
     let sources: Vec<&str> = RULES.iter().map(|r| r.pattern).collect();
     Compiled {
@@ -355,20 +450,40 @@ fn ends_cleanly(text: &str, span: &Range<usize>) -> bool {
     !(rest.first() == Some(&b'.') && rest.get(1).is_some_and(u8::is_ascii_digit))
 }
 
-/// The semantic codes in `text`, ordered by place; they do not overlap.
+/// The semantic codes in `text`, ordered by place; they do not overlap (`find_with` for the
+/// semantic codes only; the tests and the equivalence check use it).
+#[cfg(test)]
 pub fn find(text: &str) -> Vec<Code> {
-    let compiled = &*COMPILED;
+    find_with(text, Detect::CODES)
+}
+
+/// What `detect` asks for in `text`, ordered by place; nothing overlaps. Semantic codes come
+/// first: a context value that overlaps a code is not taken.
+pub fn find_with(text: &str, detect: Detect) -> Vec<Code> {
+    let mut codes: Vec<Code> = Vec::new();
+    if detect.codes {
+        search(text, &COMPILED, &RULES, &mut codes);
+    }
+    if detect.context {
+        search(text, &CONTEXT_COMPILED, &CONTEXT_RULES, &mut codes);
+    }
+    codes.sort_by_key(|code| code.span.start);
+    codes
+}
+
+/// Adds the codes the rules find in `text` to `codes`, skipping any that overlaps one already
+/// there. `compiled`: the rules' patterns.
+fn search(text: &str, compiled: &Compiled, rules: &[Rule], codes: &mut Vec<Code>) {
     if !compiled.prefilter.is_match(text) {
-        return Vec::new();
+        return;
     }
     let matched = compiled.set.matches(text);
     if !matched.matched_any() {
-        return Vec::new();
+        return;
     }
-    let mut codes: Vec<Code> = Vec::new();
     let mut contexts = Contexts::default();
     for index in matched.iter() {
-        let rule = &RULES[index];
+        let rule = &rules[index];
         if rule
             .context
             .is_some_and(|context| !contexts.has(context, text))
@@ -393,8 +508,6 @@ pub fn find(text: &str) -> Vec<Code> {
             });
         }
     }
-    codes.sort_by_key(|code| code.span.start);
-    codes
 }
 
 #[cfg(test)]
@@ -618,5 +731,100 @@ mod tests {
         for code in find(text) {
             assert!(text.is_char_boundary(code.span.start) && text.is_char_boundary(code.span.end));
         }
+    }
+
+    /// Structured context only (Faz 02B), as (kind, value) pairs.
+    fn context(text: &str) -> Vec<(CodeKind, &str)> {
+        find_with(
+            text,
+            Detect {
+                codes: false,
+                context: true,
+            },
+        )
+        .iter()
+        .map(|code| (code.kind, code.value(text)))
+        .collect()
+    }
+
+    #[test]
+    fn access_log_status_follows_the_request() {
+        let line = r#"203.0.113.5 "GET /api/v1/orders/15 HTTP/1.1" 200 1532 18ms"#;
+        assert_eq!(context(line), [(HttpStatus, "200")]);
+        // As masking leaves it before numbers (the guard sees this form)
+        let masked = r#"<IP> "GET /api/v1/orders/<NUM> HTTP/<NUM>" 404 <NUM> <*>"#;
+        assert_eq!(context(masked), [(HttpStatus, "404")]);
+        assert_eq!(
+            context(r#"<IP> "POST /api/v1/orders HTTP/2" 201 412 88ms"#),
+            [(HttpStatus, "201")]
+        );
+        // The protocol version is not a code; the size and the duration are not either
+        assert_eq!(context(r#"x "GET /a HTTP/1.1" 1532 18ms"#), []);
+        assert_eq!(context(r#"x "GET /a HTTP/1.1" 999 18"#), []);
+        assert_eq!(context(r#"x "GET /a HTTP/1.1" 2000 18"#), []);
+        // Not after a quoted request: no access log context
+        assert_eq!(context("GET /a HTTP/1.1 200 1532"), []);
+        assert_eq!(context(r#"x "FETCH /a HTTP/1.1" 200 1"#), []);
+        // Semantic codes alone do not look for it
+        assert_eq!(codes(line), []);
+    }
+
+    #[test]
+    fn json_event_fields_in_spaced_json() {
+        assert_eq!(
+            context(r#"Validation failed: {"field": "email", "rule": "required"}"#),
+            [(ContextField, "\"required\"")]
+        );
+        assert_eq!(
+            context(r#"Notification payload: {"type": "push", "user_id": 7, "badge": 3}"#),
+            [(ContextField, "\"push\"")]
+        );
+        assert_eq!(
+            context(r#"{"event": "order.paid", "action": "notify", "status": 409}"#),
+            [
+                (ContextField, "\"order.paid\""),
+                (ContextField, "\"notify\""),
+                (ContextField, "409"),
+            ]
+        );
+        assert_eq!(
+            context(r#"{"error_code": "E_LOCKED"}"#),
+            [(ContextField, "\"E_LOCKED\"")]
+        );
+    }
+
+    #[test]
+    fn json_fields_that_are_not_identity() {
+        // Without spaces the JSON is one token, a variable as a whole (policy P04)
+        assert_eq!(context(r#"Order created {"order_id":15,"rule":"x"}"#), []);
+        // Other keys, values that do not look like a name or a code
+        assert_eq!(context(r#"{"field": "email", "user_id": 381}"#), []);
+        assert_eq!(context(r#"{"rule": "two words"}"#), []);
+        assert_eq!(context(r#"{"rule": "7days"}"#), []);
+        assert_eq!(context(r#"{"rule": ""}"#), []);
+        assert_eq!(context(r#"{"status": 123456}"#), []);
+        assert_eq!(context(r#"{"status": 1.5}"#), []);
+        let long = format!(r#"{{"rule": "{}"}}"#, "a".repeat(65));
+        assert_eq!(context(&long), []);
+        let longest = format!(r#"{{"rule": "{}"}}"#, "a".repeat(64));
+        assert_eq!(context(&longest).len(), 1);
+        // A key with a prefix is another key
+        assert_eq!(context(r#"{"sub_rule": "required"}"#), []);
+    }
+
+    #[test]
+    fn semantic_codes_win_an_overlap() {
+        let both = Detect {
+            codes: true,
+            context: true,
+        };
+        let text = r#"HTTP status 503 {"status": 503}"#;
+        let found: Vec<_> = find_with(text, both)
+            .iter()
+            .map(|c| (c.kind, c.value(text)))
+            .collect();
+        assert_eq!(found, [(HttpStatus, "503"), (ContextField, "503")]);
+        assert!(find_with(text, Detect::default()).is_empty());
+        assert_eq!(find_with(text, Detect::CODES), find(text));
     }
 }

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use super::*;
-use crate::mask::mask_with;
+use crate::mask::{mask_semantic, mask_with};
 
 fn semantic() -> Settings {
     Settings {
@@ -19,7 +19,7 @@ fn semantic() -> Settings {
 fn run(settings: &Settings, messages: &[&str]) -> (Vec<usize>, Vec<String>) {
     let masked: Vec<Rc<str>> = messages
         .iter()
-        .map(|m| Rc::from(mask_with(m, settings.semantic_codes).as_ref()))
+        .map(|m| Rc::from(mask_semantic(m, settings.detect()).as_ref()))
         .collect();
     let pass = |clusterer: &mut Clusterer| -> Vec<usize> {
         masked
@@ -274,4 +274,168 @@ fn super_name(i: usize) -> String {
         .iter()
         .map(|digit| char::from(b'a' + (digit % 26) as u8))
         .collect()
+}
+
+/// Faz 02B: structured context alone.
+fn context() -> Settings {
+    Settings {
+        structured_context: true,
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn same_event_with_another_json_key_joins() {
+    let messages = [
+        r#"Order created {"order_id":15,"user_id":381}"#,
+        r#"Order created {"order_id":16,"user_id":7}"#,
+        r#"Order created {"order_id":17,"user_id":12,"coupon":"YAZ10"}"#,
+        r#"Order deleted {"order_id":18,"user_id":381}"#,
+        r#"Order deleted {"user_id":9,"order_id":19}"#,
+    ];
+    let (assignment, patterns) = run(&context(), &messages);
+    assert_eq!(assignment[0], assignment[1]);
+    assert_eq!(
+        assignment[0], assignment[2],
+        "an extra key is the same event"
+    );
+    assert_eq!(assignment[3], assignment[4], "key order does not split");
+    assert_ne!(assignment[0], assignment[3], "created and deleted");
+    assert_eq!(patterns[assignment[0]], "Order created <*>");
+    // Without the setting the extra key splits the event (the Faz 02B target, ml-032)
+    let (default, _) = run(&Settings::default(), &messages);
+    assert_ne!(default[0], default[2]);
+}
+
+#[test]
+fn json_rule_is_an_identity_but_the_field_is_not() {
+    let messages = [
+        r#"Validation failed: {"field": "email", "rule": "required"}"#,
+        r#"Validation failed: {"field": "name", "rule": "required"}"#,
+        r#"Validation failed: {"field": "email", "rule": "unique"}"#,
+        r#"Validation failed: {"field": "slug", "rule": "unique"}"#,
+    ];
+    let (assignment, patterns) = run(&context(), &messages);
+    assert_eq!(assignment[0], assignment[1]);
+    assert_eq!(assignment[2], assignment[3]);
+    assert_ne!(assignment[0], assignment[2], "required and unique");
+    assert_eq!(
+        patterns[assignment[0]],
+        r#"Validation failed: {"field": <*> "rule": "required"}"#
+    );
+    let (default, _) = run(&Settings::default(), &messages);
+    assert_eq!(
+        default[0], default[2],
+        "the default engine merges them (cl-021)"
+    );
+}
+
+#[test]
+fn access_log_status_is_kept_and_the_rest_varies() {
+    let messages = [
+        r#"203.0.113.5 "GET /api/v1/orders/15 HTTP/1.1" 200 1532 18ms"#,
+        r#"198.51.100.7 "GET /api/v1/orders/16 HTTP/1.1" 200 1498 22ms"#,
+        r#"203.0.113.5 "GET /api/v1/orders/999999 HTTP/1.1" 404 112 4ms"#,
+        r#"10.0.3.12 "GET /api/v1/orders/123456 HTTP/1.1" 404 112 6ms"#,
+        r#"203.0.113.5 "GET /api/v1/orders/15 HTTP/1.1" 500 312 3020ms"#,
+    ];
+    let (assignment, patterns) = run(&context(), &messages);
+    assert_eq!(assignment[0], assignment[1]);
+    assert_eq!(assignment[2], assignment[3]);
+    assert_ne!(assignment[0], assignment[2]);
+    assert_ne!(assignment[0], assignment[4]);
+    assert_ne!(assignment[2], assignment[4]);
+    assert_eq!(
+        patterns[assignment[0]],
+        r#"<IP> "GET /api/v1/orders/<NUM> HTTP/<NUM>" 200 <NUM> <*>"#
+    );
+}
+
+#[test]
+fn event_values_inside_a_json_without_spaces_do_not_split() {
+    // D044 stays in v1: the event inside a payload written without spaces is not an identity
+    let messages = [
+        r#"Webhook payload received {"event":"order.paid","id":15}"#,
+        r#"Webhook payload received {"event":"order.refunded","id":16}"#,
+        r#"Webhook payload received {"event":"order.paid","id":17,"retry":1}"#,
+    ];
+    let (assignment, _) = run(&context(), &messages);
+    assert_eq!(assignment[0], assignment[1]);
+    assert_eq!(assignment[0], assignment[2]);
+}
+
+#[test]
+fn context_and_codes_are_independent() {
+    let defaults = Settings::default();
+    assert!(!defaults.structured_context);
+    assert!(!defaults.detect().any());
+    assert_eq!(
+        context().detect(),
+        crate::semantic::Detect {
+            codes: false,
+            context: true
+        }
+    );
+    // Structured context alone does not keep the semantic codes of Faz 02A
+    let messages = [
+        "HTTP request to https://api.test/v1/x returned status 404",
+        "HTTP request to https://api.test/v1/x returned status 500",
+    ];
+    let (assignment, _) = run(&context(), &messages);
+    assert_eq!(assignment[0], assignment[1]);
+    let (assignment, _) = run(&semantic(), &messages);
+    assert_ne!(assignment[0], assignment[1]);
+}
+
+/// Faz 02B: a JSON event field and an access log status survive the second pass and never
+/// become wildcards (as `codes_survive_the_second_pass`).
+#[test]
+fn context_survives_the_second_pass() {
+    // Two or four differing words (ordinary words do not count as variable) keep the messages
+    // below the threshold, until more than `max_children` values make their positions variable
+    let mut owned: Vec<String> = Vec::new();
+    for rule in ["required", "unique"] {
+        owned.extend((0..150).map(|i| {
+            let n = super_name(i);
+            format!(r#"Rule {{"rule": "{rule}"}} {n} {n}"#)
+        }));
+    }
+    for status in [200, 404] {
+        owned.extend((0..150).map(|i| {
+            let n = super_name(i);
+            format!(r#"10.0.0.1 "GET /orders HTTP/1.1" {status} 12 3ms {n} {n} {n} {n}"#)
+        }));
+    }
+    let messages: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let masked: Vec<Rc<str>> = messages
+        .iter()
+        .map(|m| Rc::from(mask_semantic(m, context().detect()).as_ref()))
+        .collect();
+    let mut first = Clusterer::new(context());
+    for (i, m) in masked.iter().enumerate() {
+        first.add(i, m);
+    }
+    assert!(first.needs_second_pass(), "the word positions are variable");
+
+    let (assignment, patterns) = run(&context(), &messages);
+    let clusters: Vec<usize> = assignment
+        .chunks(150)
+        .map(|block| {
+            assert!(block.iter().all(|&c| c == block[0]), "{patterns:?}");
+            block[0]
+        })
+        .collect();
+    assert_eq!(
+        patterns[clusters[0]],
+        r#"Rule {"rule": "required"} <*> <*>"#
+    );
+    assert_eq!(patterns[clusters[1]], r#"Rule {"rule": "unique"} <*> <*>"#);
+    assert_eq!(
+        patterns[clusters[2]],
+        r#"<IP> "GET /orders HTTP/<NUM>" 200 <NUM> 3ms <*> <*> <*> <*>"#
+    );
+    assert_eq!(
+        patterns[clusters[3]],
+        r#"<IP> "GET /orders HTTP/<NUM>" 404 <NUM> 3ms <*> <*> <*> <*>"#
+    );
 }

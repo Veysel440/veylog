@@ -127,12 +127,26 @@ pub fn mask(message: &str) -> Cow<'_, str> {
 /// text the number rule works on. A number is left only if its match is exactly a code; nothing
 /// is inserted into the text. Without `semantic_codes`, the result is the same as before.
 pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
+    mask_semantic(
+        message,
+        semantic::Detect {
+            codes: semantic_codes,
+            context: false,
+        },
+    )
+}
+
+/// `mask_with` for what `detect` asks for (`semantic::find_with`): the semantic codes of Faz 02A,
+/// the structured context of Faz 02B (an access log's status, a numeric `status` or `error_code`
+/// in a JSON written with spaces), or both. A number is left only if its match is exactly one of
+/// them. With nothing asked for, the result is `mask`'s.
+pub fn mask_semantic(message: &str, detect: semantic::Detect) -> Cow<'_, str> {
     let (numbers, structures) = RULES.split_last().expect("there are rules");
     let result = apply(Cow::Borrowed(message), structures);
-    if !semantic_codes {
+    if !detect.any() {
         return apply(result, std::slice::from_ref(numbers));
     }
-    let codes = semantic::find(&result);
+    let codes = semantic::find_with(&result, detect);
     if codes.is_empty() {
         return apply(result, std::slice::from_ref(numbers));
     }
