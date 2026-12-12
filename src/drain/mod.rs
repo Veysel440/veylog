@@ -96,6 +96,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod cluster;
+#[cfg(test)]
+mod semantic_tests;
 mod shape;
 mod similarity;
 #[cfg(test)]
@@ -105,7 +107,7 @@ mod tree;
 pub use cluster::Cluster;
 pub use shape::token_core;
 
-use cluster::token_bounds;
+use cluster::{TokenCodes, token_bounds};
 use shape::has_digit;
 use similarity::{Shapes, compare, digit_bits, passes_threshold};
 use tree::{LeafPath, Node, Position, branch_key, hash_token};
@@ -130,6 +132,13 @@ pub struct Settings {
     /// Should the threshold relax by the share of the differences that are most likely
     /// variables? When it is off, the behavior is the same as classic Drain (and Drain3).
     pub flexible_threshold: bool,
+    /// Experimental (Faz 02A), off by default: keep semantic codes (HTTP status, SQLSTATE,
+    /// database driver code, cURL error, SMTP status; `semantic`) out of number masking, and let a
+    /// message join only a cluster with the same codes (the semantic guard,
+    /// `Cluster::compatible`). The guard works before the similarity, in both passes and for the
+    /// overflow clusters, so a code is never generalized into a wildcard. Masking must follow the
+    /// same setting (`mask::mask_with`).
+    pub semantic_codes: bool,
 }
 
 impl Default for Settings {
@@ -139,6 +148,7 @@ impl Default for Settings {
             similarity_threshold: 0.7,
             max_children: 100,
             flexible_threshold: true,
+            semantic_codes: false,
         }
     }
 }
@@ -185,6 +195,12 @@ struct Drain {
     /// Number of tokens → the version of the part of the tree for that length: it increases when
     /// a cluster is opened or a pattern changes (for the cache of `Clusterer`).
     versions: HashMap<usize, u64>,
+    /// Only with semantic codes: the codes of the clusters that have any, by cluster index
+    /// (`compatible`). Kept apart from the clusters, so that the default engine pays nothing.
+    codes: HashMap<usize, TokenCodes>,
+    /// Only with semantic codes: the overflow cluster of a full leaf → more overflow clusters,
+    /// one for each other set of codes (`add_tokens`). Not in the leaf's `cluster_ids`.
+    guarded_overflows: HashMap<usize, Vec<usize>>,
 }
 
 /// Clusters messages one at a time, in the order they come; gives the current cluster index of
@@ -237,7 +253,8 @@ impl Clusterer {
             .iter()
             .map(|&(start, end)| &message[start..end])
             .collect();
-        let cluster = self.drain.add_tokens(message, &bounds, &tokens);
+        let codes = self.drain.token_codes(message, &bounds);
+        let cluster = self.drain.add_tokens(message, &bounds, &tokens, codes);
         if self.cache.len() <= id {
             self.cache.resize(id + 1, None);
         }
@@ -299,6 +316,11 @@ impl Clusterer {
     pub fn clusters(&self) -> &[Cluster] {
         &self.drain.clusters
     }
+
+    /// The settings the clusterer was made with.
+    pub fn settings(&self) -> &Settings {
+        &self.drain.settings
+    }
 }
 
 /// Clusters messages in order, without the cache. Returns the clusters (in the order they were
@@ -342,7 +364,34 @@ impl Drain {
             single_tokens: HashMap::new(),
             digit_single: None,
             versions: HashMap::new(),
+            codes: HashMap::new(),
+            guarded_overflows: HashMap::new(),
         }
+    }
+
+    /// The semantic guard: can a message with these tokens and codes join cluster `id`? Only if
+    /// it has the same semantic codes as the pattern, of the same kinds, in the same tokens, and
+    /// those tokens are written the same way: then they never become wildcards. A code in one
+    /// and not in the other is a different event too: when it is unclear, the messages are kept
+    /// apart. Without semantic codes both sides have none, and every message is compatible.
+    fn compatible(
+        &self,
+        id: usize,
+        tokens: &[&str],
+        codes: &[(u32, crate::semantic::CodeKind)],
+    ) -> bool {
+        let own = self.codes.get(&id).map_or(&[][..], |own| &own[..]);
+        own == codes && self.clusters[id].keeps_tokens(tokens, codes)
+    }
+
+    /// Opens a cluster for the message (not yet in the tree); returns its index.
+    fn open(&mut self, message: &Rc<str>, bounds: &[(usize, usize)], codes: TokenCodes) -> usize {
+        let id = self.clusters.len();
+        self.clusters.push(Cluster::new(message, bounds));
+        if !codes.is_empty() {
+            self.codes.insert(id, codes);
+        }
+        id
     }
 
     /// Adds the message to the cluster it resembles, or opens a new cluster. Returns the cluster's
@@ -361,7 +410,25 @@ impl Drain {
             .iter()
             .map(|&(start, end)| &message[start..end])
             .collect();
-        self.add_tokens(message, &bounds, &tokens)
+        let codes = self.token_codes(message, &bounds);
+        self.add_tokens(message, &bounds, &tokens, codes)
+    }
+
+    /// The semantic codes of the message, by token (`TokenCodes`); empty when semantic codes are
+    /// off. A code never contains whitespace, so it lies inside one token.
+    fn token_codes(&self, message: &str, bounds: &[(usize, usize)]) -> TokenCodes {
+        if !self.settings.semantic_codes {
+            return TokenCodes::default();
+        }
+        crate::semantic::find(message)
+            .into_iter()
+            .filter_map(|code| {
+                let token = bounds.partition_point(|&(_, end)| end <= code.span.start);
+                let &(start, end) = bounds.get(token)?;
+                debug_assert!(start <= code.span.start && code.span.end <= end);
+                Some((u32::try_from(token).ok()?, code.kind))
+            })
+            .collect()
     }
 
     /// Adds a message already split into tokens (`add`). `bounds`: the places of the tokens in the
@@ -371,30 +438,50 @@ impl Drain {
         message: &Rc<str>,
         bounds: &[(usize, usize)],
         tokens: &[&str],
+        codes: TokenCodes,
     ) -> usize {
         // 2–4. Search the tree for the most similar cluster
-        match self.search(tokens) {
+        match self.search(tokens, &codes) {
             // 5. Join the cluster found and update its pattern
             Search::Found(id) => self.join(id, tokens),
             // No cluster is similar enough: open a new cluster and place it in the tree
             Search::NotFound => {
-                let id = self.clusters.len();
-                self.clusters.push(Cluster::new(message, bounds));
+                let id = self.open(message, bounds, codes);
                 self.add_to_tree(tokens, id);
                 self.changed(tokens.len());
                 id
             }
-            // The leaf is full: to the overflow cluster
+            // The leaf is full: to the overflow cluster (with semantic codes, to the overflow
+            // cluster with the same codes)
             Search::Full => {
                 let next_id = self.clusters.len();
                 let leaf = self.leaf_mut(tokens).expect("a full leaf is in the tree");
                 let overflow = *leaf.overflow.get_or_insert(next_id);
-                if overflow == next_id {
-                    self.clusters.push(Cluster::new(message, bounds));
-                    self.changed(tokens.len());
+                let target = if overflow == next_id || self.compatible(overflow, tokens, &codes) {
                     overflow
                 } else {
-                    self.join(overflow, tokens)
+                    let found = self.guarded_overflows.get(&overflow).and_then(|more| {
+                        more.iter()
+                            .copied()
+                            .find(|&id| self.compatible(id, tokens, &codes))
+                    });
+                    match found {
+                        Some(id) => id,
+                        None => {
+                            self.guarded_overflows
+                                .entry(overflow)
+                                .or_default()
+                                .push(next_id);
+                            next_id
+                        }
+                    }
+                };
+                if target == next_id {
+                    self.open(message, bounds, codes);
+                    self.changed(tokens.len());
+                    target
+                } else {
+                    self.join(target, tokens)
                 }
             }
         }
@@ -402,6 +489,14 @@ impl Drain {
 
     /// Adds the message to the cluster and updates its pattern.
     fn join(&mut self, id: usize, tokens: &[&str]) -> usize {
+        // The guard lets in only messages whose code tokens are the pattern's (`compatible`): a
+        // code never becomes a wildcard
+        debug_assert!(
+            self.codes
+                .get(&id)
+                .is_none_or(|codes| self.clusters[id].keeps_tokens(tokens, codes)),
+            "a semantic code token cannot become a wildcard"
+        );
         let cluster = &mut self.clusters[id];
         cluster.count += 1;
         if cluster.update(tokens) {
@@ -435,7 +530,7 @@ impl Drain {
     }
 
     /// Finds the best cluster that resembles the message enough. Does not change the tree.
-    fn search(&self, tokens: &[&str]) -> Search {
+    fn search(&self, tokens: &[&str], codes: &[(u32, crate::semantic::CodeKind)]) -> Search {
         // 2. The first layer: the number of tokens
         let Some(mut node) = self.by_length.get(&tokens.len()) else {
             return Search::NotFound;
@@ -464,9 +559,9 @@ impl Drain {
             && self.settings.similarity_threshold > 0.0
         {
             let candidates = self.single_token_candidates(token);
-            self.most_similar(&candidates, tokens, &node.positions)
+            self.most_similar(&candidates, tokens, codes, &node.positions)
         } else {
-            self.most_similar(&node.cluster_ids, tokens, &node.positions)
+            self.most_similar(&node.cluster_ids, tokens, codes, &node.positions)
         };
         match found {
             Some(id) => Search::Found(id),
@@ -503,16 +598,23 @@ impl Drain {
     ///
     /// All the patterns in a leaf have the same length, so comparing the numbers of equal tokens
     /// is the same as comparing ratios.
+    ///
+    /// The semantic guard (`Cluster::compatible`) comes first: a cluster with other semantic codes
+    /// is not a candidate, however similar.
     fn most_similar(
         &self,
         candidates: &[usize],
         tokens: &[&str],
+        codes: &[(u32, crate::semantic::CodeKind)],
         positions: &[Position],
     ) -> Option<usize> {
         let mut best: Option<(usize, (usize, usize))> = None;
         let mut shapes = Shapes::new(tokens);
         let digits = digit_bits(tokens);
         for &id in candidates {
+            if self.settings.semantic_codes && !self.compatible(id, tokens, codes) {
+                continue;
+            }
             let best_equal = best.map(|(_, (equal, _))| equal);
             let Some(result) = compare(
                 &self.settings,

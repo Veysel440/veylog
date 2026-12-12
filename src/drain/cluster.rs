@@ -3,6 +3,11 @@
 use std::rc::Rc;
 
 use super::{WILDCARD, WILDCARD_DISPLAY};
+use crate::semantic::CodeKind;
+
+/// The semantic codes of a message or a pattern: the index of the token each code is in, and its
+/// kind, in token order (`Settings::semantic_codes`). Empty when semantic codes are off.
+pub(super) type TokenCodes = Box<[(u32, CodeKind)]>;
 
 /// Messages that match the same pattern.
 ///
@@ -39,6 +44,15 @@ impl Cluster {
                 .collect(),
             count: 1,
         }
+    }
+
+    /// Are the pattern's tokens at the code positions `codes` the message's tokens, not
+    /// wildcards (the token part of the semantic guard, `Drain::compatible`)?
+    pub(super) fn keeps_tokens(&self, tokens: &[&str], codes: &[(u32, CodeKind)]) -> bool {
+        codes.iter().all(|&(i, _)| {
+            let span = self.spans[i as usize];
+            span != WILDCARD_SPAN && self.token_text(span) == tokens[i as usize]
+        })
     }
 
     /// The tokens of the pattern in order; the internal wildcard marker (`WILDCARD`) for the

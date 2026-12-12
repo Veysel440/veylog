@@ -1078,12 +1078,11 @@ fn single_token_shortcut_matches_a_full_scan() {
                 _ => format!("{}{}", name(rng.below(5)), rng.below(3)),
             };
             let tokens = [message.as_str()];
-            let full_scan = drain
-                .by_length
-                .get(&1)
-                .and_then(|leaf| drain.most_similar(&leaf.cluster_ids, &tokens, &leaf.positions));
+            let full_scan = drain.by_length.get(&1).and_then(|leaf| {
+                drain.most_similar(&leaf.cluster_ids, &tokens, &[], &leaf.positions)
+            });
             assert_eq!(
-                drain.search(&tokens),
+                drain.search(&tokens, &[]),
                 full_scan.map_or(Search::NotFound, Search::Found),
                 "{message}"
             );
