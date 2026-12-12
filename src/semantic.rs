@@ -452,6 +452,18 @@ mod tests {
         }
     }
 
+    /// Known false positive, open technical debt (Faz 02A report, §16): a reason phrase is
+    /// recognized by its capitals only, so a message that writes an ordinary number before
+    /// capitalized words that happen to be a reason phrase is taken for an HTTP status. This test
+    /// records today's behavior; when the debt is paid it must change to expect no code.
+    #[test]
+    fn known_false_positive_user_404_not_found() {
+        assert_eq!(codes("User 404 Not Found"), [(HttpStatus, "404")]);
+        assert_eq!(codes("Order 201 Created"), [(HttpStatus, "201")]);
+        // The lower-case form is not a status
+        assert_eq!(codes("User 404 not found"), []);
+    }
+
     #[test]
     fn sqlstate_and_driver_codes() {
         assert_eq!(
