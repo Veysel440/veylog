@@ -9,6 +9,7 @@
 //! - `runner`: one experiment and the summary over orders;
 //! - `report`: the versioned JSON and Markdown report;
 //! - `comparison`: comparing a report with the reviewed baseline;
+//! - `gate`: validation of the baseline and the current payload, coverage, and the statuses;
 //! - `json_keys`: rejecting duplicate keys in JSON objects (serde_json keeps the last one).
 //!
 //! Nothing here is part of the binary; see `docs/accuracy-lab.md`.
@@ -16,6 +17,7 @@
 pub mod adapter;
 pub mod comparison;
 pub mod dataset;
+pub mod gate;
 pub mod json_keys;
 pub mod metrics;
 pub mod ordering;

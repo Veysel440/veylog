@@ -59,19 +59,28 @@ fn case_ids(run: &Value, outcome: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn runs_by_key(payload: &Value) -> BTreeMap<(String, String), &Value> {
-    payload["runs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|run| {
-            let key = (
-                run["split"].as_str().unwrap_or("").to_owned(),
-                run["order_id"].as_str().unwrap_or("").to_owned(),
-            );
-            (key, run)
-        })
-        .collect()
+/// The runs of a payload by (split, order ID). A run without a usable key, or a key that occurs
+/// twice, is a reason against comparing: a map would keep one of the duplicates silently.
+fn runs_by_key<'a>(
+    side: &str,
+    payload: &'a Value,
+    reasons: &mut Vec<String>,
+) -> BTreeMap<(String, String), &'a Value> {
+    let mut runs = BTreeMap::new();
+    for (i, run) in payload["runs"].as_array().into_iter().flatten().enumerate() {
+        match (run["split"].as_str(), run["order_id"].as_str()) {
+            (Some(split), Some(order)) if !split.is_empty() && !order.is_empty() => {
+                if runs
+                    .insert((split.to_owned(), order.to_owned()), run)
+                    .is_some()
+                {
+                    reasons.push(format!("{side}: duplicate run {split} {order}"));
+                }
+            }
+            _ => reasons.push(format!("{side}: runs[{i}] has no split or order_id")),
+        }
+    }
+    runs
 }
 
 /// The value of a `{numerator, denominator}` ratio; `None` when undefined or missing.
@@ -188,8 +197,21 @@ pub fn compare(baseline: &Value, current: &Value) -> Value {
     if !same(&["dataset", "manifest_sha256"]) || baseline["dataset"]["manifest_sha256"].is_null() {
         reasons.push("dataset manifest SHA-256 differs".to_owned());
     }
-    let base_runs = runs_by_key(baseline);
-    let current_runs = runs_by_key(current);
+    let base_runs = runs_by_key("baseline", baseline, &mut reasons);
+    let current_runs = runs_by_key("current", current, &mut reasons);
+    // A metric missing on either side is not a change to report but a payload to reject
+    for (side, payload) in [("baseline", baseline), ("current", current)] {
+        for run in payload["runs"].as_array().into_iter().flatten() {
+            for name in crate::accuracy_lab::gate::REQUIRED_METRICS {
+                if run["metrics"].get(name).is_none() {
+                    reasons.push(format!(
+                        "{side}: {} {}: metric {name} missing",
+                        run["split"], run["order_id"]
+                    ));
+                }
+            }
+        }
+    }
     let mut matched = Vec::new();
     let mut not_in_baseline = Vec::new();
     for (key, run) in &current_runs {
@@ -287,6 +309,15 @@ mod tests {
     use super::*;
 
     fn payload(merges: Value, splits: Value, passed: Value, failed: Value, f1: f64) -> Value {
+        // Every required metric; only F1 varies between the fixtures
+        let mut metrics = serde_json::Map::new();
+        for name in crate::accuracy_lab::gate::REQUIRED_METRICS {
+            metrics.insert(name.to_owned(), json!({"numerator": 1, "denominator": 2}));
+        }
+        metrics.insert(
+            "f1".to_owned(),
+            json!({"numerator": (f1 * 100.0) as u64, "denominator": 100, "value": f1}),
+        );
         json!({
             "schema_version": 1,
             "protocol": {"metrics_version": 1, "ordering_version": 1, "adapter_version": 1,
@@ -297,7 +328,7 @@ mod tests {
                 "split": "development", "order_id": "canonical", "order_sha256": "o",
                 "false_merges": merges, "false_splits": splits,
                 "cases": {"passed": passed, "failed": failed},
-                "metrics": {"f1": {"numerator": (f1 * 100.0) as u64, "denominator": 100, "value": f1}},
+                "metrics": metrics,
                 "template_misses": [],
                 "clusters": 3, "false_merge_count": 0, "false_split_count": 0,
             }],
@@ -334,12 +365,32 @@ mod tests {
             compare(&base(), &larger)["not_in_baseline"],
             json!(["development reverse"])
         );
-        // A metric that disappears is a change
+        // A metric that disappears is not a change but a payload that cannot be compared
+        // (Faz 01.1; it was `CHANGED` before)
         let mut fewer = base();
         fewer["runs"][0]["metrics"] = json!({});
         let result = compare(&base(), &fewer);
-        assert_eq!(result["status"], "CHANGED");
-        assert_eq!(result["metric_deltas"][0]["metric"], "f1");
+        assert_eq!(result["status"], "INCOMPARABLE");
+        assert!(result["reasons"].to_string().contains("metric f1 missing"));
+    }
+
+    #[test]
+    fn duplicate_and_keyless_runs_are_incomparable() {
+        let mut duplicated = base();
+        let copy = duplicated["runs"][0].clone();
+        duplicated["runs"].as_array_mut().unwrap().push(copy);
+        for (baseline, current) in [(&duplicated, &base()), (&base(), &duplicated)] {
+            let result = compare(baseline, current);
+            assert_eq!(result["status"], "INCOMPARABLE");
+            assert!(
+                result["reasons"]
+                    .to_string()
+                    .contains("duplicate run development canonical")
+            );
+        }
+        let mut keyless = base();
+        keyless["runs"][0]["split"] = Value::Null;
+        assert_eq!(compare(&keyless, &base())["status"], "INCOMPARABLE");
     }
 
     #[test]

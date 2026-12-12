@@ -371,11 +371,13 @@ pub fn environment(profile: &str) -> Value {
     })
 }
 
-/// Writes `accuracy-report.json` and `accuracy-report.md` into `dir`.
+/// Writes `accuracy-report.json` and `accuracy-report.md` into `dir`. `gate`: the statuses of a
+/// gated profile (`gate::Gate::json`), next to the payload, not inside it.
 pub fn write(
     dir: &Path,
     payload: &Value,
     comparison: Option<&Value>,
+    gate: Option<&Value>,
     profile: &str,
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -384,6 +386,7 @@ pub fn write(
         "payload": payload,
         "payload_sha256": sha256_hex(text.as_bytes()),
         "comparison": comparison,
+        "gate": gate,
         "environment": environment(profile),
     });
     let mut json = serde_json::to_string_pretty(&document).expect("JSON values serialize");
@@ -391,7 +394,7 @@ pub fn write(
     std::fs::write(dir.join("accuracy-report.json"), json)?;
     std::fs::write(
         dir.join("accuracy-report.md"),
-        markdown(payload, comparison),
+        markdown(payload, comparison, gate),
     )
 }
 
@@ -419,7 +422,7 @@ fn cell(text: &str) -> String {
 }
 
 /// The human report. Generated from the payload only, so it is deterministic too.
-pub fn markdown(payload: &Value, comparison: Option<&Value>) -> String {
+pub fn markdown(payload: &Value, comparison: Option<&Value>, gate: Option<&Value>) -> String {
     let mut md = String::new();
     let p = &payload["protocol"];
     let d = &payload["dataset"];
@@ -625,6 +628,25 @@ pub fn markdown(payload: &Value, comparison: Option<&Value>) -> String {
         }
         if failed.is_empty() {
             let _ = writeln!(md, "- none");
+        }
+        let _ = writeln!(md);
+    }
+
+    if let Some(g) = gate {
+        let _ = writeln!(md, "## Statuses\n");
+        for key in [
+            "overall_status",
+            "execution_status",
+            "dataset_review_status",
+            "baseline_review_status",
+            "comparison_status",
+        ] {
+            let _ = writeln!(md, "- {key}: **{}**", g[key].as_str().unwrap_or("?"));
+        }
+        let errors = g["errors"].as_array().unwrap_or(&empty);
+        let _ = writeln!(md, "\nGate errors ({}):\n", errors.len());
+        for e in errors {
+            let _ = writeln!(md, "- {}", e.as_str().unwrap_or(""));
         }
         let _ = writeln!(md);
     }
