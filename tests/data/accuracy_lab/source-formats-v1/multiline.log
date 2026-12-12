@@ -1,0 +1,10 @@
+[2026-10-24 10:00:00] production.WARNING: Slow query took 120ms
+select * from orders
+where id = 5
+[2026-10-24 10:00:01] production.WARNING: Slow query took 340ms
+select * from users
+[2026-10-24 10:00:02] production.ERROR: Payment 7 failed
+[stacktrace]
+#0 /var/www/app/Pay.php(12): charge()
+#1 {main}
+[2026-10-24 10:00:03] production.ERROR: Payment 8 failed

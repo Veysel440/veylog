@@ -22,6 +22,11 @@ cargo test --test accuracy_lab baseline_candidate -- --ignored --exact --nocaptu
 cargo test --release --test accuracy_lab stress_profile -- --ignored --exact --nocapture
 cargo test --test accuracy_lab stress_1m -- --ignored --nocapture
 cargo test --bin veylog accuracy_parity            # adapter vs. the real store and report
+cargo test --bin veylog accuracy_source_formats    # real reading path on raw Laravel/Monolog logs
+cargo test --test accuracy_lab second_pass_experiments -- --nocapture
+cargo test --test accuracy_lab second_pass_full_profile -- --ignored --exact --nocapture
+cargo test --test accuracy_lab second_pass_baseline_candidate -- --ignored --exact --nocapture
+cargo test --test accuracy_lab gate_scenarios      # the gate against broken baselines
 ```
 
 The smoke profile runs with every `cargo test` (and so in CI on every platform and on the
@@ -37,6 +42,9 @@ Reports are written to `<target>/tmp/accuracy-lab/<profile>/accuracy-report.{jso
 | `smoke` | v1 development and evaluation, `canonical` and `shuffle-42` | every `cargo test` |
 | `full` | `canonical`, `reverse`, `interleave`, `shuffle-{42,1337,2026,314159,8675309}` | manual |
 | `stress` | the scorer alone on 10k, 100k and 1M synthetic assignments | manual |
+| `second-pass-smoke` / `second-pass-full` | second-pass set, smoke and full orders, its own baseline | every `cargo test` / manual |
+| `second-pass` (experiments) | second-pass set, all orders, per family first and final pass | every `cargo test` |
+| source formats | `source-formats-v1` raw logs through `depo::metinden` | every `cargo test` |
 
 ## Layout
 
@@ -50,10 +58,17 @@ tests/support/accuracy_lab/
   runner.rs      one experiment: order, engine, strict join, scores, diagnostics
   report.rs      versioned JSON and Markdown
   comparison.rs  comparison with the reviewed baseline
+  gate.rs        the quality gate: payload and baseline validation, statuses (Faz 01.1)
+  json_keys.rs   std-only JSON scanner that rejects a key written twice (Faz 01.1)
   sha256.rs      SHA-256 (no new dependency)
 src/accuracy_parity.rs                 #[cfg(test)]: adapter vs. the real store and report
+src/accuracy_source_formats.rs         #[cfg(test)]: parser and clustering on raw log formats
 tests/data/accuracy_lab/v1/            the dataset (see its README for the labeling policy)
+tests/data/accuracy_lab/second-pass-v1/  second-pass and order experiments, own baseline
+tests/data/accuracy_lab/source-formats-v1/  raw logs per source format, own baseline
 scripts/accuracy-lab/generate_dataset_v1.py   provenance of the dataset
+scripts/accuracy-lab/generate_second_pass_v1.py, generate_source_formats_v1.py
+scripts/accuracy-lab/render_review_docs.py    review worksheets in docs/review/
 ```
 
 ## Data flow
@@ -79,8 +94,10 @@ or more than 64 KiB, a size tag (`singleton`, `rare`) that does not match the gr
 length tag (`short`: 1–3 template tokens, `long`: at least 40) that does not match the template,
 a CR or a BOM, a hash or count that does not match the manifest, an unknown split name or review
 status, and a case with missing or extra fields, a non-string record or tag, or records that are
-unknown, in another split, or contradict its kind. Duplicate keys inside one JSON object are not
-detected (serde_json keeps the last one).
+unknown, in another split, or contradict its kind. A key written twice in one JSON object (also
+when the two spellings differ only in escapes, such as `fam\u0069ly` and `family`) is an error
+in the manifest, every record line, the cases file and a baseline file: `json_keys.rs` checks the
+text before serde_json parses it, because serde_json would silently keep the last value.
 
 ## Metrics
 
@@ -164,22 +181,148 @@ them the lab measures what a Monolog JSON log would give, not a text log.
 `tests/data/accuracy_lab/v1/baseline.json` holds the full-profile payload reduced to what the
 comparison reads (`comparison::view`: identity, and per run the order digest, counts, metrics as
 exact integer ratios, merged groups, split groups, case outcomes and template misses), one run
-per line, with its SHA-256 and `review: REVIEW_PENDING` until a person accepts it. A payload
-that does not match its digest is an error, and so is a missing or unreadable baseline
-for the smoke and full profiles: the gate cannot be turned off by deleting the file. Only
-`baseline_candidate` runs without one, so that a first baseline can be made. Tests never write it: `baseline_candidate` writes
+per line, with its SHA-256, the environment it was measured in, and `review: REVIEW_PENDING`
+until a person accepts it. Tests never write it: `baseline_candidate` writes
 `<target>/tmp/accuracy-lab/baseline/baseline-candidate.json`, and a person copies it after
 review. Two payloads are comparable only with the same report schema, protocol (metric,
-ordering and adapter versions, template rule), engine settings and dataset manifest digest;
-otherwise the result is `INCOMPARABLE`. Runs are matched by split and order ID and must have the
-same order digest.
+ordering and adapter versions, template rule), engine settings and dataset manifest digest, and
+with every required metric present on both sides; otherwise the result is `INCOMPARABLE`. Runs
+are matched by split and order ID and must have the same order digest; a run that appears twice
+or has no key on either side makes the comparison `INCOMPARABLE` (before Faz 01.1 one copy was
+silently dropped).
 
-The smoke and full profiles fail on a regression against the baseline: a critical case that
-passed and now fails, a newly merged pair of gold groups, or a newly split gold group. Metric
-changes are reported separately; a higher F1 does not excuse a regression. A regression also
-sets the report's status to `FAIL`; otherwise the status is `REVIEW_PENDING` while the labels
-are unreviewed. Runs present on one side only are listed (`not_in_baseline`,
-`missing_in_current`). Numeric tolerances are left to a later phase.
+A regression is a critical case that passed and now fails, a newly merged pair of gold groups,
+or a newly split gold group; it fails the gated profiles. Metric changes are reported
+separately; a higher F1 does not excuse a regression. Runs present on one side only are listed
+(`not_in_baseline`, `missing_in_current`) and checked by the gate. Numeric tolerances are left to
+a later phase.
+
+## Quality gate (Faz 01.1)
+
+The smoke and full profiles do not trust the baseline or the current payload: `gate.rs`
+validates both, fail-closed, before and around the comparison.
+
+- **The baseline file**: missing → `MISSING_BASELINE`; unreadable, not JSON or a key written
+  twice → `INVALID_BASELINE`. A document needs exactly the keys `environment`, `note`,
+  `payload`, `payload_sha256`, `review` (plus `review_record` when reviewed), a known review
+  value, a digest that matches the payload, and a payload that holds **the full matrix**: every
+  split of the dataset × every full-profile order, once each, nothing else.
+- **A payload** (baseline or current): schema and protocol keys, settings, known split and order
+  IDs, the seed that belongs to the order, record and group counts equal to the dataset's,
+  cluster counts in range, every required metric present with numerator ≤ denominator and, where
+  present, a `value` that matches it (the baseline keeps exact ratios only), ratios consistent with the pair counts and the group counts
+  (precision, recall, F1 and strict template in full; the denominators of exact groups, legacy
+  template and record grouping; must/cannot-link from the case lists; rare groups and
+  singletons only numerator ≤ denominator), every run `COMPLETED`, merge and split lists consistent with their counts, every critical case of the split
+  exactly once and not both passed and failed, and the manifest digest of the dataset.
+- **The profile matrix**: the current payload must hold exactly the profile's runs (smoke: 2
+  splits × `canonical`, `shuffle-42`; full: 2 × 8). The baseline's other runs are allowed to be
+  missing from the current payload only in the smoke profile, and only those.
+
+Before Faz 01.1 a baseline truncated to one run passed both gated profiles, and a duplicated
+run was accepted with one copy silently dropped (both reproduced on the old code). These and the
+other broken inputs above (a missing metric, case or run, an unknown split or order, a wrong
+ratio or digest, an extra key) now fail, each pinned by a test in `gate_scenarios`
+(tests/accuracy_lab.rs).
+
+### Statuses
+
+The report (`accuracy-report.json`, key `gate`, and a "Statuses" section in the Markdown) keeps
+five statuses apart:
+
+| Status | Values |
+|---|---|
+| `execution_status` | `COMPLETED`, `FAILED` (invalid current payload, wrong matrix), `NOT_RUN` |
+| `dataset_review_status` | from the manifest: `REVIEW_PENDING`, `REVIEWED`, … |
+| `baseline_review_status` | from the baseline document's `review` |
+| `comparison_status` | `IDENTICAL`, `CHANGED`, `REGRESSION`, `INCOMPARABLE`, `INVALID_BASELINE`, `MISSING_BASELINE`, `NOT_RUN` |
+| `overall_status` | `PASS`, `REVIEW_PENDING`, `FAIL`, `INCOMPARABLE`, `NOT_RUN` |
+
+`overall_status`: execution not run → `NOT_RUN`; execution failed, a regression, an invalid or a
+missing baseline → `FAIL`; incomparable → `INCOMPARABLE`; identical with **both** the dataset and
+the baseline reviewed → `PASS`; changed with both reviewed → `FAIL` (an accepted baseline must
+be replaced by a reviewed new one); otherwise (identical or changed while a review is pending)
+`REVIEW_PENDING`. While the review is pending, a change that is not a regression (for example a
+lower F1 with no new merge, split or failing case) passes the gate and is reported, not
+stopped: that is the price of not having accepted numbers yet. A payload without a run list is
+`FAILED`, not `NOT_RUN`. Any remaining validation error turns `PASS`/`REVIEW_PENDING` into `FAIL`.
+The gated profiles pass only on `PASS` or `REVIEW_PENDING` without errors; `INCOMPARABLE` fails
+them. The payload's `status` field is the overall status; `REPORT_SCHEMA_VERSION` stays 1 on
+purpose, so that the tracked v1 baseline stays comparable (the comparison does not read
+`status`). The v1 state today: execution `COMPLETED`, dataset and baseline `REVIEW_PENDING`,
+comparison `IDENTICAL`, overall **`REVIEW_PENDING`**.
+
+## Baseline transition protocol (Faz 01.1, H03)
+
+Four references exist and are never mixed:
+
+| Reference | Where | Changes |
+|---|---|---|
+| Historical v0.3.0 | `tests/accuracy.rs`, `tests/data/accuracy.txt` (182 messages, 65 groups; P 0.8994, R 0.8429, F1 0.8703) | never; its assertions are not loosened |
+| Lab v1 reference | `tests/data/accuracy_lab/v1/baseline.json` as measured in Faz 01 (commit `971cae0`, dirty tree, `REVIEW_PENDING`) | kept as evidence |
+| Current accepted baseline | the tracked `baseline.json` once `REVIEWED` | only by the protocol below |
+| Candidate | `<target>/tmp/accuracy-lab/.../baseline-candidate.json` | written by `*_baseline_candidate`, never tracked automatically |
+
+Changing the tracked baseline:
+
+1. Commit the change (engine, dataset or protocol) first; a candidate measured on a dirty tree
+   can never become `REVIEWED`.
+2. Run the candidate test of the set on that clean commit. It reports the gate against the
+   tracked baseline and checks that the candidate itself is a valid, complete baseline.
+3. Compare the candidate with the tracked baseline (the report lists every merged or split pair
+   and case change). Every regression is explained in the decision record; an improvement in F1
+   does not excuse a regression.
+4. A person reviews it and copies it into the dataset directory in its own commit. Keep
+   `review: REVIEW_PENDING` unless the review is complete; then set `REVIEWED` and add
+   `review_record` (below).
+5. Never edit a baseline by hand to make a test pass, and never let a test write it.
+
+## Baseline provenance (Faz 01.1, H09)
+
+A baseline records, and the gate checks:
+
+| Field | Where |
+|---|---|
+| full commit hash, tree state (`dirty`) | `environment.commit`, `environment.dirty` |
+| toolchain, architecture, OS, build profile | `environment.rustc`, `arch`, `os`, `debug_assertions` |
+| dataset SHA-256s and manifest SHA-256 | `payload.dataset` |
+| protocol version, engine settings | `payload.protocol`, `payload.engine` |
+| experiment matrix | `payload.runs` (split × order, with order digests); must be complete |
+| review record | `review` and, when `REVIEWED`, `review_record` |
+
+A `REVIEWED` baseline is valid only with a 40-hex commit, `dirty: false`, and a `review_record`
+with non-empty `reviewed_by`, `reviewed_on` and `decision_record` (the file where the decision
+is written, normally `docs/review/accuracy-policy-decisions.md`). A `review_record` on a pending
+baseline is an error. The tracked v1 baseline was measured on a dirty tree, so it can stay only
+as pending evidence; it must be regenerated on a clean commit before it can be accepted.
+
+**The manifest digest covers the manifest itself.** Changing `review_status` in
+`manifest.json` from `REVIEW_PENDING` to `REVIEWED` changes the manifest SHA-256, so every
+baseline of that dataset becomes `INCOMPARABLE` (the reason then says that only the manifest
+changed and the split files are identical). This is intended: accepting the labels and
+accepting the baseline are two reviewed steps, and the baseline is regenerated after the
+manifest change, never patched.
+
+## Second-pass experiments (Faz 01.1, H05)
+
+On v1 no leaf position takes more than `max_children` (100) values, so Drain's second pass never
+runs there. `tests/data/accuracy_lab/second-pass-v1` (see its README) puts each family in its own
+leaf with 99, 100, 101, 105, 110 and 150 values, plus repeated values in a mixed order, Turkish
+tokens, and frequent, rare and singleton messages. It has its own baseline and gated profiles.
+`second_pass_experiments` reports per split, order and family the clusters after the first and
+after the final pass and the records whose cluster changed, and asserts that the second pass runs
+in all 16 runs and moves records. Measured (REVIEW_PENDING labels): families with 101 or more
+values end in one cluster; families with 100 or fewer stay one cluster per value; no order
+changed any family's final partition.
+
+## Source formats (Faz 01.1, H04)
+
+`tests/data/accuracy_lab/source-formats-v1` holds raw Laravel and Monolog logs (trailing,
+nested and embedded JSON, multiline records, escaped quotes, a broken JSON line, whitespace
+variants) and the messages a person reads in them. `src/accuracy_source_formats.rs` reads them
+with the real reading path and reports parser metrics (records and messages) apart from
+clustering metrics, compared exactly with the fixture's baseline. See the fixture's README for
+what is measured and the known limit (messages are compared after masking).
 
 ## Changing the dataset
 

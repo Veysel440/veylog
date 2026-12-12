@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "case_id": "sp-ml-001",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "spd-unknown-user-101-001",
+        "spd-unknown-user-101-101"
+      ],
+      "reason": "same event, different user names; 101 values pass the limit",
+      "tags": [
+        "above-limit",
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-ml-002",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "spd-missing-tenant-100-001",
+        "spd-missing-tenant-100-100"
+      ],
+      "reason": "same event, different tenant names; 100 values do not pass the limit",
+      "tags": [
+        "at-limit",
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-ml-003",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "spd-rejected-coupon-99-001",
+        "spd-rejected-coupon-99-099"
+      ],
+      "reason": "same event, different coupon names; below the limit",
+      "tags": [
+        "below-limit",
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-ml-004",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "spd-expired-voucher-150-001",
+        "spd-expired-voucher-150-150"
+      ],
+      "reason": "same event, different voucher names; well above the limit",
+      "tags": [
+        "above-limit",
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-cl-001",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "spd-unknown-user-101-001",
+        "spd-missing-tenant-100-001"
+      ],
+      "reason": "different events",
+      "tags": [
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-ml-005",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "spe-unknown-user-mixed-001",
+        "spe-unknown-user-mixed-120"
+      ],
+      "reason": "same event; repeated users in a mixed order",
+      "tags": [
+        "repeated",
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-ml-006",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "spe-bilinmeyen-kullanici-001",
+        "spe-bilinmeyen-kullanici-105"
+      ],
+      "reason": "same event with Turkish tokens",
+      "tags": [
+        "unicode",
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-ml-007",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "spe-skipped-job-40-001",
+        "spe-skipped-job-40-040"
+      ],
+      "reason": "same event; below the limit",
+      "tags": [
+        "below-limit",
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-cl-002",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "spe-unknown-user-mixed-001",
+        "spe-bilinmeyen-kullanici-001"
+      ],
+      "reason": "different events in two languages",
+      "tags": [
+        "unicode",
+        "second-pass"
+      ]
+    },
+    {
+      "case_id": "sp-cl-003",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "spe-queue-worker-started-001",
+        "spe-cache-store-unreachable-001"
+      ],
+      "reason": "a frequent and a rare event",
+      "tags": [
+        "frequent",
+        "second-pass"
+      ]
+    }
+  ]
+}

@@ -3,8 +3,8 @@
   "dataset_version": "v1",
   "labeling_policy_version": "1",
   "created": "2026-12-12",
-  "review_status": "REVIEW_PENDING",
-  "provenance": "Fully synthetic records and labels authored with an AI assistant from labeling policy v1 (README.md), declared by hand in scripts/accuracy-lab/generate_dataset_v1.py. veylog was not run and its source was not read while labeling. Not yet reviewed by a human.",
+  "review_status": "REVIEWED",
+  "provenance": "Fully synthetic records and labels authored with an AI assistant from labeling policy v1 (README.md), declared by hand in scripts/accuracy-lab/generate_dataset_v1.py. veylog was not run and its source was not read while labeling. Reviewed and accepted by a person (Veysel Tülü, 2026-12-12): docs/review/accuracy-policy-decisions.md.",
   "license": "MIT, same as the project; all records are synthetic and fictional",
   "generator": {
     "script": "scripts/accuracy-lab/generate_dataset_v1.py",

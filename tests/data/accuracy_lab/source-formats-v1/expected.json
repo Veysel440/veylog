@@ -1,0 +1,216 @@
+{
+  "schema_version": 1,
+  "fixture_version": "source-formats-v1",
+  "labeling_policy_version": "1",
+  "review_status": "REVIEW_PENDING",
+  "scenarios": [
+    {
+      "name": "trailing-context",
+      "format": "laravel",
+      "what": "Laravel lines whose message is followed by a context JSON object",
+      "log": "trailing-context.log",
+      "log_sha256": "52e4c098cca747e1f9934ff7ef3e2e2ed3228dea98c149f9e867110c99ed3f4d",
+      "records": [
+        {
+          "message": "User 381 logged in",
+          "group": "login"
+        },
+        {
+          "message": "User 7 logged in",
+          "group": "login"
+        },
+        {
+          "message": "User 15 logged out",
+          "group": "logout"
+        },
+        {
+          "message": "User 22 logged out",
+          "group": "logout"
+        }
+      ]
+    },
+    {
+      "name": "embedded-json",
+      "format": "laravel",
+      "what": "Laravel lines whose message itself contains a JSON object followed by more words",
+      "log": "embedded-json.log",
+      "log_sha256": "ef6028477c01ed041dcc719711f6145253e8e33c58cf66e71053072c407f86ea",
+      "records": [
+        {
+          "message": "Webhook payload {\"id\":5} rejected by gateway",
+          "group": "webhook-rejected"
+        },
+        {
+          "message": "Webhook payload {\"id\":81} rejected by gateway",
+          "group": "webhook-rejected"
+        },
+        {
+          "message": "Webhook payload {\"id\":9} accepted by gateway",
+          "group": "webhook-accepted"
+        }
+      ],
+      "open_question": "Is JSON in the middle of a message part of the message? Policy v1 does not say; expected here: yes, it is what the developer wrote."
+    },
+    {
+      "name": "monolog-message",
+      "format": "monolog-json",
+      "what": "Monolog JSON lines; the message is the \"message\" field",
+      "log": "monolog-message.log",
+      "log_sha256": "c472e6b5337deaeab4289a9dfbf87655d3802331d5794aacaa3738eb2b0af9c5",
+      "records": [
+        {
+          "message": "Kullanıcı 381 giriş yaptı",
+          "group": "giris"
+        },
+        {
+          "message": "Kullanıcı 7 giriş yaptı",
+          "group": "giris"
+        },
+        {
+          "message": "Queue default has 12 pending jobs",
+          "group": "queue-pending"
+        },
+        {
+          "message": "Queue mail has 3 pending jobs",
+          "group": "queue-pending"
+        }
+      ]
+    },
+    {
+      "name": "monolog-context",
+      "format": "monolog-json",
+      "what": "Monolog JSON lines with context and extra objects",
+      "log": "monolog-context.log",
+      "log_sha256": "e07f25b5be10b6a5a19826de1fae4f5d24ffd2918b9b955401192f31094964d2",
+      "records": [
+        {
+          "message": "Order 1001 shipped",
+          "group": "order-shipped"
+        },
+        {
+          "message": "Order 1002 shipped",
+          "group": "order-shipped"
+        },
+        {
+          "message": "Order 1003 cancelled",
+          "group": "order-cancelled"
+        }
+      ]
+    },
+    {
+      "name": "multiline",
+      "format": "laravel",
+      "what": "Laravel records followed by continuation lines (SQL, a stack trace)",
+      "log": "multiline.log",
+      "log_sha256": "6a7606c04e58b691cec5368be92ae922eb2fc24b4f0984f4e7bbe29713ef14af",
+      "records": [
+        {
+          "message": "Slow query took 120ms",
+          "group": "slow-query"
+        },
+        {
+          "message": "Slow query took 340ms",
+          "group": "slow-query"
+        },
+        {
+          "message": "Payment 7 failed",
+          "group": "payment-failed"
+        },
+        {
+          "message": "Payment 8 failed",
+          "group": "payment-failed"
+        }
+      ]
+    },
+    {
+      "name": "escaped-quotes",
+      "format": "monolog-json",
+      "what": "Monolog JSON messages containing escaped quotes and a backslash",
+      "log": "escaped-quotes.log",
+      "log_sha256": "cf22e5918bd4ffbd27117300265ed1d955ee7b47a6e4b0ecf4551e71628c24f7",
+      "records": [
+        {
+          "message": "Template \"invoice\" rendered in 12ms",
+          "group": "template-rendered"
+        },
+        {
+          "message": "Template \"receipt\" rendered in 8ms",
+          "group": "template-rendered"
+        },
+        {
+          "message": "Path C:\\temp\\export.csv not writable",
+          "group": "path-not-writable"
+        }
+      ]
+    },
+    {
+      "name": "broken-json",
+      "format": "monolog-json",
+      "what": "Valid Monolog JSON lines and one truncated JSON line",
+      "log": "broken-json.log",
+      "log_sha256": "ed652264bfa642c48cc806151688edb14a6f3fd48b371b2e580cb3593646f28e",
+      "records": [
+        {
+          "message": "Cache warmed in 40ms",
+          "group": "cache-warmed"
+        },
+        {
+          "message": "{\"message\":\"Cache warmed in 55ms\",\"context\":{},\"level\":200,\"level_na",
+          "group": "broken-line"
+        },
+        {
+          "message": "Cache warmed in 61ms",
+          "group": "cache-warmed"
+        }
+      ],
+      "open_question": "What is the message of a truncated JSON line? Policy v1 does not say; expected here: the whole line, as one record of its own group."
+    },
+    {
+      "name": "nested-context",
+      "format": "laravel",
+      "what": "Laravel lines with a nested context object (objects and arrays inside)",
+      "log": "nested-context.log",
+      "log_sha256": "87419dc2b1e16a48caf99094898f90a7f1039376afcc7ab1a89d4528adc82574",
+      "records": [
+        {
+          "message": "Import 12 failed",
+          "group": "import-failed"
+        },
+        {
+          "message": "Import 13 failed",
+          "group": "import-failed"
+        },
+        {
+          "message": "Import 14 finished",
+          "group": "import-finished"
+        }
+      ]
+    },
+    {
+      "name": "whitespace",
+      "format": "laravel",
+      "what": "Laravel messages with double spaces, a tab and trailing spaces",
+      "log": "whitespace.log",
+      "log_sha256": "192c947439bc6a9ce82c19478df78a46c81c95ba2d730f5609bd34d0ef07f998",
+      "records": [
+        {
+          "message": "Backup 1 completed",
+          "group": "backup-completed"
+        },
+        {
+          "message": "Backup 2  completed",
+          "group": "backup-completed"
+        },
+        {
+          "message": "Backup 3\tcompleted",
+          "group": "backup-completed"
+        },
+        {
+          "message": "Backup 4 completed",
+          "group": "backup-completed"
+        }
+      ],
+      "open_question": "Are messages that differ only in inner whitespace the same message? Policy v1 does not say; expected here: the message as written, same event, one gold group."
+    }
+  ]
+}

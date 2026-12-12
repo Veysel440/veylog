@@ -1,2 +1,5 @@
 # Satır sonları her sistemde LF: Windows CI'da testlerin beklediği metinler bozulmasın
 * text=auto eol=lf
+
+# Kaynak biçimi fixture'ı ham log satırları içerir; whitespace.log sondaki boşlukları bilerek tutar
+tests/data/accuracy_lab/source-formats-v1/*.log -whitespace

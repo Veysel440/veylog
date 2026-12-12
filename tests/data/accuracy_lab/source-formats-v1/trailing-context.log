@@ -1,0 +1,4 @@
+[2026-10-24 10:00:00] production.INFO: User 381 logged in {"ip":"203.0.113.24"}
+[2026-10-24 10:00:01] production.INFO: User 7 logged in {"ip":"198.51.100.7","agent":"Mozilla/5.0"}
+[2026-10-24 10:00:02] production.INFO: User 15 logged out {"ip":"203.0.113.24"}
+[2026-10-24 10:00:03] production.INFO: User 22 logged out

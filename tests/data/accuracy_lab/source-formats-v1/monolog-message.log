@@ -1,0 +1,4 @@
+{"message":"Kullanıcı 381 giriş yaptı","context":{},"level":200,"level_name":"INFO","channel":"production","datetime":"2026-10-24T10:00:00.000000+00:00","extra":{}}
+{"message":"Kullanıcı 7 giriş yaptı","context":{},"level":200,"level_name":"INFO","channel":"production","datetime":"2026-10-24T10:00:01.000000+00:00","extra":{}}
+{"message":"Queue default has 12 pending jobs","context":{},"level":200,"level_name":"WARNING","channel":"production","datetime":"2026-10-24T10:00:02.000000+00:00","extra":{}}
+{"message":"Queue mail has 3 pending jobs","context":{},"level":200,"level_name":"WARNING","channel":"production","datetime":"2026-10-24T10:00:03.000000+00:00","extra":{}}

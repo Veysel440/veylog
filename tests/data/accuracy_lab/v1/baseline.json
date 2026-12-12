@@ -1,20 +1,20 @@
 {
   "environment": {
     "arch": "x86_64",
-    "commit": "971cae00a615b6db077faada8df131e43f786bbd",
+    "commit": "49f37ae6421fad85f077b931948c025a69c69f20",
     "debug_assertions": true,
-    "dirty": true,
+    "dirty": false,
     "os": "linux",
     "profile": "full",
     "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
   },
-  "note": "Measured on the commit in `environment`; not approved until a person reviews it.",
+  "note": "Measured on the commit in `environment`; accepted by a person, see `review_record`.",
   "payload": {
     "dataset": {
       "cases": 93,
       "labeling_policy_version": "1",
-      "manifest_sha256": "c247df8fc5e7180709039646511bca6da5e9e8cc6d5476cdded8743c0f0e4fa1",
-      "review_status": "REVIEW_PENDING",
+      "manifest_sha256": "57bafe3f8a5aecaabab20cccbcb051e0ff8308082c48928688e0ded0e30e9797",
+      "review_status": "REVIEWED",
       "splits": [
         {
           "groups": 78,
@@ -67,6 +67,11 @@
     "schema_version": 1,
     "status": "REVIEW_PENDING"
   },
-  "payload_sha256": "5f5e7b238391a7f0be35e7cc71590236bbbfbaa8e1746ca1ab9c5f92b479aefb",
-  "review": "REVIEW_PENDING"
+  "payload_sha256": "c28bd02f36794348e6eab119a5a91d22a623967a2f57bc23e4df1fe31ae0d4d8",
+  "review": "REVIEWED",
+  "review_record": {
+    "decision_record": "docs/review/accuracy-policy-decisions.md",
+    "reviewed_by": "Veysel Tülü",
+    "reviewed_on": "2026-12-12"
+  }
 }
