@@ -314,6 +314,45 @@ fn full_profile() {
     );
 }
 
+/// Second-pass set, smoke profile: canonical and seed 42, gated on the set's own baseline. Runs
+/// on every `cargo test`.
+#[test]
+fn second_pass_smoke_profile() {
+    let (payload, gate) = lab_profile(
+        SECOND_PASS_LAB,
+        "smoke",
+        "second-pass-smoke",
+        &Order::smoke(),
+        Need::Required,
+    );
+    assert_eq!(payload["runs"].as_array().unwrap().len(), 4);
+    assert!(
+        gate.passes(),
+        "second-pass smoke gate failed:\n{}",
+        gate.errors.join("\n")
+    );
+}
+
+/// Second-pass set, all eight orders, gated. Manual:
+/// `cargo test --test accuracy_lab second_pass_full_profile -- --ignored --exact --nocapture`
+#[test]
+#[ignore = "full order matrix; run with --ignored"]
+fn second_pass_full_profile() {
+    let (payload, gate) = lab_profile(
+        SECOND_PASS_LAB,
+        "full",
+        "second-pass-full",
+        &Order::full(),
+        Need::Required,
+    );
+    assert_eq!(payload["runs"].as_array().unwrap().len(), 16);
+    assert!(
+        gate.passes(),
+        "second-pass full gate failed:\n{}",
+        gate.errors.join("\n")
+    );
+}
+
 /// Writes a baseline candidate (full profile) of a dataset into `<target>/tmp/accuracy-lab/
 /// <output>/baseline-candidate.json`. It never writes a tracked baseline: a person reviews the
 /// candidate and copies it into the dataset directory (see the baseline protocol in
@@ -1174,6 +1213,94 @@ mod gate_scenarios {
         assert!(error.contains("duplicate key \"review\""), "{error}");
     }
 
+    /// H09: a baseline can only be REVIEWED with a clean measurement commit and a review record;
+    /// the tracked v1 baseline (dirty tree) stays valid as REVIEW_PENDING evidence.
+    #[test]
+    fn reviewed_baseline_needs_clean_provenance_and_a_review_record() {
+        let f = fixture();
+        assert_eq!(
+            f.document["environment"]["dirty"],
+            json!(true),
+            "v1 was measured on a dirty tree"
+        );
+        let check = |edit: &dyn Fn(&mut Value)| {
+            let mut document = f.document.clone();
+            edit(&mut document);
+            gate::validate_baseline(&document, &f.expected)
+        };
+        // As tracked: pending, dirty, valid
+        assert!(check(&|_| {}).is_ok());
+        // Marked REVIEWED as it is: refused for the dirty tree and the missing record
+        let e = check(&|d| d["review"] = json!("REVIEWED"))
+            .unwrap_err()
+            .join("\n");
+        assert!(
+            e.contains("clean working tree") && e.contains("review_record.reviewed_by"),
+            "{e}"
+        );
+        // Clean commit and a full record: accepted
+        let accepted = |d: &mut Value| {
+            d["review"] = json!("REVIEWED");
+            d["environment"]["dirty"] = json!(false);
+            d["review_record"] = json!({"reviewed_by": "maintainer", "reviewed_on": "2026-12-12",
+                                        "decision_record": "docs/review/accuracy-policy-decisions.md"});
+        };
+        assert!(check(&accepted).is_ok());
+        // An abbreviated commit or an empty field is refused
+        let e = check(&|d| {
+            accepted(d);
+            d["environment"]["commit"] = json!("971cae0");
+        })
+        .unwrap_err()
+        .join("\n");
+        assert!(e.contains("full commit hash"), "{e}");
+        let e = check(&|d| {
+            accepted(d);
+            d["review_record"]["reviewed_by"] = json!(" ");
+        })
+        .unwrap_err()
+        .join("\n");
+        assert!(e.contains("review_record.reviewed_by"), "{e}");
+        // A review record on a pending baseline is a contradiction
+        let e = check(&|d| d["review_record"] = json!({}))
+            .unwrap_err()
+            .join("\n");
+        assert!(e.contains("not REVIEWED"), "{e}");
+        // The tracked second-pass baseline was made on a clean commit
+        let BaselineFile::Document(second) = baseline_file(SECOND_PASS) else {
+            panic!("the second-pass baseline must be a readable document");
+        };
+        assert_eq!(second["environment"]["dirty"], json!(false));
+        assert_eq!(second["review"], json!("REVIEW_PENDING"));
+    }
+
+    /// H09: a manifest-only change (such as review_status) is still incomparable, but the reason
+    /// says that the split files are the same.
+    #[test]
+    fn manifest_only_change_is_named() {
+        let gate = gate_with(
+            Profile::Smoke,
+            |b| b["dataset"]["manifest_sha256"] = json!("b".repeat(64)),
+            |_| {},
+        );
+        stops(&gate, "the split files are identical");
+        let gate = gate_with(
+            Profile::Smoke,
+            |b| {
+                b["dataset"]["manifest_sha256"] = json!("b".repeat(64));
+                b["dataset"]["splits"][0]["sha256"] = json!("c".repeat(64));
+            },
+            |_| {},
+        );
+        assert!(!gate.passes());
+        assert!(
+            !gate
+                .errors
+                .join("\n")
+                .contains("the split files are identical")
+        );
+    }
+
     /// H02: the statuses on the real payloads. The baseline's review is outside its digest, so a
     /// person can set it without remeasuring; the dataset's is in the manifest (see the
     /// provenance protocol in `docs/accuracy-lab.md`).
@@ -1183,6 +1310,12 @@ mod gate_scenarios {
         let run = |dataset_review: &str, baseline_review: &str| {
             let mut document = f.document.clone();
             document["review"] = json!(baseline_review);
+            if baseline_review == "REVIEWED" {
+                // What a real acceptance carries (H09): a clean measurement and a review record
+                document["environment"]["dirty"] = json!(false);
+                document["review_record"] = json!({"reviewed_by": "maintainer",
+                    "reviewed_on": "2026-12-12", "decision_record": "docs/review/accuracy-policy-decisions.md"});
+            }
             let mut current = f.smoke.clone();
             current["dataset"]["review_status"] = json!(dataset_review);
             gate::evaluate(
@@ -1207,9 +1340,26 @@ mod gate_scenarios {
         );
         let reviewed = run("REVIEWED", "REVIEWED");
         assert_eq!(reviewed.overall_status, "PASS");
+        // REVIEWED without the provenance of an acceptance is an invalid baseline, not a PASS
+        let mut bare = f.document.clone();
+        bare["review"] = json!("REVIEWED");
+        let mut current = f.smoke.clone();
+        current["dataset"]["review_status"] = json!("REVIEWED");
+        let gate = gate::evaluate(
+            &BaselineFile::Document(bare),
+            &current,
+            &Order::smoke(),
+            &f.expected,
+            Need::Required,
+        );
+        assert_eq!(gate.comparison_status, "INVALID_BASELINE");
+        assert_eq!(gate.overall_status, "FAIL");
         // A regression is FAIL whatever the reviews say
         let mut document = f.document.clone();
         document["review"] = json!("REVIEWED");
+        document["environment"]["dirty"] = json!(false);
+        document["review_record"] = json!({"reviewed_by": "maintainer",
+            "reviewed_on": "2026-12-12", "decision_record": "docs/review/accuracy-policy-decisions.md"});
         let mut current = f.smoke.clone();
         current["dataset"]["review_status"] = json!("REVIEWED");
         let failed = run_mut(&mut current, "development", "canonical");

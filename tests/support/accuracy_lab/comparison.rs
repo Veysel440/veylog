@@ -195,7 +195,26 @@ pub fn compare(baseline: &Value, current: &Value) -> Value {
         reasons.push("engine settings differ".to_owned());
     }
     if !same(&["dataset", "manifest_sha256"]) || baseline["dataset"]["manifest_sha256"].is_null() {
-        reasons.push("dataset manifest SHA-256 differs".to_owned());
+        // Still incomparable, but say whether only the manifest changed (H09): the same split
+        // files under another manifest is a metadata change such as review_status, not new data
+        let files = |p: &Value| -> Vec<Value> {
+            p["dataset"]["splits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| json!([s["name"], s["sha256"]]))
+                .collect()
+        };
+        if !files(baseline).is_empty() && files(baseline) == files(current) {
+            reasons.push(
+                "dataset manifest SHA-256 differs; the split files are identical, so the change \
+                 is in the manifest only (metadata such as review_status, or the cases file): \
+                 write and review a new baseline candidate"
+                    .to_owned(),
+            );
+        } else {
+            reasons.push("dataset manifest SHA-256 differs".to_owned());
+        }
     }
     let base_runs = runs_by_key("baseline", baseline, &mut reasons);
     let current_runs = runs_by_key("current", current, &mut reasons);

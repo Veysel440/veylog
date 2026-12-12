@@ -62,8 +62,12 @@ const RUN_FIELDS: [&str; 17] = [
     "cases",
 ];
 
-/// The keys of a baseline document, exactly.
+/// The keys every baseline document has.
 const BASELINE_KEYS: [&str; 5] = ["environment", "note", "payload", "payload_sha256", "review"];
+/// The key a person adds when accepting a baseline (H09); required for `REVIEWED`.
+const REVIEW_RECORD: &str = "review_record";
+/// The fields of a review record, all non-empty strings.
+const REVIEW_RECORD_FIELDS: [&str; 3] = ["reviewed_by", "reviewed_on", "decision_record"];
 
 /// The review values a person may set; nothing else is accepted.
 pub const REVIEW_VALUES: [&str; 2] = ["REVIEW_PENDING", "REVIEWED"];
@@ -471,13 +475,42 @@ pub fn validate_baseline(
         }
     }
     for key in object.keys() {
-        if !BASELINE_KEYS.contains(&key.as_str()) {
+        if !BASELINE_KEYS.contains(&key.as_str()) && key != REVIEW_RECORD {
             errors.push(format!("baseline: unknown key {key}"));
         }
     }
     let review = document["review"].as_str().unwrap_or("").to_owned();
     if !REVIEW_VALUES.contains(&review.as_str()) {
         errors.push(format!("baseline: unknown review {:?}", document["review"]));
+    }
+    // Provenance (H09): an accepted baseline was measured on a clean, known commit and says who
+    // accepted it, when, and where the decision is written. A pending one may carry the history
+    // of how it was made (the v1 baseline was measured on a dirty tree) and is kept as evidence.
+    let environment = &document["environment"];
+    if review == "REVIEWED" {
+        let commit = environment["commit"].as_str().unwrap_or("");
+        if !(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())) {
+            errors.push("baseline: a REVIEWED baseline needs the full commit hash".to_owned());
+        }
+        if environment["dirty"] != Value::Bool(false) {
+            errors.push(
+                "baseline: a REVIEWED baseline must be measured on a clean working tree".to_owned(),
+            );
+        }
+        for field in REVIEW_RECORD_FIELDS {
+            if document[REVIEW_RECORD][field]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                errors.push(format!(
+                    "baseline: a REVIEWED baseline needs {REVIEW_RECORD}.{field}"
+                ));
+            }
+        }
+    } else if object.contains_key(REVIEW_RECORD) {
+        errors.push(format!(
+            "baseline: {REVIEW_RECORD} on a baseline that is not REVIEWED"
+        ));
     }
     let payload = document["payload"].clone();
     let digest = sha256_hex(report::canonical(&payload).as_bytes());
