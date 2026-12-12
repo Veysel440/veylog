@@ -17,6 +17,10 @@
 //!   dominate, not Drain.
 //! - `malformed`: junk lines, invalid times, half JSON, BOM, control characters, 2–20 KB lines,
 //!   unknown levels, written wildcards and empty lines.
+//! - `semantic_codes`: HTTP statuses, SQLSTATEs with driver codes, cURL errors and SMTP replies
+//!   around variable IDs, URLs and durations, plus numbers that are not codes (user IDs, ports,
+//!   attempts): what the semantic codes of Faz 02A look at.
+//! - `json_heavy`: messages that end in a compact JSON object of varying keys and values.
 #![allow(dead_code)]
 
 use std::fmt::Write;
@@ -191,6 +195,92 @@ pub fn high_cardinality(n: usize) -> Vec<(String, &'static str)> {
                 tokens.push(format!("id={}", rng.between(1, 10_000_000)));
             }
             (tokens.join(" "), *rng.pick(LEVELS))
+        })
+        .collect()
+}
+
+/// (message, level) pairs of the `semantic_codes` workload.
+pub fn semantic_codes(n: usize) -> Vec<(String, &'static str)> {
+    let mut rng = Rng::new(7);
+    let hosts = [
+        "api.payments.test",
+        "api.catalog.test",
+        "hooks.example.test",
+        "erp.example.test",
+    ];
+    (0..n)
+        .map(|_| {
+            let id = rng.between(1, 1_000_000);
+            let host = *rng.pick(&hosts);
+            let message = match rng.below(10) {
+                0 | 1 => format!(
+                    "HTTP request to https://{host}/v1/orders/{id} returned status {}",
+                    rng.pick(&[200, 201, 404, 409, 422, 500, 502, 503])
+                ),
+                2 => format!(
+                    "HTTP request returned status code {}: {{\"error\":\"failed\",\"id\":{id}}}",
+                    rng.pick(&[400, 404, 429, 500, 503])
+                ),
+                3 => format!(
+                    "SQLSTATE[{}]: Integrity constraint violation: {} Duplicate entry '{id}' for key 'orders.reference'",
+                    "23000",
+                    rng.pick(&[1062, 1048, 1452])
+                ),
+                4 => format!(
+                    "Retrying transaction after SQLSTATE[{}] attempt {} of {}",
+                    rng.pick(&["40001] (1213)", "HY000] (1205)"]),
+                    rng.between(1, 5),
+                    rng.between(5, 10)
+                ),
+                5 => format!(
+                    "cURL error {}: Operation failed after {} milliseconds for https://{host}/v1/charges/{id}",
+                    rng.pick(&[6, 7, 28, 35]),
+                    rng.between(100, 30_000)
+                ),
+                6 => format!(
+                    "SMTP error {} for user{id}@example.test: {}",
+                    rng.pick(&[421, 450, 550, 554]),
+                    rng.pick(&["mailbox unavailable", "try again later"])
+                ),
+                7 => format!("User {id} not found"),
+                8 => format!("Connection refused on port {}", rng.between(1, 65_535)),
+                _ => format!(
+                    "Import row {id} rejected: SQLSTATE[23000] code {}",
+                    rng.pick(&[1062, 1452, 1048])
+                ),
+            };
+            (message, *rng.pick(LEVELS))
+        })
+        .collect()
+}
+
+/// (message, level) pairs of the `json_heavy` workload.
+pub fn json_heavy(n: usize) -> Vec<(String, &'static str)> {
+    let mut rng = Rng::new(8);
+    let events = [
+        "order.paid",
+        "order.refunded",
+        "shipment.created",
+        "user.login",
+    ];
+    (0..n)
+        .map(|_| {
+            let id = rng.between(1, 1_000_000);
+            let event = *rng.pick(&events);
+            let message = match rng.below(3) {
+                0 => format!("Webhook payload received {{\"event\":\"{event}\",\"id\":{id}}}"),
+                1 => format!(
+                    "Order created {{\"id\":{id},\"total\":{}.{:02},\"currency\":\"TRY\"}}",
+                    rng.between(1, 9_999),
+                    rng.below(100)
+                ),
+                _ => format!(
+                    "Validation failed {{\"field\":\"{}\",\"rule\":\"{}\",\"id\":{id}}}",
+                    rng.pick(&["email", "name", "phone"]),
+                    rng.pick(&["required", "unique", "max"])
+                ),
+            };
+            (message, *rng.pick(LEVELS))
         })
         .collect()
 }

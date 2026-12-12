@@ -51,12 +51,17 @@ struct Masked {
 }
 
 fn masked(messages: &[(String, &'static str)]) -> Masked {
+    masked_with(messages, false)
+}
+
+/// `masked`, with or without semantic codes (`mask::mask_with`).
+fn masked_with(messages: &[(String, &'static str)], semantic_codes: bool) -> Masked {
     let mut by_text: HashMap<String, usize> = HashMap::new();
     let mut texts = Vec::new();
     let ids = messages
         .iter()
         .map(|(message, _)| {
-            let m = mask::mask(message);
+            let m = mask::mask_with(message, semantic_codes);
             match by_text.get(m.as_ref()) {
                 Some(&id) => id,
                 None => {
@@ -74,7 +79,12 @@ fn masked(messages: &[(String, &'static str)]) -> Masked {
 /// Clusters every message in order; the second pass if a variable position was found, as the
 /// store does. Returns the number of clusters.
 fn cluster_all(input: &Masked) -> usize {
-    let mut clusterer = Clusterer::new(Settings::default());
+    cluster_all_with(input, &Settings::default())
+}
+
+/// `cluster_all` with other settings.
+fn cluster_all_with(input: &Masked, settings: &Settings) -> usize {
+    let mut clusterer = Clusterer::new(settings.clone());
     for &id in &input.ids {
         clusterer.add(id, &input.texts[id]);
     }
@@ -95,6 +105,7 @@ fn bench_mask(c: &mut Criterion) {
         ("high_cardinality", workloads::high_cardinality(10_000)),
         ("long_messages", workloads::long_messages(2_000)),
         ("realistic", workloads::realistic(10_000)),
+        ("semantic_codes", workloads::semantic_codes(10_000)),
     ] {
         let bytes: usize = messages.iter().map(|(m, _)| m.len()).sum();
         group.throughput(Throughput::Bytes(bytes as u64));
@@ -106,6 +117,20 @@ fn bench_mask(c: &mut Criterion) {
                     let mut masked_len = 0;
                     for (message, _) in messages {
                         masked_len += mask::mask(black_box(message)).len();
+                    }
+                    masked_len
+                })
+            },
+        );
+        // Faz 02A: the same messages with semantic codes kept (`mask::mask_with`)
+        group.bench_with_input(
+            BenchmarkId::new(name, "semantic"),
+            &messages,
+            |b, messages| {
+                b.iter(|| {
+                    let mut masked_len = 0;
+                    for (message, _) in messages {
+                        masked_len += mask::mask_with(black_box(message), true).len();
                     }
                     masked_len
                 })
@@ -182,5 +207,64 @@ fn bench_passes(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_mask, bench_drain, bench_passes);
+/// Faz 02A: the default engine and the engine with semantic codes, masking and clustering
+/// together (what the store does per record), on the same input. Filter with
+/// `cargo bench --bench drain -- semantic`.
+fn bench_semantic(c: &mut Criterion) {
+    let mut group = c.benchmark_group("semantic");
+    group.sample_size(10);
+    group.warm_up_time(Duration::from_secs(1));
+    let semantic = Settings {
+        semantic_codes: true,
+        ..Settings::default()
+    };
+    for (name, n, messages) in [
+        ("realistic", 100_000, workloads::realistic(100_000)),
+        ("repeated", 100_000, workloads::repeated(100_000)),
+        (
+            "high_cardinality",
+            20_000,
+            workloads::high_cardinality(20_000),
+        ),
+        ("semantic_codes", 10_000, workloads::semantic_codes(10_000)),
+        (
+            "semantic_codes",
+            100_000,
+            workloads::semantic_codes(100_000),
+        ),
+        (
+            "semantic_codes",
+            300_000,
+            workloads::semantic_codes(300_000),
+        ),
+        ("json_heavy", 100_000, workloads::json_heavy(100_000)),
+        ("long_messages", 20_000, workloads::long_messages(20_000)),
+    ] {
+        group.throughput(Throughput::Elements(n as u64));
+        for (engine, settings) in [
+            ("default", Settings::default()),
+            ("semantic", semantic.clone()),
+        ] {
+            group.bench_with_input(
+                BenchmarkId::new(format!("{name}/{engine}"), n),
+                &messages,
+                |b, messages| {
+                    b.iter(|| {
+                        let input = masked_with(black_box(messages), settings.semantic_codes);
+                        cluster_all_with(&input, &settings)
+                    })
+                },
+            );
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_mask,
+    bench_drain,
+    bench_passes,
+    bench_semantic
+);
 criterion_main!(benches);
