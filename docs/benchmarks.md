@@ -31,6 +31,13 @@ clustering behaviour fails it and has to be deliberate. Note the difference betw
 kinds of correctness: a group can be assigned to one cluster correctly while its template still
 shows `<NUM>` where the expected pattern keeps a code, and the other way round.
 
+**Accuracy Lab** (`tests/accuracy_lab.rs`, see [accuracy-lab.md](accuracy-lab.md)): the same
+kind of measurement on a larger versioned dataset (`tests/data/accuracy_lab/v1`, 583 synthetic
+records in 149 groups, two splits, 93 critical cases), in eight input orders, with exact-group,
+strict template, rare-group and critical-case metrics next to the pairwise ones, a JSON and
+Markdown report and a baseline comparison. It also runs the legacy set and reproduces the
+numbers below.
+
 ## Workloads
 
 All workloads are deterministic (`benches/support/workloads.rs`, fixed seeds), so two runs see
@@ -55,6 +62,7 @@ cargo bench --bench drain -- --baseline before          # after it: criterion pr
 cargo bench --bench end_to_end
 scripts/measure_memory.sh                               # Linux; needs /usr/bin/time
 cargo test --test accuracy -- --nocapture               # prints the metrics and the misses
+cargo test --test accuracy_lab full_profile -- --ignored --exact --nocapture   # lab, all orders
 ```
 
 Rules for comparing: same machine, same Rust version, release profile, no other load; a
