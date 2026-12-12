@@ -209,10 +209,11 @@ validates both, fail-closed, before and around the comparison.
   split of the dataset × every full-profile order, once each, nothing else.
 - **A payload** (baseline or current): schema and protocol keys, settings, known split and order
   IDs, the seed that belongs to the order, record and group counts equal to the dataset's,
-  cluster counts in range, every required metric present with numerator ≤ denominator and a
-  `value` that matches it, ratios consistent with the pair counts and the group counts
-  (precision, recall, F1, strict template, exact groups, must/cannot-link from the case
-  lists), merge and split lists consistent with their counts, every critical case of the split
+  cluster counts in range, every required metric present with numerator ≤ denominator and, where
+  present, a `value` that matches it (the baseline keeps exact ratios only), ratios consistent with the pair counts and the group counts
+  (precision, recall, F1 and strict template in full; the denominators of exact groups, legacy
+  template and record grouping; must/cannot-link from the case lists; rare groups and
+  singletons only numerator ≤ denominator), every run `COMPLETED`, merge and split lists consistent with their counts, every critical case of the split
   exactly once and not both passed and failed, and the manifest digest of the dataset.
 - **The profile matrix**: the current payload must hold exactly the profile's runs (smoke: 2
   splits × `canonical`, `shuffle-42`; full: 2 × 8). The baseline's other runs are allowed to be
@@ -239,8 +240,12 @@ five statuses apart:
 
 `overall_status`: execution not run → `NOT_RUN`; execution failed, a regression, an invalid or a
 missing baseline → `FAIL`; incomparable → `INCOMPARABLE`; identical with **both** the dataset and
-the baseline reviewed → `PASS`; otherwise (identical or changed while a review is pending)
-`REVIEW_PENDING`. Any remaining validation error turns `PASS`/`REVIEW_PENDING` into `FAIL`.
+the baseline reviewed → `PASS`; changed with both reviewed → `FAIL` (an accepted baseline must
+be replaced by a reviewed new one); otherwise (identical or changed while a review is pending)
+`REVIEW_PENDING`. While the review is pending, a change that is not a regression (for example a
+lower F1 with no new merge, split or failing case) passes the gate and is reported, not
+stopped: that is the price of not having accepted numbers yet. A payload without a run list is
+`FAILED`, not `NOT_RUN`. Any remaining validation error turns `PASS`/`REVIEW_PENDING` into `FAIL`.
 The gated profiles pass only on `PASS` or `REVIEW_PENDING` without errors; `INCOMPARABLE` fails
 them. The payload's `status` field is the overall status; `REPORT_SCHEMA_VERSION` stays 1 on
 purpose, so that the tracked v1 baseline stays comparable (the comparison does not read

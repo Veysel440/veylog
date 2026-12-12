@@ -3,7 +3,7 @@
 //! `serde_json::Value` keeps the last of two equal keys and says nothing: a record with
 //! `group_id` twice is read as if it had one. This module walks the JSON text once, following the
 //! grammar of RFC 8259, and reports the first object that has a key twice. Keys are compared
-//! after unescaping, so `"group_id"` and `"group_id"` are the same key; equal keys in
+//! after unescaping, so `"group_id"` and `"group\u005fid"` are the same key; equal keys in
 //! different objects are fine. Strings are read as strings, so JSON-like text inside a string
 //! value is never taken for a key.
 //!
@@ -62,7 +62,7 @@ impl Scanner<'_> {
     }
 
     fn value(&mut self, path: &str, depth: usize) -> Result<(), String> {
-        if depth > MAX_DEPTH {
+        if depth >= MAX_DEPTH {
             return Err(self.error("nesting too deep"));
         }
         match self.peek() {
@@ -278,13 +278,19 @@ mod tests {
     #[test]
     fn escaped_equivalent_keys_are_the_same_key() {
         for text in [
-            r#"{"group_id":1,"group_id":2}"#,
-            r#"{"a":1,"a":2}"#,
+            r#"{"group_id":1,"group\u005fid":2}"#,
+            r#"{"\u0061":1,"a":2}"#,
             r#"{"\/x":1,"/x":2}"#,
-            r#"{"😀":1,"😀":2}"#,
+            // A surrogate pair is the character it encodes, in both cases of hex digits
+            r#"{"\ud83d\ude00":1,"😀":2}"#,
+            r#"{"\uD83D\uDE00":1,"\ud83d\ude00":2}"#,
         ] {
             assert!(duplicate(text).contains("duplicate key"), "{text}");
         }
+        // Different characters are different keys; a lone surrogate is invalid
+        check(r#"{"\ud83d\ude00":1,"\ud83d\ude01":2}"#).unwrap();
+        assert!(check(r#"{"\ud83d":1}"#).is_err());
+        assert!(check(r#"{"\ude00":1}"#).is_err());
     }
 
     #[test]
@@ -336,8 +342,14 @@ mod tests {
     fn deep_nesting_is_rejected_not_overflowed() {
         let deep = "[".repeat(100_000) + &"]".repeat(100_000);
         assert!(check(&deep).unwrap_err().contains("too deep"));
-        let fine = "[".repeat(100) + &"]".repeat(100);
+        // Not looser than serde_json: what serde_json reads (127 levels) passes, and a depth
+        // serde_json refuses is refused here too
+        let fine = "[".repeat(127) + &"]".repeat(127);
         check(&fine).unwrap();
+        serde_json::from_str::<serde_json::Value>(&fine).unwrap();
+        let over = "[".repeat(129) + &"]".repeat(129);
+        assert!(check(&over).unwrap_err().contains("too deep"));
+        assert!(serde_json::from_str::<serde_json::Value>(&over).is_err());
     }
 
     #[test]

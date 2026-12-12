@@ -211,9 +211,11 @@ fn source_format_profile() {
         baseline["fixture_version"], candidate["fixture_version"],
         "baseline of another fixture"
     );
-    assert!(
-        ["REVIEW_PENDING", "REVIEWED"].contains(&baseline["review"].as_str().unwrap_or("")),
-        "baseline review status is not valid"
+    // This baseline has no provenance record yet (H09 applies to the lab baselines): until it
+    // has one, it can only be pending
+    assert_eq!(
+        baseline["review"], "REVIEW_PENDING",
+        "the source-format baseline can only be REVIEW_PENDING: it has no provenance record"
     );
     let by_name = |doc: &Value| -> BTreeMap<String, Value> {
         let list = doc["scenarios"].as_array().expect("baseline scenarios");

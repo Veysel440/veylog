@@ -1274,6 +1274,28 @@ mod gate_scenarios {
         assert_eq!(second["review"], json!("REVIEW_PENDING"));
     }
 
+    /// Independent review findings: a failed run in the baseline and a current payload without a
+    /// run list are errors, not a reference or "not run".
+    #[test]
+    fn run_status_and_run_list_are_required() {
+        let gate = gate_with(
+            Profile::Smoke,
+            |b| b["runs"][3]["status"] = json!("FAILED"),
+            |_| {},
+        );
+        stops(&gate, "status is not COMPLETED");
+        let gate = gate_with(
+            Profile::Smoke,
+            |_| {},
+            |c| {
+                c.as_object_mut().unwrap().remove("runs");
+            },
+        );
+        assert_eq!(gate.execution_status, "FAILED");
+        assert_eq!(gate.overall_status, "FAIL");
+        assert!(!gate.passes());
+    }
+
     /// H09: a manifest-only change (such as review_status) is still incomparable, but the reason
     /// says that the split files are the same.
     #[test]

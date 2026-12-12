@@ -247,6 +247,10 @@ fn validate_run(at: &str, run: &Value, expected: &Expectation, errors: &mut Vec<
     let split = run["split"].as_str().unwrap_or("");
     let order = run["order_id"].as_str().unwrap_or("");
     let at = format!("{at} ({split} {order})");
+    // A baseline run that failed is no reference; a current one fails the execution
+    if run["status"] != "COMPLETED" {
+        errors.push(format!("{at}: status is not COMPLETED"));
+    }
     let Some(split_expected) = expected.splits.get(split) else {
         errors.push(format!("{at}: unknown split {split:?}"));
         return;
@@ -329,6 +333,8 @@ fn validate_run(at: &str, run: &Value, expected: &Expectation, errors: &mut Vec<
         };
         match (count(&ratio["numerator"]), count(&ratio["denominator"])) {
             (Some(n), Some(d)) if n <= d => {
+                // `value` is optional: the baseline (`comparison::view`) keeps the exact ratio only,
+                // and the comparison never reads `value`; where present it must match
                 if let Some(value) = ratio.get("value") {
                     let expected_value = (d > 0).then(|| n as f64 / d as f64);
                     let ok = match (value.as_f64(), expected_value) {
@@ -619,6 +625,9 @@ pub fn overall_status(
         "REGRESSION" | "INVALID_BASELINE" | "MISSING_BASELINE" => "FAIL",
         "INCOMPARABLE" => "INCOMPARABLE",
         "IDENTICAL" if dataset_review == "REVIEWED" && baseline_review == "REVIEWED" => "PASS",
+        // Against an accepted baseline any change fails until a new one is reviewed: a lower
+        // metric must not pass just because it is not a regression by the comparison's rules
+        "CHANGED" if dataset_review == "REVIEWED" && baseline_review == "REVIEWED" => "FAIL",
         "IDENTICAL" | "CHANGED" | "NOT_RUN" => "REVIEW_PENDING",
         _ => "FAIL",
     }
@@ -644,8 +653,14 @@ pub fn evaluate(
     }
 
     // The current payload: valid, and exactly the profile's matrix
-    let runs = current["runs"].as_array().map_or(0, Vec::len);
-    let mut execution_status = if runs == 0 { "NOT_RUN" } else { "COMPLETED" };
+    // Not run: an empty run list. A payload without a run list is not "not run" but invalid.
+    let runs = current["runs"].as_array().map(Vec::len);
+    let mut execution_status = match runs {
+        Some(0) => "NOT_RUN",
+        Some(_) => "COMPLETED",
+        None => "FAILED",
+    };
+    let runs = runs.unwrap_or(0);
     let mut current_errors = validate_payload(current, expected);
     // The current payload measures this dataset (the baseline's digest is the comparison's
     // business: a different one there is INCOMPARABLE, not invalid)
@@ -756,8 +771,9 @@ pub fn evaluate(
         &baseline_review_status,
         &comparison_status,
     );
-    // Any error left (coverage, invalid review values) fails the gate whatever the statuses say
-    if !errors.is_empty() && matches!(overall, "PASS" | "REVIEW_PENDING") {
+    // Any error left (coverage, invalid review values, a bad baseline next to a run that did not
+    // happen) fails the gate whatever the statuses say
+    if !errors.is_empty() && matches!(overall, "PASS" | "REVIEW_PENDING" | "NOT_RUN") {
         overall = "FAIL";
     }
     Gate {
@@ -801,10 +817,12 @@ mod tests {
                 "REVIEW_PENDING",
             ),
             ("COMPLETED", "REVIEWED", "REVIEWED", "IDENTICAL", "PASS"),
+            // A change against an accepted baseline fails until a new one is reviewed
+            ("COMPLETED", "REVIEWED", "REVIEWED", "CHANGED", "FAIL"),
             (
                 "COMPLETED",
-                "REVIEWED",
-                "REVIEWED",
+                "REVIEW_PENDING",
+                "REVIEW_PENDING",
                 "CHANGED",
                 "REVIEW_PENDING",
             ),
