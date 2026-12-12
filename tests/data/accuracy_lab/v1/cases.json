@@ -1,0 +1,1280 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "case_id": "ml-001",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-http-001",
+        "dev-http-004"
+      ],
+      "reason": "same 404 event for a different host and path",
+      "tags": [
+        "http",
+        "url"
+      ]
+    },
+    {
+      "case_id": "ml-002",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-database-001",
+        "dev-database-005"
+      ],
+      "reason": "same duplicate-key error for another order reference and user",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "ml-003",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-database-033",
+        "dev-database-038"
+      ],
+      "reason": "same PostgreSQL unique violation for another e-mail address",
+      "tags": [
+        "sqlstate",
+        "email"
+      ]
+    },
+    {
+      "case_id": "ml-004",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-database-016",
+        "dev-database-019"
+      ],
+      "reason": "same deadlock with different balance and id",
+      "tags": [
+        "sqlstate",
+        "sql"
+      ]
+    },
+    {
+      "case_id": "ml-005",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-sql-001",
+        "dev-sql-004"
+      ],
+      "reason": "same SELECT with a different duration and customer id",
+      "tags": [
+        "sql",
+        "measurement"
+      ]
+    },
+    {
+      "case_id": "ml-006",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-curl-001",
+        "dev-curl-003"
+      ],
+      "reason": "same cURL 28 timeout against a different host",
+      "tags": [
+        "curl",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "ml-007",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-curl-009",
+        "dev-curl-013"
+      ],
+      "reason": "same cURL 7 refusal from another IP and port",
+      "tags": [
+        "curl",
+        "ip"
+      ]
+    },
+    {
+      "case_id": "ml-008",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-auth-001",
+        "dev-auth-010"
+      ],
+      "reason": "same successful login for another user id and IP",
+      "tags": [
+        "auth",
+        "ip"
+      ]
+    },
+    {
+      "case_id": "ml-009",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-queue-001",
+        "dev-queue-002"
+      ],
+      "reason": "job class names are variables in this family",
+      "tags": [
+        "queue",
+        "job-class"
+      ]
+    },
+    {
+      "case_id": "ml-010",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-queue-009",
+        "dev-queue-013"
+      ],
+      "reason": "same dispatch on the emails queue with a different UUID and job class",
+      "tags": [
+        "queue",
+        "uuid"
+      ]
+    },
+    {
+      "case_id": "ml-011",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-cache-001",
+        "dev-cache-009"
+      ],
+      "reason": "same Redis refusal on another node",
+      "tags": [
+        "cache",
+        "ip"
+      ]
+    },
+    {
+      "case_id": "ml-012",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-api-001",
+        "dev-api-002"
+      ],
+      "reason": "20ms and 200ms are the same latency event",
+      "tags": [
+        "measurement"
+      ]
+    },
+    {
+      "case_id": "ml-013",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-json-001",
+        "dev-json-004"
+      ],
+      "reason": "same webhook log line with a different JSON payload",
+      "tags": [
+        "json"
+      ]
+    },
+    {
+      "case_id": "ml-014",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-unicode-001",
+        "dev-unicode-008"
+      ],
+      "reason": "same Turkish login message for another user and IP",
+      "tags": [
+        "unicode",
+        "turkish",
+        "ip"
+      ]
+    },
+    {
+      "case_id": "ml-015",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-unicode-020",
+        "dev-unicode-023"
+      ],
+      "reason": "same refund message with different customer names (Turkish letters)",
+      "tags": [
+        "unicode",
+        "turkish"
+      ]
+    },
+    {
+      "case_id": "ml-016",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-long-001",
+        "dev-long-005"
+      ],
+      "reason": "same long message with different order, item count and total",
+      "tags": [
+        "long"
+      ]
+    },
+    {
+      "case_id": "ml-017",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-ids-001",
+        "dev-ids-009"
+      ],
+      "reason": "same event with a different UUID and e-mail address",
+      "tags": [
+        "uuid",
+        "email"
+      ]
+    },
+    {
+      "case_id": "ml-018",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-payment-001",
+        "dev-payment-006"
+      ],
+      "reason": "same success with a different intent id and amount",
+      "tags": [
+        "success-failure"
+      ]
+    },
+    {
+      "case_id": "ml-019",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-literal-001",
+        "dev-literal-003"
+      ],
+      "reason": "literal '*' tokens shared, interval and command differ",
+      "tags": [
+        "literal-wildcard"
+      ]
+    },
+    {
+      "case_id": "ml-020",
+      "kind": "must_link",
+      "split": "development",
+      "records": [
+        "dev-mail-001",
+        "dev-mail-006"
+      ],
+      "reason": "mailable class names are variables",
+      "tags": [
+        "email",
+        "job-class"
+      ]
+    },
+    {
+      "case_id": "ml-021",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-http-001",
+        "eval-http-007"
+      ],
+      "reason": "same 404 with a different JSON body",
+      "tags": [
+        "http",
+        "json"
+      ]
+    },
+    {
+      "case_id": "ml-022",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-http-018",
+        "eval-http-027"
+      ],
+      "reason": "same access-log row for another client, order and duration",
+      "tags": [
+        "http",
+        "ip",
+        "measurement"
+      ]
+    },
+    {
+      "case_id": "ml-023",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-http-038",
+        "eval-http-040"
+      ],
+      "reason": "same view error on a Unix and a Windows machine",
+      "tags": [
+        "path"
+      ]
+    },
+    {
+      "case_id": "ml-024",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-001",
+        "eval-database-008"
+      ],
+      "reason": "same retry with different attempt counters",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "ml-025",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-015",
+        "eval-database-020"
+      ],
+      "reason": "same rejected import with a different row number",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "ml-026",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-sql-001",
+        "eval-sql-005"
+      ],
+      "reason": "same SELECT with a different duration and user id",
+      "tags": [
+        "sql",
+        "measurement"
+      ]
+    },
+    {
+      "case_id": "ml-027",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-curl-001",
+        "eval-curl-007"
+      ],
+      "reason": "same cURL 28 timeout with different counters",
+      "tags": [
+        "curl",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "ml-028",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-auth-001",
+        "eval-auth-010"
+      ],
+      "reason": "same login for another e-mail and IP",
+      "tags": [
+        "auth",
+        "email",
+        "ip"
+      ]
+    },
+    {
+      "case_id": "ml-029",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-queue-001",
+        "eval-queue-004"
+      ],
+      "reason": "same timeout on queue media for a different job class",
+      "tags": [
+        "queue",
+        "job-class"
+      ]
+    },
+    {
+      "case_id": "ml-030",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-cache-001",
+        "eval-cache-008"
+      ],
+      "reason": "same Redis timeout on another node",
+      "tags": [
+        "cache",
+        "timeout",
+        "ip"
+      ]
+    },
+    {
+      "case_id": "ml-031",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-api-002",
+        "eval-api-003"
+      ],
+      "reason": "20ms and 200ms are the same latency event",
+      "tags": [
+        "measurement"
+      ]
+    },
+    {
+      "case_id": "ml-032",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-json-001",
+        "eval-json-005"
+      ],
+      "reason": "same event, JSON payload with an extra key",
+      "tags": [
+        "json"
+      ]
+    },
+    {
+      "case_id": "ml-033",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-unicode-001",
+        "eval-unicode-007"
+      ],
+      "reason": "same Turkish payment message with other order and amount",
+      "tags": [
+        "unicode",
+        "turkish"
+      ]
+    },
+    {
+      "case_id": "ml-034",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-unicode-015",
+        "eval-unicode-016"
+      ],
+      "reason": "discount codes (with Turkish letters) are variables",
+      "tags": [
+        "unicode",
+        "turkish"
+      ]
+    },
+    {
+      "case_id": "ml-035",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-long-001",
+        "eval-long-003"
+      ],
+      "reason": "same long message with different tenant and counters",
+      "tags": [
+        "long"
+      ]
+    },
+    {
+      "case_id": "ml-036",
+      "kind": "must_link",
+      "split": "evaluation",
+      "records": [
+        "eval-ids-001",
+        "eval-ids-008"
+      ],
+      "reason": "same session start with a different UUID, user and IP",
+      "tags": [
+        "uuid",
+        "ip"
+      ]
+    },
+    {
+      "case_id": "cl-001",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-http-001",
+        "dev-http-011"
+      ],
+      "reason": "404 vs 500",
+      "tags": [
+        "http",
+        "semantic-code"
+      ]
+    },
+    {
+      "case_id": "cl-002",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-http-011",
+        "dev-http-016"
+      ],
+      "reason": "500 vs 503 for the same URL",
+      "tags": [
+        "http",
+        "semantic-code"
+      ]
+    },
+    {
+      "case_id": "cl-003",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-http-002",
+        "dev-http-018"
+      ],
+      "reason": "404 vs 503",
+      "tags": [
+        "http",
+        "semantic-code"
+      ]
+    },
+    {
+      "case_id": "cl-004",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-http-024",
+        "dev-http-025"
+      ],
+      "reason": "GET vs DELETE method not allowed",
+      "tags": [
+        "http",
+        "same-prefix"
+      ]
+    },
+    {
+      "case_id": "cl-005",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-database-001",
+        "dev-database-009"
+      ],
+      "reason": "same SQLSTATE 23000, driver code 1062 vs 1452",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "cl-006",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-database-002",
+        "dev-database-013"
+      ],
+      "reason": "same SQLSTATE 23000, driver code 1062 vs 1048",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "cl-007",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-database-016",
+        "dev-database-021"
+      ],
+      "reason": "deadlock 40001/1213 vs lock wait timeout HY000/1205 on the same query",
+      "tags": [
+        "sqlstate",
+        "driver-code",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "cl-008",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-database-023",
+        "dev-database-027"
+      ],
+      "reason": "same code 2002, missing socket vs connection refused",
+      "tags": [
+        "driver-code",
+        "same-prefix"
+      ]
+    },
+    {
+      "case_id": "cl-009",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-sql-001",
+        "dev-sql-010"
+      ],
+      "reason": "SELECT vs UPDATE on the same table",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "case_id": "cl-010",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-sql-011",
+        "dev-sql-015"
+      ],
+      "reason": "UPDATE vs DELETE on the same table",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "case_id": "cl-011",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-curl-001",
+        "dev-curl-011"
+      ],
+      "reason": "cURL 28 vs 7 for the same endpoint",
+      "tags": [
+        "curl",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "cl-012",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-curl-009",
+        "dev-curl-015"
+      ],
+      "reason": "cURL 7 vs 6",
+      "tags": [
+        "curl"
+      ]
+    },
+    {
+      "case_id": "cl-013",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-auth-001",
+        "dev-auth-011"
+      ],
+      "reason": "login succeeded vs failed",
+      "tags": [
+        "auth",
+        "success-failure"
+      ]
+    },
+    {
+      "case_id": "cl-014",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-auth-001",
+        "dev-auth-017"
+      ],
+      "reason": "login vs logout for the same user and IP",
+      "tags": [
+        "auth",
+        "login-logout"
+      ]
+    },
+    {
+      "case_id": "cl-015",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-queue-011",
+        "dev-queue-017"
+      ],
+      "reason": "queue names are identity: emails vs default",
+      "tags": [
+        "queue"
+      ]
+    },
+    {
+      "case_id": "cl-016",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-queue-018",
+        "dev-queue-022"
+      ],
+      "reason": "different exception class",
+      "tags": [
+        "queue"
+      ]
+    },
+    {
+      "case_id": "cl-017",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-cache-001",
+        "dev-cache-010"
+      ],
+      "reason": "refused vs timed out on the same node",
+      "tags": [
+        "cache",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "cl-018",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-cache-015",
+        "dev-cache-017"
+      ],
+      "reason": "NOAUTH vs WRONGPASS on the same node",
+      "tags": [
+        "cache",
+        "auth"
+      ]
+    },
+    {
+      "case_id": "cl-019",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-cache-024",
+        "dev-cache-034"
+      ],
+      "reason": "cache hit vs miss for the same key",
+      "tags": [
+        "cache"
+      ]
+    },
+    {
+      "case_id": "cl-020",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-api-001",
+        "dev-api-010"
+      ],
+      "reason": "latency vs timeout",
+      "tags": [
+        "measurement",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "cl-021",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-json-007",
+        "dev-json-012"
+      ],
+      "reason": "same field, rule required vs unique",
+      "tags": [
+        "json"
+      ]
+    },
+    {
+      "case_id": "cl-022",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-unicode-001",
+        "dev-unicode-009"
+      ],
+      "reason": "açıldı vs kapatıldı (login vs logout)",
+      "tags": [
+        "turkish",
+        "login-logout"
+      ]
+    },
+    {
+      "case_id": "cl-023",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-unicode-013",
+        "dev-unicode-018"
+      ],
+      "reason": "payment received vs rejected (Turkish)",
+      "tags": [
+        "turkish",
+        "success-failure"
+      ]
+    },
+    {
+      "case_id": "cl-024",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-short-001",
+        "dev-short-004"
+      ],
+      "reason": "short messages differing in one word",
+      "tags": [
+        "short"
+      ]
+    },
+    {
+      "case_id": "cl-025",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-long-001",
+        "dev-long-006"
+      ],
+      "reason": "one critical word inside a long shared text",
+      "tags": [
+        "long",
+        "same-prefix"
+      ]
+    },
+    {
+      "case_id": "cl-026",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-ids-001",
+        "dev-ids-010"
+      ],
+      "reason": "emailed vs bounced",
+      "tags": [
+        "uuid",
+        "email"
+      ]
+    },
+    {
+      "case_id": "cl-027",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-payment-001",
+        "dev-payment-009"
+      ],
+      "reason": "succeeded vs failed",
+      "tags": [
+        "success-failure"
+      ]
+    },
+    {
+      "case_id": "cl-028",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-storage-005",
+        "dev-storage-006"
+      ],
+      "reason": "similar singletons",
+      "tags": [
+        "same-prefix"
+      ]
+    },
+    {
+      "case_id": "cl-029",
+      "kind": "cannot_link",
+      "split": "development",
+      "records": [
+        "dev-mail-007",
+        "dev-mail-008"
+      ],
+      "reason": "SMTP 535 vs 550",
+      "tags": [
+        "semantic-code"
+      ]
+    },
+    {
+      "case_id": "cl-030",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-http-001",
+        "eval-http-010"
+      ],
+      "reason": "404 vs 500",
+      "tags": [
+        "http",
+        "semantic-code"
+      ]
+    },
+    {
+      "case_id": "cl-031",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-http-010",
+        "eval-http-015"
+      ],
+      "reason": "500 vs 503",
+      "tags": [
+        "http",
+        "semantic-code"
+      ]
+    },
+    {
+      "case_id": "cl-032",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-http-018",
+        "eval-http-028"
+      ],
+      "reason": "access log 200 vs 404, same client",
+      "tags": [
+        "http",
+        "semantic-code"
+      ]
+    },
+    {
+      "case_id": "cl-033",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-http-028",
+        "eval-http-032"
+      ],
+      "reason": "access log 404 vs 500",
+      "tags": [
+        "http",
+        "semantic-code"
+      ]
+    },
+    {
+      "case_id": "cl-034",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-001",
+        "eval-database-009"
+      ],
+      "reason": "same retry text, deadlock vs lock wait timeout",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "cl-035",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-002",
+        "eval-database-013"
+      ],
+      "reason": "retrying vs giving up",
+      "tags": [
+        "sqlstate"
+      ]
+    },
+    {
+      "case_id": "cl-036",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-015",
+        "eval-database-021"
+      ],
+      "reason": "same SQLSTATE, code 1062 vs 1452",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "cl-037",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-017",
+        "eval-database-024"
+      ],
+      "reason": "same SQLSTATE, code 1062 vs 1048",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "cl-038",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-024",
+        "eval-database-025"
+      ],
+      "reason": "similar singletons, different SQLSTATE and code",
+      "tags": [
+        "sqlstate",
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "cl-039",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-026",
+        "eval-database-031"
+      ],
+      "reason": "PostgreSQL 40P01 vs 40001",
+      "tags": [
+        "sqlstate"
+      ]
+    },
+    {
+      "case_id": "cl-040",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-database-034",
+        "eval-database-035"
+      ],
+      "reason": "driver code 2006 vs 2013",
+      "tags": [
+        "driver-code"
+      ]
+    },
+    {
+      "case_id": "cl-041",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-sql-001",
+        "eval-sql-007"
+      ],
+      "reason": "SELECT vs UPDATE on the same table",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "case_id": "cl-042",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-sql-007",
+        "eval-sql-010"
+      ],
+      "reason": "UPDATE vs DELETE on the same table",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "case_id": "cl-043",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-curl-001",
+        "eval-curl-009"
+      ],
+      "reason": "cURL 28 vs 7",
+      "tags": [
+        "curl",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "cl-044",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-curl-015",
+        "eval-curl-016"
+      ],
+      "reason": "cURL 60 vs 52",
+      "tags": [
+        "curl"
+      ]
+    },
+    {
+      "case_id": "cl-045",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-auth-001",
+        "eval-auth-011"
+      ],
+      "reason": "logged in vs logged out, same user and IP",
+      "tags": [
+        "auth",
+        "login-logout"
+      ]
+    },
+    {
+      "case_id": "cl-046",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-auth-020",
+        "eval-auth-024"
+      ],
+      "reason": "passed vs failed, same user",
+      "tags": [
+        "auth",
+        "success-failure"
+      ]
+    },
+    {
+      "case_id": "cl-047",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-auth-027",
+        "eval-auth-031"
+      ],
+      "reason": "başarılı vs başarısız",
+      "tags": [
+        "turkish",
+        "success-failure"
+      ]
+    },
+    {
+      "case_id": "cl-048",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-queue-001",
+        "eval-queue-010"
+      ],
+      "reason": "queue names are identity: media vs default",
+      "tags": [
+        "queue"
+      ]
+    },
+    {
+      "case_id": "cl-049",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-queue-001",
+        "eval-queue-012"
+      ],
+      "reason": "same queue, different exception class",
+      "tags": [
+        "queue"
+      ]
+    },
+    {
+      "case_id": "cl-050",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-cache-001",
+        "eval-cache-009"
+      ],
+      "reason": "timed out vs refused on the same node",
+      "tags": [
+        "cache",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "cl-051",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-cache-016",
+        "eval-cache-017"
+      ],
+      "reason": "Redis LOADING vs READONLY",
+      "tags": [
+        "cache"
+      ]
+    },
+    {
+      "case_id": "cl-052",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-api-001",
+        "eval-api-010"
+      ],
+      "reason": "latency vs timeout",
+      "tags": [
+        "measurement",
+        "timeout"
+      ]
+    },
+    {
+      "case_id": "cl-053",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-json-003",
+        "eval-json-009"
+      ],
+      "reason": "created vs deleted with the same payload",
+      "tags": [
+        "json"
+      ]
+    },
+    {
+      "case_id": "cl-054",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-unicode-001",
+        "eval-unicode-008"
+      ],
+      "reason": "başarılı vs başarısız",
+      "tags": [
+        "turkish",
+        "success-failure"
+      ]
+    },
+    {
+      "case_id": "cl-055",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-short-003",
+        "eval-short-005"
+      ],
+      "reason": "paused vs resumed",
+      "tags": [
+        "short"
+      ]
+    },
+    {
+      "case_id": "cl-056",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-long-001",
+        "eval-long-006"
+      ],
+      "reason": "one critical word inside a long shared text",
+      "tags": [
+        "long",
+        "same-prefix"
+      ]
+    },
+    {
+      "case_id": "cl-057",
+      "kind": "cannot_link",
+      "split": "evaluation",
+      "records": [
+        "eval-ids-001",
+        "eval-ids-009"
+      ],
+      "reason": "started vs ended, same session UUID",
+      "tags": [
+        "uuid"
+      ]
+    }
+  ]
+}

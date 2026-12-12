@@ -14,6 +14,11 @@ All notable changes to this project are documented in this file. The format is b
   that held are written to standard error; the report itself does not change. A condition that
   needs `--compare` or `--spikes` without it is a usage error, and so is `--fail-on` with
   `--watch`. Lets a CI or deploy step stop on the report without `jq`.
+- Accuracy Lab (test-only): measures masking and Drain clustering on a versioned, labeled,
+  synthetic dataset (`tests/data/accuracy_lab/v1`, labels pending human review) in several input
+  orders, with pairwise, exact-group, template, rare-group and critical-case metrics, a
+  versioned JSON and Markdown report, and a baseline comparison. The binary, its output and the
+  clustering are unchanged. See `docs/accuracy-lab.md`.
 
 ### Fixes
 
