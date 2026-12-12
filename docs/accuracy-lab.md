@@ -342,6 +342,23 @@ the legacy set with both engines) and fails if a case that passes in the baselin
 run has more false splits. The tracked baseline is never touched: switching the default engine
 and its baseline needs an explicit acceptance (see the baseline transition protocol).
 
+## Structured context experiment (Faz 02B)
+
+`drain::Settings::structured_context` (off by default, not reachable from the command line,
+independent of `semantic_codes`) keeps the status of an access log line and the event fields of
+a JSON written with spaces (`event`, `action`, `rule`, `type`, `status`, `error_code`) out of
+masking and under the same guard (`mask::mask_semantic`, `semantic::find_with`), and counts a
+JSON object written without spaces as one variable token (`Shape::JsonObject` in
+`src/drain/shape.rs`). It is written into the payload's engine settings only when it is on.
+
+`structured_context_experiment` (the setting alone) and `semantic_and_context_experiment` (with
+`semantic_codes`) work like `semantic_codes_experiment` (all share `settings_experiment`) and
+write `<target>/tmp/accuracy-lab/context-02b/` and `semantic-context-02ab/`.
+
+`raw_parsed_messages` (a unit test in `src/accuracy_source_formats.rs`) checks the source-format
+fixture's messages as the parser gives them, before masking, next to the masked check of the
+source-format profile; its totals are asserted in the test, apart from the tracked baseline.
+
 ## Changing the dataset
 
 Edit `scripts/accuracy-lab/generate_dataset_v1.py`, run it (`python

@@ -15,6 +15,14 @@ All notable changes to this project are documented in this file. The format is b
   500`), and Drain lets a message join only a cluster with the same codes, in both passes and in
   overflow clusters. Measured with the Accuracy Lab (`semantic_codes_experiment`); the default
   engine, its output and the accepted baseline are unchanged.
+- Structured context (experimental, off by default, not reachable from the command line,
+  independent of semantic codes): `drain::Settings::structured_context` keeps the status of an
+  access log line (`"GET /orders/15 HTTP/1.1" 200`) and the event fields of a JSON written with
+  spaces (`"rule": "required"`, `"status": 409`) like semantic codes, and counts a JSON object
+  written without spaces as one variable token, so an extra or reordered key does not split an
+  event. Measured with the Accuracy Lab (`structured_context_experiment`,
+  `semantic_and_context_experiment`); the default engine, its output and the accepted baseline
+  are unchanged.
 
 - `--fail-on` (`--hata-ver`): exit with code `3` after writing the report if any of the given
   comma-separated conditions holds: a level (`--fail-on error`: any record at ERROR or above),

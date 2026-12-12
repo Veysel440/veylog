@@ -12,7 +12,7 @@ vardır. Bir paket kapısını geçmeden sonraki pakete geçilmez.
 |---|---|---|
 | 00 | Faz 01 kapanışı, PR #3 | **Tamam.** v1 toplu inceleme ve baseline kabulü (Veysel Tülü, 2026-12-12), PR #3 birleşti (`20bb5df`), birleşme sonrası CI başarılı |
 | 02A | Semantic Code Protection | **Deneysel özellik olarak kabul edildi** (2026-12-12). `semantic_codes` varsayılan `false`. 9/9 hedef vaka 8/8 sırada geçiyor. Rapor: `docs/semantic-intelligence-phase-02a-report.md` |
-| 02B | Structured Context Masking | **Sürüyor** |
+| 02B | Structured Context Masking | **Deneysel olarak tamamlandı; kullanıcının değerlendirmesini bekliyor.** `structured_context` varsayılan `false`. 4/4 hedef vaka 8/8 sırada geçiyor; 02A ile birlikte 13 vaka. Rapor: `docs/semantic-intelligence-phase-02b-report.md` |
 | 03 | Semantic Weighted Drain | Başlamadı |
 
 ## Değişmez kurallar
@@ -50,15 +50,20 @@ Hiçbiri bu fazda yapılmayacak; geçiş kararı ayrıca verilecek.
 **02B'ye bırakılanlar:** JSON içindeki `status` ve `error_code` alanları, access log durum
 kodları (cl-032, cl-033).
 
-## Paket 02B — Structured Context Masking (taslak)
+## Paket 02B — Structured Context Masking (sonuç)
 
-- **Hedef vakalar:** cl-032, cl-033, cl-021, ml-032.
-- **JSON anlamsal alanları:** `event`, `action`, `rule`, `type`, `status`, `error_code`.
-  - P04 koşulu: değişken JSON payload aynı olayı bölmemeli.
-  - D044 için olay alanına göre bölme bir v2 adayı; v1 etiketleri değişmez.
-- **Access log alanları:** yöntem ve durum kodu.
-- **Ayrıştırıcı güvenlik sınırları:** derinlik, uzunluk ve anahtar sayısı.
-- **O2 (bozuk JSON satırı):** yalnızca gerekiyorsa ve kapsamı açıkça sınırlanarak düzeltilir.
+- **Ayar:** `drain::Settings::structured_context`, varsayılan `false`, 02A'dan bağımsız.
+- **Hedef vakalar:** cl-021, cl-032, cl-033, ml-032; dördü de 16 koşunun hepsinde geçiyor.
+  Önceden geçen vaka bozulmuyor, yeni yanlış birleşme yok, yanlış bölünme azalıyor.
+- **Yöntem:**
+  - Access log durumu (`"GET /x HTTP/1.1" 200`) ve boşluklu JSON'un olay alanları (`"rule":
+    "required"`, sayısal `"status": 409`) 02A'nın guard'ıyla korunuyor.
+  - Boşluksuz JSON nesnesi tek değişken token sayılıyor (P04); D044 gereği içine
+    bakılmıyor.
+- **Ayrıştırıcı güvenlik sınırları:** 32 düzey, 8 KiB; özyinelemesiz yapı denetimi.
+- **O2 (bozuk JSON satırı):** düzeltilmedi; ham ayrıştırıcı denetiminde sabitlendi.
+- **Varsayılana geçiş engelleri:** 02A'nınkiler aynen geçerli (maskeleme ayarı uyumsuzluğu,
+  performans, baseline); ayrıntı raporun §16 ve §18'inde.
 
 ## Paket 03 — Semantic Weighted Drain (taslak)
 
