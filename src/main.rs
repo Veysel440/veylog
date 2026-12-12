@@ -26,6 +26,7 @@ mod okuyucu;
 mod parmak_izi;
 mod rapor;
 mod satir_bicimi;
+mod semantic;
 mod stats;
 mod time_format;
 

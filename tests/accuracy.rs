@@ -27,6 +27,9 @@ mod drain;
 #[path = "../src/mask.rs"]
 #[allow(dead_code, unused_imports)]
 mod mask;
+#[path = "../src/semantic.rs"]
+#[allow(dead_code, unused_imports)]
+mod semantic;
 
 /// The unit tests of `drain` are compiled and run with this file too. One of them reads the
 /// sample log through the record collector of the crate; this is a minimal stand-in for it that

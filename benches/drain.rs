@@ -13,6 +13,9 @@ mod drain;
 #[path = "../src/mask.rs"]
 #[allow(dead_code, unused_imports)]
 mod mask;
+#[path = "../src/semantic.rs"]
+#[allow(dead_code, unused_imports)]
+mod semantic;
 
 /// `cargo bench` compiles the benchmark with `cfg(test)`, so the unit tests of `drain` are
 /// compiled too (never run). They use the record collector of the crate; this stub only makes

@@ -16,6 +16,8 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
+use crate::semantic;
+
 /// A masking rule: every part that matches the pattern is replaced with the placeholder.
 struct Rule {
     pattern: Regex,
@@ -112,8 +114,48 @@ fn path_continues(letter: char) -> bool {
 /// If no rule matches, the message is not copied; it is returned as it is, borrowed
 /// (`Cow::Borrowed`).
 pub fn mask(message: &str) -> Cow<'_, str> {
-    let mut result = Cow::Borrowed(message);
-    for rule in RULES.iter() {
+    mask_with(message, false)
+}
+
+/// `mask`; with `semantic_codes`, the numbers that are semantic codes (`semantic::find`: HTTP
+/// status, SQLSTATE, database driver code, cURL error, SMTP status) are left as they are
+/// (experimental, `drain::Settings::semantic_codes`).
+///
+/// The codes are looked for right before the last rule, the one for single numbers: the rules
+/// above it have already replaced URLs, paths, emails, UUIDs, times and IP addresses, so the
+/// numbers inside them can no longer look like codes, and the places found are places in the
+/// text the number rule works on. A number is left only if its match is exactly a code; nothing
+/// is inserted into the text. Without `semantic_codes`, the result is the same as before.
+pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
+    let (numbers, structures) = RULES.split_last().expect("there are rules");
+    let mut result = apply(Cow::Borrowed(message), structures);
+    if !semantic_codes {
+        return apply(result, std::slice::from_ref(numbers));
+    }
+    let codes = semantic::find(&result);
+    if codes.is_empty() {
+        return apply(result, std::slice::from_ref(numbers));
+    }
+    let text: &str = &result;
+    let replaced = numbers
+        .pattern
+        .replace_all(text, |captures: &Captures<'_>| {
+            let matched = captures.get(0).expect("group 0 is the whole match");
+            if codes.iter().any(|code| code.span == matched.range()) {
+                matched.as_str().to_owned()
+            } else {
+                numbers.placeholder.to_owned()
+            }
+        });
+    if let Cow::Owned(replaced) = replaced {
+        result = Cow::Owned(replaced);
+    }
+    result
+}
+
+/// Applies the rules in order.
+fn apply<'a>(mut result: Cow<'a, str>, rules: &[Rule]) -> Cow<'a, str> {
+    for rule in rules {
         let replaced = match rule.not_followed_by {
             None => rule.pattern.replace_all(&result, rule.placeholder),
             Some(forbidden) => {
@@ -328,5 +370,102 @@ mod tests {
     fn nothing_is_copied_without_variables() {
         assert!(matches!(mask("Cache cleared"), Cow::Borrowed(_)));
         assert!(matches!(mask("User 381 logged in"), Cow::Owned(_)));
+    }
+
+    /// With semantic codes: the codes stay, every other number is masked as before.
+    #[test]
+    fn semantic_codes_are_kept() {
+        let semantic = |m| mask_with(m, true).into_owned();
+        assert_eq!(
+            semantic("HTTP request to https://api.catalog.test/v1/products/15 returned status 404"),
+            "HTTP request to <URL> returned status 404"
+        );
+        assert_eq!(
+            semantic("Retrying transaction after SQLSTATE[40001] (1213) attempt 1 of 3"),
+            "Retrying transaction after SQLSTATE[40001] (1213) attempt <NUM> of <NUM>"
+        );
+        assert_eq!(
+            semantic(
+                "SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry '15' for key 'x' (SQL: insert into `t` values (15, 381))"
+            ),
+            "SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry '<NUM>' for key 'x' (SQL: insert into `t` values (<NUM>, <NUM>))"
+        );
+        assert_eq!(
+            semantic(
+                "SQLSTATE[42P01]: Undefined table: 7 ERROR: relation \"x\" does not exist LINE 1: select"
+            ),
+            "SQLSTATE[42P01]: Undefined table: 7 ERROR: relation \"x\" does not exist LINE <NUM>: select"
+        );
+        assert_eq!(
+            semantic("cURL error 28: Operation timed out after 5001 milliseconds"),
+            "cURL error 28: Operation timed out after <NUM> milliseconds"
+        );
+        assert_eq!(
+            semantic("SMTP reply 550 5.1.1 for ayse@example.test"),
+            "SMTP reply 550 5.1.1 for <EMAIL>"
+        );
+        assert_eq!(
+            semantic(
+                "Client error: `POST https://api.test/v1/charge` resulted in a `404 Not Found` response"
+            ),
+            "Client error: `POST <URL>` resulted in a `404 Not Found` response"
+        );
+    }
+
+    /// Numbers that are not codes are masked with semantic codes on too.
+    #[test]
+    fn semantic_false_positives_are_masked() {
+        let semantic = |m| mask_with(m, true).into_owned();
+        for (message, expected) in [
+            ("User 404 not found", "User <NUM> not found"),
+            ("user_id=404 logged in", "user_id=<NUM> logged in"),
+            ("order_id=500 shipped", "order_id=<NUM> shipped"),
+            (
+                "Connection refused on port 500",
+                "Connection refused on port <NUM>",
+            ),
+            ("Payment API latency 404ms", "Payment API latency 404ms"),
+            ("attempt 3 of 5", "attempt <NUM> of <NUM>"),
+            ("Order status 404 changed", "Order status <NUM> changed"),
+            (
+                "HTTP request returned status code 999",
+                "HTTP request returned status code <NUM>",
+            ),
+            ("HTTP status 404.5 seen", "HTTP status <NUM> seen"),
+            (
+                "Request 550e8400-e29b-41d4-a716-446655440000 from 10.0.0.5 at 2026-01-01 10:00:00 returned status code 503",
+                "Request <UUID> from <IP> at <TIME> returned status code 503",
+            ),
+            (
+                "GET https://api.test/orders/404 returned status 200",
+                "GET <URL> returned status 200",
+            ),
+            (
+                "status code <NUM> and <*> stay words",
+                "status code <NUM> and <*> stay words",
+            ),
+            (
+                "İstek 15 başarısız: status code 503",
+                "İstek <NUM> başarısız: status code 503",
+            ),
+        ] {
+            assert_eq!(semantic(message), expected, "{message}");
+        }
+    }
+
+    /// Without semantic codes `mask_with` is `mask`.
+    #[test]
+    fn semantic_codes_off_is_the_old_masking() {
+        for message in [
+            "HTTP request to https://api.catalog.test/v1/products/15 returned status 404",
+            "Retrying transaction after SQLSTATE[40001] (1213) attempt 1 of 3",
+            "SMTP reply 550 5.1.1 for ayse@example.test",
+        ] {
+            assert_eq!(mask_with(message, false), mask(message));
+        }
+        assert_eq!(
+            mask("Retrying transaction after SQLSTATE[40001] (1213) attempt 1 of 3"),
+            "Retrying transaction after SQLSTATE[<NUM>] (<NUM>) attempt <NUM> of <NUM>"
+        );
     }
 }

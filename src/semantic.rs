@@ -1,0 +1,495 @@
+//! Semantic codes: the numbers and short codes in a message that name *which* event happened, not
+//! a value of it (experimental, Faz 02A).
+//!
+//! ```text
+//! HTTP request returned status code 404    ┐  the same text around a different code: two
+//! HTTP request returned status code 500    ┘  different events, not one event with a variable
+//! ```
+//!
+//! Number masking (`mask`) turns every number into `<NUM>`, so the two messages above become one
+//! text and one pattern. With semantic codes on (`drain::Settings::semantic_codes`), the codes
+//! found here are left as they are by masking, and Drain does not let a message join a cluster
+//! whose codes differ (`drain` guard).
+//!
+//! A code is recognized only by its context, never by its value alone: a number between 100 and
+//! 599 is not an HTTP status by itself (`User 404 not found`, `port 500`, `latency 404ms`). The
+//! families and their contexts:
+//!
+//! | Kind | Context | Valid values |
+//! |---|---|---|
+//! | `HttpStatus` | `status code N`, `HTTP N`, `HTTP/1.1 N`, `HTTP status N`; `status N` in a message about HTTP (`http`, `request`, `response`, `api`, `endpoint`, `webhook`, `url`); `N Not Found` and the other reason phrases | 100–599 |
+//! | `SqlState` | `SQLSTATE[X]`, `SQLSTATE X`, MySQL's `ERROR 1045 (X)` | five characters `0-9A-Z`: `23000`, `HY000`, `42P01` |
+//! | `DriverCode` | right after a SQLSTATE: `SQLSTATE[X]: Text: N`, `SQLSTATE[X] [N]`, `SQLSTATE[X] (N)`, `SQLSTATE[X] code N`; MySQL's `ERROR N (X)` | 1–5 digits |
+//! | `CurlError` | `cURL error N`, `[curl N]`, `curl_errno N` | 1–99 |
+//! | `SmtpStatus` | in a message about mail (`smtp`, `mailer`, `mail server`): `code N`, `code "N"`, `SMTP N`, `SMTP error N`, `N X.Y.Z` (with the enhanced status code, which is a `SmtpStatus` too) | 200–599 |
+//!
+//! A code must end at a word boundary and must not go on as a decimal (`status 404.5` is not a
+//! code). When two rules find overlapping text, the rule higher in the table above the HTTP rules
+//! (SMTP) wins; so `SMTP status 500` is an SMTP code and `HTTP status 500` an HTTP code.
+//!
+//! **No markers.** A code is kept in the masked text as it was written, and the kind is found
+//! again from that text whenever it is needed. Nothing is inserted into the text, so there is no
+//! marker a log line could imitate: a `<NUM>` or `<*>` written in a message is an ordinary word.
+//!
+//! The patterns are ASCII, like the masking rules; a context word with non-ASCII letters around
+//! it still matches at the ASCII word boundary.
+
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::{Regex, RegexSet};
+
+/// The kind of a semantic code. Two codes of different kinds are never the same code, even with
+/// the same value (an HTTP 500 and an SMTP 500).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CodeKind {
+    HttpStatus,
+    SqlState,
+    DriverCode,
+    CurlError,
+    SmtpStatus,
+}
+
+/// A semantic code found in a text: its kind and its place (in bytes; on character boundaries).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    pub kind: CodeKind,
+    pub span: Range<usize>,
+}
+
+impl Code {
+    /// The code as written in `text`, the text it was found in.
+    #[cfg(test)]
+    pub fn value<'a>(&self, text: &'a str) -> &'a str {
+        &text[self.span.clone()]
+    }
+}
+
+/// A detection rule: the code is the capture group `group` of `pattern`; `context`, if set, must
+/// match somewhere in the text; `valid` checks the value.
+struct Rule {
+    kind: CodeKind,
+    pattern: &'static str,
+    group: usize,
+    context: Option<&'static LazyLock<Regex>>,
+    valid: fn(&str) -> bool,
+}
+
+static HTTP_CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?-u:\b)(?:https?|request|response|api|endpoint|webhook|url)(?-u:\b)")
+        .expect("valid pattern")
+});
+
+static MAIL_CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?-u:\b)(?:smtp|mailer|mail\s+server)(?-u:\b)").expect("valid pattern")
+});
+
+fn http_status(value: &str) -> bool {
+    value.parse::<u16>().is_ok_and(|v| (100..=599).contains(&v))
+}
+
+fn smtp_status(value: &str) -> bool {
+    value.parse::<u16>().is_ok_and(|v| (200..=599).contains(&v))
+}
+
+fn smtp_enhanced(value: &str) -> bool {
+    matches!(value.as_bytes().first(), Some(b'2' | b'4' | b'5'))
+}
+
+fn sql_state(value: &str) -> bool {
+    value.len() == 5
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+}
+
+fn driver_code(value: &str) -> bool {
+    (1..=5).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn curl_error(value: &str) -> bool {
+    value.parse::<u8>().is_ok_and(|v| (1..=99).contains(&v))
+}
+
+/// In order of precedence: when two rules find overlapping text, the earlier one wins.
+static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
+    vec![
+        // Mail first: `SMTP status 500` and `Expected response code "250"` are SMTP codes
+        Rule {
+            kind: CodeKind::SmtpStatus,
+            pattern: r#"(?:^|[\s"'(:\[])([2-5][0-9]{2})[\s-]([245]\.[0-9]{1,3}\.[0-9]{1,3})(?-u:\b)"#,
+            group: 1,
+            context: Some(&MAIL_CONTEXT),
+            valid: smtp_status,
+        },
+        Rule {
+            kind: CodeKind::SmtpStatus,
+            pattern: r#"(?:^|[\s"'(:\[])[2-5][0-9]{2}[\s-]([245]\.[0-9]{1,3}\.[0-9]{1,3})(?-u:\b)"#,
+            group: 1,
+            context: Some(&MAIL_CONTEXT),
+            valid: smtp_enhanced,
+        },
+        Rule {
+            kind: CodeKind::SmtpStatus,
+            pattern: r#"(?i)(?-u:\b)code[:=]?\s+"?([0-9]{3})(?-u:\b)"#,
+            group: 1,
+            context: Some(&MAIL_CONTEXT),
+            valid: smtp_status,
+        },
+        Rule {
+            kind: CodeKind::SmtpStatus,
+            pattern: r"(?i)(?-u:\b)smtp(?:\s+(?:error|status|code|reply|response))?[:=]?\s+([0-9]{3})(?-u:\b)",
+            group: 1,
+            context: None,
+            valid: smtp_status,
+        },
+        Rule {
+            kind: CodeKind::SqlState,
+            pattern: r"SQLSTATE\[([0-9A-Z]{5})\]",
+            group: 1,
+            context: None,
+            valid: sql_state,
+        },
+        Rule {
+            kind: CodeKind::SqlState,
+            pattern: r"(?-u:\b)SQLSTATE[:=]?\s+([0-9A-Z]{5})(?-u:\b)",
+            group: 1,
+            context: None,
+            valid: sql_state,
+        },
+        Rule {
+            kind: CodeKind::SqlState,
+            pattern: r"(?-u:\b)ERROR\s+[0-9]{4}\s+\(([0-9A-Z]{5})\)",
+            group: 1,
+            context: None,
+            valid: sql_state,
+        },
+        Rule {
+            kind: CodeKind::DriverCode,
+            // `SQLSTATE[23000]: Integrity constraint violation: 1062`, `SQLSTATE[HY000]: General error: 1205`
+            pattern: r"SQLSTATE\[[0-9A-Z]{5}\]:\s[^:\[\]]{1,80}?:\s([0-9]{1,5})(?-u:\b)",
+            group: 1,
+            context: None,
+            valid: driver_code,
+        },
+        Rule {
+            kind: CodeKind::DriverCode,
+            // `SQLSTATE[HY000] [2002]`, `SQLSTATE[40001] (1213)`: two alternative groups
+            pattern: r"SQLSTATE\[[0-9A-Z]{5}\]\s+(?:\[([0-9]{1,5})\]|\(([0-9]{1,5})\))",
+            group: 1,
+            context: None,
+            valid: driver_code,
+        },
+        Rule {
+            kind: CodeKind::DriverCode,
+            // `SQLSTATE[23000] code 1062`
+            pattern: r"(?i)SQLSTATE\[[0-9A-Z]{5}\]\s+(?:error\s+)?code[:=]?\s+([0-9]{1,5})(?-u:\b)",
+            group: 1,
+            context: None,
+            valid: driver_code,
+        },
+        Rule {
+            kind: CodeKind::DriverCode,
+            pattern: r"(?-u:\b)ERROR\s+([0-9]{4})\s+\([0-9A-Z]{5}\)",
+            group: 1,
+            context: None,
+            valid: driver_code,
+        },
+        Rule {
+            kind: CodeKind::CurlError,
+            pattern: r"(?i)(?-u:\b)curl\s+error\s+([0-9]{1,3})(?-u:\b)",
+            group: 1,
+            context: None,
+            valid: curl_error,
+        },
+        Rule {
+            kind: CodeKind::CurlError,
+            pattern: r"(?i)\[curl\s+([0-9]{1,3})\]",
+            group: 1,
+            context: None,
+            valid: curl_error,
+        },
+        Rule {
+            kind: CodeKind::CurlError,
+            pattern: r"(?i)(?-u:\b)curl_?errno[:=]?\s*([0-9]{1,3})(?-u:\b)",
+            group: 1,
+            context: None,
+            valid: curl_error,
+        },
+        Rule {
+            kind: CodeKind::HttpStatus,
+            pattern: r#"(?i)(?-u:\b)status[ _-]?code[:=]?\s*"?([0-9]{3})(?-u:\b)"#,
+            group: 1,
+            context: None,
+            valid: http_status,
+        },
+        Rule {
+            kind: CodeKind::HttpStatus,
+            pattern: r"(?-u:\b)HTTP(?:/[0-9](?:\.[0-9])?)?\s+(?:status\s+)?([0-9]{3})(?-u:\b)",
+            group: 1,
+            context: None,
+            valid: http_status,
+        },
+        Rule {
+            kind: CodeKind::HttpStatus,
+            pattern: r"(?i)(?-u:\b)status[:=]?\s+([0-9]{3})(?-u:\b)",
+            group: 1,
+            context: Some(&HTTP_CONTEXT),
+            valid: http_status,
+        },
+        Rule {
+            kind: CodeKind::HttpStatus,
+            // `404 Not Found` (case-sensitive: `User 404 not found` is not a status)
+            pattern: r"(?-u:\b)([1-5][0-9]{2})\s+(?:Continue|OK|Created|Accepted|No Content|Moved Permanently|Found|See Other|Not Modified|Bad Request|Unauthorized|Payment Required|Forbidden|Not Found|Method Not Allowed|Not Acceptable|Request Timeout|Conflict|Gone|Payload Too Large|Unprocessable (?:Entity|Content)|Too Many Requests|Internal Server Error|Not Implemented|Bad Gateway|Service Unavailable|Gateway Time-?out)(?-u:\b)",
+            group: 1,
+            context: None,
+            valid: http_status,
+        },
+    ]
+});
+
+struct Compiled {
+    /// Every rule needs one of these words (or a reason phrase): most messages have none, and
+    /// a search for literals is much faster than the set of all the patterns.
+    prefilter: Regex,
+    /// All the patterns at once: which rules can match at all (one pass over the text).
+    set: RegexSet,
+    patterns: Vec<Regex>,
+}
+
+static COMPILED: LazyLock<Compiled> = LazyLock::new(|| {
+    let sources: Vec<&str> = RULES.iter().map(|r| r.pattern).collect();
+    Compiled {
+        prefilter: Regex::new(
+            "(?i:sqlstate|curl|smtp|mail|status|http|error)|Continue|OK|Created|Accepted|\
+             Content|Moved|Found|See Other|Modified|Request|Unauthorized|Required|Forbidden|\
+             Allowed|Acceptable|Timeout|Conflict|Gone|Large|Unprocessable|Many|Server|\
+             Implemented|Gateway|Unavailable",
+        )
+        .expect("valid pattern"),
+        set: RegexSet::new(&sources).expect("valid patterns"),
+        patterns: sources
+            .iter()
+            .map(|p| Regex::new(p).expect("valid pattern"))
+            .collect(),
+    }
+});
+
+/// Does the code at `span` end the number? A decimal part after it (`404.5`) means it is not a
+/// code.
+fn ends_cleanly(text: &str, span: &Range<usize>) -> bool {
+    let rest = &text.as_bytes()[span.end..];
+    !(rest.first() == Some(&b'.') && rest.get(1).is_some_and(u8::is_ascii_digit))
+}
+
+/// The semantic codes in `text`, ordered by place; they do not overlap.
+pub fn find(text: &str) -> Vec<Code> {
+    let compiled = &*COMPILED;
+    if !compiled.prefilter.is_match(text) {
+        return Vec::new();
+    }
+    let matched = compiled.set.matches(text);
+    if !matched.matched_any() {
+        return Vec::new();
+    }
+    let mut codes: Vec<Code> = Vec::new();
+    for index in matched.iter() {
+        let rule = &RULES[index];
+        if rule.context.is_some_and(|context| !context.is_match(text)) {
+            continue;
+        }
+        for captures in compiled.patterns[index].captures_iter(text) {
+            // The bracket rule has two alternative groups; the others have one
+            let Some(found) = captures
+                .get(rule.group)
+                .or_else(|| captures.get(rule.group + 1))
+            else {
+                continue;
+            };
+            let span = found.range();
+            if !(rule.valid)(found.as_str()) || !ends_cleanly(text, &span) {
+                continue;
+            }
+            if codes
+                .iter()
+                .any(|code| code.span.start < span.end && span.start < code.span.end)
+            {
+                continue;
+            }
+            codes.push(Code {
+                kind: rule.kind,
+                span,
+            });
+        }
+    }
+    codes.sort_by_key(|code| code.span.start);
+    codes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The codes as (kind, value) pairs.
+    fn codes(text: &str) -> Vec<(CodeKind, &str)> {
+        find(text)
+            .iter()
+            .map(|code| (code.kind, code.value(text)))
+            .collect()
+    }
+
+    use CodeKind::*;
+
+    #[test]
+    fn http_status_needs_context() {
+        assert_eq!(
+            codes("Request failed with status code 404"),
+            [(HttpStatus, "404")]
+        );
+        assert_eq!(
+            codes("HTTP request to <URL> returned status 503"),
+            [(HttpStatus, "503")]
+        );
+        assert_eq!(codes("HTTP 500 from upstream"), [(HttpStatus, "500")]);
+        assert_eq!(
+            codes("HTTP/1.1 404 Not Found"),
+            [(HttpStatus, "404")],
+            "the version is not a code"
+        );
+        assert_eq!(
+            codes("resulted in a `404 Not Found` response"),
+            [(HttpStatus, "404")]
+        );
+        assert_eq!(codes("statusCode=502 from api"), [(HttpStatus, "502")]);
+        // Not HTTP statuses
+        for text in [
+            "User 404 not found",
+            "User 500 not found",
+            "user_id=404 logged in",
+            "order_id=500 shipped",
+            "Connection refused on port 500",
+            "latency 404ms",
+            "attempt 3 of 5",
+            "Order status 404 changed",
+            "Order 15 status 3",
+            "status code 999",
+            "status code 99",
+            "HTTP status 404.5",
+            "Shipment status: delayed",
+        ] {
+            assert_eq!(codes(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn sqlstate_and_driver_codes() {
+        assert_eq!(
+            codes("SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry"),
+            [(SqlState, "23000"), (DriverCode, "1062")]
+        );
+        assert_eq!(
+            codes("Retrying transaction after SQLSTATE[HY000] (1205) attempt 1 of 3"),
+            [(SqlState, "HY000"), (DriverCode, "1205")]
+        );
+        assert_eq!(
+            codes("Import row 15 rejected: SQLSTATE[23000] code 1452"),
+            [(SqlState, "23000"), (DriverCode, "1452")]
+        );
+        assert_eq!(
+            codes("SQLSTATE[HY000] [2002] Connection refused"),
+            [(SqlState, "HY000"), (DriverCode, "2002")]
+        );
+        assert_eq!(
+            codes(
+                "SQLSTATE[42P01]: Undefined table: 7 ERROR: relation \"x\" does not exist LINE 1: select"
+            ),
+            [(SqlState, "42P01"), (DriverCode, "7")],
+            "the line number is not a code"
+        );
+        assert_eq!(
+            codes("ERROR 1045 (28000): Access denied"),
+            [(DriverCode, "1045"), (SqlState, "28000")]
+        );
+        // Malformed or out of range
+        for text in [
+            "SQLSTATE[4000] failed",
+            "SQLSTATE[400011] failed",
+            "SQLSTATE[hy000] failed",
+            "Import row 15 rejected with code 1062",
+            "Query took 1062 ms",
+        ] {
+            assert!(
+                codes(text).iter().all(|(kind, _)| *kind != DriverCode)
+                    && !codes(text).contains(&(SqlState, "4000")),
+                "{text}: {:?}",
+                codes(text)
+            );
+        }
+        assert_eq!(codes("SQLSTATE[4000] failed"), []);
+        assert_eq!(codes("Import row 15 rejected with code 1062"), []);
+    }
+
+    #[test]
+    fn curl_errors() {
+        assert_eq!(
+            codes("cURL error 28: Operation timed out after 5001 milliseconds"),
+            [(CurlError, "28")]
+        );
+        assert_eq!(
+            codes("Shipping quote request failed: [curl 6] Could not resolve host"),
+            [(CurlError, "6")]
+        );
+        assert_eq!(codes("curl_errno=7"), [(CurlError, "7")]);
+        assert_eq!(codes("cURL error 280: unknown"), []);
+        assert_eq!(codes("cURL error 0"), []);
+    }
+
+    #[test]
+    fn smtp_codes_are_not_http_codes() {
+        assert_eq!(codes("SMTP error 550 for <EMAIL>"), [(SmtpStatus, "550")]);
+        assert_eq!(
+            codes(
+                r#"Expected response code "250" but got code "550", with message "550 5.1.1 User unknown". (smtp)"#
+            ),
+            [
+                (SmtpStatus, "250"),
+                (SmtpStatus, "550"),
+                (SmtpStatus, "550"),
+                (SmtpStatus, "5.1.1")
+            ]
+        );
+        assert_eq!(codes("SMTP status 500"), [(SmtpStatus, "500")]);
+        assert_eq!(codes("HTTP status 500"), [(HttpStatus, "500")]);
+        assert_eq!(
+            codes("Mail server replied 421 4.7.0 Try again"),
+            [(SmtpStatus, "421"), (SmtpStatus, "4.7.0")]
+        );
+        // No mail context: a bare `code 550` is nothing
+        assert_eq!(codes("Coupon code 550 applied"), []);
+        assert_eq!(codes("SMTP 199 odd"), []);
+    }
+
+    #[test]
+    fn several_codes_utf8_and_injection() {
+        assert_eq!(
+            codes("İstek başarısız: status code 503, sonra SQLSTATE[40001] (1213) — cURL error 28"),
+            [
+                (HttpStatus, "503"),
+                (SqlState, "40001"),
+                (DriverCode, "1213"),
+                (CurlError, "28")
+            ]
+        );
+        // Placeholders and wildcards written in a message are words, never codes
+        assert_eq!(codes("status code <NUM> and <*> and < * >"), []);
+        assert_eq!(codes("HTTP request returned status <NUM>"), []);
+        // A long message: still linear, still found
+        let long = format!("{} status code 404", "x ".repeat(50_000));
+        assert_eq!(codes(&long), [(HttpStatus, "404")]);
+        // The spans are on character boundaries and point at the value
+        let text = "Ğ status code 404 ü";
+        for code in find(text) {
+            assert!(text.is_char_boundary(code.span.start) && text.is_char_boundary(code.span.end));
+        }
+    }
+}
