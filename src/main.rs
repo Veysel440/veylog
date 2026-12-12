@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 mod accuracy_parity;
+#[cfg(test)]
+mod accuracy_source_formats;
 mod ani_artis;
 mod columns;
 mod datetime;

@@ -16,7 +16,7 @@
 
 #[path = "../tests/support/accuracy_lab/adapter.rs"]
 #[allow(dead_code)]
-mod adapter;
+pub(crate) mod adapter;
 
 use std::collections::BTreeMap;
 
