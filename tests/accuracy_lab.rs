@@ -696,6 +696,10 @@ mod gate_scenarios {
     use super::*;
 
     struct Fixture {
+        /// The tracked baseline as it is in the repository.
+        tracked: Value,
+        /// The same measurement as a pending baseline (no review record): the starting point
+        /// the scenarios edit, independent of whether the tracked one has been accepted.
         document: Value,
         full: Value,
         smoke: Value,
@@ -705,12 +709,16 @@ mod gate_scenarios {
     fn fixture() -> &'static Fixture {
         static FIXTURE: OnceLock<Fixture> = OnceLock::new();
         FIXTURE.get_or_init(|| {
-            let BaselineFile::Document(document) = baseline_file(V1) else {
+            let BaselineFile::Document(tracked) = baseline_file(V1) else {
                 panic!("the tracked baseline must be a readable document");
             };
+            let mut document = tracked.clone();
+            document["review"] = json!("REVIEW_PENDING");
+            document.as_object_mut().unwrap().remove("review_record");
             let (dataset, full, _, _) = lab_payload(V1_LAB, "full", &Order::full());
             let (_, smoke, _, _) = lab_payload(V1_LAB, "smoke", &Order::smoke());
             Fixture {
+                tracked,
                 document,
                 full,
                 smoke,
@@ -1201,9 +1209,10 @@ mod gate_scenarios {
         }
         // A key twice in the baseline file
         let text = std::fs::read_to_string(package_path(&format!("{V1}/baseline.json"))).unwrap();
+        // `"review": ` matches neither `"review_record"` nor `"review_status"`
         let twice = text.replacen(
-            "\"review\": \"REVIEW_PENDING\"",
-            "\"review\": \"REVIEWED\", \"review\": \"REVIEW_PENDING\"",
+            "\"review\": ",
+            "\"review\": \"REVIEW_PENDING\", \"review\": ",
             1,
         );
         assert_ne!(twice, text, "the edit applies");
@@ -1214,21 +1223,21 @@ mod gate_scenarios {
     }
 
     /// H09: a baseline can only be REVIEWED with a clean measurement commit and a review record;
-    /// the tracked v1 baseline (dirty tree) stays valid as REVIEW_PENDING evidence.
+    /// a baseline measured on a dirty tree (as the Faz 01 one was) stays valid only as pending.
     #[test]
     fn reviewed_baseline_needs_clean_provenance_and_a_review_record() {
         let f = fixture();
-        assert_eq!(
-            f.document["environment"]["dirty"],
-            json!(true),
-            "v1 was measured on a dirty tree"
-        );
+        // The tracked v1 baseline is accepted: clean commit, review record, valid
+        assert_eq!(f.tracked["review"], json!("REVIEWED"));
+        assert_eq!(f.tracked["environment"]["dirty"], json!(false));
+        assert!(gate::validate_baseline(&f.tracked, &f.expected).is_ok());
         let check = |edit: &dyn Fn(&mut Value)| {
             let mut document = f.document.clone();
+            document["environment"]["dirty"] = json!(true);
             edit(&mut document);
             gate::validate_baseline(&document, &f.expected)
         };
-        // As tracked: pending, dirty, valid
+        // Measured on a dirty tree and pending: valid evidence
         assert!(check(&|_| {}).is_ok());
         // Marked REVIEWED as it is: refused for the dirty tree and the missing record
         let e = check(&|d| d["review"] = json!("REVIEWED"))

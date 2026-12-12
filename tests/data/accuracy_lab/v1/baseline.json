@@ -8,7 +8,7 @@
     "profile": "full",
     "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
   },
-  "note": "Measured on the commit in `environment`; not approved until a person reviews it.",
+  "note": "Measured on the commit in `environment`; accepted by a person, see `review_record`.",
   "payload": {
     "dataset": {
       "cases": 93,
@@ -68,5 +68,10 @@
     "status": "REVIEW_PENDING"
   },
   "payload_sha256": "c28bd02f36794348e6eab119a5a91d22a623967a2f57bc23e4df1fe31ae0d4d8",
-  "review": "REVIEW_PENDING"
+  "review": "REVIEWED",
+  "review_record": {
+    "decision_record": "docs/review/accuracy-policy-decisions.md",
+    "reviewed_by": "Veysel Tülü",
+    "reviewed_on": "2026-12-12"
+  }
 }

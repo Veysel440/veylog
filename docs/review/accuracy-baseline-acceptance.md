@@ -1,7 +1,7 @@
 # Accuracy Lab — baseline kabul prosedürü
 
-**Durum:** Hazırlık. Bu prosedür henüz uygulanmadı. Hiçbir veri seti veya baseline `REVIEWED`
-değil. Protokolün kuralları `docs/accuracy-lab.md` içindeki "Baseline transition protocol" ve
+**Durum:** v1 için uygulandı (12 Aralık 2026, Veysel Tülü). Second-pass ve source-formats
+setleri REVIEW_PENDING kalıyor. Protokolün kuralları `docs/accuracy-lab.md` içindeki "Baseline transition protocol" ve
 "Baseline provenance" bölümlerinde.
 
 ## Ön koşullar (hepsi sağlanmadan başlanmaz)
@@ -59,3 +59,16 @@ ve o andan sonra mevcut baseline INCOMPARABLE olur. Bu yüzden sıra şudur:
 | `source-formats-v1` | `expected.json` (9 senaryo; P11, P12, P13 açık soruları) | Köken kaydı yok (commit, ağaç, özet tutulmuyor) | Bugün yalnızca REVIEW_PENDING olabilir; test bunu zorunlu kılar. Kabul için önce bir köken biçimi eklenmeli (açık iş O4) |
 
 v1'in kabulü bu iki seti kabul edilmiş saymaz. Her setin kaydı ayrı tutulur.
+
+## Uygulama kaydı (v1)
+
+| Adım | Commit | Sonuç |
+|---|---|---|
+| İnceleme kaydı (P01–P15, 149 grup, 93 vaka; toplu onay) | `fdc5120` | Kaydedildi |
+| Manifest `REVIEWED` (yalnızca manifest değişti; üreteç üzerinden) | `49f37ae` | Bu commit'te smoke profili beklendiği gibi INCOMPARABLE: "the change is in the manifest only" |
+| Aday, temiz ağaçta (`dirty: false`) | `f534594` | Eski baseline'a göre yalnızca `manifest_sha256` ve `review_status` farklı; 16 koşunun hepsi birebir aynı. Yeni payload SHA-256 `c28bd02f…`; eski `5f5e7b23…` (`971cae0`, kirli ağaç) git geçmişinde |
+| Baseline `REVIEWED` ve `review_record` (ayrı onay) | bu kaydı ekleyen commit | smoke ve full: overall **PASS** (dataset REVIEWED, baseline REVIEWED, comparison IDENTICAL) |
+
+Bundan sonra kabul edilmiş baseline'a göre her CHANGED sonucu kapıyı durdurur. Algoritma
+değişiklikleri ayrı bir deney yolunda ölçülür ve yeni bir aday, ancak açık bir kabulle izlenen
+baseline'ın yerine geçer.
