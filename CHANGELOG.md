@@ -8,6 +8,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Semantic codes (experimental, off by default, not reachable from the command line):
+  `drain::Settings::semantic_codes` keeps HTTP statuses, SQLSTATEs, database driver codes, cURL
+  errors and SMTP replies out of number masking, recognized by their context only (`status code
+  404`, `SQLSTATE[HY000] (1205)`, `cURL error 28`, `SMTP error 550`; not `User 404` or `port
+  500`), and Drain lets a message join only a cluster with the same codes, in both passes and in
+  overflow clusters. Measured with the Accuracy Lab (`semantic_codes_experiment`); the default
+  engine, its output and the accepted baseline are unchanged.
+
 - `--fail-on` (`--hata-ver`): exit with code `3` after writing the report if any of the given
   comma-separated conditions holds: a level (`--fail-on error`: any record at ERROR or above),
   `new` and `increased` (rows of `--compare`) or `spike` (rows of `--spikes`). The conditions

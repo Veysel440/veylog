@@ -324,6 +324,24 @@ with the real reading path and reports parser metrics (records and messages) apa
 clustering metrics, compared exactly with the fixture's baseline. See the fixture's README for
 what is measured and the known limit (messages are compared after masking).
 
+## Semantic codes experiment (Faz 02A)
+
+`drain::Settings::semantic_codes` (off by default, not reachable from the command line) keeps
+HTTP statuses, SQLSTATEs, database driver codes, cURL errors and SMTP replies out of number
+masking (`mask::mask_with`, `src/semantic.rs`) and lets a message join only a cluster with the
+same codes (the semantic guard in `src/drain`). The adapter masks with the settings it is given,
+and `semantic_codes` is written into the payload's engine settings only when it is on, so the
+default payload and the accepted baseline do not change.
+
+`semantic_codes_experiment` (ignored; `cargo test --test accuracy_lab semantic_codes_experiment
+-- --ignored --exact --nocapture`) runs v1 in all eight orders with the setting on and compares
+every run with the accepted baseline run by run. The engine settings differ, so it does not use
+the gate; it writes `<target>/tmp/accuracy-lab/semantic-02a/` (the candidate report and
+`semantic-02a-diff.json`: metrics before and after, cases fixed, broken and still failing, and
+the legacy set with both engines) and fails if a case that passes in the baseline fails, or if a
+run has more false splits. The tracked baseline is never touched: switching the default engine
+and its baseline needs an explicit acceptance (see the baseline transition protocol).
+
 ## Changing the dataset
 
 Edit `scripts/accuracy-lab/generate_dataset_v1.py`, run it (`python
