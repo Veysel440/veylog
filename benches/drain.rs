@@ -51,17 +51,17 @@ struct Masked {
 }
 
 fn masked(messages: &[(String, &'static str)]) -> Masked {
-    masked_with(messages, false)
+    masked_semantic(messages, semantic::Detect::default())
 }
 
-/// `masked`, with or without semantic codes (`mask::mask_with`).
-fn masked_with(messages: &[(String, &'static str)], semantic_codes: bool) -> Masked {
+/// `masked`, with what `detect` asks for (`mask::mask_semantic`).
+fn masked_semantic(messages: &[(String, &'static str)], detect: semantic::Detect) -> Masked {
     let mut by_text: HashMap<String, usize> = HashMap::new();
     let mut texts = Vec::new();
     let ids = messages
         .iter()
         .map(|(message, _)| {
-            let m = mask::mask_with(message, semantic_codes);
+            let m = mask::mask_semantic(message, detect);
             match by_text.get(m.as_ref()) {
                 Some(&id) => id,
                 None => {
@@ -207,15 +207,24 @@ fn bench_passes(c: &mut Criterion) {
     group.finish();
 }
 
-/// Faz 02A: the default engine and the engine with semantic codes, masking and clustering
-/// together (what the store does per record), on the same input. Filter with
-/// `cargo bench --bench drain -- semantic`.
+/// Faz 02A and 02B: the default engine, the engine with semantic codes, with structured context
+/// and with both, masking and clustering together (what the store does per record), on the same
+/// input. Filter with `cargo bench --bench drain -- semantic`.
 fn bench_semantic(c: &mut Criterion) {
     let mut group = c.benchmark_group("semantic");
     group.sample_size(10);
     group.warm_up_time(Duration::from_secs(1));
     let semantic = Settings {
         semantic_codes: true,
+        ..Settings::default()
+    };
+    let context = Settings {
+        structured_context: true,
+        ..Settings::default()
+    };
+    let both = Settings {
+        semantic_codes: true,
+        structured_context: true,
         ..Settings::default()
     };
     for (name, n, messages) in [
@@ -238,19 +247,26 @@ fn bench_semantic(c: &mut Criterion) {
             workloads::semantic_codes(300_000),
         ),
         ("json_heavy", 100_000, workloads::json_heavy(100_000)),
+        (
+            "structured_context",
+            100_000,
+            workloads::structured_context(100_000),
+        ),
         ("long_messages", 20_000, workloads::long_messages(20_000)),
     ] {
         group.throughput(Throughput::Elements(n as u64));
         for (engine, settings) in [
             ("default", Settings::default()),
             ("semantic", semantic.clone()),
+            ("context", context.clone()),
+            ("both", both.clone()),
         ] {
             group.bench_with_input(
                 BenchmarkId::new(format!("{name}/{engine}"), n),
                 &messages,
                 |b, messages| {
                     b.iter(|| {
-                        let input = masked_with(black_box(messages), settings.semantic_codes);
+                        let input = masked_semantic(black_box(messages), settings.detect());
                         cluster_all_with(&input, &settings)
                     })
                 },

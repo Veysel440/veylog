@@ -285,6 +285,67 @@ pub fn json_heavy(n: usize) -> Vec<(String, &'static str)> {
         .collect()
 }
 
+/// (message, level) pairs of the `structured_context` workload (Faz 02B): access log lines,
+/// JSON written with spaces that has event fields, and JSON written without spaces whose keys
+/// vary, next to ordinary messages.
+pub fn structured_context(n: usize) -> Vec<(String, &'static str)> {
+    let mut rng = Rng::new(9);
+    let paths = [
+        "/api/v1/orders",
+        "/api/v1/products",
+        "/login",
+        "/api/v1/cart",
+    ];
+    (0..n)
+        .map(|_| {
+            let id = rng.between(1, 1_000_000);
+            let message = match rng.below(8) {
+                0..=2 => format!(
+                    "{}.{}.{}.{} \"{} {}/{id} HTTP/1.1\" {} {} {}ms",
+                    rng.between(1, 254),
+                    rng.between(0, 255),
+                    rng.between(0, 255),
+                    rng.between(1, 254),
+                    rng.pick(&["GET", "POST", "PUT", "DELETE"]),
+                    rng.pick(&paths),
+                    rng.pick(&[200, 201, 204, 301, 404, 422, 500, 503]),
+                    rng.between(80, 50_000),
+                    rng.between(1, 5_000)
+                ),
+                3 => format!(
+                    "Validation failed: {{\"field\": \"{}\", \"rule\": \"{}\"}}",
+                    rng.pick(&["email", "name", "phone", "slug"]),
+                    rng.pick(&["required", "unique", "max", "email"])
+                ),
+                4 => format!(
+                    "Notification payload: {{\"type\": \"{}\", \"user_id\": {id}, \"status\": {}}}",
+                    rng.pick(&["push", "mail", "sms"]),
+                    rng.pick(&[200, 409, 500])
+                ),
+                5 => {
+                    let coupon = if rng.below(4) == 0 {
+                        format!(",\"coupon\":\"YAZ{}\"", rng.between(1, 99))
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "Order {} {{\"order_id\":{id},\"user_id\":{}{coupon}}}",
+                        rng.pick(&["created", "deleted", "shipped"]),
+                        rng.between(1, 100_000)
+                    )
+                }
+                6 => format!("User {id} logged in"),
+                _ => format!(
+                    "Job {} finished in {} ms",
+                    rng.pick(&["SendInvoice", "SyncStock", "PruneCache"]),
+                    rng.between(1, 10_000)
+                ),
+            };
+            (message, *rng.pick(LEVELS))
+        })
+        .collect()
+}
+
 /// (message, level) pairs of the `long_messages` workload.
 pub fn long_messages(n: usize) -> Vec<(String, &'static str)> {
     let mut rng = Rng::new(3);
