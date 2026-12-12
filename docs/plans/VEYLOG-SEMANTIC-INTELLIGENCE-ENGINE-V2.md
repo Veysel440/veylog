@@ -39,7 +39,9 @@ Varsayılana geçiş ayrı bir adımdır ve şunları gerektirir:
 
 - **Kabul kararı:** kullanıcı veriyor.
 - **Varsayılana geçmeden önce yapılması gerekenler:**
-  - Deney kipinin performans maliyeti profil alınarak düşürülmeli (rapor §12).
+  - Deney kipinin performans maliyeti profil alınarak düşürüldü (realistic +%35 → +%27, kodlu
+    iş yükü +%82 → +%51 komut). Kalan maliyet hâlâ %5 eşiğinin üstünde; kabul edilmeli ya da
+    algılama yeniden tasarlanmalı (rapor §12).
   - Örnek kayıt arayan iki yol (`okuyucu.rs`, `rapor.rs`) ayarı izlemeli (rapor §16).
 - **02B'ye bırakılanlar:** JSON içindeki `status` ve `error_code` alanları, access log durum
   kodları (cl-032, cl-033).

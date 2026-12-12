@@ -80,6 +80,10 @@ Diğer kurallar:
   500` bir SMTP kodu, `HTTP status 500` bir HTTP kodu.
 - Ucuz bir literal ön filtre, anahtar kelimelerin hiçbirini içermeyen mesajlarda desen
   kümesini hiç çalıştırmıyor.
+- Kod, eşleşmeden yakalama grubuyla değil, her kuralın sabit biçimine göre kesilerek alınıyor
+  (`Take`: son 3 bayt, kapanış parantezinden önceki 5 bayt...). Desenler kodu yine bir grup
+  olarak gösteriyor ve bir test her kuralda ikisinin aynı aralığı verdiğini doğruluyor. Bağlam
+  regex'leri mesaj başına en çok bir kez çalışıyor (§12, optimizasyon).
 
 **Korumalı maskeleme (`mask::mask_with`).**
 
@@ -87,7 +91,7 @@ Diğer kurallar:
   kuralının üzerinde çalışacağı ara metinde aranıyor. Böylece URL ve IP içindeki sayılar kod
   olamıyor ve bulunan aralıklar sayı kuralının metniyle birebir örtüşüyor.
 - Sayı kuralı, eşleşmesi bir kodun aralığıyla **tam aynı** olan sayıyı bırakıyor; diğerlerini
-  her zamanki gibi `<NUM>` yapıyor.
+  her zamanki gibi `<NUM>` yapıyor. Sayılar ve kodlar tek geçişte, tek bir tampona yazılıyor.
 - Metne hiçbir şey eklenmiyor. `mask()` = `mask_with(_, false)` ve çıktısı eskisiyle aynı.
 
 **Semantic guard (`src/drain`).**
@@ -95,6 +99,8 @@ Diğer kurallar:
 - Drain, kodları maskelenmiş metinden yeniden buluyor ve her kodu bulunduğu token'ın sırasıyla
   eşliyor. Kod, metinde yazıldığı gibi durduğu için aynı metin her zaman aynı kodları verir.
   Bu sayede önbellek ve interning güvenli.
+- Bir mesajın kodları, mesaj kimliği başına bir kez bulunup `Clusterer`'da saklanıyor;
+  ikinci tur aynı kimlikleri kullandığı için bu tabloyu devralıyor.
 - Kodu olan cluster'ların kodları yan bir tabloda tutuluyor.
 - Bir mesaj bir cluster'a yalnızca şu koşullarda katılabiliyor:
   - aynı türden aynı kodlar,
@@ -151,12 +157,14 @@ olsun korunuyor.
 ## 7. Karmaşıklık
 
 - **Algılama:** mesaj uzunluğunda doğrusal. Ön filtre tek geçişte çalışıyor. Ön filtreden
-  geçen mesajlarda desen kümesi bir geçiş daha yapıyor ve yalnızca eşleşen kurallar için
-  yakalama yapılıyor. Geri izleme yok.
+  geçen mesajlarda desen kümesi bir geçiş daha yapıyor; yalnızca eşleşen kuralların deseni
+  aranıyor (yakalama grubu çıkarılmadan). Geri izleme yok.
+- **Drain'de tekrar algılama:** ayrı maskeli metin başına bir kez (kimliğe göre saklanıyor).
 - **Guard:** aday başına O(k); k, mesajdaki kod sayısı (pratikte 1–3). Kodu olmayan
   cluster'larda karşılaştırma bir boş dilim karşılaştırmasıyla bitiyor.
-- **Bellek:** yalnızca kodu olan cluster'lar için yan tablo kaydı. Varsayılan kipte iki boş
-  `HashMap` dışında ek bellek yok (§12).
+- **Bellek:** yalnızca kodu olan cluster'lar için yan tablo kaydı; deney kipinde ayrıca mesaj
+  kimliği başına bir kod listesi. Varsayılan kipte iki boş `HashMap` ve bir boş `Vec`
+  dışında ek bellek yok (§12).
 
 ## 8. Önce / sonra
 
@@ -259,8 +267,8 @@ Hâlâ başarısız olan 18 vaka hedef dışı ve sonraki paketlere ait:
 - **Varsayılan motor:**
   - v1 full kapısı PASS / IDENTICAL; second-pass full kapısı IDENTICAL.
   - Tarihsel test aynı. Üretim pariteti testleri geçiyor.
-  - CLI: 136 çağrıda (7 günlük × 12 seçenek ve 4 bağımsız çağrı) `main` ile stdout, stderr ve
-    çıkış kodu birebir aynı.
+  - CLI: optimizasyondan önce ve sonra 136 çağrıda (7 günlük × 12 seçenek ve 4 bağımsız
+    çağrı) `main` ile stdout, stderr ve çıkış kodu birebir aynı.
 - **Deney kipi:**
   - Önceden geçen vaka bozulmadı; yeni yanlış bölünme ve yeni yanlış birleşme yok.
   - Recall değişmedi.
@@ -323,37 +331,96 @@ RSS farkı en fazla %0,7.
 yapıyla high_cardinality'de RSS +%4,4 ölçüldü (31.792 → 33.192 KB). Veriler yan tablolara
 taşındıktan sonra fark %0,3'e indi.
 
-**Deney kipi, varsayılan kipe karşı** (maskeleme ve kümeleme birlikte, criterion medyanı):
+**Deney kipi: profil ile optimizasyon.** İlk sürümün deney kipi maliyeti inceleme eşiğinin çok
+üstündeydi (criterion; realistic 100k +%57, semantic_codes +%128…147). Kullanıcı varsayılana ya
+da 02B'ye geçmeden önce optimizasyon istedi. WSL'de `perf` için yetki yok; profil `valgrind
+--tool=callgrind` ile alındı. Ölçüm, regex derlemesi dışarıda kalacak biçimde, ısınmadan sonra
+çağrılan bir ölçüm fonksiyonuyla sınırlandı. Komut sayısı deterministik olduğu için bu makinenin
+gürültüsünden etkilenmiyor.
 
-| İş yükü | Varsayılan | Deney | Fark |
-|---|---|---|---|
-| realistic 100k | 71,4 ms | 112,3 ms | +57% |
-| repeated 100k | 163,9 ms | 177,0 ms | +8% |
-| high_cardinality 20k (ikinci tur) | 183,0 ms | 188,6 ms | +3% |
-| semantic_codes 10k | 6,69 ms | 16,45 ms | +146% |
-| semantic_codes 100k | 69,2 ms | 157,5 ms | +128% |
-| semantic_codes 300k | 196,3 ms | 485,0 ms | +147% |
-| json_heavy 100k | 55,6 ms | 67,8 ms | +22% |
-| long_messages 20k | 115,3 ms | 153,4 ms | +33% |
+Profilin gösterdikleri (ilk sürüm, kodlu mesajlar):
 
-Yalnızca maskeleme (10k mesaj):
+| Kalem | `find` içindeki pay |
+|---|---|
+| `RegexSet::matches` (hangi kurallar çalışacak) | ~%36 |
+| Kural desenlerinin yakalama gruplarıyla aranması | ~%34 |
+| Ön filtre | ~%12 |
+| `SetMatches` ayırma | ~%5 |
 
-| İş yükü | Varsayılan | Deney | Fark |
-|---|---|---|---|
-| repeated | 4,26 ms | 5,32 ms | +25% |
-| high_cardinality | 4,31 ms | 5,53 ms | +28% |
-| long_messages | 10,08 ms | 13,84 ms | +37% |
-| realistic | 5,20 ms | 8,11 ms | +56% |
-| semantic_codes | 5,63 ms | 13,04 ms | +132% |
+Aşama aşama zamanlamada yakalama gruplarının çıkarılması, yalnızca eşleşme aramanın yaklaşık
+iki katı sürdü (kodlu 10k mesajda 5,6 ms'ye karşı 3,1 ms). Ayrıca kodlu mesajlarda sayı değiştirme her sayı için ayrı bir `String` ayırıyordu. Drain de
+her önbellek ıskalamasında kodları yeniden arıyordu.
 
-Deney kipinin ek maliyeti çoğunlukla maskelemeden geliyor. Realistic iş yükünde 100k mesajda
-eklenen yaklaşık 34 ms'nin 29 ms'si maskelemede. Literal ön filtre bunu yalnızca %3 ile %11
-arası azalttı.
+Yapılan değişiklikler; hepsi çıktıyı değiştirmiyor:
 
-Kod içeren mesajlarda maliyet, yakalama gruplu regex çalıştırmasından geliyor. Bu, inceleme
-eşiğinin (%5) çok üstünde. Bu yüzden deney kipi **varsayılan yapılmadan önce** profil alınarak
-optimize edilmeli. Aday yaklaşım: kodları ayrı bir desen kümesiyle değil, sayı kuralının
-eşleşmeleri üzerinden sol bağlama bakarak tanımak.
+1. **Kod eşleşmeden kesiliyor (`Take`).** Yakalama grubu aranmıyor; `find_iter` yetiyor.
+2. **Bağlam regex'leri** mesaj başına en çok bir kez çalışıyor.
+3. **Sayı değiştirme** tek geçişte, tek tampona yapılıyor (`Cow` sahipliği eskisiyle aynı).
+4. **Drain**, kodları mesaj kimliği başına bir kez buluyor; ikinci tur bunları devralıyor.
+
+Eşdeğerlik kanıtı:
+
+- **Geçici farksal test:** 267.210 metin, eski ve yeni `find` ile `mask_with` karşılaştırıldı.
+  Kaynaklar: bütün benchmark iş yükleri, v1 ve second-pass verisi, tarihsel set ve 200.000
+  rastgele birleşim. Rastgele birleşimlerde `statusmtp`, `ſtatus`, `\u{a0}` gibi zorlayıcı
+  parçalar da vardı. Ham ve yapısı maskelenmiş metinde kodlar ve aralıklar aynı çıktı; maske
+  çıktısı ve `Cow` sahipliği de aynı.
+- **Kalıcı test** (`the_part_taken_is_the_capture_group`): 18 kuralın her birinde kesilen
+  aralık yakalama grubuyla aynı.
+- Deney kipinin aday payload özeti optimizasyondan önce ve sonra aynı: `0b2b1f3f…`.
+
+Denenip **alınmayan** seçenekler (eşdeğerdi ama daha yavaştı):
+
+- Ön filtreyi kaldırmak ya da yerine kümenin `is_match`'ini koymak: fark ölçüm gürültüsü içinde.
+- `RegexSet` yerine ön filtrenin bulduğu anahtar kelimelerden kural seçmek ("kelime bitleri").
+  Uzun mesajlarda daha iyi (+%23 → +%12), ama kodlu mesajlarda daha kötü (+%55 → +%70). Birden
+  çok kural kendi taramasını yaptığı için.
+
+**Sonuç, callgrind komut sayısı** (20k mesaj; maskeleme, kümeleme ve ikinci tur birlikte;
+varsayılan kipe göre ek maliyet):
+
+| İş yükü | Önce | Sonra |
+|---|---|---|
+| realistic | +%35 | **+%27** |
+| semantic_codes | +%82 | **+%51** |
+| repeated | +%13 | +%13 |
+| high_cardinality | +%10 | +%9 |
+| long_messages | +%21 | +%21 |
+| json_heavy | +%13 | +%13 |
+
+Yalnızca maskeleme (aynı yöntem): realistic +%37 → +%29, semantic_codes +%88 → +%55.
+
+Varsayılan kip bu değişikliklerden etkilenmiyor: bütün hatta komut sayısı HEAD ile aynı
+(realistic 191.634.497 → 191.643.884; fark %0,01'den az).
+
+**Duvar saati, criterion** (aynı koşu içinde; bu makinede koşular arası %5–15 gürültü var):
+
+| İş yükü | Varsayılan | Deney | Fark (önce) | Fark (sonra) |
+|---|---|---|---|---|
+| realistic 100k | 75,2 ms | 106,3 ms | +%57 | **+%41** |
+| repeated 100k | 164,9 ms | 190,9 ms | +%8 | +%16 |
+| high_cardinality 20k (ikinci tur) | 199,1 ms | 210,3 ms | +%3 | +%6 |
+| semantic_codes 10k | 6,73 ms | 13,74 ms | +%146 | **+%104** |
+| semantic_codes 100k | 64,9 ms | 120,6 ms | +%128 | **+%86** |
+| semantic_codes 300k | 192,3 ms | 360,8 ms | +%147 | **+%88** |
+| json_heavy 100k | 55,2 ms | 64,9 ms | +%22 | +%18 |
+| long_messages 20k | 126,1 ms | 173,0 ms | +%33 | +%37 |
+
+repeated, high_cardinality ve long_messages satırlarındaki farklar gürültü içinde; callgrind bu
+iş yüklerinde değişiklik göstermiyor (§ yukarıdaki tablo).
+
+**Kalan maliyet.** Kodsuz mesajlarda maliyetin çoğu ön filtre taraması: mesaj başına ~600 komut.
+Bu tarama iki kez yapılıyor, bir kez maskelemede, bir kez her ayrı maskeli metin için Drain'de.
+Ön filtredeki büyük/küçük harf duyarsız kelimeler (`sqlstate` gibi) çok sayıda harf varyantına
+açılıyor.
+
+Kodlu mesajlarda ise maliyetin çoğu `RegexSet`'in çakışan araması ve kural desenleri. Bunları
+daha da düşürmek için iki yol var: elle yazılmış bir anahtar kelime tarayıcısı, ya da kodları
+sayı kuralının eşleşmelerinden sol bağlama bakarak tanımak. İkisi de algılamanın biçimini
+değiştirir, bu yüzden ayrı bir eşdeğerlik çalışması gerektirir.
+
+Deney kipi hâlâ %5 inceleme eşiğinin üstünde. Varsayılana geçiş kararı bu maliyetle birlikte
+verilmeli.
 
 Ölçüm ortamının gürültüsü: iki ayrı koşuda aynı varsayılan benchmark %5–13 arası oynadı
 (realistic 82,7 ve 71,4 ms). Bu yüzden deney kipi ile varsayılan kip hep aynı koşu içinde,
@@ -372,6 +439,9 @@ cargo test --locked --test accuracy_lab semantic_codes_experiment -- --ignored -
 # main ve dal için derlenmiş drain benchmark ikilileri, 5 tur dönüşümlü:
 <ikili> --bench '^(mask/…|drain/|passes/)' --noplot --warm-up-time 1 --measurement-time 2 --discard-baseline
 cargo bench --bench drain --locked -- semantic
+# profil (WSL; release, strip kapalı, satır tabloları açık; ölçüm fonksiyonu dışı sayılmaz):
+CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+  valgrind --tool=callgrind --collect-atstart=no --toggle-collect='*measure_pipeline*' <test ikilisi> ...
 ```
 
 Sonuçlar:
@@ -381,9 +451,9 @@ Sonuçlar:
 
   | Takım | Önce | Sonra |
   |---|---|---|
-  | Birim | 413 | 431 |
-  | `accuracy` | 57 | 74 |
-  | `accuracy_lab` | 129 (6 ignored) | 146 (7 ignored) |
+  | Birim | 413 | 432 |
+  | `accuracy` | 57 | 75 |
+  | `accuracy_lab` | 129 (6 ignored) | 147 (7 ignored) |
   | `cli` | 56 | 56 |
 
 - MSRV 1.88 ile aynı sayılar.
@@ -417,8 +487,9 @@ Testle kapsanan kenar durumlar:
 
 ## 16. Riskler
 
-- **Performans:** deney kipinin maliyeti yüksek (§12). Varsayılana geçiş bundan önce mümkün
-  değil.
+- **Performans:** profil ile yapılan optimizasyondan sonra da deney kipinin maliyeti inceleme
+  eşiğinin üstünde (realistic +%27, kodlu iş yükü +%51 komut; §12). Varsayılana geçiş bu
+  maliyetin kabulünü ya da algılamanın yeniden tasarımını gerektiriyor.
 - **Örnek kayıt arama yolları:** `okuyucu.rs` (örnek kaydı dosyadan yeniden bulma) ve
   `rapor.rs` (v0.1.0 başvuru tablosu, yalnızca testte) mesajları ayardan bağımsız `mask` ile
   yeniden maskeliyor. Deney kipi CLI'dan açılamadığı için bugün etkisi yok. Varsayılana
@@ -450,10 +521,13 @@ Testle kapsanan kenar durumlar:
 - 9/9 hedef vaka 8/8 sırada geçiyor.
 - Gerileme yok. Varsayılan motor ve CLI birebir aynı.
 - Varsayılan kipte performans ve bellek değişmedi.
+- Deney kipinin maliyeti profil alınarak düşürüldü (realistic +%35 → +%27, kodlu iş yükü
+  +%82 → +%51 komut), sonuçlar baytı baytına aynı.
 
-Deney kipi **varsayılan yapılmamalı**; önce iki iş bitmeli:
+Deney kipi **henüz varsayılan yapılmamalı**:
 
-1. Algılamanın maliyeti profil alınarak düşürülmeli.
+1. Kalan maliyet (%5 eşiğinin üstünde) ya kabul edilmeli ya da algılama yeniden tasarlanmalı
+   (§12, kalan maliyet).
 2. Örnek kayıt arama yolları ayarı izlemeli.
 
 Önerilen sıra: 02A kabul edilirse Paket 02B'ye geçmek. 02B de aynı deney ayarı üzerine kurulur.
