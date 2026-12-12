@@ -1,5 +1,7 @@
 //! veylog: Laravel log dosyalarını özetleyen komut satırı aracı.
 
+#[cfg(test)]
+mod accuracy_parity;
 mod ani_artis;
 mod columns;
 mod datetime;
