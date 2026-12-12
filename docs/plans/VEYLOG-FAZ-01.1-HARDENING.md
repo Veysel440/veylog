@@ -1,7 +1,7 @@
 # VEYLOG — FAZ 01.1: Accuracy Lab Hardening & Baseline Integrity
 
-**Belge:** Uygulama planı ve kabul ölçütleri  
-**Tarih:** 12 Aralık 2026 · **Branch:** `feat/accuracy-lab-hardening` (başlangıç `97d9684`)  
+**Belge:** Uygulama planı ve kabul ölçütleri\
+**Tarih:** 12 Aralık 2026 · **Branch:** `feat/accuracy-lab-hardening` (başlangıç `97d9684`)\
 **Durum:** Uygulandı; insan incelemesi bekliyor (REVIEW_PENDING). Sonuçlar:
 `docs/accuracy-lab-phase-01.1-report.md`.
 
