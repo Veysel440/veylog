@@ -9,6 +9,7 @@ mod depo;
 mod distinct;
 mod drain;
 mod filtre;
+mod gate;
 mod istisna_metni;
 mod izle;
 mod json;
@@ -135,6 +136,13 @@ fn main() {
     // Tamponda kalan son satırlar `flush` ile yazılır; varsa hatası da burada ortaya çıkar.
     // `and_then`: yazma başarılıysa flush'ı da dene, ilk hatayı döndür.
     yazma_sonucunu_denetle(yazildi.and_then(|()| cikti.flush()));
+
+    // `--fail-on`: rapor yazıldıktan sonra; tutan koşullar standart hataya
+    let tutanlar = gate::evaluate(&secenekler.hata_ver, &ozet);
+    if !tutanlar.is_empty() {
+        eprintln!("veylog: {}", gate::message(&tutanlar));
+        process::exit(gate::EXIT_CODE);
+    }
 }
 
 /// Arayüzün dilini seçer: `--lang` (`--dil`), yoksa `VEYLOG_LANG`, yoksa `VEYLOG_DIL`, yoksa

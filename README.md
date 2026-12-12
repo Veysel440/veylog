@@ -223,6 +223,7 @@ veylog [OPTIONS] <log-file>
 | `--pattern <pattern>` | Format of a line that starts a record: a Monolog format string (`"%datetime% [%level_name%] %message% %context%"`) or a regular expression with named groups. | Laravel's format |
 | `--time-format <format>` | Format of the timestamp, as a PHP `date()` string: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` or ISO 8601 |
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
+| `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`) or `spike` (needs `--spikes`). Cannot be combined with `--watch`. | |
 | `--interval <duration>` | In watch mode, check the input this often and redraw at most this often. Durations as for `--last`, plus `ms` (`500ms`); between 100 ms and 1 h. | `2s` |
 | `--lang <language>` | Interface language: `en` or `tr`. Also set by the `VEYLOG_LANG` environment variable (or its Turkish name, `VEYLOG_DIL`). | `en` |
 | `-h`, `--help` | Show the help. | |
@@ -311,6 +312,7 @@ these names:
 | `--compare` | `--karsilastir` | `--watch` | `--izle` |
 | `--spikes` | `--ani-artis` | `--interval` | `--aralik` |
 | `--level` | `--seviye` | `--lang` | `--dil` |
+| `--fail-on new`, `increased`, `spike` | `--hata-ver yeni`, `artan`, `ani-artis` | | |
 
 ### Filters
 
@@ -380,7 +382,15 @@ errors on two lines of the same function, use `--location line`
 
 Exit codes let scripts tell failures apart: `0` success, `1` the file could not be read or the
 output could not be written, `2` usage error (unknown option, invalid value, a comparison point
-outside the log, an empty filter range).
+outside the log, an empty filter range), `3` a `--fail-on` condition held. With `--fail-on` the
+report is written as usual and the conditions that held are listed on standard error:
+
+```text
+$ veylog --compare 16:11 --fail-on error,new ornekler/laravel.log > report.txt
+veylog: --fail-on: 18 records at ERROR or above and 3 new patterns
+$ echo $?
+3
+```
 
 ## Examples
 
@@ -491,11 +501,15 @@ veylog --format json --all laravel.log | jq -r '.patterns.rows[]
   | select(.level == "CRITICAL" or .level == "ERROR")
   | "\(.count)\t\(.exception.file // "-")\t\(.exception.method // "-")\t\(.pattern)"'
 
-# CI step: fail if the log contains a CRITICAL record
-veylog --format json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
+# CI step: fail if the log contains a CRITICAL record (exit code 3)
+veylog --fail-on critical laravel.log
 
-# CI step: fail if there is a spike
-veylog --format json --spikes 5 laravel.log | jq -e '.spikes.count == 0'
+# CI step: fail if there is a spike in the last hour, or a new pattern after the deploy
+veylog --last 1h --spikes 5 --fail-on spike laravel.log
+veylog --compare "2026-10-24 15:00" --fail-on new,increased laravel.log
+
+# The same with jq, for conditions --fail-on does not cover
+veylog --format json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 ```
 
 Every field is described in [output formats](docs/cikti-bicimleri.md) (in Turkish; the field
@@ -653,6 +667,7 @@ src/
 ├── okuyucu.rs       reads the input line by line; sparse index for re-reading a record
 ├── izle.rs          --watch: splits appended bytes into lines, detects rotation, redraws the report
 ├── filtre.rs        --level, --since, --until, --last: resolves bounds relative to the end of the log
+├── gate.rs          --fail-on: conditions checked after the report, exit code 3
 ├── kayit.rs         gathers lines into records: header or JSON line, level, message
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
 ├── time_format.rs   --time-format: reads times written with a PHP date() format

@@ -8,6 +8,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `--fail-on` (`--hata-ver`): exit with code `3` after writing the report if any of the given
+  comma-separated conditions holds: a level (`--fail-on error`: any record at ERROR or above),
+  `new` and `increased` (rows of `--compare`) or `spike` (rows of `--spikes`). The conditions
+  that held are written to standard error; the report itself does not change. A condition that
+  needs `--compare` or `--spikes` without it is a usage error, and so is `--fail-on` with
+  `--watch`. Lets a CI or deploy step stop on the report without `jq`.
 - Accuracy Lab (test-only): measures masking and Drain clustering on a versioned, labeled,
   synthetic dataset (`tests/data/accuracy_lab/v1`, labels pending human review) in several input
   orders, with pairwise, exact-group, template, rare-group and critical-case metrics, a
@@ -15,6 +21,15 @@ All notable changes to this project are documented in this file. The format is b
   clustering are unchanged. See `docs/accuracy-lab.md`.
 
 ### Fixes
+
+- Characters that change how text is displayed without being control characters reached the
+  terminal and Markdown unchanged: bidirectional overrides and isolates (U+202A–U+202E,
+  U+2066–U+2069, U+200E, U+200F, U+061C), the zero-width space (U+200B), the word joiner
+  (U+2060) and a BOM inside the text (U+FEFF). A log message could use them to make a pattern
+  or a sample read like a different one ("Trojan Source", CVE-2021-42574). They are now
+  written as `\u{202e}` in text and Markdown output and escaped as `\u202e` in JSON, which
+  reads back unchanged. ZWJ and ZWNJ (U+200D, U+200C), which shape emoji and scripts such as
+  Persian, are left as they are.
 
 - JSON output wrote the values of variable positions (`patterns.rows[].variables[].values`)
   with Turkish placeholders, such as `varchar(<SAYI>`; they now use the English ones

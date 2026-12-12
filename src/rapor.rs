@@ -1423,9 +1423,15 @@ pub fn kisalt(metin: &str, sinir: usize) -> String {
 /// - U+0080–U+009F (C1 kontrol karakterleri): sembolleri yoktur, `\u{9b}` diye yazılır. VTE
 ///   tabanlı terminaller, kitty ve WezTerm bunları da komut olarak okur.
 ///
+/// - Görünmez biçim karakterleri ([`gorunmez_bicim_mi`]): yazı yönünü değiştirenler ve sıfır
+///   genişlikli boşluklar. Bunlar da `\u{202e}` diye yazılır.
+///
 /// Metinde kontrol karakteri yoksa (neredeyse her zaman) kopya oluşturulmaz: `Cow::Borrowed`.
 pub fn gorunur(metin: &str) -> Cow<'_, str> {
-    if !metin.chars().any(char::is_control) {
+    if !metin
+        .chars()
+        .any(|harf| harf.is_control() || gorunmez_bicim_mi(harf))
+    {
         return Cow::Borrowed(metin);
     }
     let mut sonuc = String::with_capacity(metin.len());
@@ -1439,10 +1445,38 @@ pub fn gorunur(metin: &str) -> Cow<'_, str> {
             '\u{7f}' => sonuc.push('␡'),
             // Geriye kalan kontrol karakterleri C1'dir
             kontrol if kontrol.is_control() => sonuc.extend(kontrol.escape_unicode()),
+            bicim if gorunmez_bicim_mi(bicim) => sonuc.extend(bicim.escape_unicode()),
             diger => sonuc.push(diger),
         }
     }
     Cow::Owned(sonuc)
+}
+
+/// Ekranda görünmeyen ama yazının nasıl görüneceğini değiştiren karakterler mi?
+///
+/// Kontrol karakteri sayılmazlar (`char::is_control` false döner), terminal de onları komut
+/// olarak okumaz; ama metnin görünüşünü logu yazanın isteğine göre değiştirirler
+/// ([CVE-2021-42574](https://trojansource.codes), "Trojan Source"):
+///
+/// - Yön denetimi: U+202E (RLO) ardından gelen yazıyı sağdan sola çevirir; bir mesaj ekranda
+///   başka bir mesaj gibi okunabilir. U+061C, U+200E–U+200F, U+202A–U+202E, U+2066–U+2069.
+/// - Sıfır genişlikli boşluk (U+200B), kelime birleştirici (U+2060) ve metnin ortasındaki BOM
+///   (U+FEFF): iki farklı metni ekranda aynı gösterir.
+///
+/// U+200C ve U+200D (ZWNJ, ZWJ) kaçılmaz: Farsça ve Hint yazılarında harf biçimini, emojide
+/// birleşik simgeyi belirlerler ve metnin yönünü değiştirmezler.
+pub fn gorunmez_bicim_mi(harf: char) -> bool {
+    matches!(
+        harf,
+        '\u{061c}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
 }
 
 #[cfg(test)]
@@ -1493,6 +1527,31 @@ mod testler {
             Cow::Borrowed("Şüpheli giriş")
         ));
         assert!(matches!(gorunur(""), Cow::Borrowed("")));
+    }
+
+    #[test]
+    fn yon_ve_sifir_genislik_karakterleri_kacilir() {
+        // Trojan Source: RLO ardından gelen yazıyı ters çevirir, PDI/LRI yön yalıtır
+        assert_eq!(
+            gorunur("Ödeme \u{202e}ildidder\u{202c} oldu"),
+            "Ödeme \\u{202e}ildidder\\u{202c} oldu"
+        );
+        assert_eq!(
+            gorunur("\u{61c}\u{200b}\u{200e}\u{200f}\u{202a}\u{2060}\u{2066}\u{2069}\u{feff}"),
+            "\\u{61c}\\u{200b}\\u{200e}\\u{200f}\\u{202a}\\u{2060}\\u{2066}\\u{2069}\\u{feff}"
+        );
+        // ZWNJ/ZWJ harf ve emoji biçimi içindir: olduğu gibi kalır, kopya oluşturulmaz
+        assert!(matches!(
+            gorunur("👩\u{200d}💻 می\u{200c}خواهم"),
+            Cow::Borrowed(_)
+        ));
+        // Aralıkların hemen dışındakiler kaçılmaz
+        assert!(!gorunmez_bicim_mi('\u{2065}'));
+        assert!(!gorunmez_bicim_mi('\u{206a}'));
+        assert!(!gorunmez_bicim_mi('\u{2029}'));
+        assert!(gorunmez_bicim_mi('\u{202a}'));
+        assert!(gorunmez_bicim_mi('\u{202e}'));
+        assert!(!gorunmez_bicim_mi('\u{202f}'));
     }
 
     #[test]

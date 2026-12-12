@@ -13,7 +13,7 @@ use std::io::{self, Write};
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_AZ_MAD, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::DateTime;
 use crate::karsilastirma::{ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere};
-use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti};
+use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmez_bicim_mi};
 
 /// Bir JSON değeri. Nesnelerde alanlar eklendikleri sırayla yazılır.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +89,8 @@ fn girinti_yaz(cikti: &mut impl Write, derinlik: usize) -> io::Result<()> {
 /// DEL (U+007F) ve C1 kontrol karakterleri (U+0080–U+009F) de kaçılır. Zorunlu değildir, RFC
 /// her karakterin kaçılmasına izin verir; böylece JSON doğrudan terminale yazıldığında da
 /// (`veylog --bicim json dosya.log`) içinde terminalin komut sayacağı tek karakter kalmaz.
+/// Yazının yönünü değiştiren ve sıfır genişlikli karakterler de aynı nedenle kaçılır
+/// ([`gorunmez_bicim_mi`]); kaçılan karakter JSON okunduğunda aynen geri gelir.
 /// Türkçe harfler ve diğer bütün karakterler UTF-8 olarak olduğu gibi yazılır.
 fn metin_yaz(cikti: &mut impl Write, metin: &str) -> io::Result<()> {
     write!(cikti, "\"")?;
@@ -101,8 +103,9 @@ fn metin_yaz(cikti: &mut impl Write, metin: &str) -> io::Result<()> {
             '\t' => write!(cikti, "\\t")?,
             '\u{08}' => write!(cikti, "\\b")?,
             '\u{0C}' => write!(cikti, "\\f")?,
-            // `is_control`: U+0000–U+001F, U+007F ve U+0080–U+009F
-            kontrol if kontrol.is_control() => {
+            // `is_control` (U+0000–U+001F, U+007F, U+0080–U+009F) ve yön ile sıfır genişlik
+            // karakterleri
+            kontrol if kontrol.is_control() || gorunmez_bicim_mi(kontrol) => {
                 write!(cikti, "\\u{:04x}", u32::from(kontrol))?;
             }
             diger => write!(cikti, "{diger}")?,
@@ -470,6 +473,11 @@ mod testler {
             yazi(&metin("\u{1f} ~\u{7f}\u{80}\u{9b}\u{9f}\u{a0}")),
             "\"\\u001f ~\\u007f\\u0080\\u009b\\u009f\u{a0}\""
         );
+        // Yön ve sıfır genişlik karakterleri \u ile; ZWJ (emoji birleştirici) olduğu gibi
+        assert_eq!(
+            yazi(&metin("a\u{202e}b\u{200b}c\u{feff}👩\u{200d}💻")),
+            "\"a\\u202eb\\u200bc\\ufeff👩\u{200d}💻\""
+        );
     }
 
     #[test]
@@ -483,6 +491,7 @@ mod testler {
             "\u{0}\u{1}\u{8}\u{c}\u{1b}\u{1f}\u{7f}\u{80}\u{9b}\u{9f}",
             "Ünlü harfler: ğüşıöçĞÜŞİÖÇ",
             "emoji 🚀 ve U+2028 \u{2028} ayıracı",
+            "yön \u{202e}ters\u{202c} ve \u{2066}yalıtım\u{2069}\u{200b}",
             r"App\Jobs\FaturaGonder",
         ] {
             let okunan: String = serde_json::from_str(&yazi(&metin(zor))).unwrap();

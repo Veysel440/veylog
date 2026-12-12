@@ -35,6 +35,7 @@ use std::time::Duration;
 use crate::ani_artis::{EN_DUSUK_SEVIYE, EN_UZUN_DILIM};
 use crate::datetime::{TimePoint, TimeZone};
 use crate::filtre::{milisaniye_ayristir, sure_ayristir};
+use crate::gate::{self, Condition};
 use crate::izle::{EN_KISA_ARALIK, EN_UZUN_ARALIK, VARSAYILAN_ARALIK, aralik_yaz};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, OPTION_NAMES};
@@ -135,6 +136,9 @@ pub struct Secenekler {
     pub bicim: Bicim,
     /// `--izle` verildiyse canlı izlemenin ayarları.
     pub izleme: Option<Izleme>,
+    /// `--hata-ver`: rapor yazıldıktan sonra bunlardan biri tutarsa `gate::EXIT_CODE` ile
+    /// çıkılır. Boşsa seçenek verilmemiştir.
+    pub hata_ver: Vec<Condition>,
 }
 
 /// Canlı izlemenin ayarları (`--izle`).
@@ -323,6 +327,9 @@ where
     let mut zaman_bicimi: Option<TimeFormat> = None;
     let mut izle = false;
     let mut aralik: Option<Duration> = None;
+    // `--hata-ver`in yazıldığı adı ve koşulları, her koşul yazıldığı haliyle: gerektirdiği
+    // seçenek (`--karsilastir`) ondan sonra da yazılabileceği için sonda denetlenir
+    let mut hata_ver: Option<(String, Vec<(String, Condition)>)> = None;
     // `--bicim`in yazıldığı hali: `--izle` ile çelişirse hata mesajında
     let mut bicim_yazimi: Option<String> = None;
     let mut secenekler_bitti = false;
@@ -369,6 +376,7 @@ where
                 zaman_bicimi: &mut zaman_bicimi,
                 izle: &mut izle,
                 aralik: &mut aralik,
+                hata_ver: &mut hata_ver,
             },
         );
         match sonuc {
@@ -417,6 +425,15 @@ where
                 ],
             });
         }
+        if let Some((ad, _)) = &hata_ver {
+            return Err(SecenekHatasi::IzlemeyleKullanilamaz {
+                secenek: ad.clone(),
+                neden: [
+                    "izleme bitmez; çıkış kodu için --izle olmadan çalıştırın",
+                    "watching does not end; run without --watch for an exit code",
+                ],
+            });
+        }
         if rapor.karsilastir.is_some() {
             return Err(SecenekHatasi::IzlemeyleKullanilamaz {
                 secenek: lang::option_name("--karsilastir").to_owned(),
@@ -435,12 +452,36 @@ where
         }
         None
     };
+    // `yeni` ve `artan` karşılaştırmanın, `ani-artis` ani artışların satırlarıdır: o bölüm
+    // yoksa koşul hiç tutmaz, seçenek sessizce işe yaramazdı
+    let hata_ver = match hata_ver {
+        Some((ad, kosullar)) => {
+            for (yazilis, kosul) in &kosullar {
+                let verildi = match kosul.needs() {
+                    Some("--karsilastir") => rapor.karsilastir.is_some(),
+                    Some(_) => rapor.ani_artis.is_some(),
+                    None => true,
+                };
+                if !verildi {
+                    let gereken = lang::option_name(kosul.needs().unwrap_or_default());
+                    let beklenen = match lang::current() {
+                        Lang::Tr => format!("{gereken} ile birlikte verilmeli"),
+                        Lang::En => format!("needs {gereken}"),
+                    };
+                    return Err(gecersiz(&ad, yazilis, beklenen));
+                }
+            }
+            kosullar.into_iter().map(|(_, kosul)| kosul).collect()
+        }
+        None => Vec::new(),
+    };
     let dosya = dosya.ok_or(SecenekHatasi::DosyaYok)?;
     Ok(Komut::Ozet(Box::new(Secenekler {
         dosya,
         rapor,
         bicim,
         izleme,
+        hata_ver,
     })))
 }
 
@@ -454,6 +495,7 @@ struct Durum<'a> {
     zaman_bicimi: &'a mut Option<TimeFormat>,
     izle: &'a mut bool,
     aralik: &'a mut Option<Duration>,
+    hata_ver: &'a mut Option<(String, Vec<(String, Condition)>)>,
 }
 
 /// Bir seçeneği işler: `ad` seçeneğin adı, `bitisik` bitişik yazılmış değeri, `secenek`
@@ -538,6 +580,10 @@ fn secenek_isle(
             let deger = deger_al(ad, bitisik, argumanlar)?;
             *durum.aralik = Some(aralik_ayristir(ad, &deger)?);
         }
+        "--hata-ver" | "--fail-on" => {
+            let deger = deger_al(ad, bitisik, argumanlar)?;
+            *durum.hata_ver = Some((ad.to_owned(), hata_ver_ayristir(ad, &deger)?));
+        }
         // Dil, ayrıştırmadan önce seçilir (`dil_bul`); burada yalnızca denetlenir
         "--dil" | "--lang" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
@@ -619,6 +665,12 @@ pub fn yardim_metni() -> String {
     let bicim = Bicim::Metin.gosterilen_ad();
     let seviye = EN_DUSUK_SEVIYE.ad();
     let seviyeler = seviye_adlari().join(", ");
+    let kosullar = Condition::OTHERS
+        .iter()
+        .map(|kosul| kosul.shown_name())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let cikis = gate::EXIT_CODE;
     let [lang_degiskeni, dil_degiskeni] = DIL_DEGISKENLERI;
     if lang::current() == Lang::En {
         return format!(
@@ -667,7 +719,13 @@ Filters (the report uses only matching records; line and record counts are the f
       --last <duration>   The end of the log: from this long before the newest record.
                           Duration: 30m, 2h, 1d, 1h30m (s, m, h, d).
 
-Live watching (text format only; cannot be used with --compare):
+Exit code for CI (the report is written as usual):
+      --fail-on <cond>    Exit with code {cikis} if any of these comma-separated conditions
+                          holds: a level ({seviye}: any record at that level or above),
+                          or {kosullar} (these need --compare or
+                          --spikes). The conditions that held are written to standard error.
+
+Live watching (text format only; cannot be used with --compare or --fail-on):
       --watch             Read the log to its end, write the report, then keep reading new
                           records and redraw the report as they arrive. Time filters
                           (--last 1h) are applied at each redraw relative to the newest
@@ -693,7 +751,8 @@ and the comparison; spikes are ordered by score. Times of --compare, --since and
 in the report's time zone. JSON output is the same in every language.
 
 Exit codes: 0 success, 1 the file could not be read or the output could not be written,
-2 usage error (including a comparison point outside the log and an empty filter range).
+2 usage error (including a comparison point outside the log and an empty filter range),
+{cikis} a --fail-on condition held.
 
 Examples:
   veylog storage/logs/laravel.log
@@ -702,6 +761,7 @@ Examples:
   veylog --format json --all storage/logs/laravel.log | jq '.patterns.rows[0]'
   veylog --format markdown storage/logs/laravel.log > report.md
   veylog --compare 15:00 storage/logs/laravel.log
+  veylog --compare 15:00 --fail-on new,increased storage/logs/laravel.log
   veylog --spikes 1 storage/logs/laravel.log
   veylog --level error --last 2h storage/logs/laravel.log
   veylog --timezone +03:00 storage/logs/laravel.log
@@ -762,7 +822,13 @@ Filtreler (raporu yalnızca uyan kayıtlarla çıkarır; satır ve kayıt sayıl
       --son <süre>        Logun son kısmı: en yeni kayıttan bu kadar öncesinden bu yana.
                           Süre: 30dk, 2sa, 1g, 1sa30dk (sn, dk, sa, g).
 
-Canlı izleme (yalnızca metin biçiminde; --karsilastir ile kullanılamaz):
+CI için çıkış kodu (rapor her zamanki gibi yazılır):
+      --hata-ver <koşul>  Virgülle ayrılmış bu koşullardan biri tutarsa {cikis} koduyla çık:
+                          bir seviye ({seviye}: o seviyede ya da üstünde bir kayıt),
+                          {kosullar} (bunlar için --karsilastir ya da
+                          --ani-artis gerekir). Tutan koşullar standart hataya yazılır.
+
+Canlı izleme (yalnızca metin biçiminde; --karsilastir ve --hata-ver ile kullanılamaz):
       --izle              Logu sonuna kadar oku, raporu yaz, sonra eklenen kayıtları
                           okumaya devam et; yeni kayıt geldikçe raporu yeniden çiz. Zaman
                           filtreleri (--son 1sa) her çizimde o ana kadarki en yeni kayda
@@ -790,7 +856,8 @@ ani artışlar puanı en yüksek olan başta olacak şekilde dizilir. --karsilas
 ve --bitis zamanları raporun saat dilimindedir. JSON çıktısı her dilde aynıdır.
 
 Çıkış kodları: 0 başarılı, 1 dosya okunamadı ya da çıktı yazılamadı, 2 kullanım hatası
-(karşılaştırma noktasının logun dışında kalması ve boş bir filtre aralığı da).
+(karşılaştırma noktasının logun dışında kalması ve boş bir filtre aralığı da), {cikis} bir
+--hata-ver koşulu tuttu.
 
 Örnekler:
   veylog --dil tr storage/logs/laravel.log
@@ -799,6 +866,7 @@ ve --bitis zamanları raporun saat dilimindedir. JSON çıktısı her dilde ayn�
   veylog --bicim json --hepsi storage/logs/laravel.log | jq '.patterns.rows[0]'
   veylog --bicim markdown storage/logs/laravel.log > rapor.md
   veylog --karsilastir 15:00 storage/logs/laravel.log
+  veylog --karsilastir 15:00 --hata-ver yeni,artan storage/logs/laravel.log
   veylog --ani-artis 1 storage/logs/laravel.log
   veylog --seviye error --son 2sa storage/logs/laravel.log
   veylog --saat-dilimi +03:00 storage/logs/laravel.log
@@ -977,6 +1045,31 @@ fn seviye_ayristir(ad: &str, deger: &str) -> Result<Seviye, SecenekHatasi> {
             let adlar: Vec<&str> = adlar.iter().map(String::as_str).collect();
             gecersiz(ad, deger, biri_olmali(&adlar))
         })
+}
+
+/// `--hata-ver`: virgülle ayrılmış koşullar (`error,yeni`); her biri yazıldığı haliyle.
+fn hata_ver_ayristir(ad: &str, deger: &str) -> Result<Vec<(String, Condition)>, SecenekHatasi> {
+    deger
+        .split(',')
+        .map(|parca| {
+            let parca = parca.trim();
+            Condition::parse(&deger_sadelestir(parca))
+                .map(|kosul| (parca.to_owned(), kosul))
+                .ok_or_else(|| {
+                    let adlar = hata_ver_adlari();
+                    let adlar: Vec<&str> = adlar.iter().map(String::as_str).collect();
+                    gecersiz(ad, deger, biri_olmali(&adlar))
+                })
+        })
+        .collect()
+}
+
+/// `--hata-ver` koşullarının seçili dildeki adları: seviyeler, sonra öteki koşullar.
+fn hata_ver_adlari() -> Vec<String> {
+    seviye_adlari()
+        .into_iter()
+        .chain(Condition::OTHERS.iter().map(|kosul| kosul.shown_name()))
+        .collect()
 }
 
 /// `--baslangic` ve `--bitis`: bir zaman, `--karsilastir` gibi.

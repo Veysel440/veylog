@@ -272,7 +272,8 @@ veylog --bicim json --hepsi laravel.log | jq -r '.patterns.rows[]
   | select(.level == "CRITICAL" or .level == "ERROR")
   | "\(.count)\t\(.exception.file // "-")\t\(.exception.method // "-")\t\(.pattern)"'
 
-# CI adımı: logda CRITICAL varsa başarısız ol (jq -e, sonuç false ise 1 koduyla çıkar)
+# CI adımı: logda CRITICAL varsa başarısız ol (jq -e, sonuç false ise 1 koduyla çıkar).
+# Seviye, yeni/artan kalıp ve ani artış için jq'suz yolu: --hata-ver critical (3 koduyla çıkar)
 veylog --bicim json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 
 # CI adımı: logda ani artış varsa başarısız ol
