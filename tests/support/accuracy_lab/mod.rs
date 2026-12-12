@@ -8,13 +8,15 @@
 //! - `adapter`: runs veylog's own masking and Drain as the store does;
 //! - `runner`: one experiment and the summary over orders;
 //! - `report`: the versioned JSON and Markdown report;
-//! - `comparison`: comparing a report with the reviewed baseline.
+//! - `comparison`: comparing a report with the reviewed baseline;
+//! - `json_keys`: rejecting duplicate keys in JSON objects (serde_json keeps the last one).
 //!
 //! Nothing here is part of the binary; see `docs/accuracy-lab.md`.
 
 pub mod adapter;
 pub mod comparison;
 pub mod dataset;
+pub mod json_keys;
 pub mod metrics;
 pub mod ordering;
 pub mod report;

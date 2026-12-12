@@ -129,10 +129,19 @@ pub fn load_dir(dir: &Path) -> Result<Dataset, Vec<String>> {
     parse(&manifest, &files)
 }
 
+/// A JSON file whose objects have no key twice (see `json_keys`).
+fn unique_keys(bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())?;
+    super::json_keys::check(text)
+}
+
 /// Validates a dataset given as bytes: the manifest and the files it names.
 pub fn parse(manifest: &[u8], files: &BTreeMap<String, Vec<u8>>) -> Result<Dataset, Vec<String>> {
     let mut errors = Vec::new();
     let manifest_sha256 = sha256_hex(manifest);
+    if let Err(error) = unique_keys(manifest) {
+        return Err(vec![format!("manifest.json: {error}")]);
+    }
     let manifest: Value = match serde_json::from_slice(manifest) {
         Ok(value @ Value::Object(_)) => value,
         Ok(_) => return Err(vec!["manifest.json: not a JSON object".to_owned()]),
@@ -288,6 +297,8 @@ fn split_from_manifest(
 }
 
 fn record_from_line(line: &str) -> Result<Record, String> {
+    // serde_json keeps the last of two equal keys: reject them before it sees the line
+    super::json_keys::check(line)?;
     let value: Value = serde_json::from_str(line).map_err(|e| format!("invalid JSON: {e}"))?;
     let Value::Object(object) = value else {
         return Err("not a JSON object".to_owned());
@@ -496,6 +507,10 @@ fn cases_from_manifest(
     let Some((bytes, file)) = checked_file(entry, files, "cases", errors) else {
         return Vec::new();
     };
+    if let Err(error) = unique_keys(bytes) {
+        errors.push(format!("{file}: {error}"));
+        return Vec::new();
+    }
     let value: Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
         Err(error) => {
@@ -754,6 +769,64 @@ mod tests {
 
     fn errors(result: Result<Dataset, Vec<String>>) -> String {
         result.expect_err("must be rejected").join("\n")
+    }
+
+    /// Faz 01.1 (H06): serde_json would keep the last of two equal keys; the loader rejects them.
+    #[test]
+    fn duplicate_json_keys_are_rejected() {
+        // A record with `group_id` twice: the second would silently move it to another group
+        let twice = |dev: &mut String, _: &mut String| {
+            *dev = dev.replacen(
+                "\"group_id\":\"g.a\"",
+                "\"group_id\":\"g.a\",\"group_id\":\"g.b\"",
+                1,
+            );
+        };
+        let e = errors(build(twice, |_| {}));
+        assert!(e.contains(r#"duplicate key "group_id""#), "{e}");
+        // The same key written with an escape
+        let escaped = |dev: &mut String, _: &mut String| {
+            *dev = dev.replacen(
+                "\"family\":\"auth\"",
+                "\"family\":\"auth\",\"fam\\u0069ly\":\"auth\"",
+                1,
+            );
+        };
+        assert!(errors(build(escaped, |_| {})).contains(r#"duplicate key "family""#));
+        // A duplicate field in a case
+        let case = |_: &mut String, cases: &mut String| {
+            *cases = cases.replacen(
+                "\"kind\":\"must_link\"",
+                "\"kind\":\"must_link\",\"kind\":\"cannot_link\"",
+                1,
+            );
+        };
+        let e = errors(build(case, |_| {}));
+        assert!(
+            e.contains(r#"cases.json: duplicate key "kind" in object $.cases[0]"#),
+            "{e}"
+        );
+        // A duplicate manifest field: rejected before anything else is read
+        let e = parse(
+            br#"{"schema_version":1,"review_status":"REVIEWED","review_status":"REVIEW_PENDING"}"#,
+            &BTreeMap::new(),
+        )
+        .expect_err("rejected")
+        .join("\n");
+        assert!(
+            e.contains(r#"manifest.json: duplicate key "review_status""#),
+            "{e}"
+        );
+        // A message whose text looks like JSON with repeated keys is fine
+        let text = |dev: &mut String, _: &mut String| {
+            *dev = dev.replacen(
+                "User 1 logged out",
+                "User 1 logged out {\\\"a\\\":1,\\\"a\\\":2}",
+                1,
+            );
+        };
+        let e = build(text, |_| {}).err().unwrap_or_default().join("\n");
+        assert!(!e.contains("duplicate key"), "{e}");
     }
 
     #[test]
