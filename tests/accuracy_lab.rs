@@ -99,10 +99,15 @@ fn run_all(dataset: &Dataset, orders: &[Order], settings: &Settings) -> Vec<RunR
     runs
 }
 
-/// The baseline payload and its review status, if there is a baseline. Its digest is checked:
-/// an edited payload is an error, not a baseline.
+/// The baseline payload and its review status; `None` only if there is no baseline file. A file
+/// that cannot be read is an error, and so is an edited payload: its digest is checked.
 fn baseline() -> Option<(Value, String)> {
-    let text = std::fs::read_to_string(package_path(&format!("{V1}/baseline.json"))).ok()?;
+    let path = package_path(&format!("{V1}/baseline.json"));
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => panic!("{}: {e}", path.display()),
+    };
     let document: Value = serde_json::from_str(&text).expect("baseline.json is valid JSON");
     let payload = document["payload"].clone();
     let digest = accuracy_lab::sha256::sha256_hex(report::canonical(&payload).as_bytes());
@@ -119,9 +124,23 @@ fn baseline() -> Option<(Value, String)> {
     Some((payload, review))
 }
 
+/// Whether a profile needs the baseline. The gated profiles fail without one: a missing
+/// baseline must not turn the regression gate off. Only a baseline candidate may be written
+/// without one, so that a first baseline can be made.
+#[derive(Clone, Copy, PartialEq)]
+enum Baseline {
+    Required,
+    Optional,
+}
+
 /// Runs one profile on v1, checks determinism, writes the report into its own directory
 /// `output` and compares it with the baseline. Returns the payload and the comparison.
-fn v1_profile(profile: &str, output: &str, orders: &[Order]) -> (Value, Option<Value>) {
+fn v1_profile(
+    profile: &str,
+    output: &str,
+    orders: &[Order],
+    needs: Baseline,
+) -> (Value, Option<Value>) {
     let dataset = load_v1();
     let settings = Settings::default();
     let started = Instant::now();
@@ -158,7 +177,13 @@ fn v1_profile(profile: &str, output: &str, orders: &[Order]) -> (Value, Option<V
         "the payload is not deterministic"
     );
 
-    let comparison = baseline().map(|(base, review)| {
+    let baseline = baseline();
+    assert!(
+        baseline.is_some() || needs == Baseline::Optional,
+        "{V1}/baseline.json is missing: the {profile} profile is gated on it; write a candidate \
+         with `baseline_candidate` and have a person review it"
+    );
+    let comparison = baseline.map(|(base, review)| {
         let mut result = comparison::compare(&base, &payload);
         result["baseline_review"] = Value::from(review);
         result
@@ -251,20 +276,19 @@ fn legacy_profile_matches_the_historical_test() {
 /// `cargo test`.
 #[test]
 fn smoke_profile() {
-    let (payload, comparison) = v1_profile("smoke", "smoke", &Order::smoke());
+    let (payload, comparison) = v1_profile("smoke", "smoke", &Order::smoke(), Baseline::Required);
     assert_eq!(payload["runs"].as_array().unwrap().len(), 4);
-    if let Some(c) = comparison {
-        assert_ne!(
-            c["status"], "INCOMPARABLE",
-            "baseline is not comparable: {}",
-            c["reasons"]
-        );
-        assert_eq!(
-            c["regressions"],
-            serde_json::json!([]),
-            "regressions against the baseline"
-        );
-    }
+    let c = comparison.expect("compared with the baseline");
+    assert_ne!(
+        c["status"], "INCOMPARABLE",
+        "baseline is not comparable: {}",
+        c["reasons"]
+    );
+    assert_eq!(
+        c["regressions"],
+        serde_json::json!([]),
+        "regressions against the baseline"
+    );
 }
 
 /// Full profile: every order of `Order::full`. Manual:
@@ -272,20 +296,19 @@ fn smoke_profile() {
 #[test]
 #[ignore = "full order matrix; run with --ignored"]
 fn full_profile() {
-    let (payload, comparison) = v1_profile("full", "full", &Order::full());
+    let (payload, comparison) = v1_profile("full", "full", &Order::full(), Baseline::Required);
     assert_eq!(payload["runs"].as_array().unwrap().len(), 16);
-    if let Some(c) = comparison {
-        assert_ne!(
-            c["status"], "INCOMPARABLE",
-            "baseline is not comparable: {}",
-            c["reasons"]
-        );
-        assert_eq!(
-            c["regressions"],
-            serde_json::json!([]),
-            "regressions against the baseline"
-        );
-    }
+    let c = comparison.expect("compared with the baseline");
+    assert_ne!(
+        c["status"], "INCOMPARABLE",
+        "baseline is not comparable: {}",
+        c["reasons"]
+    );
+    assert_eq!(
+        c["regressions"],
+        serde_json::json!([]),
+        "regressions against the baseline"
+    );
 }
 
 /// Writes a baseline candidate (full profile) into the target directory. It never writes the
@@ -295,7 +318,7 @@ fn full_profile() {
 #[test]
 #[ignore = "writes a baseline candidate for review; run with --ignored"]
 fn baseline_candidate() {
-    let (payload, _) = v1_profile("full", "baseline", &Order::full());
+    let (payload, _) = v1_profile("full", "baseline", &Order::full(), Baseline::Optional);
     // Only what the comparison reads: small enough to review
     let payload = comparison::view(&payload);
     let text = report::canonical(&payload);
