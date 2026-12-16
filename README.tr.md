@@ -702,6 +702,7 @@ src/
 ├── json.rs          JSON çıktısı
 └── markdown.rs      Markdown çıktısı
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
+tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu
 benches/             criterion ölçümleri: üretilen iş yüklerinde maskeleme ve Drain, program uçtan uca
 examples/            workload_dump: ölçüm iş yüklerini dosyaya yazar

@@ -760,6 +760,7 @@ src/
 ├── json.rs          JSON output
 └── markdown.rs      Markdown output
 tests/cli.rs         end-to-end tests that run the compiled binary
+tests/tui.rs         the interface in a real (pseudo) terminal, on Unix
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt
 benches/             criterion benchmarks: masking and Drain on generated workloads, the binary end to end
 examples/            workload_dump: writes the benchmark workloads to files
