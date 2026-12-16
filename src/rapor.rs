@@ -102,6 +102,15 @@ impl Siralama {
             .find(|siralama| siralama.ad() == ad || siralama.ingilizce_ad() == ad)
     }
 
+    /// Bir sonraki sıralama, sondan başa dönerek: arayüzde `s` tuşu.
+    pub fn sonraki(self) -> Siralama {
+        match self {
+            Siralama::Onem => Siralama::Adet,
+            Siralama::Adet => Siralama::Yeni,
+            Siralama::Yeni => Siralama::Onem,
+        }
+    }
+
     /// Satırların sırasını bu sıralamaya göre dizer: `sira`, `satirlar` içindeki sıra
     /// numaralarıdır. Sıralama kararlıdır: eşit olanlar ilk görüldükleri sırada kalır.
     fn uygula(self, sira: &mut [usize], satirlar: &[KalipSatiri]) {
@@ -255,6 +264,23 @@ pub struct KalipAnalizi {
     /// Her alt grubun satırı: `satirlar` içindeki sırası. Karşılaştırma ve ani artış kayıtları
     /// bununla satırlara sayar.
     pub alt_grup_satiri: Vec<usize>,
+}
+
+impl KalipAnalizi {
+    /// Satırların başka bir sıralamadaki sırası: `satirlar` içindeki sıra numaraları. Rapor o
+    /// sıralamayla çıkarılsaydı satırlar bu sırada olurdu: eşit satırlar `satirlar`daki değil,
+    /// logda ilk görüldükleri sırada kalır. O sırayı alt grupların sırası verir.
+    pub fn sirala(&self, siralama: Siralama) -> Vec<usize> {
+        let mut goruldu = vec![false; self.satirlar.len()];
+        let mut sira: Vec<usize> = self
+            .alt_grup_satiri
+            .iter()
+            .copied()
+            .filter(|&satir| !std::mem::replace(&mut goruldu[satir], true))
+            .collect();
+        siralama.uygula(&mut sira, &self.satirlar);
+        sira
+    }
 }
 
 /// Kalıp çıkarılırken her grup için biriktirilen bilgiler. Bir grup, mesajları aynı Drain

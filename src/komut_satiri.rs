@@ -136,6 +136,9 @@ pub struct Secenekler {
     pub bicim: Bicim,
     /// `--izle` verildiyse canlı izlemenin ayarları.
     pub izleme: Option<Izleme>,
+    /// `--arayuz`: rapor yazılmaz, etkileşimli arayüzde gösterilir. O zaman `rapor.ilk`
+    /// yalnızca `--ilk` yazıldıysa doludur.
+    pub arayuz: bool,
     /// `--hata-ver`: rapor yazıldıktan sonra bunlardan biri tutarsa `gate::EXIT_CODE` ile
     /// çıkılır. Boşsa seçenek verilmemiştir.
     pub hata_ver: Vec<Condition>,
@@ -191,6 +194,15 @@ pub enum SecenekHatasi {
         secenek: String,
         neden: [&'static str; 2],
     },
+    /// Seçenek etkileşimli arayüzle (`--arayuz`) kullanılamaz; nedeni Türkçe ve İngilizce.
+    ArayuzleKullanilamaz {
+        secenek: String,
+        neden: [&'static str; 2],
+    },
+    /// `--arayuz` ile dosya yerine `-`: standart girdi klavyedir.
+    ArayuzStandartGirdi,
+    /// `--arayuz`, ama standart girdi ya da çıktı bir terminal değil.
+    ArayuzTerminalIster,
 }
 
 impl fmt::Display for SecenekHatasi {
@@ -272,6 +284,24 @@ impl fmt::Display for SecenekHatasi {
                     write!(f, "{secenek} ile --izle birlikte kullanılamaz: {tr}")
                 }
             }
+            SecenekHatasi::ArayuzleKullanilamaz {
+                secenek,
+                neden: [tr, en],
+            } => {
+                if ingilizce {
+                    write!(f, "{secenek} cannot be used with --tui: {en}")
+                } else {
+                    write!(f, "{secenek} ile --arayuz birlikte kullanılamaz: {tr}")
+                }
+            }
+            SecenekHatasi::ArayuzStandartGirdi => f.write_str(lang::pick(
+                "--arayuz standart girdiyi (-) okuyamaz, oradan klavye okunur; bir dosya verin ya da --arayuz olmadan çalıştırın: veylog -",
+                "--tui cannot read the log from standard input (-), the keyboard is read there; give a file or run without --tui: veylog -",
+            )),
+            SecenekHatasi::ArayuzTerminalIster => f.write_str(lang::pick(
+                "--arayuz için standart girdi ve çıktı bir terminal olmalı; yönlendirilen çıktı için --arayuz olmadan çalıştırın: veylog <log-dosyası>",
+                "--tui needs a terminal on standard input and output; for redirected output run without --tui: veylog <log-file>",
+            )),
         }
     }
 }
@@ -327,6 +357,9 @@ where
     let mut zaman_bicimi: Option<TimeFormat> = None;
     let mut izle = false;
     let mut aralik: Option<Duration> = None;
+    let mut arayuz = false;
+    // `--ilk` yazıldı mı? Arayüz yalnızca o zaman sınırlar; rapor varsayılan olarak da
+    let mut ilk_verildi = false;
     // `--hata-ver`in yazıldığı adı ve koşulları, her koşul yazıldığı haliyle: gerektirdiği
     // seçenek (`--karsilastir`) ondan sonra da yazılabileceği için sonda denetlenir
     let mut hata_ver: Option<(String, Vec<(String, Condition)>)> = None;
@@ -376,6 +409,8 @@ where
                 zaman_bicimi: &mut zaman_bicimi,
                 izle: &mut izle,
                 aralik: &mut aralik,
+                arayuz: &mut arayuz,
+                ilk_verildi: &mut ilk_verildi,
                 hata_ver: &mut hata_ver,
             },
         );
@@ -413,6 +448,55 @@ where
             .map_err(|hata| gecersiz(ad, deger, hata.to_string()))?,
         None => SatirBicimi::new(None, zaman_bicimi).expect("desensiz biçim her zaman derlenir"),
     };
+    if arayuz {
+        let engel = if bicim != Bicim::Metin {
+            Some((
+                bicim_yazimi.clone().unwrap_or_default(),
+                [
+                    "arayüz raporu ekranda gösterir; bu biçim için --arayuz olmadan çalıştırın",
+                    "the interface shows the report on the screen; run without --tui for this format",
+                ],
+            ))
+        } else if let Some((ad, _)) = &hata_ver {
+            Some((
+                ad.clone(),
+                [
+                    "arayüz koşulları denetlemez; çıkış kodu için --arayuz olmadan çalıştırın",
+                    "the interface does not check conditions; run without --tui for an exit code",
+                ],
+            ))
+        } else if rapor.karsilastir.is_some() || rapor.ani_artis.is_some() {
+            let ad = if rapor.karsilastir.is_some() {
+                "--karsilastir"
+            } else {
+                "--ani-artis"
+            };
+            Some((
+                lang::option_name(ad).to_owned(),
+                [
+                    "arayüz bu bölümü göstermez; --arayuz olmadan çalıştırın",
+                    "the interface does not show this section; run without --tui",
+                ],
+            ))
+        } else if izle || aralik.is_some() {
+            let ad = if izle { "--izle" } else { "--aralik" };
+            Some((
+                lang::option_name(ad).to_owned(),
+                [
+                    "arayüz dosyayı bir kez okur; canlı izleme için --arayuz olmadan --izle ile çalıştırın",
+                    "the interface reads the file once; to follow it run --watch without --tui",
+                ],
+            ))
+        } else {
+            None
+        };
+        if let Some((secenek, neden)) = engel {
+            return Err(SecenekHatasi::ArayuzleKullanilamaz { secenek, neden });
+        }
+        if !ilk_verildi {
+            rapor.ilk = None;
+        }
+    }
     let izleme = if izle {
         // İzlenen log sürekli uzar: rapor her çizimde baştan yazılır, bu yalnızca metin
         // biçiminde okunabilir; karşılaştırmanın "sonra" yarısı da hiç bitmez
@@ -476,11 +560,15 @@ where
         None => Vec::new(),
     };
     let dosya = dosya.ok_or(SecenekHatasi::DosyaYok)?;
+    if arayuz && dosya.as_os_str() == "-" {
+        return Err(SecenekHatasi::ArayuzStandartGirdi);
+    }
     Ok(Komut::Ozet(Box::new(Secenekler {
         dosya,
         rapor,
         bicim,
         izleme,
+        arayuz,
         hata_ver,
     })))
 }
@@ -495,6 +583,9 @@ struct Durum<'a> {
     zaman_bicimi: &'a mut Option<TimeFormat>,
     izle: &'a mut bool,
     aralik: &'a mut Option<Duration>,
+    arayuz: &'a mut bool,
+    /// `--ilk` yazıldı mı (`--hepsi` sınırı zaten kaldırır)
+    ilk_verildi: &'a mut bool,
     hata_ver: &'a mut Option<(String, Vec<(String, Condition)>)>,
 }
 
@@ -519,6 +610,7 @@ fn secenek_isle(
         "-n" | "--ilk" | "--top" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
             durum.rapor.ilk = Some(ilk_ayristir(ad, &deger)?);
+            *durum.ilk_verildi = true;
         }
         "--hepsi" | "--all" => {
             deger_almaz(ad, bitisik)?;
@@ -579,6 +671,10 @@ fn secenek_isle(
         "--aralik" | "--interval" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
             *durum.aralik = Some(aralik_ayristir(ad, &deger)?);
+        }
+        "--arayuz" | "--tui" => {
+            deger_almaz(ad, bitisik)?;
+            *durum.arayuz = true;
         }
         "--hata-ver" | "--fail-on" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
@@ -737,6 +833,14 @@ Live watching (text format only; cannot be used with --compare or --fail-on):
                           {en_uzun_aralik}.
                           [default: {aralik}]
 
+Interactive interface (needs a terminal; cannot be used with -, --format json or markdown,
+--fail-on, --compare, --spikes, --watch or --interval):
+      --tui               Read the log once and browse its patterns with the keyboard:
+                          search patterns, exceptions, files and functions, change the
+                          order, open the details of an error. Shows every pattern unless
+                          --top is given. Keys: arrows or j k, / search, s sort, Enter
+                          details, ? help, q quit.
+
       --lang <language>   Language of the interface: en, tr. The {lang_degiskeni} (or {dil_degiskeni})
                           environment variable also sets it. [default: en]
   -h, --help              Show this help.
@@ -769,6 +873,7 @@ Examples:
   veylog --time-format 'd.m.Y H:i:s' storage/logs/laravel.log
   veylog --location line storage/logs/laravel.log
   veylog --watch --last 1h storage/logs/laravel.log
+  veylog --tui --level error --sort count storage/logs/laravel.log
   zcat laravel-2026-10-24.log.gz | veylog -
 "
         );
@@ -840,6 +945,14 @@ Canlı izleme (yalnızca metin biçiminde; --karsilastir ve --hata-ver ile kulla
                           arası.
                           [varsayılan: {aralik}]
 
+Etkileşimli arayüz (terminal gerektirir; -, --bicim json ya da markdown, --hata-ver,
+--karsilastir, --ani-artis, --izle ve --aralik ile kullanılamaz):
+      --arayuz            Logu bir kez oku, kalıplarında klavyeyle gezin: kalıp, istisna,
+                          dosya ve fonksiyonda ara, sırayı değiştir, bir hatanın ayrıntısını
+                          aç. --ilk verilmezse bütün kalıplar gösterilir. İngilizce adı
+                          --tui. Tuşlar: oklar ya da j k, / ara, s sırala, Enter ayrıntı,
+                          ? yardım, q çık.
+
       --dil <dil>         Arayüzün dili: en, tr. {lang_degiskeni} (ya da {dil_degiskeni}) ortam
                           değişkeniyle de seçilir. [varsayılan: en]
   -h, --yardim            Bu yardımı göster.
@@ -874,6 +987,7 @@ ve --bitis zamanları raporun saat dilimindedir. JSON çıktısı her dilde ayn�
   veylog --zaman-bicimi 'd.m.Y H:i:s' storage/logs/laravel.log
   veylog --konum satir storage/logs/laravel.log
   veylog --izle --son 1sa storage/logs/laravel.log
+  veylog --arayuz --seviye error --siralama adet storage/logs/laravel.log
   zcat laravel-2026-10-24.log.gz | veylog -
 "
     )
@@ -1269,6 +1383,96 @@ mod testler {
         assert_eq!(secenekler.rapor.karsilastir, None);
         assert_eq!(secenekler.rapor.ani_artis, None);
         assert!(secenekler.rapor.filtre.bos_mu());
+    }
+
+    #[test]
+    fn arayuz_secenegi_okunur() {
+        assert!(!ozet(&["a.log"]).arayuz);
+        for argumanlar in [
+            &["--tui", "a.log"][..],
+            &["a.log", "--tui"],
+            &["--arayuz", "a.log"],
+            &["--arayüz", "a.log"],
+            &["--tui", "--format", "text", "a.log"],
+            // Son yazılan biçim geçerlidir
+            &["--format", "json", "--tui", "--format", "text", "a.log"],
+            &["--tui", "--all", "a.log"],
+            &["--tui", "--top", "5", "--all", "a.log"],
+        ] {
+            let secenekler = ozet(argumanlar);
+            assert!(secenekler.arayuz, "{argumanlar:?}");
+            assert_eq!(secenekler.rapor.ilk, None, "{argumanlar:?}");
+        }
+        // Yalnızca yazılmış bir `--ilk` sınırlar, varsayılanla aynı sayı olsa da
+        for (argumanlar, ilk) in [
+            (&["--tui", "--top", "5", "a.log"][..], 5),
+            (&["--top", "10", "--tui", "a.log"], 10),
+            (&["a.log", "--all", "-n3", "--tui"], 3),
+        ] {
+            assert_eq!(ozet(argumanlar).rapor.ilk, Some(ilk), "{argumanlar:?}");
+        }
+        // Arayüz verilmeden varsayılan sınır değişmez
+        assert_eq!(ozet(&["a.log"]).rapor.ilk, Some(VARSAYILAN_ILK));
+        // Filtreler ve ayarlar raporla aynı
+        let secenekler = ozet(&[
+            "--tui",
+            "--last",
+            "2h",
+            "--location",
+            "line",
+            "--level",
+            "error",
+            "--sort",
+            "count",
+            "a.log",
+        ]);
+        assert_eq!(secenekler.rapor.filtre.son, Some(7_200));
+        assert_eq!(secenekler.rapor.filtre.seviye, Some(Seviye::Error));
+        assert_eq!(secenekler.rapor.konum_turu, KonumTuru::Satir);
+        assert_eq!(secenekler.rapor.siralama, Siralama::Adet);
+        assert!(matches!(ayir(&["--tui", "--help"]), Ok(Komut::Yardim)));
+    }
+
+    #[test]
+    fn arayuzle_kullanilamayan_secenekler() {
+        for (secenekler, tr, en) in [
+            (&["--format", "json"][..], "--format json", "--format json"),
+            (
+                &["--format=markdown"],
+                "--format markdown",
+                "--format markdown",
+            ),
+            (&["--fail-on", "error"], "--fail-on", "--fail-on"),
+            (&["--compare", "15:00"], "--karsilastir", "--compare"),
+            (&["--spikes", "5"], "--ani-artis", "--spikes"),
+            (&["--watch"], "--izle", "--watch"),
+            (&["--interval", "2s"], "--aralik", "--interval"),
+            (&["--watch", "--interval", "2s"], "--izle", "--watch"),
+        ] {
+            let once = [&["--tui"], secenekler, &["a.log"]].concat();
+            let sonra = [&["a.log"], secenekler, &["--tui"]].concat();
+            for argumanlar in [once, sonra] {
+                let hata = hata(&argumanlar);
+                assert!(
+                    hata.to_string()
+                        .starts_with(&format!("{tr} ile --arayuz birlikte kullanılamaz: ")),
+                    "{argumanlar:?}: {hata}"
+                );
+                let _dil = lang::scoped(Lang::En);
+                let hata = ayir(&argumanlar).unwrap_err().to_string();
+                assert!(
+                    hata.starts_with(&format!("{en} cannot be used with --tui: ")),
+                    "{argumanlar:?}: {hata}"
+                );
+            }
+        }
+        assert_eq!(hata(&["--tui", "-"]), SecenekHatasi::ArayuzStandartGirdi);
+        assert_eq!(hata(&["-", "--tui"]), SecenekHatasi::ArayuzStandartGirdi);
+        assert_eq!(hata(&["--tui"]), SecenekHatasi::DosyaYok);
+        assert_eq!(
+            hata(&["--tui=1", "a.log"]),
+            SecenekHatasi::DegerAlmaz("--tui".to_owned())
+        );
     }
 
     #[test]

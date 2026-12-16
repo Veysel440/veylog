@@ -1923,6 +1923,88 @@ fn izleme_secenekleri_denetlenir() {
     assert!(yardim.contains("      --aralik <süre>"), "{yardim}");
 }
 
+/// `--tui` çalıştırılamadığında terminale hiçbir kaçış dizisi yazılmaz, rapor da yazılmaz.
+/// Testlerde standart girdi ve çıktı terminal değildir: arayüzün açıldığı akış burada
+/// denenemez, `tui` modülünün testleri ve elle yapılan terminal denemesi onu kapsar.
+#[test]
+fn arayuz_acilamiyorsa_terminale_dokunmaz() {
+    let terminal_ister = "--tui needs a terminal on standard input and output";
+    for (argumanlar, hata) in [
+        (&["--tui", "ornekler/laravel.log"][..], terminal_ister),
+        (&["ornekler/laravel.log", "--tui"], terminal_ister),
+        (
+            &["--tui", "--format", "text", "ornekler/laravel.log"],
+            terminal_ister,
+        ),
+        // Terminal dosyadan önce denetlenir: log boşuna okunmaz
+        (&["--tui", "olmayan-dosya.log"], terminal_ister),
+        // Çakışmalar terminalden de önce
+        (
+            &["--tui", "--format", "json", "ornekler/laravel.log"],
+            "--format json cannot be used with --tui",
+        ),
+        (
+            &["ornekler/laravel.log", "--format", "markdown", "--tui"],
+            "--format markdown cannot be used with --tui",
+        ),
+        (
+            &["--fail-on", "error", "--tui", "ornekler/laravel.log"],
+            "--fail-on cannot be used with --tui",
+        ),
+        (
+            &["--tui", "ornekler/laravel.log", "--compare", "15:00"],
+            "--compare cannot be used with --tui",
+        ),
+        (
+            &["--spikes", "5", "--tui", "ornekler/laravel.log"],
+            "--spikes cannot be used with --tui",
+        ),
+        (
+            &["--tui", "--watch", "ornekler/laravel.log"],
+            "--watch cannot be used with --tui",
+        ),
+        (
+            &["--interval", "2s", "--tui", "ornekler/laravel.log"],
+            "--interval cannot be used with --tui",
+        ),
+        (
+            &["--tui", "-"],
+            "--tui cannot read the log from standard input",
+        ),
+        (
+            &["-", "--tui"],
+            "--tui cannot read the log from standard input",
+        ),
+    ] {
+        let mut komut = varsayilan_komut();
+        let cikti = komut.args(argumanlar).output().unwrap();
+        assert_eq!(cikti.status.code(), Some(2), "{argumanlar:?}");
+        assert!(cikti.stdout.is_empty(), "{argumanlar:?}");
+        let stderr = metin(&cikti.stderr);
+        assert!(stderr.contains(hata), "{argumanlar:?}\n{stderr}");
+        assert!(!stderr.contains('\u{1b}'), "{argumanlar:?}\n{stderr:?}");
+        assert_eq!(turkce_kalintilar(&stderr), Vec::<String>::new());
+    }
+    // Türkçe arayüzde Türkçe adı ve aynı işi yapan komut
+    let cikti = veylog(&["--arayüz", "ornekler/laravel.log"]);
+    assert_eq!(cikti.status.code(), Some(2));
+    let stderr = metin(&cikti.stderr);
+    assert!(
+        stderr.contains("--arayuz için standart girdi ve çıktı bir terminal olmalı"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("veylog <log-dosyası>"), "{stderr}");
+    // Yardım ve sürüm terminal istemez
+    for (secenek, beklenen) in [("--help", "      --tui "), ("--version", "veylog ")] {
+        let cikti = varsayilan_komut()
+            .args(["--tui", secenek])
+            .output()
+            .unwrap();
+        assert!(cikti.status.success(), "{secenek}");
+        assert!(metin(&cikti.stdout).contains(beklenen), "{secenek}");
+    }
+}
+
 /// İngilizce içerikli kurgusal bir log: dil testlerinde raporda Türkçe bir şey kalmadığı
 /// görülebilsin diye mesajlarında Türkçe harf ve kelime yok. Yetim satır, istisna, JSON
 /// satırı (başka bir saat diliminde), kategorik değerler ve bir ani artış içerir.
