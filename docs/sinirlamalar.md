@@ -220,6 +220,12 @@ bir iştir.
 
 ## Terminal
 
+- Etkileşimli arayüz (`--arayuz`) dosyayı bir kez okur: yeni kayıtları izlemez, karşılaştırma,
+  ani artış, tam yığın izi ve grafik göstermez. Standart girdiden okuyamaz, klavye oradadır.
+- Arayüz açıkken program dışarıdan öldürülürse (`kill`) terminal ham kipte kalabilir; `reset`
+  düzeltir. Pencere kapanınca program da biter; `SIGHUP` yok sayılıyorsa (`nohup`) bitmeyip
+  işlemciyi meşgul eder (Crossterm 0.29'un okuma döngüsü). Ctrl+C, hata ve panikte terminal
+  kendiliğinden eski haline döner.
 - Yazı yönünü değiştiren Unicode karakterleri (ör. U+202E, "Trojan Source") temizlenmez.
   Kontrol karakteri değiller ve terminali yönetemezler, ama destekleyen terminallerde ve
   GitHub'da yazının görünüşünü karıştırabilirler.
