@@ -739,6 +739,12 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     // The place after the last space of the line
     let mut space = None;
     graphemes(text, |symbol, size| {
+        // The line is full and a word ends here: the break replaces the space
+        if symbol == " " && used + size > width {
+            lines.push(std::mem::take(&mut line));
+            (used, space) = (0, None);
+            return true;
+        }
         while used + size > width && !line.is_empty() {
             let rest = space
                 .take()
@@ -753,6 +759,70 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         }
         true
     });
-    lines.push(line);
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_shortened_by_cells() {
+        for (text, width, end, start) in [
+            ("kısa", 4, "kısa", "kısa"),
+            ("uzunca", 4, "uzu…", "…nca"),
+            // Two cells each: the fourth cell cannot hold half a letter
+            ("漢字漢字", 4, "漢…", "…字"),
+            ("漢字漢字", 5, "漢字…", "…漢字"),
+            // The accent stays on its letter, the emoji is not split
+            ("e\u{301}e\u{301}e\u{301}", 2, "e\u{301}…", "…e\u{301}"),
+            ("👩\u{200d}💻abc", 3, "👩\u{200d}💻…", "…bc"),
+            ("uzun", 1, "…", "…"),
+            ("uzun", 0, "", ""),
+            ("", 0, "", ""),
+        ] {
+            assert_eq!(shorten(text, width), end, "{text} {width}");
+            assert_eq!(shorten_start(text, width), start, "{text} {width}");
+        }
+    }
+
+    #[test]
+    fn lines_are_filled_and_broken_at_spaces() {
+        for (text, width, expected) in [
+            ("", 5, &[""][..]),
+            ("aaa bbb ccc", 11, &["aaa bbb ccc"]),
+            // The space after a full line disappears into the break
+            ("aaa bbb ccc", 7, &["aaa bbb", "ccc"]),
+            ("aaa bbb ccc", 8, &["aaa bbb ", "ccc"]),
+            ("aaa bbb ccc", 6, &["aaa ", "bbb ", "ccc"]),
+            ("aaa bbb ", 7, &["aaa bbb"]),
+            // No space: anywhere
+            ("app/Models/Urun.php", 8, &["app/Mode", "ls/Urun.", "php"]),
+            ("a app/Models", 6, &["a ", "app/Mo", "dels"]),
+            ("漢字漢字", 5, &["漢字", "漢字"]),
+            // A letter wider than the line still appears
+            ("漢字", 1, &["漢", "字"]),
+        ] {
+            assert_eq!(wrap(text, width), expected, "{text} {width}");
+        }
+    }
+
+    #[test]
+    fn the_least_important_part_is_left_out_first() {
+        let parts = || {
+            vec![
+                (2, "bir".to_owned()),
+                (0, "iki".to_owned()),
+                (1, "üç".to_owned()),
+            ]
+        };
+        assert_eq!(fit(parts(), 12), "bir  iki  üç");
+        assert_eq!(fit(parts(), 11), "iki  üç");
+        assert_eq!(fit(parts(), 6), "iki");
+        assert_eq!(fit(parts(), 2), "i…");
+        assert_eq!(fit(Vec::new(), 5), "");
+    }
 }

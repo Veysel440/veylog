@@ -627,6 +627,9 @@ fn log_text_cannot_control_the_terminal() {
     }
     let shown = text(&mut app, 120, 36);
     assert!(shown.contains("kötü␛[31m␊ad.log"), "{shown}");
+    // The list too says that the characters are there; Ratatui alone would drop them silently
+    let rows = screen(&mut app, 120, 36);
+    assert!(marked(&rows).contains("␛[2Jsilindi tab\\u{9b}31m\\u{202e}ters"));
     assert!(shown.contains("␛[2Jsilindi␉tab"), "{shown}");
     assert!(shown.contains("app/K␛]0;baslik␇otu.php"), "{shown}");
 }
@@ -815,4 +818,73 @@ fn terminal_errors_end_the_loop() {
     let (result, frames, left) = run(events, 1);
     assert_eq!(result.unwrap_err().to_string(), "terminal kapandı");
     assert_eq!((frames, left), (1, 1));
+}
+
+/// Random keys on random screen sizes: whatever the order, the state stays consistent and the
+/// screen agrees with it. The generator is fixed, so a failure can be repeated.
+#[test]
+fn random_keys_keep_the_state_consistent() {
+    let log = sample();
+    let limited = report(
+        SAMPLE_LOG,
+        &RaporAyarlari {
+            ilk: Some(5),
+            ..RaporAyarlari::default()
+        },
+    );
+    let keys = [
+        Key::Up,
+        Key::Down,
+        Key::PageUp,
+        Key::PageDown,
+        Key::Home,
+        Key::End,
+        Key::Enter,
+        Key::Esc,
+        Key::Backspace,
+        Key::Char('/'),
+        Key::Char('s'),
+        Key::Char('o'),
+        Key::Char('?'),
+        Key::Char('j'),
+        Key::Char('a'),
+        Key::Char('ş'),
+    ];
+    let mut state = 42_u32;
+    let mut random = |limit: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) as usize % limit
+    };
+    for summary in [&log, &limited] {
+        let limit = summary.ayarlar.ilk.unwrap_or(24);
+        let mut app = App::new(summary);
+        let mut history = Vec::new();
+        for _ in 0..1_000 {
+            let key = keys[random(keys.len())];
+            history.push(key);
+            let recent = &history[history.len().saturating_sub(12)..];
+            let before = (app.selected, app.sample_shown);
+            assert_ne!(app.key(key), Action::Quit, "{recent:?}");
+            // Something is selected exactly when something is visible, and it is visible
+            assert_eq!(app.selected.is_none(), app.visible.is_empty(), "{recent:?}");
+            assert_eq!(app.position().is_some(), app.selected.is_some());
+            assert!(app.visible.len() <= limit, "{recent:?}");
+            // A sample is shown only in the details and never moves to another row
+            if app.sample_shown {
+                let detail = matches!(app.mode, Mode::Detail | Mode::Help { from_detail: true });
+                assert!(detail, "{recent:?}");
+                assert!(!before.1 || before.0 == app.selected, "{recent:?}");
+            }
+            let (width, height) = (20 + random(120) as u16, 4 + random(40) as u16);
+            let rows = screen(&mut app, width, height);
+            let list = match app.mode {
+                Mode::List | Mode::Search => true,
+                Mode::Detail => width >= 110,
+                Mode::Help { .. } => false,
+            };
+            if list && app.selected.is_some() {
+                marked(&rows);
+            }
+        }
+    }
 }
