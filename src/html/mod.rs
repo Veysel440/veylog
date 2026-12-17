@@ -14,6 +14,7 @@
 //! The document is written piece by piece, it is never whole in memory.
 
 mod escape;
+mod weave;
 
 use std::borrow::Cow;
 use std::io::{self, Write};
@@ -29,14 +30,15 @@ use crate::rapor::{
     artis_yaz, karsilastirma_basligi, karsilastirma_bolumleri, ondalik, ondalik_kisa, zaman_goster,
 };
 use escape::{pattern, text, untrusted};
+use weave::{Loom, stitched};
 
 const STYLE: &str = include_str!("style.css");
 const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "STUNKbz3UMfoFYCvvfFnm9dWtCiwetu1V8t85kvcJ0w=";
-const SCRIPT_HASH: &str = "2cyx4mN2IDBOMlznERHa13clLMJ7L1BkLZflLvayKVc=";
+const STYLE_HASH: &str = "PyQGIAnO51uLd8KxxNa5Ty9EhQxKA66Iq+BeDEiYF9k=";
+const SCRIPT_HASH: &str = "IeZf1reREoZ4A/4WD091z9zLPsqqYyOirPAYGQ5WHKM=";
 
 /// Writes the report as an HTML document. `--top` and `--sort` apply here too.
 pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
@@ -58,16 +60,18 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         lang::current().code(),
         untrusted(source)
     )?;
+    weave::write_motifs(cikti)?;
+    weave::write_border(cikti, ozet)?;
     write_header(cikti, ozet, source)?;
     writeln!(cikti, "<main>")?;
-    write_overview(cikti, ozet)?;
     let times = ozet.zaman_gosterimi();
-    write_groups(cikti, ozet, times)?;
+    let loom = Loom::new(ozet);
+    write_groups(cikti, ozet, times, &loom)?;
     if let Some(comparison) = &ozet.karsilastirma {
-        write_comparison(cikti, ozet, comparison, times)?;
+        write_comparison(cikti, ozet, comparison, times, &loom)?;
     }
     if let Some(spikes) = &ozet.ani_artislar {
-        write_spikes(cikti, ozet, spikes, times)?;
+        write_spikes(cikti, ozet, spikes, times, &loom)?;
     }
     writeln!(cikti, "</main>")?;
     write_footer(cikti, ozet)?;
@@ -86,17 +90,17 @@ fn write_header(cikti: &mut impl Write, ozet: &Ozet, source: &str) -> io::Result
         cikti,
         r#"<header>
 <div class="top">
-<h1><span>VEYLOG</span> / {}</h1>
-<p class="static">{}</p>
+<p class="brand">{}<span class="unseen">VEYLOG</span></p>
 <label class="needs-js" hidden>{}<select id="theme" autocomplete="off"><option value="auto">{}</option><option value="light">{}</option><option value="dark">{}</option></select></label>
 </div>
+<h1>{}</h1>
 <dl class="facts">"#,
-        untrusted(source),
-        text(pick("Sabit rapor", "Static report")),
+        stitched("VEYLOG"),
         text(pick("Tema", "Theme")),
         text(pick("Sistem", "System")),
         text(pick("Açık", "Light")),
         text(pick("Koyu", "Dark")),
+        untrusted(source),
     )?;
     if let Some((oldest, newest)) = ozet.zaman_araligi {
         let end = if oldest.same_day(newest) {
@@ -118,9 +122,25 @@ fn write_header(cikti: &mut impl Write, ozet: &Ozet, source: &str) -> io::Result
     if let Some(filter) = &ozet.filtre {
         write_fact(cikti, pick("Filtre", "Filter"), filter.aciklama())?;
     }
+    writeln!(cikti, "</dl>")?;
+    write_overview(cikti, ozet)?;
+    // On a wide screen the script shows the details of one group here, from the group's own row
     writeln!(
         cikti,
-        "</dl>\n<p class=\"note\">{}</p>\n</header>",
+        "<aside id=\"panel\" aria-labelledby=\"panel-title\" hidden>\n<h2 id=\"panel-title\">{}</h2>\n<p id=\"panel-empty\">{}</p>\n<div id=\"panel-body\" aria-live=\"polite\"></div>\n</aside>",
+        text(pick("Seçili grup", "Selected group")),
+        text(pick(
+            "Seçili grup yok. Ayrıntısını görmek için listeden bir kalıp seçin.",
+            "No group is selected. Choose a pattern in the list to see its details."
+        )),
+    )?;
+    writeln!(
+        cikti,
+        "<p class=\"sharing\">{} {}</p>\n</header>",
+        text(pick(
+            "Sabit rapor: logun bir andaki özeti.",
+            "Static report: the log at one moment.",
+        )),
         text(pick(
             "Paylaşmadan önce kalıpları ve dosya adlarını kontrol edin: kişisel ya da kurumsal bilgi içerebilirler.",
             "Check the patterns and file names before you share this report: they can contain personal or company information.",
@@ -175,7 +195,12 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     totals.push((pick("Gruplar", "Groups"), groups.len(), in_report));
     writeln!(cikti, "<div class=\"overview\">\n<dl class=\"totals\">")?;
     for (name, count, note) in totals {
-        write!(cikti, "<div><dt>{}</dt><dd>{count}", text(name))?;
+        write!(
+            cikti,
+            "<div><dt>{}</dt><dd>{}<span class=\"unseen\">{count}</span>",
+            text(name),
+            stitched(&count.to_string())
+        )?;
         if !note.is_empty() {
             write!(cikti, "<span class=\"small\">{}</span>", text(note))?;
         }
@@ -186,24 +211,20 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         "</dl>\n<section aria-labelledby=\"levels\">\n<h2 id=\"levels\">{}</h2>",
         text(pick("Seviye dağılımı", "Records by level"))
     )?;
-    let largest = ozet.seviyeler.iter().map(|(_, count)| *count).max();
-    match largest {
-        None | Some(0) => {
-            writeln!(cikti, "<p>{}</p>", text(pick("Kayıt yok.", "No records.")))?;
+    if ozet.seviyeler.iter().all(|(_, count)| *count == 0) {
+        writeln!(cikti, "<p>{}</p>", text(pick("Kayıt yok.", "No records.")))?;
+    } else {
+        // The key of the woven border, with its numbers
+        writeln!(cikti, "<dl class=\"levels\">")?;
+        for &(level, count) in &ozet.seviyeler {
+            writeln!(
+                cikti,
+                r#"<div><dt><svg class="sample" aria-hidden="true"><rect width="100%" height="100%" fill="url(#t-{})"/></svg>{}</dt><dd>{count}</dd></div>"#,
+                level_class(level),
+                level.ad(),
+            )?;
         }
-        Some(largest) => {
-            writeln!(cikti, "<table class=\"levels\"><tbody>")?;
-            for &(level, count) in &ozet.seviyeler {
-                writeln!(
-                    cikti,
-                    r#"<tr><th scope="row">{}</th><td><svg class="bar {}" aria-hidden="true"><rect width="{:.2}%" height="100%"/></svg></td><td class="n">{count}</td></tr>"#,
-                    level_label(level),
-                    level_class(level),
-                    count as f64 * 100.0 / largest as f64,
-                )?;
-            }
-            writeln!(cikti, "</tbody></table>")?;
-        }
+        writeln!(cikti, "</dl>")?;
     }
     writeln!(cikti, "</section>")?;
 
@@ -248,7 +269,12 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     writeln!(cikti, "</div>")
 }
 
-fn write_groups(cikti: &mut impl Write, ozet: &Ozet, times: ZamanGosterimi) -> io::Result<()> {
+fn write_groups(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    times: ZamanGosterimi,
+    loom: &Loom,
+) -> io::Result<()> {
     let rows = ozet.gosterilecek_satirlar();
     writeln!(
         cikti,
@@ -304,8 +330,8 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, times: ZamanGosterimi) -> i
         ("level", "", pick("Seviye", "Level")),
         ("", "", pick("Kalıp", "Pattern")),
         ("first", "", pick("İlk", "First")),
+        ("", " class=\"lane\"", pick("Zaman", "Time")),
         ("last", "", pick("Son", "Last")),
-        ("", "", pick("Konum", "Location")),
     ] {
         write!(cikti, "<th scope=\"col\"{class}")?;
         if !key.is_empty() {
@@ -328,17 +354,31 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, times: ZamanGosterimi) -> i
             time_key(row.son),
         )?;
         writeln!(cikti, "<td class=\"n\">{}</td>", row.adet)?;
-        write_cells(cikti, row, row.seviye, row.ilk, row.son, times)?;
+        write_cells(
+            cikti,
+            row,
+            row.seviye,
+            row.adet,
+            (row.ilk, row.son),
+            times,
+            loom,
+        )?;
     }
     writeln!(
         cikti,
-        "</tbody></table></div>\n<aside id=\"panel\" aria-labelledby=\"panel-title\" hidden>\n<h3 id=\"panel-title\">{}</h3>\n<p id=\"panel-empty\">{}</p>\n<div id=\"panel-body\" aria-live=\"polite\"></div>\n</aside>\n</div>\n<p class=\"empty\" id=\"no-match\" hidden>{}</p>\n<p class=\"more\" id=\"more\" hidden>{} <b id=\"rest\"></b> <button type=\"button\">{}</button></p>\n</section>",
-        // On a wide screen the script shows the details of one group here, from the group's own row
-        text(pick("Seçili grup", "Selected group")),
+        "</tbody></table></div>\n</div>\n<p class=\"hint\">{}{}</p>\n<p class=\"empty\" id=\"no-match\" hidden>{}</p>\n<p class=\"more\" id=\"more\" hidden>{} <b id=\"rest\"></b> <button type=\"button\">{}</button></p>\n</section>",
         text(pick(
-            "Seçili grup yok. Ayrıntısını görmek için listeden bir kalıp seçin.",
-            "No group is selected. Choose a pattern in the list to see its details."
+            "Zaman sütunundaki iplik grubun ilk kaydından son kaydına uzanır; aradaki dağılımı göstermez. Kayıt sayısı arttıkça kalınlaşır.",
+            "The thread in the Time column goes from the first record of the group to the last; it does not show how they are spread. More records make it thicker."
         )),
+        text(if ozet.karsilastirma.is_some() {
+            pick(
+                " Dik çizgi karşılaştırma anıdır.",
+                " The vertical line is the time of the comparison.",
+            )
+        } else {
+            ""
+        }),
         text(pick(
             "Aramayla ve seçilen seviyeyle eşleşen grup yok. Aramayı değiştirin ya da sıfırlayın.",
             "No group matches the search and the level. Change the search or reset it."
@@ -398,6 +438,7 @@ fn write_comparison(
     ozet: &Ozet,
     comparison: &Karsilastirma,
     times: ZamanGosterimi,
+    loom: &Loom,
 ) -> io::Result<()> {
     writeln!(
         cikti,
@@ -457,7 +498,15 @@ fn write_comparison(
                     text(artis_yaz(change, &comparison.once, &comparison.sonra))
                 )?;
             }
-            write_cells(cikti, row, row.seviye, row.ilk, row.son, times)?;
+            write_cells(
+                cikti,
+                row,
+                row.seviye,
+                row.adet,
+                (row.ilk, row.son),
+                times,
+                loom,
+            )?;
         }
         writeln!(cikti, "</tbody></table></div>")?;
     }
@@ -470,6 +519,7 @@ fn write_spikes(
     ozet: &Ozet,
     spikes: &AniArtislar,
     times: ZamanGosterimi,
+    loom: &Loom,
 ) -> io::Result<()> {
     let title = ani_artis_basligi(spikes);
     writeln!(
@@ -496,7 +546,16 @@ fn write_spikes(
                 text(ani_artis_aciklamasi(spike, times)),
             )?;
             let row = &ozet.analiz.satirlar[spike.satir];
-            write_cells(cikti, row, spike.seviye, spike.ilk, spike.son, times)?;
+            let span = (spike.ilk, spike.son);
+            write_cells(
+                cikti,
+                row,
+                spike.seviye,
+                spike.kayit_sayisi,
+                span,
+                times,
+                loom,
+            )?;
         }
         writeln!(cikti, "</tbody></table></div>")?;
     }
@@ -526,8 +585,8 @@ fn open_table(cikti: &mut impl Write, title: &str, columns: &[(bool, &str)]) -> 
         text(title)
     )?;
     let common = pick(
-        ["Seviye", "Kalıp", "İlk", "Son", "Konum"],
-        ["Level", "Pattern", "First", "Last", "Location"],
+        ["Seviye", "Kalıp", "İlk", "Zaman", "Son"],
+        ["Level", "Pattern", "First", "Time", "Last"],
     );
     let columns = columns.iter().copied();
     for (number, name) in columns.chain(common.map(|name| (false, name))) {
@@ -542,9 +601,10 @@ fn write_cells(
     cikti: &mut impl Write,
     row: &KalipSatiri,
     level: Seviye,
-    first: DateTime,
-    last: DateTime,
+    count: usize,
+    (first, last): (DateTime, DateTime),
     times: ZamanGosterimi,
+    loom: &Loom,
 ) -> io::Result<()> {
     write!(
         cikti,
@@ -567,12 +627,12 @@ fn write_cells(
             cikti,
             "<dt>{}</dt><dd class=\"find\">{}</dd>",
             text(pick("İstisna", "Exception")),
-            untrusted(&fingerprint.sinif())
+            breakable(&fingerprint.sinif())
         )?;
     }
     write!(cikti, "<dt>{}</dt>", text(pick("Dosya", "File")))?;
     match &file {
-        Some(file) => write!(cikti, "<dd class=\"find\">{}</dd>", untrusted(file))?,
+        Some(file) => write!(cikti, "<dd class=\"find\">{}</dd>", breakable(file))?,
         None => write!(cikti, "<dd>{}</dd>", text(no_place))?,
     }
     if let Some(function) = fingerprint.and_then(ParmakIzi::metot) {
@@ -580,38 +640,37 @@ fn write_cells(
             cikti,
             "<dt>{}</dt><dd class=\"find\">{}</dd>",
             text(pick("Fonksiyon", "Function")),
-            untrusted(function)
+            breakable(function)
         )?;
     }
     writeln!(
         cikti,
-        "<dt>{}</dt><dd>{first}</dd><dt>{}</dt><dd>{last}</dd></dl></details></th>",
+        "<dt>{}</dt><dd>{first}</dd><dt>{}</dt><dd>{last}</dd></dl></details>",
         text(pick("İlk", "First")),
         text(pick("Son", "Last")),
     )?;
-    for time in [first, last] {
-        write!(
-            cikti,
+    match &file {
+        Some(file) => write!(cikti, "<p class=\"place\">{}", breakable(file))?,
+        None => write!(cikti, "<p class=\"place none\">{}", text(no_place))?,
+    }
+    writeln!(cikti, "</p></th>")?;
+    let moment = |time: DateTime| {
+        format!(
             "<td><time datetime=\"{}\">{}</time></td>",
             time.to_string().replace(' ', "T"),
             zaman_goster(time, times)
-        )?;
-    }
-    match &file {
-        Some(file) => {
-            write!(cikti, "\n<td class=\"place\">")?;
-            // A long path breaks after a directory, not in the middle of a name
-            for part in file.split_inclusive('/') {
-                write!(cikti, "{}<wbr>", untrusted(part))?;
-            }
-            writeln!(cikti, "</td></tr>")
-        }
-        None => writeln!(
-            cikti,
-            "\n<td class=\"place none\">{}</td></tr>",
-            text(no_place)
-        ),
-    }
+        )
+    };
+    write!(cikti, "{}", moment(first))?;
+    loom.write_thread(cikti, level, count, first, last)?;
+    writeln!(cikti, "{}</tr>", moment(last))
+}
+
+/// A long path or class breaks after one of its parts, not in the middle of a name.
+fn breakable(name: &str) -> String {
+    let parts = name.split_inclusive(['/', '\\']);
+    let parts: Vec<String> = parts.map(|part| untrusted(part).to_string()).collect();
+    parts.join("<wbr>")
 }
 
 /// `app/Services/Cart.php:88`. A path the project's root is not known for is absolute; only its
@@ -665,7 +724,9 @@ fn level_class(level: Seviye) -> &'static str {
         Seviye::Emergency | Seviye::Alert | Seviye::Critical => "crit",
         Seviye::Error => "err",
         Seviye::Warning => "warn",
-        Seviye::Notice | Seviye::Info | Seviye::Debug => "calm",
+        Seviye::Notice => "note",
+        Seviye::Info => "info",
+        Seviye::Debug => "debug",
     }
 }
 

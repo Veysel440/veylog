@@ -36,13 +36,17 @@ All notable changes to this project are documented in this file. The format is b
   contacts no address and can be read without JavaScript. Sample messages, the values behind
   `<*>`, stack traces and directories outside the project are not in the file. Not available
   with `--watch` and `--tui`. Adds no dependency; the other formats do not change.
-- One design for the two interfaces, described in `docs/tasarim-katalogu.md`. In `--tui` the panel
-  the keys act on has its name in brackets under a heavy line, `Tab` switches between the list
-  and the details when both are visible, the details stay below the list from 60×20 on instead of
-  covering it, paths break after a directory, and the header shows the time of the last record.
-  In the HTML report the details of the selected group stay beside the list from 1200 px on; the
-  palette, focus and control borders are measured for contrast; equal totals are written once. The
-  HTML file holds no more data than before. Text, JSON and Markdown output do not change.
+- One design for the two interfaces, described in `docs/tasarim-katalogu.md`: the report as a
+  kilim. A woven border shows the share of every level, each level has its own motif, and every
+  group has a thread from its first record to its last on one time axis; in the HTML report the
+  time of `--compare` crosses all threads. Nothing is drawn that is not a number of the report,
+  and the numbers are written as text too. In `--tui` the panel the keys act on has its name in
+  brackets under a heavy line, `Tab` switches between the list and the details when both are
+  visible, the details stay below the list from 60×20 on instead of covering it, paths break
+  after a directory, and the header shows the time of the last record. In the HTML report the
+  details of the selected group stay on the left of the list from 1200 px on; the palette, focus
+  and control borders are measured for contrast; equal totals are written once. The HTML file
+  holds no more data than before. Text, JSON and Markdown output do not change.
 - `--fail-on` (`--hata-ver`): exit with code `3` after writing the report if any of the given
   comma-separated conditions holds: a level (`--fail-on error`: any record at ERROR or above),
   `new` and `increased` (rows of `--compare`) or `spike` (rows of `--spikes`). The conditions

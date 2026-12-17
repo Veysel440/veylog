@@ -231,7 +231,8 @@ fn the_numbers_are_those_of_the_json_report() {
         for language in ["tr", "en"] {
             let args = [&["--lang", language], options, &[SAMPLE]].concat();
             let elements = elements(&html(&args));
-            // Each number, and the note below it if there is one
+            // Each number, and the note below it if there is one. The number is drawn in stitches;
+            // its text is there for the search of the browser and for screen readers
             let start = elements.iter().position(|one| one.is("dl", "totals"));
             let end = elements.iter().position(|one| one.name == "section");
             let overview = &elements[start.unwrap()..end.unwrap()];
@@ -240,7 +241,9 @@ fn the_numbers_are_those_of_the_json_report() {
                 .enumerate()
                 .filter(|(_, element)| element.name == "dd")
                 .map(|(at, total)| {
-                    let note = overview.get(at + 1).filter(|one| one.is("span", "small"));
+                    let inside = overview[at + 1..].iter().take_while(|one| one.name != "dt");
+                    let note = inside.clone().find(|one| one.is("span", "small"));
+                    assert!(inside.clone().any(|one| one.is("svg", "stitched")));
                     let note = note.map_or("", |note| note.text.as_str());
                     (
                         total.text.strip_suffix(note).unwrap().parse().unwrap(),
@@ -311,6 +314,102 @@ fn the_numbers_are_those_of_the_json_report() {
             assert_eq!(left_out, shown < groups, "{args:?}");
         }
     }
+}
+
+/// What the weave shows is in the JSON report too: the border is the share of every level, a thread
+/// goes from the first record of its group to the last one.
+#[test]
+fn the_weave_is_drawn_from_the_numbers() {
+    let percent = |element: &Element, name: &str| -> f64 {
+        let value = element.attribute(name).unwrap();
+        value.strip_suffix('%').unwrap().parse().unwrap()
+    };
+    let args = ["--lang", "en", "--all", "--compare", "15:00", SAMPLE];
+    let report = json(&args);
+    let elements = elements(&html(&args));
+
+    let mut levels: Vec<(usize, f64)> = report["levels"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, count)| {
+            let level = LEVELS.iter().position(|one| *one == name.to_uppercase());
+            (level.unwrap(), count.as_f64().unwrap())
+        })
+        .filter(|(_, count)| *count > 0.0)
+        .collect();
+    levels.sort_by_key(|(level, _)| std::cmp::Reverse(*level));
+    let total: f64 = levels.iter().map(|(_, count)| count).sum();
+    for (class, start, length) in [("down", "y", "height"), ("along", "x", "width")] {
+        let border = elements
+            .iter()
+            .position(|one| one.is("svg", class))
+            .unwrap();
+        let stripes: Vec<&Element> = elements[border + 1..]
+            .iter()
+            .take_while(|one| one.name == "rect")
+            .collect();
+        assert_eq!(stripes.len(), levels.len());
+        let mut at = 0.0;
+        for (stripe, (level, count)) in stripes.iter().zip(&levels) {
+            let class = ["debug", "info", "note", "warn", "err", "crit"][*level.min(&5)];
+            let fill = format!("url(#w-{class})");
+            assert_eq!(stripe.attribute("fill"), Some(fill.as_str()));
+            // Each has one percent, the rest is shared in proportion
+            let share = 1.0 + (100.0 - levels.len() as f64) * count / total;
+            assert!((percent(stripe, length) - share).abs() < 0.01, "{stripe:?}");
+            assert!((percent(stripe, start) - at).abs() < 0.02, "{stripe:?}");
+            at += share;
+        }
+        assert!((at - 100.0).abs() < 1e-6);
+    }
+
+    // All records of the sample are of one day
+    let second = |time: &str| -> f64 {
+        let parts = time[11..]
+            .split(':')
+            .map(|part| part.parse::<f64>().unwrap());
+        parts.fold(0.0, |sum, part| sum * 60.0 + part)
+    };
+    let rows = report["patterns"]["rows"].as_array().unwrap();
+    let times = |name: &str| -> Vec<f64> {
+        let times = rows.iter().map(|row| second(row[name].as_str().unwrap()));
+        times.collect()
+    };
+    let (first, last) = (times("first"), times("last"));
+    let start = first.iter().copied().fold(f64::MAX, f64::min);
+    let end = last.iter().copied().fold(0.0, f64::max);
+    let place = |time: f64| 3.0 + 94.0 * (time - start) / (end - start);
+    let mut threads = elements
+        .iter()
+        .filter(|one| one.name == "line" && one.attribute("stroke-width").is_some());
+    let mut widths: Vec<(u64, f64)> = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
+        let thread = threads.next().unwrap();
+        assert!((percent(thread, "x1") - place(first[at])).abs() < 0.06);
+        assert!((percent(thread, "x2") - place(last[at])).abs() < 0.06);
+        let width = thread.attribute("stroke-width").unwrap().parse().unwrap();
+        widths.push((row["count"].as_u64().unwrap(), width));
+    }
+    // More records, a thicker thread
+    widths.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert!(
+        widths.windows(2).all(|two| two[0].1 <= two[1].1),
+        "{widths:?}"
+    );
+    assert!(widths[0].1 < widths.last().unwrap().1);
+    // The line of the comparison is at the same place in every row
+    let cuts: Vec<f64> = elements
+        .iter()
+        .filter(|one| one.is("line", "cut"))
+        .map(|cut| percent(cut, "x1"))
+        .collect();
+    assert!(cuts.len() >= rows.len());
+    let cut = place(15.0 * 3600.0);
+    assert!(cuts.iter().all(|at| (at - cut).abs() < 0.06), "{cuts:?}");
+
+    // Without a comparison there is no such line
+    assert!(!html(&["--all", SAMPLE]).contains("class=\"cut\""));
 }
 
 /// The story of the task: what appeared after a deploy at 15:00, and two errors with the same
@@ -413,6 +512,15 @@ fn the_spikes_have_the_measures_of_the_report() {
     assert!(row.text.trim_start().starts_with(&count), "{}", row.text);
     assert!(row.text.contains("OdemeServisi.php:64"), "{}", row.text);
 
+    // The thread is of the spike: six minutes of nine hours are one knot
+    let threads = found.iter().rev();
+    let mut threads = threads.filter(|one| one.attribute("stroke-width").is_some());
+    let thread = threads.next().unwrap();
+    assert!(
+        thread.is("line", "knot") && thread.is("line", "err"),
+        "{thread:?}"
+    );
+
     // No spike, and a log too short to look for one
     let none = html(&["--lang", "en", "--spikes", "5", SAMPLE]);
     assert!(none.contains("score &gt; 3.5): none</h2>"));
@@ -475,6 +583,8 @@ fn raw_values_are_not_in_the_document() {
     }
     for language in ["en", "tr"] {
         let document = html(&[&["--lang", language], &options[..]].concat());
+        // A place where a path may break must not hide it from this test
+        let whole = document.replace("<wbr>", "");
         for hidden in [
             "canary",
             "example.com",
@@ -483,9 +593,12 @@ fn raw_values_are_not_in_the_document() {
             "Sites",
             "/home",
         ] {
-            assert!(!document.contains(hidden), "{language}: {hidden}");
+            assert!(
+                !document.contains(hidden) && !whole.contains(hidden),
+                "{language}: {hidden}"
+            );
         }
-        assert!(document.contains("…/Login.php:12"));
+        assert!(whole.contains("…/Login.php:12"));
         assert!(document.contains("<title>veylog: app.log</title>"));
         // Both sections had rows to leak from
         let elements = elements(&document);
@@ -525,7 +638,7 @@ fn log_text_is_only_text() {
             .replace('\u{202e}', "\\u{202e}")
     );
     assert!(pattern.contains("👩‍💻 ığüşöç"));
-    let files = texts(&found, "td", "place");
+    let files = texts(&found, "p", "place");
     assert!(
         files.iter().any(|file| file.contains("<b>\"x'&.php:5")),
         "{files:?}"
@@ -535,8 +648,9 @@ fn log_text_is_only_text() {
     let known = [
         "html", "head", "meta", "title", "style", "body", "header", "div", "h1", "span", "label",
         "select", "option", "dl", "dt", "dd", "p", "main", "section", "h2", "h3", "table", "thead",
-        "tbody", "tr", "th", "td", "svg", "rect", "a", "b", "input", "button", "details",
-        "summary", "code", "time", "wbr", "aside", "footer", "script",
+        "tbody", "tr", "th", "td", "svg", "defs", "pattern", "path", "rect", "line", "a", "b",
+        "input", "button", "details", "summary", "code", "time", "wbr", "aside", "footer",
+        "script",
     ];
     for element in &found {
         assert!(known.contains(&element.name.as_str()), "{element:?}");

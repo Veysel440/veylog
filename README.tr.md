@@ -381,9 +381,16 @@ ayırıyor:
  VEYLOG  ornekler/laravel.log                                 SABİT  Sıralama: önem
  Dosya: 59 kayıt  Görünen: 2 / 24 grup  Arama: null  Son kayıt: 18:31:07
 ━[Kalıplar]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Adet  Seviye     Son       Kalıp
-     1  ERROR      09:47:12  Attempt to read property "ad" on null
->    1  ERROR      13:18:20  Attempt to read property "ad" on null
+▛▜   Adet  Seviye     Son       İlk → son      Kalıp
+▚▞      1  ERROR      09:47:12  ·◆···········  Attempt to read property "ad" on null
+▞▚ >    1  ERROR      13:18:20  ·····◆·······  Attempt to read property "ad" on null
+▟▙
+▀▀
+╋╋
+▘▗
+▗▘
+▘▗
+━━
 
 ─ Ayrıntı ──────────────────────────────────────────────────────────────────────────
  Kayıt      1
@@ -411,6 +418,10 @@ ayırıyor:
 | `Boşluk` | `--izle` ile: ekranı duraklat ya da sürdür |
 | `?` | Klavye yardımı |
 | `q`, `Ctrl+C` | Çık. Arama yazılırken `q` harftir; `Ctrl+C` her zaman çıkar |
+
+Ekran rapordan dokunur. Soldaki kenar, her seviyenin bütün kayıtlar içindeki payıdır. Satırdaki
+iplik grubun ilk kaydından son kaydına uzanır (`◆`: tek bir an); aradaki dağılımı göstermez. Dar
+terminalde ikisi de yoktur.
 
 Tuşların çalıştığı panelin adı kalın çizginin üstünde köşeli ayraç içindedir (`━[Ayrıntı]━`);
 seçili satırın `>` işareti iki panelde de kalır. Renkler yalnızca metnin söylediğini yineler,
@@ -570,8 +581,11 @@ Dosyayı tarayıcıyla açın. Rapor canlı bir sayfa değil, logun bir andaki �
 güvenlik politikası yalnızca bu iki parçaya izin verir. JavaScript kapalıyken de raporun tümü
 okunur; yalnızca arama, filtre, sıralama ve tema seçimi olmaz.
 
-- **Düzen.** 1200 pikselden geniş ekranda seçili grubun ayrıntısı, siz kaydırırken, ararken ve
-  sıralarken listenin yanında kalır; küçük ekranda ve kâğıtta grubun kendi satırındadır.
+- **Düzen.** Sayfa kilim gibi dokunur ve her parçası raporun bir sayısıdır. Kenar, seviyelerin
+  payıdır. Her grubun ilk kaydından son kaydına uzanan bir ipliği vardır; kayıt arttıkça
+  kalınlaşır. `--karsilastir` hepsini kesen tek bir çizgi çizer. 1200 pikselden geniş ekranda
+  seçili grubun ayrıntısı, siz kaydırırken, ararken ve sıralarken solda kalır; küçük ekranda ve
+  kâğıtta grubun kendi satırındadır.
 - **İçinde ne var.** Aynı seçeneklerle öteki biçimlerin verdiği sayılar. Hangi satırların
   yazılacağını `--ilk` (varsayılan 10) ve `--hepsi` belirler; dışarıda kalan varsa sayfa söyler.
   Arama yalnızca dosyadaki satırlara bakar. Sayfadaki seviye filtresi grubu en yüksek
@@ -581,8 +595,8 @@ okunur; yalnızca arama, filtre, sıralama ve tema seçimi olmaz.
 - **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı gibi değerleri değiştirir ama
   anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı kalıpta
   kalır.
-- **Boyut.** Varsayılan 10 satırla yaklaşık 32 KB. 20.000 gruplu bir rapor (`--hepsi`) 17 MB
-  tutar ve yaklaşık iki saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
+- **Boyut.** Varsayılan 10 satırla yaklaşık 47 KB. 20.000 gruplu bir rapor (`--hepsi`) 20 MB
+  tutar ve yaklaşık üç saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
 
 ## Nasıl çalışır
 

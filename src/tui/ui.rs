@@ -5,6 +5,9 @@
 //! Colors and weights only repeat what the text already says: the selected row has a `>`, levels
 //! are words, and the panel the keys act on has its name in brackets under a heavy line. Faint
 //! text is used for lines only. The terminal's own background and palette are kept.
+//!
+//! As in the HTML report the screen is a kilim (`docs/tasarim-katalogu.md`): the woven edge on the
+//! left is the records by level, and every row has a thread from its first record to its last.
 
 use std::rc::Rc;
 
@@ -15,6 +18,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::state::{App, Mode, Scroll};
+use crate::datetime::DateTime;
 use crate::izle::aralik_yaz;
 use crate::kayit::Seviye;
 use crate::lang;
@@ -32,6 +36,10 @@ const STACKED_DETAIL: u16 = 9;
 /// The unmasked sample is below everything else in the details: while it is shown they take all
 /// but this much of the space, the titles of the columns and a few rows.
 const STACKED_LIST: u16 = 5;
+/// With less room than this for the pattern and the thread there is no thread. It takes a quarter.
+const THREAD_ROOM: usize = 42;
+/// Width of the woven edge with the space after it.
+const EDGE: u16 = 3;
 /// The pattern column gives up the time column rather than getting narrower than this.
 const MIN_PATTERN: usize = 20;
 
@@ -76,7 +84,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 
     let in_detail = app.mode == Mode::Detail;
-    let list_width = if wide { area.width * 3 / 5 } else { area.width };
+    let list_width = if wide { area.width * 2 / 3 } else { area.width };
     // A panel on the whole screen starts with a line of its own
     let panel = matches!(app.mode, Mode::Help { .. }) || (in_detail && !app.docked);
     if rules && !panel {
@@ -107,11 +115,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Mode::Help { from_detail } => help(frame, area, app, from_detail),
         Mode::Detail if !app.docked => detail(frame, area, app, true),
         _ if wide => {
-            let list_area = Rect {
+            let mut list_area = Rect {
                 width: list_width,
                 ..area
             };
-            list(frame, list_area, app);
+            if rules {
+                edge(frame, &mut list_area, app);
+            }
+            let selected = list(frame, list_area, app);
             let border = Rect {
                 x: area.x + list_width,
                 width: 1,
@@ -121,6 +132,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             let bar = Line::styled(bar, border_style(in_detail));
             let bar = vec![bar; usize::from(border.height)];
             frame.render_widget(Paragraph::new(bar), border);
+            // The selected row reaches the details: one piece of cloth
+            if let Some(y) = selected {
+                // Not `▶`: some terminals draw that one as a picture two cells wide
+                let join = Span::styled("►", SELECTED.remove_modifier(Modifier::DIM));
+                let join = Paragraph::new(join);
+                frame.render_widget(join, Rect::new(border.x, y, 1, 1));
+            }
             let detail_area = Rect {
                 x: border.x + 1,
                 width: area.width - list_width - 1,
@@ -135,10 +153,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 STACKED_DETAIL
             };
             let below = cut_bottom(&mut area, height);
+            if !app.sample_shown {
+                edge(frame, &mut area, app);
+            }
             list(frame, area, app);
             detail(frame, below, app, true);
         }
-        _ => list(frame, area, app),
+        _ => {
+            list(frame, area, app);
+        }
     }
 }
 
@@ -361,10 +384,86 @@ fn footer(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
+/// Takes the woven edge from the left of the area: a stripe for each level, as high as its share
+/// of the records. A level with few records still has a row; if there is no room even for that,
+/// there is no edge.
+fn edge(frame: &mut Frame, area: &mut Rect, app: &App) {
+    let levels = app.summary.seviyeler.iter();
+    let levels: Vec<_> = levels.filter(|(_, count)| *count > 0).collect();
+    let height = usize::from(area.height);
+    if levels.is_empty() || levels.len() > height {
+        return;
+    }
+    let total: usize = levels.iter().map(|(_, count)| count).sum();
+    let free = height - levels.len();
+    let mut lines = Vec::with_capacity(height);
+    let mut records = 0;
+    for (at, &&(level, count)) in levels.iter().enumerate() {
+        records += count;
+        // Every stripe starts with the same row of its motif, also one that has only one row
+        let first = lines.len();
+        while lines.len() < at + 1 + free * records / total {
+            let (even, odd) = motif(level);
+            let stitches = if (lines.len() - first) % 2 == 0 {
+                even
+            } else {
+                odd
+            };
+            lines.push(Line::styled(stitches, cloth_style(level)));
+        }
+    }
+    let width = EDGE.min(area.width);
+    frame.render_widget(Paragraph::new(lines), Rect { width, ..*area });
+    area.x += width;
+    area.width -= width;
+}
+
+/// Two rows of two cells that repeat down the edge.
+fn motif(level: Seviye) -> (&'static str, &'static str) {
+    match level {
+        Seviye::Emergency | Seviye::Alert | Seviye::Critical => ("▛▜", "▙▟"),
+        Seviye::Error => ("▚▞", "▞▚"),
+        Seviye::Warning => ("▟▙", "▀▀"),
+        Seviye::Notice => ("╋╋", "╋╋"),
+        Seviye::Info => ("▘▗", "▗▘"),
+        Seviye::Debug => ("━━", "  "),
+    }
+}
+
+fn cloth_style(level: Seviye) -> Style {
+    match level {
+        Seviye::Notice => Style::new().fg(Color::Cyan),
+        Seviye::Info => Style::new().fg(Color::Blue),
+        _ => level_style(level),
+    }
+}
+
+/// The thread of a row: what is before it, the thread, what is after it. `share`: where its first
+/// and last records are between the first and the last record of all, from 0 to 1.
+fn thread(level: Seviye, share: [f64; 2], width: usize) -> [String; 3] {
+    let [start, end] = share.map(|share| (share * (width - 1) as f64).round() as usize);
+    let stitches = match level {
+        Seviye::Emergency | Seviye::Alert | Seviye::Critical => ['█', '█'],
+        Seviye::Error => ['▚', '▞'],
+        Seviye::Warning => ['▄', '▀'],
+        Seviye::Notice => ['╋', '━'],
+        Seviye::Info => ['━', '━'],
+        Seviye::Debug => ['╍', '╍'],
+    };
+    // A moment is a knot, not a piece of the pattern
+    let body = if start == end {
+        "◆".to_owned()
+    } else {
+        (start..=end).map(|at| stitches[at % 2]).collect()
+    };
+    ["·".repeat(start), body, "·".repeat(width - 1 - end)]
+}
+
+/// Draws the rows; returns the line the selected one is on.
+fn list(frame: &mut Frame, mut area: Rect, app: &mut App) -> Option<u16> {
     if app.visible.is_empty() {
         message(frame, area, &empty_text(app));
-        return;
+        return None;
     }
     let summary = Rc::clone(&app.summary);
     let rows = &summary.analiz.satirlar;
@@ -381,6 +480,16 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
     let display = summary.zaman_gosterimi();
     let fixed = 2 + count + 2 + level + 2;
     let time = (fixed + display.genislik() + 2 + MIN_PATTERN <= width).then(|| display.genislik());
+    let room = width.saturating_sub(fixed + display.genislik() + 2);
+    let lane = (room >= THREAD_ROOM).then(|| (room / 4).min(24));
+    let range = summary.zaman_araligi;
+    let (start, end) = range.map_or((0, 0), |(first, last)| {
+        (first.epoch_seconds(), last.epoch_seconds())
+    });
+    let share = |time: DateTime| match end - start {
+        0 => 0.5,
+        length => (time.epoch_seconds() - start) as f64 / length as f64,
+    };
 
     if area.height >= 3 {
         let mut header = format!(
@@ -389,6 +498,9 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
         );
         if let Some(time) = time {
             header += &format!("{:<time$}  ", lang::pick("Son", "Last"));
+        }
+        if let Some(lane) = lane {
+            header += &format!("{:<lane$}  ", lang::pick("İlk → son", "First → last"));
         }
         header += lang::pick("Kalıp", "Pattern");
         frame.render_widget(
@@ -425,6 +537,20 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
                 spans.push(Span::raw(format!("{}  ", zaman_goster(row.son, display))));
                 used += time + 2;
             }
+            if let Some(lane) = lane {
+                let [before, body, after] =
+                    thread(row.seviye, [share(row.ilk), share(row.son)], lane);
+                let (line, body_style) = if selected {
+                    (Style::new(), Style::new())
+                } else {
+                    (DIM, cloth_style(row.seviye))
+                };
+                spans.push(Span::styled(before, line));
+                spans.push(Span::styled(body, body_style));
+                spans.push(Span::styled(after, line));
+                spans.push(Span::raw("  "));
+                used += lane + 2;
+            }
             let room = width.saturating_sub(used);
             let pattern = shorten(&pattern_text(row), room);
             // The highlight covers the whole row
@@ -435,6 +561,8 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), area);
+    let line = app.position()?.checked_sub(app.list_top)?;
+    (line < height).then(|| area.y + line as u16)
 }
 
 /// Why there is nothing to list. An empty file, a file in an unknown format, a filter nothing

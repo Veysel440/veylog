@@ -1,70 +1,110 @@
-# Tasarım kataloğu
+# Tasarım kataloğu: dokuma
 
 Terminal arayüzü (`--arayuz`) ile HTML raporun (`--bicim html`) ortak görünüm kuralları. Kaynak:
-[src/tui/ui.rs](../src/tui/ui.rs), [src/html/style.css](../src/html/style.css),
-[src/html/report.js](../src/html/report.js). Görünüm değişirse bu belge de değişir.
+[src/tui/ui.rs](../src/tui/ui.rs), [src/html/weave.rs](../src/html/weave.rs),
+[src/html/style.css](../src/html/style.css), [src/html/report.js](../src/html/report.js). Görünüm
+değişirse bu belge de değişir.
+
+## Fikir
+
+veylog dağınık kayıtları kalıplarda toplar; kilim de iplikleri motiflerde toplar. Ekran bu yüzden bir
+kilimdir ve her parçası raporun bir sayısından dokunur:
+
+| Parça | Neyi anlatır | Terminal | HTML |
+|---|---|---|---|
+| Kenar (bordür) | kayıtların seviyelere dağılımı | solda iki sütun | solda 48 px; dar ekranda üstte |
+| Motif | seviye | blok karakterler | 8×8 ilmeklik SVG desen |
+| İplik | grubun ilk kaydından son kaydına kadar geçen süre | `İlk → son` sütunu | `Zaman` sütunu |
+| Düğüm | tek bir an ya da çok kısa süre | `◆` | kare |
+| Kesen çizgi | `--karsilastir` anı | — | ipliklerin üstünden geçen dik çizgi |
+| Kumaş | seçili grup: satırı ayrıntısına bağlıdır | ters renkli satır, `►` | satır ile sol alan aynı kırmızı |
 
 ## İlkeler
 
-1. Ekran şu sırayla okunur: hangi dosya ve zaman, kaç kayıt ve grup, hangi hata, nerede.
-2. Yer hata mesajına ve dosya yoluna aittir. Süs grafiği, parıltı, animasyon ve tanıtım alanı yok.
-3. Renk yalnızca metnin söylediğini yineler. Seviye her zaman sözcüktür; seçim ve odak renksiz de
+1. Süs yoktur: dokunan her şey bir sayıdır ve o sayı yanında yazıyla da durur. Veri yoksa dokuma da
+   yoktur; boş raporda yalnızca çözgü görünür.
+2. İplik yalnızca ilk ve son anı bilir. Aradaki dağılımı göstermez, sayfa bunu açıkça yazar.
+3. Renk ve motif metnin söylediğini yineler. Seviye her zaman sözcüktür; seçim ve odak renksiz de
    ayırt edilir.
-4. Satır seçimi ile klavye odağı ayrı iki durumdur ve ayrı gösterilir.
-5. Terminalin arka planı ve paleti kullanıcınındır; değiştirilmez.
+4. Yer önce hata mesajına ve dosya yoluna aittir. Dar terminalde önce iplik, sonra kenar, sonra zaman
+   düşer.
+5. Satır seçimi ile klavye odağı ayrı iki durumdur ve ayrı gösterilir.
+6. Terminalin arka planı ve paleti kullanıcınındır; değiştirilmez.
+7. Kart, gölge, yuvarlak köşe, geçiş rengi ve animasyon yoktur.
 
-## Ortak dil
+## Dokumanın kuralları
+
+- **Kenar.** Kaydı olan her seviye, en önemlisi başta. HTML'de her seviye yüzde 1 alır, kalanı
+  kayıt oranıyla bölüşülür; terminalde her seviye bir satır alır, kalan satırlar oranla bölüşülür.
+  Böylece milyonda bir kayıt da görünür. Terminalde satır sayısı seviye sayısından azsa kenar çizilmez.
+- **İplik.** Eksen raporun zaman aralığıdır ve bütün satırlarda aynıdır. Kalınlık (HTML, 10–20 px)
+  kayıt sayısının logaritmasıyla artar ve yalnızca dosyadaki satırlara göre ölçülür.
+- **Sayılar.** HTML'de toplamlar 5×7 ilmekle çizilir; aynı sayı arama ve ekran okuyucu için metin
+  olarak da vardır.
+
+| Seviye | HTML motifi | Terminal kenarı | Terminal ipliği | HTML işareti |
+|---|---|---|---|---|
+| CRITICAL, ALERT, EMERGENCY | göz | `▛▜` `▙▟` | `████` | dolu etiket |
+| ERROR | zikzak | `▚▞` `▞▚` | `▚▞▚▞` | eşkenar dörtgen |
+| WARNING | dağ | `▟▙` `▀▀` | `▄▀▄▀` | üçgen |
+| NOTICE | artı | `╋╋` | `╋━╋━` | artı |
+| INFO | tohum | `▘▗` `▗▘` | `━━━━` | küçük kare |
+| DEBUG | çizgi | `━━` | `╍╍╍╍` | kısa çizgi |
+
+## Durumlar
 
 | Anlam | Terminal | HTML |
 |---|---|---|
-| Seçili satır | `>`, ters renk, kalın | solda 4 px şerit, kalın kalıp, zemin rengi, `aria-current` |
+| Seçili satır | `>`, ters renk, kalın, `►` | kırmızı zemin, kalın kalıp, `‹`, `aria-current` |
 | Klavyenin bulunduğu yer | `━[Kalıplar]━` ters renkli ad ve kalın çizgi | 3 px odak halkası |
 | Odakta olmayan panel | `─ Ayrıntı ─` ince çizgi | — |
-| CRITICAL, ALERT, EMERGENCY | kırmızı, kalın | dolu etiket |
-| ERROR | kırmızı | daire |
-| WARNING | sarı | kare |
-| NOTICE, INFO, DEBUG | renksiz | gri daire |
-| Raporun durumu | `SABİT`, `CANLI 2 sn`, `DURAKLATILDI +12` | `Sabit rapor` |
-| Seçilenin ayrıntısı | sağda ya da altta sabit panel | sağda sabit panel ya da satırın içinde |
+| Raporun durumu | `SABİT`, `CANLI 2 sn`, `DURAKLATILDI +12` | `Sabit rapor` notu |
 
 ## Renkler (HTML)
 
-Karşıtlık sütunları WCAG oranıdır: sayfa / panel / seçili satır zemininde. Metin için en az 4,5,
-denetim kenarı ve odak için en az 3 istenir; tarayıcı testi ikisini de ölçer.
+Oranlar WCAG karşıtlığıdır. Metin için en az 4,5, denetim kenarı, odak ve iplik için en az 3
+istenir; tarayıcı testi bunları ölçer.
 
-| Rol | Değişken | Açık | Koyu | Nerede | Açıkta oran | Koyuda oran |
-|---|---|---|---|---|---|---|
-| Sayfa | `--page` | `#f5f7f8` | `#0d1117` | arka plan | — | — |
-| Panel | `--panel` | `#ffffff` | `#161b22` | tablo, ayrıntı, denetimler | — | — |
-| Çizgi | `--line` | `#d5dce3` | `#2d3742` | süs ayırıcı; bilgi taşımaz | — | — |
-| Seçili satır | `--selected` | `#ddf5f0` | `#123c3b` | satır ve panel başlığı | — | — |
-| Ana metin | `--ink` | `#18232e` | `#e6edf3` | başlık, kalıp, sayı | 14,8 / 15,9 / 13,9 | 16,0 / 14,6 / 10,2 |
-| İkincil metin | `--soft` | `#475569` | `#a9b7c6` | etiket, açıklama | 7,1 / 7,6 / 6,6 | 9,3 / 8,5 / 5,9 |
-| Vurgu ve odak | `--accent` | `#006b61` | `#5eead4` | odak halkası, seçim şeridi, bağlantı | 6,0 / 6,4 / 5,6 | 12,8 / 11,7 / 8,2 |
-| ERROR | `--severe` | `#b42318` | `#ff8e86` | nokta ve çubuk | 6,1 / 6,6 / 5,8 | 8,5 / 7,8 / 5,5 |
-| CRITICAL ve üstü | `--crit` | `#a20d49` | `#ff83ae` | dolu etiket ve çubuk | 7,3 / 7,8 / 6,8 | 8,2 / 7,5 / 5,2 |
-| CRITICAL yazısı | `--on-crit` | `#ffffff` | `#0d1117` | dolu etiketin üstünde | 7,8 | 8,2 |
-| WARNING | `--warn` | `#854d0e` | `#facc72` | kare ve çubuk | 6,4 / 6,9 / 6,0 | 12,6 / 11,5 / 8,0 |
-| Sakin, denetim kenarı | `--calm` | `#64748b` | `#8296aa` | NOTICE–DEBUG, kutu kenarları | 4,4 / 4,8 | 6,2 / 5,7 |
+| Rol | Değişken | Açık | Koyu | Nerede | Zemin | Açıkta | Koyuda |
+|---|---|---|---|---|---|---|---|
+| Sayfa | `--page` | `#efeef1` | `#1a1216` | yün zemin: listenin arkası | — | — | — |
+| Ana metin | `--ink` | `#20161c` | `#f5eae6` | kalıp, sayı, başlık; karşılaştırma çizgisi | `--page` | 15,2 | 15,6 |
+| İkincil metin | `--soft` | `#5c4f58` | `#c0aeb3` | etiket, açıklama, konum | `--page` | 6,7 | 8,7 |
+| Denetim kenarı | `--edge` | `#7d6f79` | `#97838c` | kutuların alt çizgisi | `--page` | 4,1 | 5,2 |
+| Dikiş | `--line` | `#c3bac2` | `#4a3841` | satır arası, boş çözgü; bilgi taşımaz | — | — | — |
+| Vurgu ve odak | `--accent` | `#8a1529` | `#f7b733` | odak halkası, `+`, üzerine gelinen | `--page` | 8,2 | 10,3 |
+| Kök boya kırmızısı | `--field` | `#8a1529` | `#741326` | sol alan ve seçili satır | — | — | — |
+| Alanda metin | `--wool` | `#fff4ee` | `#fff4ee` | başlık, seçili satır | `--field` | 8,8 | 10,4 |
+| Alanda ikincil metin | `--pale` | `#f6cdc6` | `#f6cdc6` | etiketler | `--field` | 6,5 | 7,8 |
+| Safran | `--saffron` | `#f7b733` | `#f7b733` | ad, bağlantı, odak, `‹`, seçili iplik | `--field` | 5,3 | 6,3 |
+| CRITICAL ve üstü | `--crit` | `#241019` | `#f7b733` | göz motifi, dolu etiket | `--page` | 15,6 | 10,3 |
+| CRITICAL yazısı | `--on-crit` | `#f7b733` | `#241019` | dolu etiketin üstünde | `--crit` | 10,1 | 10,1 |
+| ERROR | `--err` | `#c4223b` | `#ee5a6c` | koçboynuzu zikzağı | `--page` | 5,0 | 5,5 |
+| WARNING zemini | `--warn` | `#e79c0c` | `#c98a1a` | dağ motifi; oran motifle zemin arasında | `--on-warn` | 7,9 | 6,1 |
+| WARNING düğümü | `--mustard` | `#b87400` | `#c98a1a` | düğüm ve üçgen | `--page` | 3,3 | 6,2 |
+| NOTICE | `--note` | `#0e6f68` | `#3fa99c` | artı motifi | `--page` | 5,2 | 6,5 |
+| INFO | `--info` | `#27386f` | `#6d86d8` | tohum motifi | `--page` | 9,7 | 5,3 |
+| DEBUG | `--debug` | `#8b8089` | `#8d7f87` | çizgi | `--page` | 3,3 | 4,8 |
 
-Tema `Sistem`, `Açık`, `Koyu` olabilir; seçim hiçbir yere yazılmaz. Baskı her zaman açık temadır.
+Tema `Sistem`, `Açık`, `Koyu` olabilir; seçim hiçbir yere yazılmaz. Baskı her zaman açık temadır ve
+kırmızı alanı boyamaz.
 
-Terminal yalnızca kırmızı, sarı, kalın, ters renk ve soluk kullanır. Soluk yalnızca çizgiler
-içindir. Seçili satırda seviye rengi kalkar, çünkü ters zeminde kırmızı zor okunur.
+Terminal yalnızca kırmızı, sarı, camgöbeği, mavi, kalın, ters renk ve soluk kullanır. Soluk yalnızca
+çizgiler ve ipliğin boş yeri içindir. Seçili satırda renk kalkar, çünkü ters zeminde zor okunur.
 
 ## Yazı ve ölçü (HTML)
 
 | Öğe | Yazı |
 |---|---|
-| Dosya adı (h1) | 20 px, yarı kalın, sabit genişlikli |
-| Bölüm (h2) / alt bölüm (h3) | 17 px / 15 px |
-| Toplamlar | 26 px, sabit genişlikli |
-| Gövde, adet | 15 px, satır yüksekliği 1,5 |
-| Kalıp, zaman, konum | 14 px, satır yüksekliği 1,6 |
-| Etiket, açıklama, satır içi ayrıntı | 13 px |
+| Toplamlar, program adı | 5×7 ilmek, 28 px yüksek |
+| Dosya adı (h1) | 24 px, kalın, sabit genişlikli |
+| Liste başlığı (h2) / alt bölüm (h3) | 20 px / 16 px; alanda 14 px |
+| Adet | 18 px, kalın, sabit genişlikli |
+| Kalıp | 15 px, en çok iki satır; açılınca tamamı |
+| Seçili kalıp | 17 px, kalın |
+| Etiket, açıklama, konum | 13 px |
 
-Yazı tipleri sistemindir, hiçbiri indirilmez. Boşluklar 4, 8, 12, 16, 24 px; köşeler 6 px. Sayılar
-sağa dayalı ve eşit genişliklidir.
+Yazı tipleri sistemindir, hiçbiri indirilmez. Köşeler diktir, denetimlerin yalnızca alt çizgisi vardır.
 
 ## Düzenler
 
@@ -72,24 +112,34 @@ sağa dayalı ve eşit genişliklidir.
 
 | Ekran | Düzen |
 |---|---|
-| en az 110 sütun | liste solda (%60), ayrıntı sağda (%40) |
-| en az 60×20 | liste üstte, ayrıntı altta 9 satır; maskelenmemiş örnek açıkken ayrıntı büyür |
-| daha küçük | yalnızca liste; `Enter` ayrıntıyı tam ekran açar |
-| 12 satırdan kısa | çizgiler kalkar; uyarı, sayaç satırının yerine geçer |
+| en az 110 sütun | liste solda (üçte iki), ayrıntı sağda |
+| en az 60×20 | liste üstte, ayrıntı altta 9 satır; maskelenmemiş örnek açıkken ayrıntı büyür, kenar kalkar |
+| daha küçük | yalnızca liste, kenarsız; `Enter` ayrıntıyı tam ekran açar |
+| iplik ve kalıba 42 sütundan az kalırsa | iplik yok |
+| 12 satırdan kısa | çizgiler ve kenar kalkar; uyarı, sayaç satırının yerine geçer |
 | 6 ve 5 satırdan kısa | önce sayaçlar, sonra başlık kalkar |
 
-Satıra sığmayan bilgiden önce önemsizi düşer. Canlı izlemede önce sıralama düşer, `CANLI` ya da
-`DURAKLATILDI` kalır. Sayaç satırında en son `Görünen` kalır.
+Canlı izlemede önce sıralama düşer, `CANLI` ya da `DURAKLATILDI` kalır. Sayaç satırında en son
+`Görünen` kalır.
 
 ```text
- VEYLOG  laravel.log                                                     CANLI 2 sn  Sıralama: önem
+ VEYLOG  ornekler/laravel.log                                                             SABİT  Sıralama: önem
  Dosya: 59 kayıt  Görünen: 24 / 24 grup  Zaman aralığı: 2026-10-24 08:59:58 – 18:31:07
-─ Kalıplar ────────────────────────────────────────┳━[Ayrıntı]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Adet  Seviye     Son       Kalıp                 ┃ Kayıt      2
->    2  CRITICAL   17:06:45  Redis bağlantısı ku…  ┃ Seviye     CRITICAL (gruptaki en yüksek)
-     6  ERROR      16:16:02  cURL error <SAYI>: …  ┃ Dosya      app/Http/Middleware/
-     4  ERROR      16:58:12  Undefined array key…  ┃            HizSiniri.php:22
-────────────────────────────────────────────────────────────────────────────────────────────────────
+─ Kalıplar ───────────────────────────────────────────────────────────────┳━[Ayrıntı]━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▛▜   Adet  Seviye     Son       İlk → son   Kalıp                         ┃ Kayıt      3
+▚▞      2  CRITICAL   17:06:45  ········◆·  Redis bağlantısı kurulamadı: …┃ Seviye     ERROR (gruptaki en
+▞▚      6  ERROR      16:16:02  ·······◆··  cURL error <SAYI>: Operation …┃            yüksek)
+▚▞      4  ERROR      16:58:12  ······▚▞▚·  Undefined array key "kargo_uc…┃ İstisna    Illuminate\Database\
+▟▙ >    3  ERROR      17:55:03  ▚▞▚▞▚▞▚▞▚·  SQLSTATE[<SAYI>]: Integrity c…►            UniqueConstraintViolati
+╋╋      1  ERROR      09:47:12  ·◆········  Attempt to read property "ad"…┃            onException
+▘▗      1  ERROR      11:30:44  ··◆·······  App\Jobs\FaturaGonder has bee…┃ Dosya      app/Http/Controllers/
+▗▘      1  ERROR      13:18:20  ····◆·····  Attempt to read property "ad"…┃            KayitController.php:38
+▘▗      3  WARNING    16:12:41  ·······◆··  Ödeme sağlayıcısı yanıt verme…┃ Fonksiyon  App\Http\Controllers\
+▗▘      1  WARNING    09:33:05  ·◆········  Yavaş sorgu (<SAYI> ms): sele…┃            KayitController->store
+▘▗      1  WARNING    10:58:51  ··◆·······  Yavaş sorgu (<SAYI> ms): sele…┃ İlk        2026-10-24 09:14:20
+━━      1  WARNING    14:12:55  ·····◆····  Yavaş sorgu (<SAYI> ms): sele…┃ Son        2026-10-24 17:55:03
+        1  NOTICE     10:12:40  ·◆········  Şüpheli giriş denemesi        ┃ Kalıp      SQLSTATE[<SAYI>]:       ↓
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  ↑↓ Kaydır  o Örneği göster  Tab Liste  Esc Geri  ? Yardım  q Çık
 ```
 
@@ -97,13 +147,13 @@ Satıra sığmayan bilgiden önce önemsizi düşer. Canlı izlemede önce sıra
 
 | Genişlik | Düzen |
 |---|---|
-| en az 1200 px | tablo ve sağda 320–360 px sabit ayrıntı paneli; satırlar açılmaz |
-| 960–1199 px | ayrıntı satırın içinde açılır; tablo başlığı yukarıda kalır |
+| en az 1200 px | solda dokuma kenar ve kırmızı alan (dosya, toplamlar, seçili grup), sağda liste; alan ekranda sabittir, sığmazsa kendi içinde kayar |
+| 960–1199 px | kenar ve alan üstte; ayrıntı satırın içinde açılır, tablo başlığı yukarıda kalır |
 | 641–959 px | ayrıntı satırın içinde; tablo kendi kutusunda yana kayar |
-| 640 px ve altı | kalıp ilk ekrana sığar, seviye şekilleri kalkar; ilk, son ve konum ayrıntıda da yazar |
-| baskı | panel ve denetimler yok; okuyanın seçtiği grup satırında açık basılır |
+| 640 px ve altı | kalıp ilk ekrana sığar, seviye işaretleri kalkar; ilk ve son ayrıntıda da yazar |
+| baskı | seçili grup paneli ve denetimler yok; okuyanın seçtiği grup satırında açık basılır |
 
-Panelin durumları:
+Seçili grup panelinin durumları:
 
 | Durum | Panel |
 |---|---|
@@ -140,4 +190,5 @@ Terminalde `Tab` ile listeye dönünce ayrıntının okunduğu yer korunur, aç�
   `cargo test --test html` yenilerini yazar.
 - `report.js` içindeki `PAGE` ile `style.css` içindeki `n + 501` birbirine uymalıdır.
 - `node scripts/html-report/browser_test.mjs <veylog> <klasör>` karşıtlığı, paneli, küçük ekranları
-  ve baskıyı gerçek Chrome'da denetler. Terminalin ekran testleri `src/tui/tests.rs` içindedir.
+  ve baskıyı gerçek Chrome'da denetler. Dokumanın JSON'daki sayılarla uyumunu
+  `tests/html.rs` denetler. Terminalin ekran testleri `src/tui/tests.rs` içindedir.
