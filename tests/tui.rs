@@ -247,9 +247,16 @@ fn searching_and_selecting_with_real_keys() {
     terminal.wait_for("app/Http/Controllers/UrunController.php:72");
     // The unmasked sample only after `o`; Esc alone is a key, not the start of a sequence
     terminal.press("\ro");
+    terminal.wait_for("[Details]");
     terminal.wait_for("WARNING: not masked below");
     terminal.press("\u{1b}");
-    terminal.wait_for("  Count  Level      Last      Pattern");
+    terminal.wait_for("[Patterns]");
+    assert!(!window(&terminal.text()).contains("WARNING: not masked below"));
+    // Tab goes to the details and back
+    terminal.press("\t");
+    terminal.wait_for("[Details]");
+    terminal.press("\t");
+    terminal.wait_for("[Patterns]");
     terminal.press("\u{1b}");
     terminal.wait_for("Shown: 24 / 24 groups");
     terminal.press("s");

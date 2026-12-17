@@ -18,6 +18,8 @@ pub enum Key {
     Char(char),
     Enter,
     Esc,
+    /// To the other panel; also Shift+Tab.
+    Tab,
     Backspace,
     Up,
     Down,
@@ -128,6 +130,9 @@ pub struct App {
     pub list_top: usize,
     /// Rows that fit on the screen, from the last drawing: the length of a page.
     list_height: usize,
+    /// Are the list and the details on the screen together, from the last drawing? Only then is
+    /// there another panel for Tab to go to.
+    pub docked: bool,
     pub detail_scroll: Scroll,
     pub help_scroll: Scroll,
     /// Is the unmasked sample message shown? Never at the start, never after the row changes.
@@ -148,6 +153,7 @@ impl App {
             selected: None,
             list_top: 0,
             list_height: 0,
+            docked: false,
             detail_scroll: Scroll::default(),
             help_scroll: Scroll::default(),
             sample_shown: false,
@@ -303,6 +309,7 @@ impl App {
             }
             Key::Char('?') => self.open_help(false),
             Key::Enter if self.selected.is_some() => self.mode = Mode::Detail,
+            Key::Tab if self.docked && self.selected.is_some() => self.mode = Mode::Detail,
             Key::Esc if !self.query.is_empty() => {
                 self.query.clear();
                 self.search();
@@ -348,6 +355,11 @@ impl App {
                 self.mode = Mode::List;
                 self.sample_shown = false;
                 self.detail_scroll = Scroll::default();
+            }
+            // The text stays where it was read; the sample is never left open behind the list
+            Key::Tab if self.docked => {
+                self.mode = Mode::List;
+                self.sample_shown = false;
             }
             key => return self.detail_scroll.key(key),
         }

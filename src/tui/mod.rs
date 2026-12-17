@@ -91,6 +91,8 @@ fn key(event: KeyEvent) -> Option<Key> {
         KeyCode::Char(letter) if control == alt => Key::Char(letter),
         KeyCode::Enter => Key::Enter,
         KeyCode::Esc => Key::Esc,
+        // There are two panels: forward and backward are the same
+        KeyCode::Tab | KeyCode::BackTab => Key::Tab,
         KeyCode::Backspace => Key::Backspace,
         KeyCode::Up => Key::Up,
         KeyCode::Down => Key::Down,

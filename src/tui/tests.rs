@@ -9,7 +9,7 @@ use std::time::Duration;
 use ratatui::backend::{CrosstermBackend, TestBackend};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Position, Rect};
-use ratatui::style::Modifier;
+use ratatui::style::{Color, Modifier};
 use ratatui::text::Span;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 
@@ -446,8 +446,14 @@ fn layouts() {
     let rows = screen(&mut app, 120, 36);
     assert!(rows[0].starts_with(" VEYLOG  ornekler/laravel.log "));
     assert!(rows[0].ends_with("SABİT  Sıralama: önem"), "{}", rows[0]);
-    assert_eq!(rows[1], " Dosya: 59 kayıt  Görünen: 24 / 24 grup");
-    assert!(rows[3].contains("Kalıp") && rows[3].contains("│─ Ayrıntı ─"));
+    assert_eq!(
+        rows[1],
+        " Dosya: 59 kayıt  Görünen: 24 / 24 grup  Zaman aralığı: 2026-10-24 08:59:58 – 18:31:07"
+    );
+    // The names of the panels are on the line that was there before; the list has the keys
+    assert!(rows[2].starts_with("━[Kalıplar]━"), "{}", rows[2]);
+    assert!(rows[2].contains("━┬─ Ayrıntı ─"), "{}", rows[2]);
+    assert!(rows[3].starts_with("  Adet  Seviye") && rows[3].contains("│ Kayıt      2"));
     assert!(marked(&rows).starts_with(">    2  CRITICAL   17:06:45  Redis"));
     let exception = "│ İstisna    RedisException";
     assert!(rows.iter().any(|row| row.contains(exception)), "{rows:#?}");
@@ -457,6 +463,12 @@ fn layouts() {
     let rows = screen(&mut app, 80, 24);
     let title = rows.iter().position(|row| row.starts_with("─ Ayrıntı ─"));
     assert_eq!(title, Some(13), "{rows:#?}");
+    assert!(rows[2].starts_with("━[Kalıplar]━"), "{}", rows[2]);
+    assert!(
+        rows[1].ends_with("24 grup  Son kayıt: 18:31:07"),
+        "{}",
+        rows[1]
+    );
     assert!(marked(&rows).contains("Redis bağlantısı kurulamadı"));
     let file = "app/Http/Middleware/HizSiniri.php:22";
     assert!(rows[14..].iter().any(|row| row.contains(file)), "{rows:#?}");
@@ -464,14 +476,15 @@ fn layouts() {
     // Narrow: only the list; Enter opens the details on the whole screen
     let rows = screen(&mut app, 40, 10);
     assert!(
-        rows.iter().all(|row| !row.contains("Ayrıntı ─")),
+        rows.iter()
+            .all(|row| !row.contains("Ayrıntı ─") && !row.contains("[Ayrıntı]")),
         "{rows:#?}"
     );
     assert!(marked(&rows).starts_with(">    2  CRITICAL   Redis"));
     assert_eq!(rows[9], " Enter Ayrıntı  / Ara  ? Yardım  q Çık");
     press(&mut app, &[Key::Enter]);
     let rows = screen(&mut app, 40, 10);
-    assert!(rows[2].starts_with("─ Ayrıntı ─"), "{rows:#?}");
+    assert!(rows[2].starts_with("━[Ayrıntı]━"), "{rows:#?}");
     assert!(rows.iter().any(|row| row.contains("RedisException")));
     assert!(rows.iter().all(|row| !row.starts_with('>')));
     // The rest can be scrolled to
@@ -480,6 +493,126 @@ fn layouts() {
     let rows = screen(&mut app, 40, 10);
     assert!(rows[3].ends_with('↑'), "{rows:#?}");
     assert!(rows[8].ends_with("için o."), "{rows:#?}");
+}
+
+/// Tab goes between the two panels where both are on the screen, and does nothing elsewhere.
+#[test]
+fn tab_changes_the_panel_the_keys_act_on() {
+    let summary = sample();
+    for (width, height, docked) in [
+        (120, 36, true),
+        (110, 10, true),
+        (80, 24, true),
+        (60, 20, true),
+        (59, 20, false),
+        (60, 19, false),
+        (40, 10, false),
+        (12, 3, false),
+    ] {
+        let size = format!("{width}×{height}");
+        let mut app = App::new(&summary);
+        press(&mut app, &[Key::Down, Key::Down]);
+        let list = screen(&mut app, width, height);
+        assert_eq!(app.docked, docked, "{size}");
+        if !docked {
+            assert_eq!(app.key(Key::Tab), Action::Nothing, "{size}");
+            press(&mut app, &[Key::Enter]);
+            assert_eq!(app.key(Key::Tab), Action::Nothing, "{size}");
+            assert_eq!(app.mode, Mode::Detail, "{size}");
+            continue;
+        }
+        assert_eq!(app.key(Key::Tab), Action::Redraw, "{size}");
+        assert_eq!(app.mode, Mode::Detail, "{size}");
+        // The list stays, with the same row marked: only the focus has moved
+        let detail = screen(&mut app, width, height);
+        assert_eq!(marked(&detail)[..40], marked(&list)[..40], "{size}");
+        let shown = detail.join("\n");
+        assert!(shown.contains("[Ayrıntı]━"), "{size}\n{shown}");
+        assert!(!shown.contains("[Kalıplar]"), "{size}\n{shown}");
+        if width >= 110 {
+            assert!(shown.contains('┃') && !shown.contains('│'), "{shown}");
+        }
+        // The sample is not left open behind the list; the place in the text is kept
+        press(&mut app, &[Key::Char('o')]);
+        screen(&mut app, width, height);
+        press(&mut app, &[Key::Down]);
+        let top = app.detail_scroll.top;
+        assert_eq!(app.key(Key::Tab), Action::Redraw, "{size}");
+        assert_eq!((app.mode, app.sample_shown), (Mode::List, false), "{size}");
+        assert_eq!(app.detail_scroll.top, top, "{size}");
+        assert_eq!(app.position(), Some(2), "{size}");
+    }
+
+    // The key is named where it works, from the first frame on
+    for (width, height, named) in [(120, 36, true), (80, 24, true), (50, 24, false)] {
+        let rows = screen(&mut App::new(&summary), width, height);
+        assert_eq!(
+            rows.last().unwrap().contains("Tab Panel"),
+            named,
+            "{rows:#?}"
+        );
+    }
+
+    // Not in the search, not in the help, not without a row
+    let mut app = App::new(&summary);
+    screen(&mut app, 120, 36);
+    for open in [Key::Char('/'), Key::Char('?')] {
+        press(&mut app, &[open]);
+        let mode = app.mode;
+        assert_eq!(app.key(Key::Tab), Action::Nothing);
+        assert_eq!(app.mode, mode);
+        press(&mut app, &[Key::Esc]);
+    }
+    search(&mut app, "zzz");
+    screen(&mut app, 120, 36);
+    assert_eq!(app.key(Key::Tab), Action::Nothing);
+    assert_eq!(app.mode, Mode::List);
+}
+
+/// What a key opens must be visible: the sample is the last thing in the details.
+#[test]
+fn the_sample_is_on_the_screen_when_it_is_asked_for() {
+    let summary = sample();
+    for (width, height) in [(120, 36), (80, 24)] {
+        let mut app = App::new(&summary);
+        screen(&mut app, width, height);
+        press(&mut app, &[Key::Tab, Key::Char('o')]);
+        let rows = screen(&mut app, width, height);
+        let shown = rows.join("\n");
+        assert!(shown.contains("10.0.3.12"), "{shown}");
+        // The row it belongs to is still there
+        assert!(marked(&rows).contains("CRITICAL"), "{shown}");
+    }
+}
+
+/// The search has the keys while it is typed, and its panel says so.
+#[test]
+fn the_list_is_called_search_while_searching() {
+    let summary = sample();
+    let mut app = App::new(&summary);
+    press(&mut app, &[Key::Char('/')]);
+    for (width, height) in [(120, 36), (80, 24)] {
+        assert!(screen(&mut app, width, height)[2].starts_with("━[Arama]━"));
+    }
+    press(&mut app, &[Key::Enter]);
+    assert!(screen(&mut app, 80, 24)[2].starts_with("━[Kalıplar]━"));
+}
+
+/// Nothing to read is faint: only the lines around the panels are.
+#[test]
+fn only_lines_are_faint() {
+    let summary = sample();
+    for keys in [&[][..], &[Key::Enter], &[Key::Char('?')]] {
+        let mut app = App::new(&summary);
+        press(&mut app, keys);
+        let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+        terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+        for cell in terminal.backend().buffer().content() {
+            if cell.modifier.contains(Modifier::DIM) {
+                assert!(["─", "│", "┬"].contains(&cell.symbol()), "{cell:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -613,7 +746,10 @@ fn the_english_screen_has_no_turkish() {
     }
     let rows = screen(&mut App::new(&summary), 80, 24);
     assert!(rows[0].ends_with("STATIC  Sort: severity"), "{}", rows[0]);
-    assert_eq!(rows[1], " File: 2 records  Shown: 1 / 1 group");
+    assert_eq!(
+        rows[1],
+        " File: 2 records  Shown: 1 / 1 group  Last record: 10:00:05"
+    );
     assert!(marked(&rows).contains("Cart <NUM> failed"));
 }
 
@@ -636,7 +772,7 @@ fn log_text_cannot_control_the_terminal() {
     let rows = screen(&mut app, 120, 36);
     assert!(marked(&rows).contains("␛[2Jsilindi tab\\u{9b}31m\\u{202e}ters"));
     assert!(shown.contains("␛[2Jsilindi␉tab"), "{shown}");
-    assert!(shown.contains("app/K␛]0;baslik␇otu.php"), "{shown}");
+    assert!(shown.contains("K␛]0;baslik␇otu.php:5"), "{shown}");
 }
 
 #[test]
@@ -654,9 +790,9 @@ fn long_unicode_text_fits_its_column() {
         let row = marked(&rows).split('│').next().unwrap();
         assert!(row.contains('…'), "{width}: {row}");
     }
-    // The details show all of it
+    // The details show all of it, here on the whole screen
     press(&mut app, &[Key::Enter]);
-    let shown: String = screen(&mut app, 60, 60)
+    let shown: String = screen(&mut app, 59, 60)
         .iter()
         .map(|row| row.trim())
         .collect();
@@ -695,7 +831,10 @@ fn the_selected_row_is_marked_and_highlighted() {
     let buffer = terminal.backend().buffer();
     assert_eq!(buffer[(0, 4)].symbol(), ">");
     for x in 0..80 {
-        assert!(buffer[(x, 4)].modifier.contains(Modifier::REVERSED), "{x}");
+        let style = Modifier::REVERSED | Modifier::BOLD;
+        assert!(buffer[(x, 4)].modifier.contains(style), "{x}");
+        // One style: red would be hard to read on the reversed background
+        assert_eq!(buffer[(x, 4)].fg, Color::Reset, "{x}");
         assert!(!buffer[(x, 5)].modifier.contains(Modifier::REVERSED), "{x}");
     }
 }
@@ -735,6 +874,8 @@ fn terminal_events_become_keys() {
         (KeyCode::Char('\\'), control | alt, Some(Key::Char('\\'))),
         (KeyCode::Esc, none, Some(Key::Esc)),
         (KeyCode::F(1), none, None),
+        (KeyCode::Tab, none, Some(Key::Tab)),
+        (KeyCode::BackTab, shift, Some(Key::Tab)),
     ] {
         let event = KeyEvent::new(code, modifiers);
         assert_eq!(key(event), expected, "{event:?}");
@@ -853,6 +994,7 @@ fn random_keys_keep_the_state_consistent() {
         Key::End,
         Key::Enter,
         Key::Esc,
+        Key::Tab,
         Key::Backspace,
         Key::Char('/'),
         Key::Char('s'),
@@ -891,7 +1033,7 @@ fn random_keys_keep_the_state_consistent() {
             let rows = screen(&mut app, width, height);
             let list = match app.mode {
                 Mode::List | Mode::Search => true,
-                Mode::Detail => width >= 110,
+                Mode::Detail => width >= 110 || (width >= 60 && height >= 20),
                 Mode::Help { .. } => false,
             };
             if list && app.selected.is_some() {
@@ -1114,6 +1256,14 @@ fn the_watched_screen_says_its_state() {
         let help = lang::pick("okuma sürer", "reading goes on");
         assert!(text(&mut app, 80, 24).contains(help));
     }
+    // A small screen has no line for the warning: it takes the place of the counts
+    let mut app = watching(&line, &all_rows());
+    let mut update = moment(&line, &all_rows());
+    update.uyarilar = vec!["Dikkat".to_owned()];
+    app.update(update);
+    let rows = screen(&mut app, 40, 10);
+    assert!(rows[0].contains("CANLI"), "{rows:#?}");
+    assert_eq!(rows[1], " Dikkat");
     // Warnings printed before the interface was opened are not repeated
     let mut first = moment(&line, &all_rows());
     first.uyarilar = vec!["Eski".to_owned()];
@@ -1165,6 +1315,7 @@ fn random_keys_and_reports_keep_the_state_consistent() {
         Key::Enter,
         Key::Enter,
         Key::Esc,
+        Key::Tab,
         Key::Backspace,
         Key::Char('/'),
         Key::Char('s'),
@@ -1180,7 +1331,7 @@ fn random_keys_and_reports_keep_the_state_consistent() {
     };
     let mut app = watching("", &settings);
     let mut samples = 0;
-    for _ in 0..1_500 {
+    for _ in 0..4_000 {
         if random(4) == 0 {
             // Mostly growing at the end, sometimes a later start: rows also disappear
             let (from, to) = (random(12), starts.len() - 1 - random(12));
@@ -1206,4 +1357,53 @@ fn random_keys_and_reports_keep_the_state_consistent() {
         screen(&mut app, 20 + random(120) as u16, 2 + random(36) as u16);
     }
     assert!(samples > 5, "{samples}: the test saw too little");
+}
+
+/// How long a frame takes, without a terminal: `cargo test --release -- --ignored drawing_time
+/// --nocapture`. The numbers depend on the machine; compare two versions on the same one.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn drawing_time() {
+    let many: String = (0..20_000)
+        .map(|at| {
+            cart_error(
+                &format!("{:02}:{:02}:{:02}", at / 3600, at / 60 % 60, at % 60),
+                9,
+            )
+            .replace("Cart", &format!("Cart{at}"))
+        })
+        .collect();
+    for (name, log) in [("sample", SAMPLE_LOG), ("20000 groups", &many)] {
+        for (width, height) in [(80, 24), (120, 36)] {
+            for (what, keys) in [("list", &[][..]), ("details", &[Key::Enter])] {
+                let mut app = watching(log, &all_rows());
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+                press(&mut app, keys);
+                let mut times: Vec<_> = (0..501)
+                    .map(|turn| {
+                        let start = std::time::Instant::now();
+                        app.key([Key::Down, Key::Up][turn % 2]);
+                        terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+                        start.elapsed()
+                    })
+                    .collect();
+                times.sort();
+                println!("{name} {width}x{height} {what}: {:?}", times[250]);
+            }
+            let mut app = watching(log, &all_rows());
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut times: Vec<_> = (0..9)
+                .map(|_| {
+                    let update = moment(log, &all_rows());
+                    let start = std::time::Instant::now();
+                    app.update(update);
+                    terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+                    start.elapsed()
+                })
+                .collect();
+            times.sort();
+            println!("{name} {width}x{height} new report: {:?}", times[4]);
+        }
+    }
 }
