@@ -399,10 +399,13 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
 
 ### Sayfa
 
-- Üstte dosyadaki kayıt, filtreye uyan kayıt, ERROR ve üstü kayıt ve grup sayıları ile
+- Sayfa bir kilim gibi dokunur ve her parçası bir sayıdır: kenardaki şeritler kayıtların seviyelere
+  dağılımı, `Zaman` sütunundaki iplik grubun ilk kaydından son kaydına kadar geçen süredir.
+  İplik aradaki dağılımı göstermez; `--karsilastir` anı bütün iplikleri kesen dik çizgidir.
+- Kırmızı alanda dosyadaki kayıt, filtreye uyan kayıt, ERROR ve üstü kayıt ve grup sayıları ile
   seviye dağılımı durur. Arama ve filtre bu sayıları değiştirmez. Komut satırında filtre
   verilmediyse ilk iki sayı aynıdır ve bir kez yazılır.
-- 1200 piksel ve üstünde seçili grubun ayrıntısı tablonun sağında sabit bir paneldedir. Daha dar
+- 1200 piksel ve üstünde seçili grubun ayrıntısı listenin solundaki alanda sabit durur. Daha dar
   ekranda, baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca
   listede görünen bir grubu gösterir; kuralların tamamı
   [tasarım kataloğundadır](tasarim-katalogu.md).

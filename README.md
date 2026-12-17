@@ -352,9 +352,16 @@ same message comes from two places; a search finds both, and the details tell th
  VEYLOG  ornekler/laravel.log                                STATIC  Sort: severity
  File: 59 records  Shown: 2 / 24 groups  Search: null  Last record: 18:31:07
 ━[Patterns]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Count  Level      Last      Pattern
-      1  ERROR      09:47:12  Attempt to read property "ad" on null
->     1  ERROR      13:18:20  Attempt to read property "ad" on null
+▛▜   Count  Level      Last      First → last  Pattern
+▚▞       1  ERROR      09:47:12  ·◆··········  Attempt to read property "ad" on null
+▞▚ >     1  ERROR      13:18:20  ·····◆······  Attempt to read property "ad" on null
+▟▙
+▀▀
+╋╋
+▘▗
+▗▘
+▘▗
+━━
 
 ─ Details ──────────────────────────────────────────────────────────────────────────
  Records    1
@@ -382,6 +389,10 @@ same message comes from two places; a search finds both, and the details tell th
 | `Space` | With `--watch`: pause or resume the screen |
 | `?` | Keyboard help |
 | `q`, `Ctrl+C` | Quit. While typing a search `q` is a letter; `Ctrl+C` always quits |
+
+The screen is woven from the report. The edge on the left is the share of every level among all
+records. The thread of a row goes from its first record to its last (`◆`: one moment); it does not
+show how the records are spread between them. A narrow terminal has neither.
 
 The panel the keys act on has its name in brackets under a heavy line (`━[Details]━`); the selected
 row keeps its `>` in both panels. Colors only repeat what the text says, and your terminal's own
@@ -613,8 +624,11 @@ needs nothing else: style and script are inside, no address is contacted, and it
 security policy allows only those two parts. Without JavaScript the whole report can still be
 read; only search, filter, order and the theme choice are missing.
 
-- **Layout.** From 1200 px on the details of the selected group stay beside the list while you
-  scroll, search and sort; on a smaller screen and on paper they are in the group's own row.
+- **Layout.** The page is woven like a kilim, and each part of it is a number of the report. The
+  border is the share of every level. Every group has a thread from its first record to its last,
+  thicker with more records; `--compare` draws one line across all of them. From 1200 px on the
+  details of the selected group stay on the left while you scroll, search and sort; on a smaller
+  screen and on paper they are in the group's own row.
 - **What is in it.** The numbers of the other formats, for the same options: `--top` (10 by
   default) and `--all` decide which rows are written, and the page says when some were left
   out. Search looks only at the rows in the file. The level filter of the page picks groups by
@@ -624,8 +638,8 @@ read; only search, filter, order and the theme choice are missing.
 - **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers and
   the like, but it is not anonymization: a name or a company in a message that occurs with one
   value only stays in the pattern.
-- **Size.** About 32 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 17 MB
-  and opens in about two seconds; the page lists 500 groups at a time and searches all of them.
+- **Size.** About 47 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 20 MB
+  and opens in about three seconds; the page lists 500 groups at a time and searches all of them.
 
 ## How it works
 
