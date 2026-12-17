@@ -34,6 +34,7 @@ use crate::datetime;
 use crate::json_okuyucu::{self, Onek};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
+use crate::metin::bol;
 use crate::time_format::TimeFormat;
 
 /// `--zaman-bicimi` verilmemiş bir desende `%datetime%`'ın yerine konan ifade: Laravel'in ve
@@ -257,7 +258,7 @@ impl SatirBicimi {
     /// Laravel'in biçimi: `[zaman] kanal.SEVİYE: mesaj bağlam`
     fn laravel_basligi<'a>(&self, satir: &'a str) -> Option<Baslik<'a>> {
         let geri = satir.strip_prefix('[')?; // "2026-10-24 14:03:11] production.ERROR: ..."
-        let (zaman, kalan) = geri.split_once("] ")?; // "2026-10-24 14:03:11" ve "production.ERROR: ..."
+        let (zaman, kalan) = bol(geri, "] ")?; // "2026-10-24 14:03:11" ve "production.ERROR: ..."
         let zaman = self.zaman_coz(zaman)?;
         let (kanal_seviye, govde) = kalan.split_once(':')?; // "production.ERROR" ve " Mesaj {...}"
         let (_, seviye_metni) = kanal_seviye.rsplit_once('.')?; // "ERROR"
@@ -359,7 +360,12 @@ pub enum Tanima<'a> {
 pub fn mesaji_ayir(metin: &str) -> (&str, &str) {
     // En çok benzeyen ilk aday: benzerlik ve konumu
     let mut secilen: Option<(Benzerlik, usize)> = None;
-    for (konum, _) in metin.match_indices(" {\"").take(BAGLAM_ADAYI) {
+    // ` {"`'lerin yerleri, `{`'den bulunur: tek bir harfi aramak daha ucuzdur
+    let adaylar = metin
+        .match_indices('{')
+        .filter(|&(konum, _)| metin[..konum].ends_with(' ') && metin[konum + 1..].starts_with('"'))
+        .map(|(konum, _)| konum - 1);
+    for konum in adaylar.take(BAGLAM_ADAYI) {
         let benzerlik = baglam_mi(&metin[konum + 1..]);
         if benzerlik > secilen.map_or(Benzerlik::Degil, |(onceki, _)| onceki) {
             secilen = Some((benzerlik, konum));

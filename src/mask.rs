@@ -12,6 +12,7 @@
 //! patterns are found much more accurately.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
@@ -20,7 +21,11 @@ use crate::semantic;
 
 /// A masking rule: every part that matches the pattern is replaced with the placeholder.
 struct Rule {
-    pattern: Regex,
+    /// Without this sign in the message the pattern cannot match, and the rule is skipped
+    /// (`signs`).
+    sign: u16,
+    /// Compiled on first use, so a log without email addresses never pays for that pattern.
+    pattern: LazyLock<Regex>,
     /// Can refer to the pattern's groups as `${1}`: the text the group captured stays in place.
     placeholder: &'static str,
     /// If the character right after the match meets this condition, the match is not masked. The
@@ -34,8 +39,8 @@ struct Rule {
 /// (URL, email, IP...) must be caught first, and single numbers must come last. Otherwise
 /// "10.0.3.12" would be masked as numbers split apart, not as an IP address.
 ///
-/// `LazyLock`: the regular expressions are compiled once, on first use, and the same ones are used
-/// from then on.
+/// The last rule, single numbers, is written by hand (`Numbers`): almost every message has a
+/// number, and the search is simple.
 ///
 /// Word boundaries (`(?-u:\b)`) and digits (`[0-9]`) are ASCII: a Unicode word boundary makes the
 /// regex crate switch from its fast engine to a much slower one at every non-ASCII byte; masking
@@ -61,44 +66,193 @@ struct Rule {
 ///
 /// The domain of an email address ends with a part that starts with a letter (`.test`,
 /// `.com.tr`): `laravel/framework@11.9.2` is a package version.
-static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    vec![
-        rule(r#"https?://[^\s)"'<>`]+"#, "<URL>"),
-        // `.*?`: lazy; it stops at the first `.php)`, so the suffixes of nested templates are
-        // masked separately
-        rule(r"\(View: .*?\.php\)", "(View: <PATH>)"),
-        rule(
-            r#"(^|[\s(\['"=,])[A-Za-z]:[\\/][^\s()'"<>|?*,;:]*"#,
-            "${1}<PATH>",
-        ),
-        Rule {
-            not_followed_by: Some(path_continues),
-            ..rule(
-                r#"(^|[\s(\['"=,])/(?:[^\s/()'"<>|?*,;:]+/)+[^\s/()'"<>|?*,;:]*\.[A-Za-z0-9]+"#,
-                "${1}<PATH>",
-            )
-        },
-        rule(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.\p{L}[\w-]*", "<EMAIL>"),
-        rule(
-            r"(?-u:\b)[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?-u:\b)",
-            "<UUID>",
-        ),
-        rule(
-            r"(?-u:\b)[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(?-u:\b)",
-            "<TIME>",
-        ),
-        rule(r"(?-u:\b)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?-u:\b)", "<IP>"),
-        rule(r"(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)", "<NUM>"),
-    ]
-});
-
-fn rule(pattern: &str, placeholder: &'static str) -> Rule {
+static RULES: [Rule; 8] = [
     Rule {
-        // The patterns are constant; if one does not compile, that is a programming error and the
-        // tests catch it right away.
-        pattern: Regex::new(pattern).expect("invalid regular expression"),
-        placeholder,
+        sign: URL,
+        pattern: LazyLock::new(|| compile(r#"https?://[^\s)"'<>`]+"#)),
+        placeholder: "<URL>",
         not_followed_by: None,
+    },
+    // `.*?`: lazy; it stops at the first `.php)`, so the suffixes of nested templates are
+    // masked separately
+    Rule {
+        sign: VIEW,
+        pattern: LazyLock::new(|| compile(r"\(View: .*?\.php\)")),
+        placeholder: "(View: <PATH>)",
+        not_followed_by: None,
+    },
+    Rule {
+        sign: DRIVE,
+        pattern: LazyLock::new(|| compile(r#"(^|[\s(\['"=,])[A-Za-z]:[\\/][^\s()'"<>|?*,;:]*"#)),
+        placeholder: "${1}<PATH>",
+        not_followed_by: None,
+    },
+    Rule {
+        sign: PATH,
+        pattern: LazyLock::new(|| {
+            compile(r#"(^|[\s(\['"=,])/(?:[^\s/()'"<>|?*,;:]+/)+[^\s/()'"<>|?*,;:]*\.[A-Za-z0-9]+"#)
+        }),
+        placeholder: "${1}<PATH>",
+        not_followed_by: Some(path_continues),
+    },
+    Rule {
+        sign: EMAIL,
+        pattern: LazyLock::new(|| compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.\p{L}[\w-]*")),
+        placeholder: "<EMAIL>",
+        not_followed_by: None,
+    },
+    Rule {
+        sign: UUID,
+        pattern: LazyLock::new(|| {
+            compile(r"(?-u:\b)[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?-u:\b)")
+        }),
+        placeholder: "<UUID>",
+        not_followed_by: None,
+    },
+    Rule {
+        sign: TIME,
+        pattern: LazyLock::new(|| {
+            compile(r"(?-u:\b)[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(?-u:\b)")
+        }),
+        placeholder: "<TIME>",
+        not_followed_by: None,
+    },
+    Rule {
+        sign: IP,
+        pattern: LazyLock::new(|| compile(r"(?-u:\b)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?-u:\b)")),
+        placeholder: "<IP>",
+        not_followed_by: None,
+    },
+];
+
+/// The placeholder of a single number.
+const NUMBER_PLACEHOLDER: &str = "<NUM>";
+
+fn compile(pattern: &str) -> Regex {
+    // The patterns are constant; if one does not compile, that is a programming error and the
+    // tests catch it right away.
+    Regex::new(pattern).expect("invalid regular expression")
+}
+
+/// The signs of the rules (`signs`).
+const URL: u16 = 1;
+const VIEW: u16 = 1 << 1;
+const DRIVE: u16 = 1 << 2;
+const PATH: u16 = 1 << 3;
+const EMAIL: u16 = 1 << 4;
+const UUID: u16 = 1 << 5;
+const TIME: u16 = 1 << 6;
+const IP: u16 = 1 << 7;
+const NUMBER: u16 = 1 << 8;
+
+/// Which rules could match the message, found in one pass over its bytes. A sign is a short run
+/// of characters every match of the rule contains: `://` for a URL, `@` for an email address.
+/// Most messages have only numbers; running each pattern just to find nothing took about a third
+/// of the time of a whole summary.
+///
+/// The signs are looked for in the message as it was written, although the rules change it one
+/// after the other. That is enough: a placeholder contains no sign, and it stays between the
+/// characters on its two sides, so a rule can remove a sign but never create one.
+fn signs(message: &str) -> u16 {
+    let bytes = message.as_bytes();
+    let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
+    let mut found = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        // The byte before, if there is one
+        let before = i.checked_sub(1).map(|i| bytes[i]);
+        match byte {
+            b'0'..=b'9' => found |= NUMBER,
+            b':' => {
+                if bytes[i..].starts_with(b"://") {
+                    found |= URL;
+                }
+                if matches!(bytes.get(i + 1), Some(b'/' | b'\\'))
+                    && before.is_some_and(|before| before.is_ascii_alphabetic())
+                {
+                    found |= DRIVE;
+                }
+                if digit(i + 1) && digit(i + 2) && bytes.get(i + 3) == Some(&b':') {
+                    found |= TIME;
+                }
+            }
+            b'(' if bytes[i..].starts_with(b"(View: ") => found |= VIEW,
+            // A path starts at the beginning or after one of these; a byte that is not ASCII
+            // can be the end of a Unicode space
+            b'/' if before.is_none_or(|before| {
+                matches!(
+                    before,
+                    b'\t'..=b'\r' | b' ' | b'(' | b'[' | b'\'' | b'"' | b'=' | b',' | 0x80..
+                )
+            }) =>
+            {
+                found |= PATH
+            }
+            b'@' => found |= EMAIL,
+            b'-' if bytes.get(i + 5) == Some(&b'-') => found |= UUID,
+            b'.' if i > 0 && digit(i - 1) && digit(i + 1) => found |= IP,
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The single numbers in a text, from left to right: `(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)`.
+/// `381`, `2.4.0`; not the digits in `oauth2` and `3d`, and of `1.2.3a` only `1.2`.
+struct Numbers<'a> {
+    bytes: &'a [u8],
+    /// Where to go on looking.
+    from: usize,
+}
+
+impl<'a> Numbers<'a> {
+    fn new(text: &'a str) -> Self {
+        Numbers {
+            bytes: text.as_bytes(),
+            from: 0,
+        }
+    }
+
+    /// The end of the digits that start at `i`; `i` itself if there is none.
+    fn digits_end(&self, i: usize) -> usize {
+        i + self.bytes[i..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count()
+    }
+
+    /// Is the byte at `i` part of an ASCII word?
+    fn is_word(&self, i: usize) -> bool {
+        self.bytes
+            .get(i)
+            .is_some_and(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    }
+}
+
+impl Iterator for Numbers<'_> {
+    type Item = Range<usize>;
+
+    fn next(&mut self) -> Option<Range<usize>> {
+        loop {
+            let start = self.from
+                + self.bytes[self.from..]
+                    .iter()
+                    .position(|byte| byte.is_ascii_digit())?;
+            let mut end = self.digits_end(start);
+            self.from = end;
+            if (start > 0 && self.is_word(start - 1)) || self.is_word(end) {
+                continue;
+            }
+            // `.4` and `.0` of `2.4.0`, as long as a word does not start right after
+            while self.bytes.get(end) == Some(&b'.') {
+                let next = self.digits_end(end + 1);
+                if next == end + 1 || self.is_word(next) {
+                    break;
+                }
+                end = next;
+            }
+            self.from = end;
+            return Some(start..end);
+        }
     }
 }
 
@@ -141,46 +295,47 @@ pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
 /// in a JSON written with spaces), or both. A number is left only if its match is exactly one of
 /// them. With nothing asked for, the result is `mask`'s.
 pub fn mask_semantic(message: &str, detect: semantic::Detect) -> Cow<'_, str> {
-    let (numbers, structures) = RULES.split_last().expect("there are rules");
-    let result = apply(Cow::Borrowed(message), structures);
-    if !detect.any() {
-        return apply(result, std::slice::from_ref(numbers));
-    }
-    let codes = semantic::find_with(&result, detect);
-    if codes.is_empty() {
-        return apply(result, std::slice::from_ref(numbers));
-    }
-    // Like `apply` for the number rule, but a number that is a code stays: the codes are ordered
-    // and do not overlap, so one pass over both is enough. The result is owned whenever there is
-    // a number, as with `replace_all`.
-    let text: &str = &result;
-    let mut numbers_found = numbers.pattern.find_iter(text).peekable();
-    if numbers_found.peek().is_none() {
+    let signs = signs(message);
+    let result = apply(Cow::Borrowed(message), signs);
+    // Without a digit there is neither a number nor a semantic code to keep
+    if signs & NUMBER == 0 {
         return result;
     }
-    let mut replaced = String::with_capacity(text.len());
+    let codes = if detect.any() {
+        semantic::find_with(&result, detect)
+    } else {
+        Vec::new()
+    };
+    // A number that is a code stays: the codes are ordered and do not overlap, so one pass over
+    // both is enough. The result is owned whenever there is a number, as with `replace_all`.
+    let text: &str = &result;
+    let mut numbers = Numbers::new(text).peekable();
+    if numbers.peek().is_none() {
+        return result;
+    }
+    let mut replaced = String::with_capacity(text.len() + 2 * NUMBER_PLACEHOLDER.len());
     let mut codes = codes.iter().peekable();
     let mut last = 0;
-    for number in numbers_found {
-        replaced.push_str(&text[last..number.start()]);
+    for number in numbers {
+        replaced.push_str(&text[last..number.start]);
         while codes
-            .next_if(|code| code.span.end <= number.start())
+            .next_if(|code| code.span.end <= number.start)
             .is_some()
         {}
-        if codes.peek().is_some_and(|code| code.span == number.range()) {
-            replaced.push_str(number.as_str());
+        if codes.peek().is_some_and(|code| code.span == number) {
+            replaced.push_str(&text[number.clone()]);
         } else {
-            replaced.push_str(numbers.placeholder);
+            replaced.push_str(NUMBER_PLACEHOLDER);
         }
-        last = number.end();
+        last = number.end;
     }
     replaced.push_str(&text[last..]);
     Cow::Owned(replaced)
 }
 
-/// Applies the rules in order.
-fn apply<'a>(mut result: Cow<'a, str>, rules: &[Rule]) -> Cow<'a, str> {
-    for rule in rules {
+/// Applies the rules in order; the ones whose sign is not among `signs` are skipped.
+fn apply(mut result: Cow<'_, str>, signs: u16) -> Cow<'_, str> {
+    for rule in RULES.iter().filter(|rule| signs & rule.sign != 0) {
         let replaced = match rule.not_followed_by {
             None => rule.pattern.replace_all(&result, rule.placeholder),
             Some(forbidden) => {
@@ -207,6 +362,101 @@ fn apply<'a>(mut result: Cow<'a, str>, rules: &[Rule]) -> Cow<'a, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Masking without its two shortcuts: every rule runs on every message, and the numbers are
+    /// found with the regular expression `Numbers` stands for.
+    fn mask_slowly(message: &str) -> String {
+        static NUMBERS: LazyLock<Regex> =
+            LazyLock::new(|| compile(r"(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)"));
+        let result = apply(Cow::Borrowed(message), u16::MAX);
+        NUMBERS
+            .replace_all(&result, NUMBER_PLACEHOLDER)
+            .into_owned()
+    }
+
+    /// Messages put together from pieces that structures are made of, so that matches, near
+    /// misses and neighbouring matches are all common.
+    #[test]
+    fn skipping_rules_does_not_change_the_result() {
+        const PIECES: [&str; 64] = [
+            "http://",
+            "https://",
+            "://",
+            ":",
+            "//",
+            "/",
+            "\\",
+            "(View: ",
+            ".php)",
+            "C:\\",
+            "d:/",
+            "a/b",
+            "/var/www/",
+            ".php",
+            ".",
+            "..",
+            "@",
+            "a@b",
+            ".test",
+            "x",
+            "ş",
+            "É",
+            "_",
+            "-",
+            "+",
+            "12345678",
+            "-1234",
+            "-abcd",
+            "-123456789abc",
+            "deadBEEF",
+            "2026-10-24",
+            " ",
+            "T",
+            "09:14:20",
+            ":59",
+            "10.0.3.12",
+            "255",
+            "1.2",
+            ".3",
+            "3d",
+            "7",
+            "0",
+            "'",
+            "\"",
+            "`",
+            "<",
+            ">",
+            "(",
+            ")",
+            "[",
+            "]",
+            "=",
+            ",",
+            ";",
+            "\t",
+            "\u{a0}",
+            "\u{2003}",
+            "\u{b}",
+            "٣",
+            "<NUM>",
+            "SQLSTATE[HY000]",
+            "error 28",
+            "\n",
+            "🚀",
+        ];
+        // xorshift: the same messages on every run
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as usize % limit
+        };
+        for _ in 0..40_000 {
+            let message: String = (0..1 + next(14)).map(|_| PIECES[next(64)]).collect();
+            assert_eq!(mask(&message), mask_slowly(&message), "{message:?}");
+        }
+    }
 
     #[test]
     fn numbers_are_masked() {

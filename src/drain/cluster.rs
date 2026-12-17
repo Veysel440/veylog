@@ -123,14 +123,23 @@ impl Cluster {
 pub(super) fn token_bounds(message: &str) -> Vec<(usize, usize)> {
     let mut bounds = Vec::new();
     let mut start = None;
-    for (pos, c) in message.char_indices() {
-        if c.is_whitespace() {
+    let mut pos = 0;
+    while let Some(&byte) = message.as_bytes().get(pos) {
+        // Characters are decoded only outside of ASCII
+        let (space, len) = if byte.is_ascii() {
+            (matches!(byte, b'\t'..=b'\r' | b' '), 1)
+        } else {
+            let c = message[pos..].chars().next().expect("not at the end");
+            (c.is_whitespace(), c.len_utf8())
+        };
+        if space {
             if let Some(start) = start.take() {
                 bounds.push((start, pos));
             }
         } else if start.is_none() {
             start = Some(pos);
         }
+        pos += len;
     }
     if let Some(start) = start {
         bounds.push((start, message.len()));

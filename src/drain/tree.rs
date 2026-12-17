@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::WILDCARD;
+use super::cluster::{Cluster, WILDCARD_SPAN};
 use super::shape::{has_digit, token_shape};
 
 /// A node of the tree.
@@ -14,6 +15,11 @@ pub(super) struct Node {
     pub(super) children: HashMap<String, Node>,
     /// Filled only in leaves: the indexes of the clusters that fall into this leaf.
     pub(super) cluster_ids: Vec<usize>,
+    /// Filled only in leaves with more than `PROBE_FROM` clusters: the marks (`token_mark`) of the
+    /// clusters' patterns, in the order of `cluster_ids`, as many for each as the pattern has
+    /// tokens. One block of memory, so that a message can be held against a full leaf quickly
+    /// (`similarity::Probe`).
+    pub(super) marks: Vec<u32>,
     /// Only in full leaves: the cluster of the messages that resemble no cluster (`LEAF_FACTOR`).
     /// It is not in `cluster_ids`.
     pub(super) overflow: Option<usize>,
@@ -37,6 +43,41 @@ impl Position {
     pub(super) fn is_variable(&self) -> bool {
         matches!(self, Position::Variable)
     }
+}
+
+/// With more clusters than this in a leaf, a message is first held against the marks of the
+/// patterns, which rules most of them out without reading their text. With fewer, comparing
+/// directly is cheaper.
+pub(super) const PROBE_FROM: usize = 8;
+
+/// The mark of a wildcard; no token has it.
+const WILDCARD_MARK: u32 = 0;
+
+/// A short hash of a token's text. Equal tokens have equal marks; different ones almost always
+/// have different marks. It only decides which clusters are worth comparing
+/// (`similarity::Probe::could_join`), never the result, so a message made up to collide costs time
+/// and nothing else.
+pub(super) fn token_mark(token: &str) -> u32 {
+    const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut hash = token.len() as u64;
+    for chunk in token.as_bytes().chunks(8) {
+        let mut word = [0; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        hash = (hash.rotate_left(23) ^ u64::from_le_bytes(word)).wrapping_mul(FACTOR);
+    }
+    // Never the wildcard's
+    (hash >> 32) as u32 | 1
+}
+
+/// The marks of a pattern.
+pub(super) fn pattern_marks(cluster: &Cluster) -> impl Iterator<Item = u32> + '_ {
+    cluster.spans().iter().map(|&span| {
+        if span == WILDCARD_SPAN {
+            WILDCARD_MARK
+        } else {
+            token_mark(cluster.token_text(span))
+        }
+    })
 }
 
 /// The place of a leaf in the tree: the number of tokens and the branches chosen on the way down

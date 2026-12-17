@@ -191,6 +191,8 @@ impl<'a> Kayit<'a> {
     /// biçiminde istisna metni devam satırlarına uzanır: kayıt tamamlanınca çağrılır.
     fn istisna_metnine_bak(&mut self) {
         let mesaj = match &self.govde {
+            // Metin biçiminde istisna metni en az bir devam satırına (`Stack trace:`) uzanır
+            Cow::Borrowed(_) if !self.json && self.devam_satirlari.is_empty() => return,
             Cow::Borrowed(govde) if !self.json => {
                 // Satırlardan ödünç alınan parçalar kayda değil satırlara bağlıdır (`'a`)
                 let govde: &'a str = govde;

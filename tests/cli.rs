@@ -1432,6 +1432,62 @@ fn kayit_bulunamazsa_uyarilir() {
     assert!(cikti.stderr.is_empty(), "{}", metin(&cikti.stderr));
 }
 
+/// Sıkıştırılmış ve UTF-16 dosyada sorun logun biçimi değildir: ne yapılacağı söylenir, `--desen`
+/// önerilmez. Çıkış kodu ve rapor değişmez.
+#[test]
+fn duz_metin_olmayan_dosyada_ne_yapilacagi_soylenir() {
+    let utf16: Vec<u8> = "\u{feff}[2026-10-24 10:00:00] local.INFO: a\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for (ad, icerik, beklenen) in [
+        ("tur.log.gz", &b"\x1f\x8b\x08\x00\xff\n\xfe"[..], "gzip -dc"),
+        ("tur-utf16.log", &utf16, "UTF-16"),
+    ] {
+        let dosya = gecici_dosya(ad, icerik);
+        let cikti = veylog(&[dosya.to_str().unwrap()]);
+        assert!(cikti.status.success());
+        let hata = metin(&cikti.stderr);
+        assert!(hata.contains(beklenen), "{hata}");
+        assert_eq!(hata.lines().count(), 1, "{hata}");
+        fs::remove_file(dosya).unwrap();
+    }
+    // Aynı baytlarla başlamayan bir dosyada uyarı eskisi gibi
+    let dosya = gecici_dosya("tur-bozuk.log", b"\x1f\xff\n");
+    let hata = metin(&veylog(&[dosya.to_str().unwrap()]).stderr);
+    assert_eq!(hata.lines().count(), 2, "{hata}");
+    fs::remove_file(dosya).unwrap();
+}
+
+/// Binlerce iç içe closure yazılmış bir yığın izi satırı programın yığınını taşırmamalı. Küçük
+/// bir yığınla denetim `parmak_izi`'ndedir; burada programın kendisi, gerçek boyda.
+#[test]
+fn cok_derin_closure_programi_cokertmez() {
+    const DERINLIK: usize = 300_000;
+    let ad = format!(
+        "{}App\\\\X::o(){}:1}}",
+        "{closure:".repeat(DERINLIK),
+        ":1}()".repeat(DERINLIK - 1)
+    );
+    let dosya = gecici_dosya(
+        "derin-closure.log",
+        format!(
+            "[2026-10-24 14:03:11] production.ERROR: x {{\"exception\":\"[object] (RuntimeException(code: 0): x at /srv/a/app/X.php:8)\n[stacktrace]\n#0 /srv/a/app/X.php(8): App\\\\X->{ad}(1)\n#1 /srv/a/vendor/v/y.php(3): App\\\\X->{ad}(1)\n#2 {{main}}\n\"}}\n"
+        )
+        .as_bytes(),
+    );
+    let cikti = veylog(&["--bicim", "json", dosya.to_str().unwrap()]);
+    assert!(cikti.status.success(), "{:?}", cikti.status);
+    let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    // İç içe closure'ların sahibi en dıştaki fonksiyondur
+    assert!(
+        json.to_string().contains("{closure:o()}"),
+        "{}",
+        metin(&cikti.stdout)
+    );
+    fs::remove_file(dosya).unwrap();
+}
+
 #[test]
 fn seviyesi_taninmayan_satirlar_uyarilir() {
     let log = "\
