@@ -231,14 +231,21 @@ fn the_numbers_are_those_of_the_json_report() {
         for language in ["tr", "en"] {
             let args = [&["--lang", language], options, &[SAMPLE]].concat();
             let elements = elements(&html(&args));
-            let totals: Vec<u64> = elements
+            // Each number, and the note below it if there is one
+            let start = elements.iter().position(|one| one.is("dl", "totals"));
+            let end = elements.iter().position(|one| one.name == "section");
+            let overview = &elements[start.unwrap()..end.unwrap()];
+            let totals: Vec<(u64, &str)> = overview
                 .iter()
-                .skip_while(|element| !element.is("dl", "totals"))
-                .filter(|element| element.name == "dd")
-                .take(4)
-                .map(|total| {
-                    let digits = total.text.trim_end_matches(|c: char| !c.is_ascii_digit());
-                    digits.parse().unwrap()
+                .enumerate()
+                .filter(|(_, element)| element.name == "dd")
+                .map(|(at, total)| {
+                    let note = overview.get(at + 1).filter(|one| one.is("span", "small"));
+                    let note = note.map_or("", |note| note.text.as_str());
+                    (
+                        total.text.strip_suffix(note).unwrap().parse().unwrap(),
+                        note,
+                    )
                 })
                 .collect();
             let levels = report["levels"].as_object().unwrap();
@@ -250,17 +257,26 @@ fn the_numbers_are_those_of_the_json_report() {
                 counts.map(|(_, count)| count.as_u64().unwrap()).sum()
             };
             let groups = report["patterns"]["groups"].as_u64().unwrap();
-            assert_eq!(
-                totals,
-                [
-                    report["records"].as_u64().unwrap(),
-                    count(0),
-                    count(4),
-                    groups
-                ],
-                "{args:?}"
-            );
             let rows = report["patterns"]["rows"].as_array().unwrap();
+            let records = report["records"].as_u64().unwrap();
+            let in_report = match rows.len() as u64 {
+                shown if shown == groups => String::new(),
+                shown if language == "tr" => format!("{shown} tanesi raporda"),
+                shown => format!("{shown} in this report"),
+            };
+            let last = [(count(4), ""), (groups, &in_report)];
+            // Without a filter the matching records are all of them: the number is not repeated
+            let first = if options
+                .iter()
+                .any(|one| ["--level", "--last"].contains(one))
+            {
+                vec![(records, ""), (count(0), "")]
+            } else {
+                assert_eq!(records, count(0));
+                let no_filter = ["filtre verilmedi", "no filter given"];
+                vec![(records, no_filter[usize::from(language == "en")])]
+            };
+            assert_eq!(totals, [first, last.to_vec()].concat(), "{args:?}");
             let expected: Vec<[u64; 4]> = rows
                 .iter()
                 .map(|row| {
@@ -520,7 +536,7 @@ fn log_text_is_only_text() {
         "html", "head", "meta", "title", "style", "body", "header", "div", "h1", "span", "label",
         "select", "option", "dl", "dt", "dd", "p", "main", "section", "h2", "h3", "table", "thead",
         "tbody", "tr", "th", "td", "svg", "rect", "a", "b", "input", "button", "details",
-        "summary", "code", "time", "wbr", "footer", "script",
+        "summary", "code", "time", "wbr", "aside", "footer", "script",
     ];
     for element in &found {
         assert!(known.contains(&element.name.as_str()), "{element:?}");
@@ -596,14 +612,22 @@ fn controls_are_hidden_until_the_script_starts() {
             assert!(element.attribute("hidden").is_some(), "{element:?}");
             controls += 1;
         }
-        // Hidden parts other than the controls: the text for a search without a result and the
-        // button of a long table
+        // Hidden parts other than the controls: the text for a search without a result, the
+        // button of a long table and the panel for the details
         if element.attribute("hidden").is_some() && !element.is(&element.name, "needs-js") {
             let id = element.attribute("id").unwrap();
-            assert!(["no-match", "more"].contains(&id), "{id}");
+            assert!(["no-match", "more", "panel"].contains(&id), "{id}");
         }
     }
     assert_eq!(controls, 3);
+    // The panel holds nothing of the report: the script copies one group into it
+    let panel = texts(&found, "aside", "");
+    let words =
+        "Selected group No group is selected. Choose a pattern in the list to see its details.";
+    assert_eq!(
+        panel[0].split_whitespace().collect::<Vec<_>>().join(" "),
+        words
+    );
     let sorted: Vec<&str> = found
         .iter()
         .filter(|element| element.attribute("aria-sort") == Some("descending"))

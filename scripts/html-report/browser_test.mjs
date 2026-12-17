@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Opens reports of `--format html` in a real, headless Chrome from file:// and uses them like a
-// reader: search, filter, order, details, themes, small screens, print, no JavaScript.
+// reader: search, filter, order, the panel beside the list, themes, small screens, print, no
+// JavaScript.
 //
 // Usage: node scripts/html-report/browser_test.mjs <veylog> [directory for screenshots]
 //
@@ -162,8 +163,50 @@ const sorted = () =>
 const background = () => inPage(() => getComputedStyle(document.body).backgroundColor);
 const overflow = () => inPage(() => document.documentElement.scrollWidth - innerWidth);
 
-const LIGHT = "rgb(250, 248, 243)";
-const DARK = "rgb(28, 30, 32)";
+// What the panel beside the list says, and which row is marked; null if there is no panel
+const panel = () =>
+  inPage(() => {
+    const panel = document.getElementById("panel");
+    if (!panel.checkVisibility()) return null;
+    const marked = [...document.querySelectorAll("#group-table tr.selected")];
+    const current = [...document.querySelectorAll("#group-table [aria-current]")];
+    const facts = {};
+    for (const name of panel.querySelectorAll("dt")) facts[name.textContent] = name.nextElementSibling.textContent;
+    return {
+      pattern: panel.querySelector("code")?.textContent ?? "",
+      level: panel.querySelector("#panel-body .level")?.textContent ?? "",
+      empty: document.getElementById("panel-empty").checkVisibility(),
+      facts,
+      rows: marked.filter((row) => row.checkVisibility()).map((row) => row.querySelector("code").textContent),
+      marked: marked.length,
+      current: current.length === marked.length && current.every((one) => one.closest("tr").matches(".selected")),
+      open: document.querySelectorAll("#group-table details[open]").length,
+    };
+  });
+// The panel is about the marked row, which is in the list, and nothing is open twice
+const panelOf = async (file) => {
+  const now = await panel();
+  assert.deepEqual(now.rows, [now.pattern]);
+  assert.ok(now.marked === 1 && now.current && now.open === 0 && !now.empty, JSON.stringify(now));
+  assert.ok((now.facts.Dosya ?? now.facts.File).endsWith(file), `${file}: ${JSON.stringify(now)}`);
+  return now;
+};
+const choose = (text) =>
+  inPage((text) => {
+    const row = [...document.querySelectorAll("#group-table tbody tr")].find((row) => row.checkVisibility() && row.textContent.includes(text));
+    row.querySelector("summary").click();
+  }, text);
+// Many groups with one text, told apart by their files
+const manyGroups = (count) =>
+  Array.from({ length: count }, (_, at) => {
+    const two = (number) => String(number).padStart(2, "0");
+    const time = `2026-10-24 ${two(10 + Math.floor(at / 3600))}:${two(Math.floor(at / 60) % 60)}:${two(at % 60)}`;
+    const frame = `#0 /var/www/shop/vendor/laravel/a.php(1): App\\\\Service${at}->run()`;
+    return `[${time}] local.ERROR: Failed {"exception":"[object] (RuntimeException(code: 0): Failed at /var/www/shop/app/Service${at}.php:7)\n[stacktrace]\n${frame}\n"}\n`;
+  }).join("");
+
+const LIGHT = "rgb(245, 247, 248)";
+const DARK = "rgb(13, 17, 23)";
 const SAMPLE = "ornekler/laravel.log";
 
 const tests = {
@@ -187,12 +230,13 @@ const tests = {
     const nulls = await rows();
     assert.equal(await shown(), "Görünen 2 / 24 grup");
     assert.deepEqual(nulls.map((row) => row.place.split("/").pop()), ["KategoriController.php:54", "UrunController.php:72"]);
-    await click("#group-table tbody tr:not([hidden]) summary");
-    const detail = await inPage(() => {
-      const open = document.querySelector("#group-table details[open] dl");
-      return open.checkVisibility() && open.textContent;
-    });
-    assert.match(detail, /KategoriController->/);
+    // One text, two places: the panel follows the row that is pressed
+    const [category, product] = ["/KategoriController.php:54", "/UrunController.php:72"];
+    await panelOf(category);
+    await choose("UrunController");
+    assert.match((await panelOf(product)).facts.Fonksiyon, /UrunController->/);
+    await choose("KategoriController");
+    assert.match((await panelOf(category)).facts.Fonksiyon, /KategoriController->/);
     await shoot("search");
     // The totals are of the report, not of the search
     assert.equal(await inPage(() => document.querySelector(".overview").textContent), fixed);
@@ -202,8 +246,8 @@ const tests = {
     await order("last");
     const times = (await rows()).map((row) => row.last);
     assert.deepEqual(times, [...times].sort().reverse());
-    // The details moved with their row
-    assert.match(await inPage(() => document.querySelector("#group-table details[open]").closest("tr").textContent), /KategoriController/);
+    // The selection moved with its row
+    await panelOf(category);
   },
 
   async "search is plain text, in both languages, over every field"() {
@@ -283,12 +327,7 @@ const tests = {
   },
 
   async "a long table is shown in parts, and searched and sorted whole"() {
-    const log = Array.from({ length: 1200 }, (_, at) => {
-      const time = `2026-10-24 ${String(10 + Math.floor(at / 3600))}:${String(Math.floor(at / 60) % 60).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`;
-      const frame = `#0 /var/www/shop/vendor/laravel/a.php(1): App\\\\Service${at}->run()`;
-      return `[${time}] local.ERROR: Failed {"exception":"[object] (RuntimeException(code: 0): Failed at /var/www/shop/app/Service${at}.php:7)\n[stacktrace]\n${frame}\n"}\n`;
-    }).join("");
-    const file = report("parts", ["--lang", "en", "--all"], log);
+    const file = report("parts", ["--lang", "en", "--all"], manyGroups(1200));
     await open(file);
     const rest = () => inPage(() => document.getElementById("more").checkVisibility() && document.getElementById("more").textContent);
     assert.equal((await rows()).length, 500);
@@ -318,6 +357,123 @@ const tests = {
     await send("Emulation.setScriptExecutionDisabled", { value: false });
   },
 
+  async "the panel: wide screens only, never about a group that is not in the list"() {
+    await system("light");
+    await size(1440, 900);
+    const file = report("panel", ["--lang", "tr", "--all", "--compare", "15:00", SAMPLE]);
+    await open(file);
+    // The first group is there from the start, and pressing it does not take it away
+    await panelOf("/HizSiniri.php:22");
+    await choose("Redis");
+    await panelOf("/HizSiniri.php:22");
+    await choose("kargo_ucreti");
+    let now = await panelOf("app/Services/SepetHesaplayici.php:88");
+    assert.deepEqual(now.facts, {
+      Adet: "4",
+      İstisna: "ErrorException",
+      Dosya: "app/Services/SepetHesaplayici.php:88",
+      Fonksiyon: "App\\Services\\SepetHesaplayici->toplam",
+      İlk: "2026-10-24 15:02:11",
+      Son: "2026-10-24 16:58:12",
+    });
+    assert.equal(now.level, "ERROR");
+    await shoot("panel");
+
+    // Filtered out: the first group that is in the list takes its place, the focus stays
+    await search("null");
+    await panelOf("/KategoriController.php:54");
+    assert.equal(await inPage(() => document.activeElement.id), "search");
+    await search("no such group");
+    now = await panel();
+    assert.ok(now.empty && now.marked === 0 && now.pattern === "", JSON.stringify(now));
+    assert.equal(await inPage(() => document.activeElement.id), "search");
+    await level("WARNING");
+    await search("");
+    assert.equal((await panel()).level, "WARNING");
+    await click("#reset");
+
+    // Narrower: the chosen group is open in its row; wider: back in the panel
+    await choose("kargo_ucreti");
+    for (const [width, height] of [[1199, 900], [1024, 768], [390, 844], [320, 700]]) {
+      await size(width, height);
+      await sleep(50);
+      assert.equal(await panel(), null);
+      const opened = await inPage(() => [...document.querySelectorAll("#group-table details[open]")].map((one) => one.textContent));
+      assert.equal(opened.length, 1, `${width}`);
+      assert.match(opened[0], /SepetHesaplayici\.php:88/);
+      assert.equal(await inPage(() => document.querySelectorAll(".selected, [aria-current]").length), 0);
+      assert.ok((await overflow()) <= 0, `${width}`);
+      await size(1200, 900);
+      await sleep(50);
+      await panelOf("/SepetHesaplayici.php:88");
+      assert.ok((await overflow()) <= 0);
+      // The table itself has no second scroll area beside the panel
+      assert.ok(await inPage(() => document.getElementById("group-table").offsetWidth <= document.querySelector("#split .scroll").clientWidth));
+    }
+    // What is opened on the small screen is what the panel shows later
+    await size(390, 844);
+    await sleep(50);
+    await inPage(() => document.querySelector("#group-table details[open] summary").click());
+    assert.equal(await inPage(() => document.querySelectorAll("#group-table details[open]").length), 0);
+    await choose("cURL");
+    await size(1440, 900);
+    await sleep(50);
+    await panelOf("/OdemeServisi.php:64");
+
+    // A group nobody chose is not opened on paper or on a small screen; a chosen one is
+    await open(file);
+    await size(1024, 768);
+    await sleep(50);
+    assert.equal(await inPage(() => document.querySelectorAll("#group-table details[open]").length), 0);
+    await size(1440, 900);
+
+    // It stays on the screen with the list and ends with it
+    await inPage(() => document.querySelector("#group-table tbody tr:nth-child(18)").scrollIntoView({ block: "center" }));
+    const top = await inPage(() => document.getElementById("panel").getBoundingClientRect().top);
+    assert.ok(top >= 0 && top < 60, `${top}`);
+    assert.ok(await inPage(() => document.querySelector("#group-table thead th").getBoundingClientRect().top === 0));
+    await inPage(() => document.getElementById("comparison").scrollIntoView());
+    assert.ok(await inPage(() => document.getElementById("panel").getBoundingClientRect().bottom <= document.getElementById("comparison").getBoundingClientRect().top));
+  },
+
+  async "500, 501 and 20000 groups: the panel and the numbers beyond the first part"() {
+    await size(1440, 900);
+    const more = () => inPage(() => document.getElementById("more").checkVisibility() && document.getElementById("rest").textContent);
+    for (const [count, rest] of [[500, false], [501, "1"], [20000, "19500"]]) {
+      await open(report(`many-${count}`, ["--lang", "en", "--all"], manyGroups(count)));
+      assert.equal(await shown(), `Showing 500 / ${count} groups`);
+      assert.equal(await more(), rest);
+      const last = `Service${count - 1}.php:7`;
+      await search(`service${count - 1}.php`);
+      assert.equal(await shown(), `Showing 1 / ${count} groups`);
+      await panelOf(last);
+      await choose(last);
+      // Found and chosen, then shown with the others: oldest first it is beyond the first part
+      await search("");
+      if (count > 500) {
+        await panelOf("Service0.php:7");
+        await order("first");
+        assert.equal((await rows())[0].place, `app/${last}`);
+        await choose(last);
+        await panelOf(last);
+        await order("first");
+        // It is the last of all now: no old details beside the first 500
+        await panelOf("Service0.php:7");
+      } else await panelOf(last);
+      await search("service499.php");
+      await choose("Service499.php");
+      await size(390, 844);
+      await sleep(100);
+      assert.match(await inPage(() => document.querySelector("#group-table details[open]").textContent), /Service499\.php:7/);
+      assert.equal(await shown(), `Showing 1 / ${count} groups`);
+      await size(1440, 900);
+      await sleep(100);
+      await panelOf("Service499.php:7");
+      await click("#reset");
+      assert.equal(await shown(), `Showing 500 / ${count} groups`);
+    }
+  },
+
   async "the keyboard is enough and the focus is visible"() {
     await open(report("keys", ["--lang", "en", "--all", SAMPLE]));
     const focused = () =>
@@ -343,8 +499,33 @@ const tests = {
       "BUTTON Last",
     ]);
     assert.match(path[8], /^SUMMARY Redis/);
+    // Enter on a pattern fills the panel and the focus stays on the pattern
+    await tab();
+    await enter();
+    await panelOf("app/Services/OdemeServisi.php:64");
+    assert.match(await focused(), /^SUMMARY cURL/);
+    // The titles that stay on the screen do not cover the row the keyboard goes to
+    for (let at = 0; at < 16; at += 1) await tab();
+    for (let at = 0; at < 16; at += 1) {
+      await tab(true);
+      assert.ok(
+        await inPage(() => {
+          const box = document.activeElement.getBoundingClientRect();
+          return document.activeElement.contains(document.elementFromPoint(box.x + 30, box.y + 4));
+        }),
+        await focused(),
+      );
+    }
+    await tab(true);
+    // On a small screen the same key opens the row
+    await size(1024, 768);
+    await sleep(50);
+    assert.match(await focused(), /^SUMMARY Redis/);
     await enter();
     assert.equal(await inPage(() => document.activeElement.parentElement.open), true);
+    await size(1440, 900);
+    await sleep(50);
+    await panelOf("/HizSiniri.php:22");
     for (let at = 0; at < 4; at += 1) await tab(true);
     await enter();
     assert.deepEqual(await sorted(), ["count descending"]);
@@ -352,6 +533,7 @@ const tests = {
   },
 
   async "themes: the system's, then the reader's choice"() {
+    await size(1440, 900);
     const file = report("theme", ["--lang", "en", "--compare", "15:00", SAMPLE]);
     const choose = (value) =>
       inPage((value) => {
@@ -390,6 +572,21 @@ const tests = {
           const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
           if (ratio < 4.5) weak.push(`${element.tagName} ${element.className} ${ratio.toFixed(2)}`);
         }
+        // The borders of the controls, the mark of the selected row and the ring of the focus: 3 to 1
+        const against = (name, color, element) => {
+          const [a, b] = [light(rgb(color).slice(0, 3)), light(behind(element).slice(0, 3))];
+          const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          if (ratio < 3) weak.push(`${name} ${ratio.toFixed(2)}`);
+        };
+        for (const control of document.querySelectorAll("input, select, #reset"))
+          against(`border of ${control.id}`, getComputedStyle(control).borderTopColor, control.parentElement);
+        const marked = document.querySelector(".selected > *");
+        against("mark", getComputedStyle(marked).boxShadow.match(/rgb\([^)]*\)/)[0], marked);
+        for (const element of document.querySelectorAll("#search, .selected summary, #more button")) {
+          if (!element.checkVisibility()) continue;
+          element.focus({ focusVisible: true });
+          against(`focus of ${element.tagName}`, getComputedStyle(element).outlineColor, element.parentElement);
+        }
         return [...new Set(weak)];
       });
       assert.deepEqual(weak, [], scheme);
@@ -409,7 +606,7 @@ const tests = {
       report("empty", ["--lang", "tr"], ""),
       report("no-match", ["--lang", "en", "--level", "emergency", SAMPLE]),
     ];
-    for (const [width, height] of [[1440, 900], [390, 844]]) {
+    for (const [width, height] of [[1440, 900], [1024, 768], [720, 450], [390, 844], [320, 700]]) {
       await size(width, height);
       for (const file of files) {
         await open(file);
@@ -420,12 +617,17 @@ const tests = {
       }
     }
     // On a phone the pattern is read without moving the table
-    await open(files[1]);
-    const cut = await inPage(() => {
-      const right = document.querySelector("#group-table").parentElement.getBoundingClientRect().right;
-      return [...document.querySelectorAll("#group-table code")].filter((code) => code.getBoundingClientRect().right > right).length;
-    });
-    assert.equal(cut, 0);
+    for (const width of [320, 390]) {
+      await size(width, 844);
+      await open(files[1]);
+      const cut = await inPage(() => {
+        const right = document.querySelector("#group-table").parentElement.getBoundingClientRect().right;
+        document.querySelectorAll("#group-table details").forEach((details) => (details.open = true));
+        return [...document.querySelectorAll("#group-table :is(code, dd)")].filter((one) => one.getBoundingClientRect().right > right).length;
+      });
+      assert.equal(cut, 0, `${width}`);
+      await open(files[1]);
+    }
     await inPage(() => document.getElementById("groups")?.scrollIntoView() ?? document.querySelector(".section").scrollIntoView());
     await shoot("phone-groups");
     await size(1440, 900);
@@ -438,6 +640,8 @@ const tests = {
     assert.equal(await inPage(() => window.hit), undefined);
     assert.equal(await inPage(() => document.querySelectorAll("img, code b, script:not(:last-child)").length), 0);
     assert.equal((await rows())[0].pattern, nasty);
+    assert.equal((await panel()).pattern, nasty);
+    assert.equal(await inPage(() => document.querySelectorAll("#panel :not(h3, p, code, dl, dt, dd, div)").length), 0);
     // Even markup that got in could not run: the policy allows one script
     await inPage(() => {
       const script = document.createElement("script");
@@ -457,6 +661,7 @@ const tests = {
     // The protocol's own evaluation still works
     const visible = await inPage(() => [...document.querySelectorAll("input, select, button")].filter((control) => control.checkVisibility()).length);
     assert.equal(visible, 0);
+    assert.equal(await panel(), null);
     assert.equal((await rows()).length, 24);
     await click("#comparison summary");
     assert.equal(await inPage(() => document.querySelector("#comparison details").open), true);
@@ -467,7 +672,12 @@ const tests = {
     await system("dark");
     await open(report("print", ["--lang", "en", "--all", SAMPLE]));
     await search("null");
+    await choose("UrunController");
     await system("dark", "print");
+    await sleep(50);
+    // The details the reader chose are in their row again, the panel is not on the paper
+    assert.equal(await panel(), null);
+    assert.match(await inPage(() => document.querySelector("#group-table details[open]").textContent), /UrunController\.php:72/);
     assert.equal(await background(), "rgb(255, 255, 255)");
     const controls = await inPage(() => [...document.querySelectorAll("input, select, .tools")].filter((one) => one.checkVisibility()).length);
     assert.equal(controls, 0);

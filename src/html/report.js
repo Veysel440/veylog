@@ -1,4 +1,4 @@
-// Search, filter, order and theme of the report. Everything it needs is in the document; the
+// Search, filter, order, theme and the panel with the details of one group. Everything it needs is in the document; the
 // parts of the page that work only with it are shown at the end, when all of it has started.
 (() => {
   "use strict";
@@ -41,6 +41,80 @@
     let limit = PAGE;
     let order = rows;
 
+    // With room for it the details of one group are beside the list, on paper and on a small
+    // screen they are in its row. The panel holds a copy of the selected row's texts only.
+    const split = byId("split");
+    const panel = byId("panel");
+    const panelBody = byId("panel-body");
+    const wide = matchMedia("screen and (min-width: 1200px)");
+    let docked = false;
+    let selected = null;
+    // Chosen by the reader, not because it is the first one in the list
+    let chosen = false;
+    const add = (parent, tag, text, name = "") => {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      element.className = name;
+      parent.append(element);
+    };
+    const fill = () => {
+      panelBody.replaceChildren();
+      byId("panel-empty").hidden = selected !== null;
+      if (selected === null) return;
+      const { cells } = selected.element;
+      const label = cells[1].firstElementChild;
+      add(panelBody, "p", label.textContent, label.className);
+      add(panelBody, "code", cells[2].querySelector("code").textContent);
+      const list = document.createElement("dl");
+      add(list, "dt", table.tHead.rows[0].cells[0].textContent);
+      add(list, "dd", cells[0].textContent);
+      for (const { tagName, textContent } of cells[2].querySelector("dl").children)
+        add(list, tagName, textContent);
+      panelBody.append(list);
+    };
+    const select = (row, byReader) => {
+      chosen = byReader && row !== null;
+      if (row === selected) return;
+      const mark = (on) => {
+        selected.element.classList.toggle("selected", on);
+        if (on) selected.element.querySelector("summary").setAttribute("aria-current", "true");
+        else selected.element.querySelector("summary").removeAttribute("aria-current");
+      };
+      if (docked && selected) mark(false);
+      selected = row;
+      if (docked && selected) mark(true);
+      if (docked) fill();
+    };
+    // The panel is never about a group that is not in the list
+    const checkPanel = () => {
+      if (!docked || (selected && !selected.element.hidden)) return;
+      select(order.find((row) => !row.element.hidden) ?? null, false);
+    };
+    const place = (beside) => {
+      if (beside === docked) return;
+      const row = chosen ? selected : null;
+      select(null, false);
+      docked = beside;
+      split.classList.toggle("docked", docked);
+      panel.hidden = !docked;
+      if (docked) for (const open of body.querySelectorAll("details[open]")) open.open = false;
+      else if (row) row.element.querySelector("details").open = true;
+      select(row, true);
+      checkPanel();
+    };
+    // Enter and Space on a summary are clicks too
+    body.addEventListener("click", (event) => {
+      const summary = event.target.closest("summary");
+      if (!summary) return;
+      const element = summary.closest("tr");
+      const row = rows.find((row) => row.element === element);
+      if (docked) {
+        event.preventDefault();
+        select(row, true);
+      } else if (!summary.parentElement.open) select(row, true);
+      else if (row === selected) select(null, false);
+    });
+
     // As in the terminal interface: the case of a word does not tell its language, so the four
     // letters I, ı, İ and i are the same one in both languages.
     const fold = (text) => text.replace(/[İı]/g, "i").toLowerCase();
@@ -68,6 +142,7 @@
       noMatch.hidden = count > 0;
       rest.textContent = String(count - limit);
       more.hidden = count <= limit;
+      checkPanel();
     };
     const filter = () => {
       clearTimeout(timer);
@@ -126,6 +201,10 @@
     });
     // The browser can bring back what was typed before a reload
     filter();
+    place(wide.matches);
+    wide.addEventListener("change", () => place(wide.matches));
+    addEventListener("beforeprint", () => place(false));
+    addEventListener("afterprint", () => place(wide.matches));
     table.dataset.ready = "";
   }
 

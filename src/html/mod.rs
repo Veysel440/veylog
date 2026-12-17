@@ -35,8 +35,8 @@ const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "TQ5LH/nMTkt0usoaSW4q19uR/vHclRlCdPrYwC+sE8Q=";
-const SCRIPT_HASH: &str = "x7eNGVI4AyLyi4AfG5e7WlHuqPLT3T0rMglKSmvuNlM=";
+const STYLE_HASH: &str = "STUNKbz3UMfoFYCvvfFnm9dWtCiwetu1V8t85kvcJ0w=";
+const SCRIPT_HASH: &str = "2cyx4mN2IDBOMlznERHa13clLMJ7L1BkLZflLvayKVc=";
 
 /// Writes the report as an HTML document. `--top` and `--sort` apply here too.
 pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
@@ -87,12 +87,14 @@ fn write_header(cikti: &mut impl Write, ozet: &Ozet, source: &str) -> io::Result
         r#"<header>
 <div class="top">
 <h1><span>VEYLOG</span> / {}</h1>
+<p class="static">{}</p>
 <label class="needs-js" hidden>{}<select id="theme" autocomplete="off"><option value="auto">{}</option><option value="light">{}</option><option value="dark">{}</option></select></label>
 </div>
 <dl class="facts">"#,
         untrusted(source),
+        text(pick("Sabit rapor", "Static report")),
         text(pick("Tema", "Theme")),
-        text(pick("Otomatik", "Automatic")),
+        text(pick("Sistem", "System")),
         text(pick("Açık", "Light")),
         text(pick("Koyu", "Dark")),
     )?;
@@ -148,30 +150,31 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             .map(|(_, count)| count)
             .sum()
     };
-    let no_filter = if ozet.filtre.is_none() {
-        pick("filtre verilmedi", "no filter given")
-    } else {
-        ""
+    let groups = &ozet.analiz.satirlar;
+    let in_report = match ozet.disarida_kalan(groups) {
+        0 => String::new(),
+        left_out => {
+            let count = groups.len() - left_out;
+            match lang::current() {
+                Lang::Tr => format!("{count} tanesi raporda"),
+                Lang::En => format!("{count} in this report"),
+            }
+        }
     };
+    let file = pick("Dosyadaki kayıtlar", "Records in the file");
+    let mut totals = vec![(file, ozet.kayit_sayisi, String::new())];
+    // Without a filter the two numbers are the same one
+    if ozet.filtre.is_some() {
+        let name = pick("Filtreye uyan", "Matching the filter");
+        totals.push((name, records(Seviye::Debug), String::new()));
+    } else {
+        totals[0].2 = pick("filtre verilmedi", "no filter given").to_owned();
+    }
+    let severe = pick("ERROR ve üstü", "ERROR and above");
+    totals.push((severe, records(Seviye::Error), String::new()));
+    totals.push((pick("Gruplar", "Groups"), groups.len(), in_report));
     writeln!(cikti, "<div class=\"overview\">\n<dl class=\"totals\">")?;
-    for (name, count, note) in [
-        (
-            pick("Dosyadaki kayıtlar", "Records in the file"),
-            ozet.kayit_sayisi,
-            "",
-        ),
-        (
-            pick("Filtreye uyan", "Matching the filter"),
-            records(Seviye::Debug),
-            no_filter,
-        ),
-        (
-            pick("ERROR ve üstü", "ERROR and above"),
-            records(Seviye::Error),
-            "",
-        ),
-        (pick("Gruplar", "Groups"), ozet.analiz.satirlar.len(), ""),
-    ] {
+    for (name, count, note) in totals {
         write!(cikti, "<div><dt>{}</dt><dd>{count}", text(name))?;
         if !note.is_empty() {
             write!(cikti, "<span class=\"small\">{}</span>", text(note))?;
@@ -289,7 +292,7 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, times: ZamanGosterimi) -> i
 
     writeln!(
         cikti,
-        "<div class=\"scroll\"><table class=\"rows\" id=\"group-table\" aria-labelledby=\"groups\">\n<thead><tr>"
+        "<div class=\"split\" id=\"split\">\n<div class=\"scroll\"><table class=\"rows\" id=\"group-table\" aria-labelledby=\"groups\">\n<thead><tr>"
     )?;
     let sorted_by = match ozet.ayarlar.siralama {
         Siralama::Onem => "level",
@@ -329,7 +332,13 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, times: ZamanGosterimi) -> i
     }
     writeln!(
         cikti,
-        "</tbody></table></div>\n<p class=\"empty\" id=\"no-match\" hidden>{}</p>\n<p class=\"more\" id=\"more\" hidden>{} <b id=\"rest\"></b> <button type=\"button\">{}</button></p>\n</section>",
+        "</tbody></table></div>\n<aside id=\"panel\" aria-labelledby=\"panel-title\" hidden>\n<h3 id=\"panel-title\">{}</h3>\n<p id=\"panel-empty\">{}</p>\n<div id=\"panel-body\" aria-live=\"polite\"></div>\n</aside>\n</div>\n<p class=\"empty\" id=\"no-match\" hidden>{}</p>\n<p class=\"more\" id=\"more\" hidden>{} <b id=\"rest\"></b> <button type=\"button\">{}</button></p>\n</section>",
+        // On a wide screen the script shows the details of one group here, from the group's own row
+        text(pick("Seçili grup", "Selected group")),
+        text(pick(
+            "Seçili grup yok. Ayrıntısını görmek için listeden bir kalıp seçin.",
+            "No group is selected. Choose a pattern in the list to see its details."
+        )),
         text(pick(
             "Aramayla ve seçilen seviyeyle eşleşen grup yok. Aramayı değiştirin ya da sıfırlayın.",
             "No group matches the search and the level. Change the search or reset it."

@@ -1,15 +1,17 @@
 :root {
   color-scheme: light;
-  --page: #faf8f3;
+  --page: #f5f7f8;
   --panel: #ffffff;
-  --line: #ddd8cc;
-  --ink: #20231f;
-  --soft: #5d625b;
-  --accent: #0b675e;
-  --severe: #b3232f;
-  --on-severe: #ffffff;
-  --warn: #b87503;
-  --calm: #7b827a;
+  --line: #d5dce3;
+  --ink: #18232e;
+  --soft: #475569;
+  --accent: #006b61;
+  --selected: #ddf5f0;
+  --severe: #b42318;
+  --crit: #a20d49;
+  --on-crit: #ffffff;
+  --warn: #854d0e;
+  --calm: #64748b;
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
   --sans: system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 }
@@ -17,30 +19,34 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --page: #1c1e20;
-    --panel: #25282a;
-    --line: #3d4144;
-    --ink: #e9e6df;
-    --soft: #a9ada9;
-    --accent: #74d1c3;
-    --severe: #f0736f;
-    --on-severe: #1c1e20;
-    --warn: #e0a63a;
-    --calm: #8d9591;
+    --page: #0d1117;
+    --panel: #161b22;
+    --line: #2d3742;
+    --ink: #e6edf3;
+    --soft: #a9b7c6;
+    --accent: #5eead4;
+    --selected: #123c3b;
+    --severe: #ff8e86;
+    --crit: #ff83ae;
+    --on-crit: #0d1117;
+    --warn: #facc72;
+    --calm: #8296aa;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #1c1e20;
-  --panel: #25282a;
-  --line: #3d4144;
-  --ink: #e9e6df;
-  --soft: #a9ada9;
-  --accent: #74d1c3;
-  --severe: #f0736f;
-  --on-severe: #1c1e20;
-  --warn: #e0a63a;
-  --calm: #8d9591;
+  --page: #0d1117;
+  --panel: #161b22;
+  --line: #2d3742;
+  --ink: #e6edf3;
+  --soft: #a9b7c6;
+  --accent: #5eead4;
+  --selected: #123c3b;
+  --severe: #ff8e86;
+  --crit: #ff83ae;
+  --on-crit: #0d1117;
+  --warn: #facc72;
+  --calm: #8296aa;
 }
 
 * {
@@ -77,7 +83,7 @@ a {
 :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 3px;
+  border-radius: 6px;
 }
 
 /* Header */
@@ -86,8 +92,8 @@ a {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 24px;
-  padding-top: 18px;
+  gap: 8px 16px;
+  padding-top: 12px;
 }
 h1 {
   font: 600 20px/1.3 var(--mono);
@@ -96,11 +102,19 @@ h1 span {
   color: var(--accent);
   letter-spacing: 0.08em;
 }
+.static {
+  margin-right: auto;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--soft);
+  font-size: 13px;
+}
 .facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 24px;
-  margin-top: 6px;
+  gap: 4px 24px;
+  margin-top: 4px;
 }
 .facts div {
   display: flex;
@@ -117,7 +131,7 @@ footer {
   font-variant-numeric: tabular-nums;
 }
 .note {
-  margin-top: 6px;
+  margin-top: 4px;
   font-size: 13px;
 }
 
@@ -125,9 +139,9 @@ footer {
 .overview {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: 20px 40px;
-  margin-top: 16px;
-  padding: 18px 0;
+  gap: 16px 40px;
+  margin-top: 12px;
+  padding: 12px 0;
   border-block: 1px solid var(--line);
 }
 h2 {
@@ -139,13 +153,13 @@ h3 {
   font-size: 15px;
 }
 .overview h2 {
-  margin-bottom: 8px;
+  margin-bottom: 4px;
   font-size: 14px;
 }
 .totals {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px 24px;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px 16px;
   align-content: start;
 }
 .totals dt {
@@ -200,7 +214,7 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font: 600 12px/1.8 var(--mono);
+  font: 600 13px/1.65 var(--mono);
   white-space: nowrap;
 }
 .level::before {
@@ -218,10 +232,10 @@ h3 {
   background: var(--warn);
 }
 .level.crit {
-  padding: 0 7px;
-  border-radius: 3px;
-  background: var(--severe);
-  color: var(--on-severe);
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--crit);
+  color: var(--on-crit);
 }
 .level.crit::before {
   display: none;
@@ -229,9 +243,11 @@ h3 {
 .bar rect {
   fill: var(--calm);
 }
-.bar.err rect,
-.bar.crit rect {
+.bar.err rect {
   fill: var(--severe);
+}
+.bar.crit rect {
+  fill: var(--crit);
 }
 .bar.warn rect {
   fill: var(--warn);
@@ -239,7 +255,7 @@ h3 {
 
 /* Groups */
 .section {
-  margin-top: 26px;
+  margin-top: 16px;
 }
 .heading {
   display: flex;
@@ -256,8 +272,8 @@ h3 {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 10px 14px;
-  margin-top: 10px;
+  gap: 8px 12px;
+  margin-top: 8px;
 }
 label {
   display: grid;
@@ -281,7 +297,7 @@ select,
   min-height: 36px;
   padding: 5px 10px;
   border: 1px solid var(--calm);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--panel);
   color: var(--ink);
   font: 15px/1.4 var(--sans);
@@ -296,10 +312,10 @@ select,
   color: var(--accent);
 }
 .scroll {
-  margin-top: 10px;
+  margin-top: 8px;
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--panel);
 }
 .rows {
@@ -314,6 +330,91 @@ select,
   font-weight: 400;
   text-align: left;
   vertical-align: top;
+}
+/* The titles stay on the screen where the table has no scroll area of its own */
+@media (min-width: 960px) {
+  .split .scroll {
+    overflow: visible;
+  }
+  .split thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    border-radius: 6px 6px 0 0;
+    background: var(--panel);
+  }
+  .split summary {
+    scroll-margin: 56px 0 16px;
+  }
+}
+/* The panel beside the list; the script turns it on */
+.docked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 25vw, 360px);
+  gap: 16px;
+}
+.docked .rows {
+  min-width: 0;
+}
+.docked .rows th,
+.docked .rows td {
+  padding-inline: 8px;
+}
+.docked .rows .place {
+  min-width: clamp(160px, 16vw, 228px);
+}
+.docked .rows time {
+  overflow-wrap: normal;
+  white-space: normal;
+}
+.selected > * {
+  background: var(--selected);
+}
+.selected > :first-child {
+  box-shadow: inset 4px 0 var(--accent);
+}
+.selected code {
+  font-weight: 600;
+}
+#panel {
+  position: sticky;
+  top: 8px;
+  align-self: start;
+  max-height: calc(100vh - 16px);
+  margin-top: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+}
+#panel h3 {
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--selected);
+}
+#panel-empty,
+#panel-body {
+  padding: 12px 16px 16px;
+}
+#panel-empty {
+  color: var(--soft);
+}
+#panel-body:empty {
+  display: none;
+}
+#panel code {
+  display: block;
+  margin: 8px 0 12px;
+  font: 600 14px/1.55 var(--mono);
+}
+#panel dl {
+  font-size: 14px;
+}
+#panel dd {
+  margin-bottom: 8px;
+  font: 14px/1.5 var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 .rows tbody tr:last-child > * {
   border-bottom: 0;
@@ -339,6 +440,9 @@ select,
   color: var(--ink);
   font-weight: 600;
 }
+.rows thead th:not([aria-sort]) button::after {
+  content: " ↕";
+}
 .rows thead th[aria-sort="descending"]::after {
   content: " ↓";
 }
@@ -357,7 +461,7 @@ select,
 }
 .rows time,
 .rows .period {
-  font: 13px/1.7 var(--mono);
+  font: 14px/1.6 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 .rows time {
@@ -372,7 +476,7 @@ select,
 .rows .place {
   width: 22%;
   min-width: 180px;
-  font: 13px/1.7 var(--mono);
+  font: 14px/1.6 var(--mono);
 }
 .rows .none {
   color: var(--soft);
@@ -395,6 +499,10 @@ summary::before {
 details[open] > summary::before {
   content: "▾";
 }
+/* Beside the panel a row does not open */
+.docked summary::before {
+  content: "›";
+}
 summary code {
   font: 14px/1.6 var(--mono);
 }
@@ -410,7 +518,7 @@ summary:hover code {
 .detail {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 2px 16px;
+  gap: 4px 16px;
   margin: 8px 0 4px 20px;
   font-size: 13px;
 }
@@ -418,10 +526,10 @@ summary:hover code {
   font-family: var(--mono);
 }
 .empty {
-  margin-top: 10px;
-  padding: 18px;
+  margin-top: 8px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--panel);
 }
 /* Until the script starts: do not lay out rows of a long table it is about to hide */
@@ -457,8 +565,21 @@ footer p {
   }
   /* The whole pattern next to its count and level; the other columns are a swipe away */
   .rows .pattern details {
-    width: calc(100vw - 186px);
-    min-width: 170px;
+    width: calc(100vw - 170px);
+    min-width: 150px;
+  }
+  .rows thead th:not([aria-sort]) button::after {
+    content: none;
+  }
+  /* The shapes repeat the word; the pattern needs the room more */
+  .rows .level {
+    font-size: 12px;
+  }
+  .rows .level::before {
+    display: none;
+  }
+  .rows .level.crit {
+    padding: 0 4px;
   }
   .rows .place {
     min-width: 300px;
@@ -469,7 +590,7 @@ footer p {
   }
   .rows th,
   .rows td {
-    padding: 8px;
+    padding: 8px 6px;
   }
 }
 
@@ -483,13 +604,16 @@ footer p {
     --line: #c9c9c4;
     --ink: #000000;
     --soft: #444444;
-    --accent: #0b675e;
-    --severe: #b3232f;
-    --on-severe: #ffffff;
-    --warn: #b87503;
-    --calm: #7b827a;
+    --accent: #006b61;
+    --selected: #ddf5f0;
+    --severe: #b42318;
+    --crit: #a20d49;
+    --on-crit: #ffffff;
+    --warn: #854d0e;
+    --calm: #64748b;
   }
   .needs-js,
+  #panel,
   .more button,
   .jump {
     display: none !important;
@@ -503,9 +627,15 @@ footer p {
   body {
     font-size: 11px;
   }
+  .docked {
+    display: block;
+  }
   .scroll {
     overflow: visible;
     border: 0;
+  }
+  .rows thead th {
+    position: static;
   }
   .rows {
     min-width: 0;
