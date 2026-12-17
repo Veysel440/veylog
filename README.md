@@ -117,8 +117,12 @@ in Turkish; the report around them is in English.
   the details of an error; with `--watch` the screen follows the log. The unmasked sample
   message stays hidden until you ask for it
   ([keys and limits](#interactive-interface)).
-- **Three output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
-  for GitHub issues and pull requests.
+- **HTML report.** `--format html` writes the report as one file that opens in a browser without
+  a network connection: search, level filter, sortable columns and details; light and dark
+  theme; phones and print. Sample messages and stack traces are left out of it
+  ([what is in the file](#html-report)).
+- **Four output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
+  for GitHub issues and pull requests, HTML for the browser.
 - **Two languages.** The help, the report and every message are available in English (the
   default) and Turkish (`--lang tr`). Every option has an English and a Turkish name, both
   accepted in either language.
@@ -182,6 +186,7 @@ through unchanged. On 5.1, redirect through `cmd`:
 
 ```powershell
 cmd /c "veylog --format markdown storage\logs\laravel.log > report.md"
+cmd /c "veylog --format html storage\logs\laravel.log > report.html"
 ```
 
 ### With Cargo
@@ -218,7 +223,7 @@ veylog [OPTIONS] <log-file>
 | `-n`, `--top <num>` | Number of rows in the table. | 10 |
 | `--all` | Show the whole table. | |
 | `-s`, `--sort <key>` | Order of the table: `severity`, `count` or `newest`. | `severity` |
-| `-b`, `--format <name>` | Output format: `text`, `json` or `markdown`. | `text` |
+| `-b`, `--format <name>` | Output format: `text`, `json`, `markdown` or `html`. | `text` |
 | `-k`, `--compare <time>` | Split the log at this moment and compare the two halves. Time: `15:00`, `15:00:30`, `2026-10-24` or `"2026-10-24 15:00"`. | |
 | `-a`, `--spikes <minutes>` | Split the log into slices of this length and find the moments when a pattern's WARNING and above records jump above their usual level (1–1440). | |
 | `--level <level>` | Only records at this level and above: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`. | |
@@ -231,7 +236,7 @@ veylog [OPTIONS] <log-file>
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
 | `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`) or `spike` (needs `--spikes`). Cannot be combined with `--watch`. | |
 | `--interval <duration>` | In watch mode, check the input this often and redraw at most this often. Durations as for `--last`, plus `ms` (`500ms`); between 100 ms and 1 h. | `2s` |
-| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json` or `markdown`, `--fail-on`, `--compare` or `--spikes`. With `--watch` the screen follows a regular file. | |
+| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json`, `markdown` or `html`, `--fail-on`, `--compare` or `--spikes`. With `--watch` the screen follows a regular file. | |
 | `--lang <language>` | Interface language: `en` or `tr`. Also set by the `VEYLOG_LANG` environment variable (or its Turkish name, `VEYLOG_DIL`). | `en` |
 | `-h`, `--help` | Show the help. | |
 | `-V`, `--version` | Show the version. | |
@@ -589,6 +594,31 @@ Every field is described in [output formats](docs/cikti-bicimleri.md) (in Turkis
 names are English). `--format markdown` writes the same summary as tables that can be pasted
 into GitHub issues and pull request descriptions.
 
+### HTML report
+
+```bash
+veylog --format html --all storage/logs/laravel.log > report.html
+veylog --format html --all --compare 15:00 laravel.log > deploy.html
+veylog --format html --spikes 5 --fail-on spike laravel.log > spikes.html   # still exits with 3
+```
+
+Open the file with a browser. It is a static summary of one moment, not a live page, and it
+needs nothing else: style and script are inside, no address is contacted, and its content
+security policy allows only those two parts. Without JavaScript the whole report can still be
+read; only search, filter, order and the theme choice are missing.
+
+- **What is in it.** The numbers of the other formats, for the same options: `--top` (10 by
+  default) and `--all` decide which rows are written, and the page says when some were left
+  out. Search looks only at the rows in the file. The level filter of the page picks groups by
+  their highest level exactly; `--level` selects records at that level *and above*.
+- **What is not in it.** Sample messages, the values behind `<*>`, stack traces, the directory of
+  the log and directories outside the project (`/home/ali/app/Cart.php` becomes `…/Cart.php`).
+- **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers and
+  the like, but it is not anonymization: a name or a company in a message that occurs with one
+  value only stays in the pattern.
+- **Size.** About 24 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 17 MB
+  and opens in about two seconds; the page lists 500 groups at a time and searches all of them.
+
 ## How it works
 
 ```text
@@ -599,7 +629,7 @@ laravel.log
   → fingerprint          24 groups
   → comparison           optional (--compare): new, gone, increased
   → spikes               optional (--spikes): moments above the usual level
-  → summary              text, JSON or Markdown
+  → summary              text, JSON, Markdown or HTML
 ```
 
 1. **Splitting into records.** A header such as `[2026-10-24 14:03:11] production.ERROR: ...`
@@ -677,9 +707,11 @@ about a minute and produced a 40,000-row table; now it yields a single pattern,
 
 ## Testing and quality
 
-- **Tests:** 386 unit tests cover each module on its own; 54 end-to-end tests run the compiled
+- **Tests:** 506 unit tests cover each module on its own; 72 end-to-end tests run the compiled
   binary and check what the user sees: output text character by character, JSON parsed with
-  serde_json, Markdown tables line by line.
+  serde_json, Markdown tables line by line, the HTML report element by element against the
+  JSON one. `scripts/html-report/browser_test.mjs` uses the HTML report in a real Chrome; it is
+  run by hand.
 - **Benchmarks and accuracy baseline:** `cargo bench` measures masking and Drain on
   deterministic workloads (repeated templates, high cardinality, long messages, stack traces,
   malformed input, realistic Laravel logs) and the binary end to end; `tests/accuracy.rs`
@@ -771,13 +803,20 @@ src/
 ├── stats.rs         binomial tail; median and MAD over sparse arrays
 ├── datetime.rs      date and time arithmetic, time zones
 ├── json.rs          JSON output
-└── markdown.rs      Markdown output
+├── markdown.rs      Markdown output
+└── html/            HTML output
+    ├── mod.rs       the document, written piece by piece
+    ├── escape.rs    escaping of text from the log
+    ├── report.js    search, filter, order and theme of the page
+    └── style.css    light and dark theme, small screens, print
 tests/cli.rs         end-to-end tests that run the compiled binary
+tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
 tests/tui.rs         the interface in a real (pseudo) terminal, on Unix
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt
 benches/             criterion benchmarks: masking and Drain on generated workloads, the binary end to end
 examples/            workload_dump: writes the benchmark workloads to files
-scripts/             measure_memory.sh: wall time and peak memory of the binary (Linux)
+scripts/             measure_memory.sh: wall time and peak memory of the binary (Linux);
+                     html-report/browser_test.mjs: the HTML report in a real Chrome
 docs/                detailed documentation (in Turkish; docs/benchmarks.md in English)
 ornekler/            fictional sample logs
 ```

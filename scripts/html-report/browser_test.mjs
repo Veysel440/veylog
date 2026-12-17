@@ -1,0 +1,505 @@
+#!/usr/bin/env node
+// Opens reports of `--format html` in a real, headless Chrome from file:// and uses them like a
+// reader: search, filter, order, details, themes, small screens, print, no JavaScript.
+//
+// Usage: node scripts/html-report/browser_test.mjs <veylog> [directory for screenshots]
+//
+// Run it from the root of the repository. Needs Node 22 and Chrome or Chromium ($CHROME, by
+// default google-chrome); no packages. It is not part of CI: `cargo test` checks the document,
+// this checks the page.
+
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [veylog, shots] = process.argv.slice(2);
+assert.ok(veylog, "usage: browser_test.mjs <veylog> [directory for screenshots]");
+const directory = mkdtempSync(join(tmpdir(), "veylog-html-"));
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Chrome, over its debugging protocol
+
+const chrome = spawn(
+  process.env.CHROME ?? "google-chrome",
+  [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-gpu",
+    "--no-first-run",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${join(directory, "profile")}`,
+    "about:blank",
+  ],
+  { stdio: ["ignore", "ignore", "pipe"] },
+);
+const address = await new Promise((done, failed) => {
+  let text = "";
+  chrome.on("error", failed);
+  chrome.stderr.on("data", (data) => {
+    text += data;
+    const match = text.match(/ws:\S+/);
+    if (match) done(match[0]);
+  });
+});
+const socket = new WebSocket(address);
+await new Promise((done) => (socket.onopen = done));
+let lastId = 0;
+let session;
+let loaded = () => {};
+const answers = new Map();
+const problems = [];
+const requests = [];
+socket.onmessage = ({ data }) => {
+  const message = JSON.parse(data);
+  if (message.id) {
+    const [done, failed] = answers.get(message.id);
+    answers.delete(message.id);
+    if (message.error) failed(new Error(message.error.message));
+    else done(message.result);
+  } else if (message.method === "Page.loadEventFired") loaded();
+  else if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
+  else if (["Runtime.exceptionThrown", "Runtime.consoleAPICalled", "Log.entryAdded"].includes(message.method))
+    problems.push(JSON.stringify(message.params));
+};
+const send = (method, params = {}) =>
+  new Promise((done, failed) => {
+    lastId += 1;
+    answers.set(lastId, [done, failed]);
+    socket.send(JSON.stringify({ id: lastId, method, params, sessionId: session }));
+  });
+const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+({ sessionId: session } = await send("Target.attachToTarget", { targetId, flatten: true }));
+for (const domain of ["Page", "Runtime", "Log", "Network"]) await send(`${domain}.enable`);
+
+const size = (width, height) =>
+  send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+const system = (scheme, media = "") =>
+  send("Emulation.setEmulatedMedia", { media, features: [{ name: "prefers-color-scheme", value: scheme }] });
+const open = async (file) => {
+  const done = new Promise((resolve) => (loaded = resolve));
+  await send("Page.navigate", { url: pathToFileURL(file).href });
+  await done;
+};
+// Runs a function in the page
+const inPage = async (code, ...values) => {
+  const expression = `(${code})(...${JSON.stringify(values)})`;
+  const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, returnByValue: true });
+  assert.ok(!exceptionDetails, `${code}\n${JSON.stringify(exceptionDetails)}`);
+  return result.value;
+};
+const press = async (key, keyCode, text, modifiers = 0) => {
+  const event = { key, code: key, windowsVirtualKeyCode: keyCode, modifiers };
+  await send("Input.dispatchKeyEvent", { ...event, type: "keyDown", text });
+  await send("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+};
+const enter = () => press("Enter", 13, "\r");
+const tab = (shift = false) => press("Tab", 9, undefined, shift ? 8 : 0);
+const click = async (selector) => {
+  const [x, y] = await inPage((selector) => {
+    const element = document.querySelector(selector);
+    element.scrollIntoView({ block: "center" });
+    const box = element.getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  }, selector);
+  for (const type of ["mousePressed", "mouseReleased"])
+    await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+};
+const shoot = async (name) => {
+  if (!shots) return;
+  const { data } = await send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+};
+
+// What the reader sees
+
+const report = (name, args, log) => {
+  const file = join(directory, `${name}.html`);
+  if (log !== undefined) {
+    writeFileSync(join(directory, `${name}.log`), log);
+    args = [...args, join(directory, `${name}.log`)];
+  }
+  writeFileSync(file, execFileSync(resolve(veylog), ["--format", "html", ...args], { maxBuffer: 1 << 30 }));
+  return file;
+};
+const rows = () =>
+  inPage(() =>
+    [...document.querySelectorAll("#group-table tbody tr")]
+      .filter((row) => row.checkVisibility())
+      .map((row) => ({
+        count: row.cells[0].textContent,
+        level: row.cells[1].textContent,
+        pattern: row.querySelector("code").textContent,
+        last: row.querySelectorAll("time")[1].dateTime,
+        place: row.cells[5].textContent,
+      })),
+  );
+const counts = async () => (await rows()).map((row) => row.count);
+const shown = () => inPage(() => document.querySelector('[role="status"]').textContent);
+const search = async (text) => {
+  await inPage(() => document.getElementById("search").select());
+  await click("#search");
+  await inPage(() => document.getElementById("search").select());
+  if (text) await send("Input.insertText", { text });
+  else await press("Delete", 46);
+  await sleep(250);
+};
+const level = (name) =>
+  inPage((name) => {
+    const select = document.getElementById("level");
+    select.value = [...select.options].find((option) => option.text === name).value;
+    select.dispatchEvent(new Event("change"));
+  }, name);
+const order = (key) => click(`#group-table th[data-key="${key}"] button`);
+const sorted = () =>
+  inPage(() =>
+    [...document.querySelectorAll("#group-table th[aria-sort]")].map(
+      (header) => `${header.dataset.key} ${header.getAttribute("aria-sort")}`,
+    ),
+  );
+const background = () => inPage(() => getComputedStyle(document.body).backgroundColor);
+const overflow = () => inPage(() => document.documentElement.scrollWidth - innerWidth);
+
+const LIGHT = "rgb(250, 248, 243)";
+const DARK = "rgb(28, 30, 32)";
+const SAMPLE = "ornekler/laravel.log";
+
+const tests = {
+  async "the story: what is new after the deploy, two errors with one text, newest first"() {
+    await size(1440, 900);
+    await system("light");
+    await open(report("deploy", ["--lang", "tr", "--all", "--compare", "15:00", SAMPLE]));
+    assert.equal(await shown(), "Görünen 24 / 24 grup");
+    // The start of the table is on the first screen
+    assert.ok(await inPage(() => document.querySelector("#group-table tbody tr:nth-child(3)").getBoundingClientRect().bottom < innerHeight));
+    await shoot("deploy-light");
+    const fixed = await inPage(() => document.querySelector(".overview").textContent);
+    const added = await inPage(() => {
+      const row = [...document.querySelectorAll("#comparison tr")].find((row) => row.textContent.includes("kargo_ucreti"));
+      return row.textContent;
+    });
+    assert.match(added, /15:02:11/);
+    assert.match(added, /app\/Services\/SepetHesaplayici\.php:88/);
+
+    await search("null");
+    const nulls = await rows();
+    assert.equal(await shown(), "Görünen 2 / 24 grup");
+    assert.deepEqual(nulls.map((row) => row.place.split("/").pop()), ["KategoriController.php:54", "UrunController.php:72"]);
+    await click("#group-table tbody tr:not([hidden]) summary");
+    const detail = await inPage(() => {
+      const open = document.querySelector("#group-table details[open] dl");
+      return open.checkVisibility() && open.textContent;
+    });
+    assert.match(detail, /KategoriController->/);
+    await shoot("search");
+    // The totals are of the report, not of the search
+    assert.equal(await inPage(() => document.querySelector(".overview").textContent), fixed);
+
+    await click("#reset");
+    assert.equal(await shown(), "Görünen 24 / 24 grup");
+    await order("last");
+    const times = (await rows()).map((row) => row.last);
+    assert.deepEqual(times, [...times].sort().reverse());
+    // The details moved with their row
+    assert.match(await inPage(() => document.querySelector("#group-table details[open]").closest("tr").textContent), /KategoriController/);
+  },
+
+  async "search is plain text, in both languages, over every field"() {
+    const log =
+      ["SİPARİŞ İPTAL", "INVALID input", "ılık su", "a.b", "axb", "half% [x] \\d+"]
+        .map((text, at) => `[2026-10-24 10:00:0${at}] local.ERROR: ${text}\n`)
+        .join("") +
+      '[2026-10-24 10:00:09] local.ERROR: Login refused {"exception":"[object] (App\\\\Exceptions\\\\NoAccess(code: 0): Login refused at /var/www/shop/app/Guard.php:12)\n[stacktrace]\n#0 /var/www/shop/vendor/laravel/a.php(1): App\\\\Guard->check()\n#1 /var/www/shop/app/Http/Kernel.php(3): App\\\\Guard->enter()\n"}\n';
+    for (const language of ["tr", "en"]) {
+      await open(report(`search-${language}`, ["--lang", language, "--all"], log));
+      for (const [query, expected] of [
+        ["sipariş iptal", "SİPARİŞ İPTAL"],
+        ["SIPARIŞ", "SİPARİŞ İPTAL"],
+        ["invalid", "INVALID input"],
+        ["İNVALID", "INVALID input"],
+        ["ILIK", "ılık su"],
+        ["  a.b ", "a.b"],
+        ["[x] \\d+", "half% [x] \\d+"],
+        ["noaccess", "Login refused"],
+        ["guard.php:12", "Login refused"],
+        ["guard->check", "Login refused"],
+      ]) {
+        await search(query);
+        assert.deepEqual((await rows()).map((row) => row.pattern), [expected], `${language}: ${query}`);
+      }
+      // Times, levels and labels are not searched; nothing found has its own text
+      for (const query of ["10:00:09", "ERROR", ".*", language === "tr" ? "Dosya" : "File"]) {
+        await search(query);
+        assert.equal((await rows()).length, 0, query);
+        assert.ok(await inPage(() => document.getElementById("no-match").checkVisibility()));
+      }
+      await search("");
+      assert.equal((await rows()).length, 7);
+      assert.ok(!(await inPage(() => document.getElementById("no-match").checkVisibility())));
+    }
+  },
+
+  async "order and level: numbers, whole dates, equal rows keep their order"() {
+    const record = (time, name, text) => `[${time}] local.${name}: ${text}\n`;
+    const log =
+      record("2026-10-24 23:00:00", "ERROR", "two").repeat(2) +
+      record("2026-10-25 01:00:00", "WARNING", "ten").repeat(10) +
+      record("2026-10-25 02:00:00", "CRITICAL", "hundred").repeat(100) +
+      record("2026-10-26 00:30:00", "ERROR", "also two").repeat(2);
+    await open(report("order", ["--lang", "en"], log));
+    const names = async () => (await rows()).map((row) => row.pattern);
+    const start = ["hundred", "two", "also two", "ten"];
+    assert.deepEqual(await names(), start);
+    assert.deepEqual(await sorted(), ["level descending"]);
+    await order("count");
+    assert.deepEqual(await counts(), ["100", "10", "2", "2"]);
+    assert.deepEqual((await names()).slice(2), ["two", "also two"]);
+    await order("count");
+    assert.deepEqual(await names(), ["two", "also two", "ten", "hundred"]);
+    assert.deepEqual(await sorted(), ["count ascending"]);
+    await order("first");
+    assert.deepEqual(await names(), ["also two", "hundred", "ten", "two"]);
+    await order("last");
+    await order("last");
+    assert.deepEqual(await names(), ["two", "ten", "hundred", "also two"]);
+    await order("level");
+    assert.deepEqual(await names(), start);
+    await order("level");
+    assert.deepEqual(await names(), ["ten", "two", "also two", "hundred"]);
+
+    // ERROR is only ERROR, not CRITICAL; together with the search
+    await level("ERROR");
+    assert.deepEqual(await names(), ["two", "also two"]);
+    await search("also");
+    assert.equal(await shown(), "Showing 1 / 4 groups");
+    await click("#reset");
+    assert.deepEqual(await names(), start);
+    assert.deepEqual(await sorted(), ["level descending"]);
+    assert.equal(await inPage(() => document.getElementById("search").value + document.getElementById("level").value), "");
+    const other = await open(report("count", ["--sort", "count"], log));
+    assert.deepEqual(await sorted(), ["count descending"], other);
+  },
+
+  async "a long table is shown in parts, and searched and sorted whole"() {
+    const log = Array.from({ length: 1200 }, (_, at) => {
+      const time = `2026-10-24 ${String(10 + Math.floor(at / 3600))}:${String(Math.floor(at / 60) % 60).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`;
+      const frame = `#0 /var/www/shop/vendor/laravel/a.php(1): App\\\\Service${at}->run()`;
+      return `[${time}] local.ERROR: Failed {"exception":"[object] (RuntimeException(code: 0): Failed at /var/www/shop/app/Service${at}.php:7)\n[stacktrace]\n${frame}\n"}\n`;
+    }).join("");
+    const file = report("parts", ["--lang", "en", "--all"], log);
+    await open(file);
+    const rest = () => inPage(() => document.getElementById("more").checkVisibility() && document.getElementById("more").textContent);
+    assert.equal((await rows()).length, 500);
+    assert.equal(await shown(), "Showing 500 / 1200 groups");
+    assert.equal(await rest(), "Matching groups not listed yet: 700 Show 500 more");
+    await shoot("parts");
+    await click("#more button");
+    assert.equal((await rows()).length, 1000);
+    // The focus goes to the first new row, the keyboard goes on from there
+    assert.equal(await inPage(() => document.activeElement.closest("tr").sectionRowIndex), 500);
+    await click("#more button");
+    assert.equal((await rows()).length, 1200);
+    assert.equal(await rest(), false);
+    // A row of the last part is found and sorted to the top
+    await order("first");
+    assert.equal((await rows()).length, 500);
+    assert.match((await rows())[0].place, /Service1199/);
+    await search("service1001.php");
+    assert.deepEqual((await rows()).map((row) => row.place), ["app/Service1001.php:7"]);
+    assert.equal(await rest(), false);
+    await click("#reset");
+    assert.equal(await shown(), "Showing 500 / 1200 groups");
+    // Without the script all of it is there
+    await send("Emulation.setScriptExecutionDisabled", { value: true });
+    await open(file);
+    assert.equal((await rows()).length, 1200);
+    await send("Emulation.setScriptExecutionDisabled", { value: false });
+  },
+
+  async "the keyboard is enough and the focus is visible"() {
+    await open(report("keys", ["--lang", "en", "--all", SAMPLE]));
+    const focused = () =>
+      inPage(() => {
+        const element = document.activeElement;
+        return `${element.tagName} ${element.id || element.textContent.slice(0, 5)}`;
+      });
+    const ring = () => inPage(() => getComputedStyle(document.activeElement).outlineStyle);
+    const path = [];
+    for (let at = 0; at < 9; at += 1) {
+      await tab();
+      path.push(await focused());
+      assert.equal(await ring(), "solid", path.at(-1));
+    }
+    assert.deepEqual(path.slice(0, 8), [
+      "SELECT theme",
+      "INPUT search",
+      "SELECT level",
+      "BUTTON reset",
+      "BUTTON Count",
+      "BUTTON Level",
+      "BUTTON First",
+      "BUTTON Last",
+    ]);
+    assert.match(path[8], /^SUMMARY Redis/);
+    await enter();
+    assert.equal(await inPage(() => document.activeElement.parentElement.open), true);
+    for (let at = 0; at < 4; at += 1) await tab(true);
+    await enter();
+    assert.deepEqual(await sorted(), ["count descending"]);
+    assert.equal(await focused(), "BUTTON Count");
+  },
+
+  async "themes: the system's, then the reader's choice"() {
+    const file = report("theme", ["--lang", "en", "--compare", "15:00", SAMPLE]);
+    const choose = (value) =>
+      inPage((value) => {
+        const select = document.getElementById("theme");
+        select.value = value;
+        select.dispatchEvent(new Event("change"));
+      }, value);
+    for (const [scheme, own, other, otherColor] of [
+      ["light", LIGHT, "dark", DARK],
+      ["dark", DARK, "light", LIGHT],
+    ]) {
+      await system(scheme);
+      await open(file);
+      assert.equal(await background(), own);
+      await shoot(`theme-${scheme}`);
+      await choose(other);
+      assert.equal(await background(), otherColor);
+      await choose("auto");
+      assert.equal(await background(), own);
+      // Every text against what is behind it: at least 4.5 to 1
+      const weak = await inPage(() => {
+        const rgb = (text) => text.match(/[\d.]+/g).map(Number);
+        const light = (color) => {
+          const [r, g, b] = color.map((part) => (part / 255 <= 0.03928 ? part / 3294.6 : ((part / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const behind = (element) => {
+          const color = rgb(getComputedStyle(element).backgroundColor);
+          return color.length === 4 && color[3] === 0 ? behind(element.parentElement) : color;
+        };
+        const weak = [];
+        for (const element of document.body.querySelectorAll("*")) {
+          const own = [...element.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
+          if (!own || !element.checkVisibility()) continue;
+          const [a, b] = [light(rgb(getComputedStyle(element).color).slice(0, 3)), light(behind(element).slice(0, 3))];
+          const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          if (ratio < 4.5) weak.push(`${element.tagName} ${element.className} ${ratio.toFixed(2)}`);
+        }
+        return [...new Set(weak)];
+      });
+      assert.deepEqual(weak, [], scheme);
+    }
+    await system("light");
+  },
+
+  async "narrow and wide screens, long text, no location"() {
+    const long = "select `a` from `" + "very_long_table_name_".repeat(30) + "` where x = 👩‍💻 " + "word ".repeat(80);
+    const log =
+      `[2026-10-24 10:00:00] local.ERROR: ${long}\n` +
+      `[2026-10-25 10:00:01] local.ERROR: Deep {"exception":"[object] (RuntimeException(code: 0): Deep at /var/www/shop/app/${"Deep/".repeat(30)}File.php:1)\n[stacktrace]\n#0 /var/www/shop/vendor/laravel/a.php(1): x()\n"}\n`;
+    const files = [
+      report("long", ["--lang", "tr", "--spikes", "1", "--compare", "2026-10-25"], log),
+      report("small", ["--lang", "tr", "--all", "--compare", "15:00", SAMPLE]),
+      report("spike", ["--lang", "en", "--spikes", "10", SAMPLE]),
+      report("empty", ["--lang", "tr"], ""),
+      report("no-match", ["--lang", "en", "--level", "emergency", SAMPLE]),
+    ];
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await size(width, height);
+      for (const file of files) {
+        await open(file);
+        assert.ok((await overflow()) <= 0, `${file} ${width}`);
+        await inPage(() => document.querySelectorAll("details").forEach((details) => (details.open = true)));
+        assert.ok((await overflow()) <= 0, `${file} ${width}, open`);
+        await shoot(`${file.split("/").pop().replace(".html", "")}-${width}`);
+      }
+    }
+    // On a phone the pattern is read without moving the table
+    await open(files[1]);
+    const cut = await inPage(() => {
+      const right = document.querySelector("#group-table").parentElement.getBoundingClientRect().right;
+      return [...document.querySelectorAll("#group-table code")].filter((code) => code.getBoundingClientRect().right > right).length;
+    });
+    assert.equal(cut, 0);
+    await inPage(() => document.getElementById("groups")?.scrollIntoView() ?? document.querySelector(".section").scrollIntoView());
+    await shoot("phone-groups");
+    await size(1440, 900);
+  },
+
+  async "log text does not become part of the page"() {
+    const nasty = `</code></script><script>window.hit=true</script><img src=x onerror=window.hit=true><b>bold</b> "q" 'a' &lt;`;
+    await open(report("nasty", ["--lang", "en", "--compare", "10:00:01"], `[2026-10-24 10:00:00] local.ERROR: ${nasty}\n[2026-10-24 10:00:01] local.INFO: x\n`));
+    await sleep(100);
+    assert.equal(await inPage(() => window.hit), undefined);
+    assert.equal(await inPage(() => document.querySelectorAll("img, code b, script:not(:last-child)").length), 0);
+    assert.equal((await rows())[0].pattern, nasty);
+    // Even markup that got in could not run: the policy allows one script
+    await inPage(() => {
+      const script = document.createElement("script");
+      script.textContent = "window.hit = true";
+      document.body.append(script);
+    });
+    assert.equal(await inPage(() => window.hit), undefined);
+    assert.ok(problems.length > 0 && problems.every((problem) => problem.includes("Content Security Policy")), problems.join("\n"));
+    problems.length = 0;
+  },
+
+  async "without JavaScript everything can be read and no dead control is shown"() {
+    const file = report("plain", ["--lang", "en", "--all", "--compare", "15:00", SAMPLE]);
+    await send("Emulation.setScriptExecutionDisabled", { value: true });
+    await open(file);
+    await shoot("no-javascript");
+    // The protocol's own evaluation still works
+    const visible = await inPage(() => [...document.querySelectorAll("input, select, button")].filter((control) => control.checkVisibility()).length);
+    assert.equal(visible, 0);
+    assert.equal((await rows()).length, 24);
+    await click("#comparison summary");
+    assert.equal(await inPage(() => document.querySelector("#comparison details").open), true);
+    await send("Emulation.setScriptExecutionDisabled", { value: false });
+  },
+
+  async "print: light, without controls, with the number of rows"() {
+    await system("dark");
+    await open(report("print", ["--lang", "en", "--all", SAMPLE]));
+    await search("null");
+    await system("dark", "print");
+    assert.equal(await background(), "rgb(255, 255, 255)");
+    const controls = await inPage(() => [...document.querySelectorAll("input, select, .tools")].filter((one) => one.checkVisibility()).length);
+    assert.equal(controls, 0);
+    assert.ok(await inPage(() => document.querySelector('[role="status"]').checkVisibility()));
+    assert.equal(await shown(), "Showing 2 / 24 groups");
+    if (shots) {
+      const { data } = await send("Page.printToPDF", { printBackground: false });
+      writeFileSync(join(shots, "print.pdf"), Buffer.from(data, "base64"));
+    }
+    await system("light");
+  },
+
+  async "nothing but the files was asked for and nothing went wrong"() {
+    assert.deepEqual(requests.filter((url) => !/^(file:|about:blank)/.test(url)), []);
+    assert.ok(requests.every((url) => url.startsWith("about:") || url.endsWith(".html")), requests.join("\n"));
+    assert.deepEqual(problems, []);
+  },
+};
+
+let failed = 0;
+for (const [name, test] of Object.entries(tests)) {
+  try {
+    await test();
+    console.log(`ok      ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAILED  ${name}\n${error.stack}`);
+  }
+}
+await send("Browser.close").catch(() => {});
+chrome.kill();
+await sleep(300);
+rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
+console.log(failed === 0 ? `${Object.keys(tests).length} passed` : `${failed} failed`);
+process.exit(failed === 0 ? 0 : 1);

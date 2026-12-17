@@ -1,0 +1,737 @@
+//! `--format html` from the outside: the document veylog writes, its numbers against the JSON
+//! report of the same options, and what must never be in it.
+//!
+//! A small tokenizer reads the document; it accepts only what the writer is meant to produce. How
+//! the page looks and what its script does is checked in a real browser by
+//! `scripts/html-report/browser_test.mjs`, which is run by hand.
+
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{self, Command, Output, Stdio};
+
+use serde_json::Value;
+
+#[path = "support/accuracy_lab/sha256.rs"]
+mod sha256;
+
+const SAMPLE: &str = "ornekler/laravel.log";
+const STYLE: &str = include_str!("../src/html/style.css");
+const SCRIPT: &str = include_str!("../src/html/report.js");
+
+fn command(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_veylog"));
+    command
+        .env_remove("VEYLOG_LANG")
+        .env_remove("VEYLOG_DIL")
+        .args(args);
+    command
+}
+
+fn veylog(args: &[&str]) -> Output {
+    command(args).output().expect("veylog runs")
+}
+
+/// The HTML report; the program must succeed without a warning.
+fn html(args: &[&str]) -> String {
+    let output = veylog(&[&["--format", "html"], args].concat());
+    assert_eq!(output.status.code(), Some(0), "{args:?}");
+    assert!(output.stderr.is_empty(), "{args:?}");
+    String::from_utf8(output.stdout).expect("UTF-8")
+}
+
+fn json(args: &[&str]) -> Value {
+    let output = veylog(&[&["--format", "json"], args].concat());
+    serde_json::from_slice(&output.stdout).expect("JSON")
+}
+
+/// A log in a directory of its own, deleted with the test.
+struct Log(PathBuf);
+
+impl Log {
+    fn new(directory: &str, text: &str) -> Log {
+        let directory = std::env::temp_dir().join(format!("veylog-{}-{directory}", process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("app.log"), text).unwrap();
+        Log(directory)
+    }
+
+    fn path(&self) -> String {
+        self.0.join("app.log").to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for Log {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Debug)]
+struct Element {
+    name: String,
+    attributes: Vec<(String, String)>,
+    /// The text inside it, its children's included, with the entities decoded.
+    text: String,
+}
+
+impl Element {
+    fn attribute(&self, name: &str) -> Option<&str> {
+        let mut attributes = self.attributes.iter();
+        attributes
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn is(&self, name: &str, class: &str) -> bool {
+        let classes = self.attribute("class").unwrap_or_default();
+        self.name == name && classes.split(' ').any(|one| one == class)
+    }
+}
+
+fn decode(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+/// The elements of the document in the order they start. Fails if a tag is not closed, if an
+/// attribute is not written as `name="value"` and if a character that should have been escaped
+/// is not.
+fn elements(document: &str) -> Vec<Element> {
+    let mut rest = document
+        .strip_prefix("<!DOCTYPE html>\n")
+        .expect("the document type comes first");
+    let mut elements: Vec<Element> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    while let Some(at) = rest.find('<') {
+        let text = &rest[..at];
+        assert!(!text.contains('>'), "unescaped text: {text}");
+        for part in text.split('&').skip(1) {
+            let known = ["lt;", "gt;", "quot;", "#39;", "amp;"];
+            assert!(known.iter().any(|one| part.starts_with(one)), "{text}");
+        }
+        for &element in &open {
+            elements[element].text.push_str(&decode(text));
+        }
+        let end = at + rest[at..].find('>').expect("a tag ends");
+        let tag = &rest[at + 1..end];
+        rest = &rest[end + 1..];
+        if let Some(name) = tag.strip_prefix('/') {
+            let last = open.pop().expect("an element is open");
+            assert_eq!(elements[last].name, name);
+            continue;
+        }
+        let closed = tag.ends_with('/');
+        let tag = tag.trim_end_matches('/');
+        let (name, mut left) = tag.split_once(' ').unwrap_or((tag, ""));
+        let mut attributes = Vec::new();
+        while !left.is_empty() {
+            let name_end = left.find([' ', '=']).unwrap_or(left.len());
+            let key = left[..name_end].to_owned();
+            left = &left[name_end..];
+            let mut value = "";
+            if let Some(after) = left.strip_prefix("=\"") {
+                let quote = after.find('"').expect("a value ends");
+                value = &after[..quote];
+                left = &after[quote + 1..];
+            }
+            attributes.push((key, decode(value)));
+            left = left.strip_prefix(' ').unwrap_or(left);
+        }
+        elements.push(Element {
+            name: name.to_owned(),
+            attributes,
+            text: String::new(),
+        });
+        if closed || ["meta", "input", "wbr"].contains(&name) {
+            continue;
+        }
+        if ["style", "script"].contains(&name) {
+            let (content, after) = rest.split_once(&format!("</{name}>")).expect("it ends");
+            elements.last_mut().unwrap().text = content.to_owned();
+            rest = after;
+            continue;
+        }
+        open.push(elements.len() - 1);
+    }
+    assert!(open.is_empty(), "not closed: {open:?}");
+    elements
+}
+
+/// The text of every element with this name and class, in order.
+fn texts(elements: &[Element], name: &str, class: &str) -> Vec<String> {
+    let mut matching = elements
+        .iter()
+        .filter(|element| element.is(name, class))
+        .peekable();
+    assert!(matching.peek().is_some(), "no {name}.{class}");
+    matching.map(|element| element.text.clone()).collect()
+}
+
+/// The rows of the group table: count, level number, first and last time as the script sorts
+/// them.
+fn group_keys(elements: &[Element]) -> Vec<[u64; 4]> {
+    elements
+        .iter()
+        .filter(|element| element.name == "tr" && element.attribute("data-count").is_some())
+        .map(|row| {
+            ["data-count", "data-level", "data-first", "data-last"]
+                .map(|key| row.attribute(key).unwrap().parse().unwrap())
+        })
+        .collect()
+}
+
+fn base64(hex: &str) -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bits: String = hex
+        .chars()
+        .map(|digit| format!("{:04b}", digit.to_digit(16).unwrap()))
+        .collect();
+    let mut text: String = bits
+        .as_bytes()
+        .chunks(6)
+        .map(|six| {
+            let six = format!("{:0<6}", std::str::from_utf8(six).unwrap());
+            char::from(LETTERS[usize::from_str_radix(&six, 2).unwrap()])
+        })
+        .collect();
+    while !text.len().is_multiple_of(4) {
+        text.push('=');
+    }
+    text
+}
+
+const LEVELS: [&str; 8] = [
+    "DEBUG",
+    "INFO",
+    "NOTICE",
+    "WARNING",
+    "ERROR",
+    "CRITICAL",
+    "ALERT",
+    "EMERGENCY",
+];
+
+#[test]
+fn the_numbers_are_those_of_the_json_report() {
+    for options in [
+        &["--all"][..],
+        &[],
+        &["--top", "1"],
+        &["--all", "--sort", "count"],
+        &["--sort", "newest"],
+        &["--all", "--level", "error"],
+        &["--all", "--last", "2h", "--timezone", "+03:00"],
+        &["--all", "--location", "line"],
+    ] {
+        let report = json(&[options, &[SAMPLE]].concat());
+        for language in ["tr", "en"] {
+            let args = [&["--lang", language], options, &[SAMPLE]].concat();
+            let elements = elements(&html(&args));
+            let totals: Vec<u64> = elements
+                .iter()
+                .skip_while(|element| !element.is("dl", "totals"))
+                .filter(|element| element.name == "dd")
+                .take(4)
+                .map(|total| {
+                    let digits = total.text.trim_end_matches(|c: char| !c.is_ascii_digit());
+                    digits.parse().unwrap()
+                })
+                .collect();
+            let levels = report["levels"].as_object().unwrap();
+            let count = |from: usize| -> u64 {
+                let names = &LEVELS[from..];
+                let counts = levels
+                    .iter()
+                    .filter(|(name, _)| names.contains(&name.to_uppercase().as_str()));
+                counts.map(|(_, count)| count.as_u64().unwrap()).sum()
+            };
+            let groups = report["patterns"]["groups"].as_u64().unwrap();
+            assert_eq!(
+                totals,
+                [
+                    report["records"].as_u64().unwrap(),
+                    count(0),
+                    count(4),
+                    groups
+                ],
+                "{args:?}"
+            );
+            let rows = report["patterns"]["rows"].as_array().unwrap();
+            let expected: Vec<[u64; 4]> = rows
+                .iter()
+                .map(|row| {
+                    let time = |name: &str| {
+                        let time = row[name].as_str().unwrap();
+                        let digits: String = time.chars().filter(char::is_ascii_digit).collect();
+                        digits.parse().unwrap()
+                    };
+                    let level = LEVELS.iter().position(|name| row["level"] == **name);
+                    [
+                        row["count"].as_u64().unwrap(),
+                        level.unwrap() as u64,
+                        time("first"),
+                        time("last"),
+                    ]
+                })
+                .collect();
+            assert_eq!(group_keys(&elements), expected, "{args:?}");
+            if language == "en" {
+                let patterns: Vec<&str> = rows
+                    .iter()
+                    .map(|row| row["pattern"].as_str().unwrap())
+                    .collect();
+                assert_eq!(texts(&elements, "code", "find"), patterns, "{args:?}");
+            }
+            // The limit is said only when something was left out
+            let shown = rows.len() as u64;
+            let left_out = texts(&elements, "p", "hint").iter().any(|hint| {
+                hint.contains(&format!("{shown} of {groups} rows"))
+                    || hint.contains(&format!("{groups} satırdan {shown} tanesi"))
+            });
+            assert_eq!(left_out, shown < groups, "{args:?}");
+        }
+    }
+}
+
+/// The story of the task: what appeared after a deploy at 15:00, and two errors with the same
+/// text in two places.
+#[test]
+fn the_comparison_has_the_rows_of_the_report() {
+    let args = ["--lang", "en", "--all", "--compare", "15:00", SAMPLE];
+    let report = &json(&args)["comparison"];
+    let document = html(&args);
+    let (_, section) = document.split_once("id=\"comparison\"").unwrap();
+    let mut parts = section.split("<h3>").skip(1);
+    for name in ["new", "gone", "increased"] {
+        let part = parts.next().unwrap();
+        let expected = report[name]["rows"].as_array().unwrap();
+        let count = match expected.len() {
+            0 => "none".to_owned(),
+            count => count.to_string(),
+        };
+        let heading = part.split_once("</h3>").unwrap().0;
+        assert!(heading.ends_with(&format!(": {count}")), "{heading}");
+        assert_eq!(part.matches("<tbody>").count(), expected.len().min(1));
+        assert_eq!(part.matches("<th scope=\"row\"").count(), expected.len());
+        for row in expected {
+            let counts = format!(
+                "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td>",
+                row["before"], row["after"]
+            );
+            assert!(part.contains(&counts), "{name}: {counts}");
+        }
+    }
+    let elements = elements(&document);
+    let new = elements
+        .iter()
+        .position(|element| {
+            element.is("table", "rows")
+                && element
+                    .attribute("aria-label")
+                    .is_some_and(|label| label.starts_with("New"))
+        })
+        .unwrap();
+    let key = elements[new..]
+        .iter()
+        .find(|element| element.name == "tr" && element.text.contains("kargo_ucreti"))
+        .expect("the new error");
+    for part in ["15:02:11", "app/Services/SepetHesaplayici.php:88"] {
+        assert!(key.text.contains(part), "{}", key.text);
+    }
+
+    let nulls: Vec<&Element> = elements
+        .iter()
+        .filter(|element| element.attribute("data-count").is_some())
+        .filter(|row| row.text.contains("on null"))
+        .collect();
+    assert_eq!(nulls.len(), 2);
+    assert!(nulls[0].text.contains("KategoriController.php"));
+    assert!(nulls[1].text.contains("UrunController.php"));
+}
+
+#[test]
+fn an_increase_has_its_ratio_and_no_ratio_is_invented() {
+    let mut log = String::new();
+    for minute in 0..60 {
+        if minute % 30 == 0 {
+            log += &format!("[2026-10-24 10:{minute:02}:00] local.ERROR: Payment refused\n");
+        }
+        log += &format!("[2026-10-24 11:{minute:02}:00] local.ERROR: Payment refused\n");
+    }
+    log += "[2026-10-24 11:30:00] local.ERROR: Only after\n";
+    let log = Log::new("increase", &log);
+    let document = html(&["--lang", "tr", "--compare", "11:00", &log.path()]);
+    let elements = elements(&document);
+    let periods = texts(&elements, "td", "period");
+    assert_eq!(periods.len(), 1, "{periods:?}");
+    assert!(periods[0].starts_with("saatte 2,0 → "), "{periods:?}");
+    assert!(periods[0].ends_with(" kat)"), "{periods:?}");
+    for infinite in ["inf kat", "NaN", "∞"] {
+        assert!(!document.contains(infinite), "{infinite}");
+    }
+}
+
+#[test]
+fn the_spikes_have_the_measures_of_the_report() {
+    let args = ["--lang", "en", "--spikes", "10", SAMPLE];
+    let spikes = &json(&args)["spikes"];
+    let spikes = spikes["rows"].as_array().unwrap();
+    assert_eq!(spikes.len(), 1);
+    let found = elements(&html(&args));
+    let periods = texts(&found, "td", "period");
+    assert_eq!(periods, ["6 records in 16:10–16:20"]);
+    let heading = found
+        .iter()
+        .find(|element| element.attribute("id") == Some("spikes-title"));
+    assert!(heading.unwrap().text.ends_with(": 1"));
+    let row = found
+        .iter()
+        .rev()
+        .find(|element| element.name == "tr")
+        .unwrap();
+    let count = spikes[0]["count"].to_string();
+    assert!(row.text.trim_start().starts_with(&count), "{}", row.text);
+    assert!(row.text.contains("OdemeServisi.php:64"), "{}", row.text);
+
+    // No spike, and a log too short to look for one
+    let none = html(&["--lang", "en", "--spikes", "5", SAMPLE]);
+    assert!(none.contains("score &gt; 3.5): none</h2>"));
+    let short = html(&["--lang", "en", "--spikes", "5", "ornekler/kuyruk.log"]);
+    assert!(short.contains("at least 10 slices are needed"));
+    assert!(short.contains("<dd>not measured</dd>"));
+}
+
+/// The rows `--top` leaves out are not in the document, not even hidden.
+#[test]
+fn rows_left_out_are_not_in_the_document() {
+    let all = html(&["--lang", "en", "--all", "--compare", "15:00", SAMPLE]);
+    let one = html(&["--lang", "en", "--top", "1", "--compare", "15:00", SAMPLE]);
+    assert!(all.contains("kargo_ucreti") && all.contains("UrunController"));
+    assert!(!one.contains("kargo_ucreti") && !one.contains("UrunController"));
+    assert!(one.contains("1 of 24 rows"));
+    assert!(one.contains("1 of 7 rows") && one.contains("1 of 10 rows"));
+}
+
+/// Personal data that masking takes out of the patterns, and the directories of the server.
+#[test]
+fn raw_values_are_not_in_the_document() {
+    let record = |time: String, number: u32| {
+        format!(
+            r#"[2026-10-24 {time}] local.ERROR: Login of canary{number}@example.com from 203.0.113.{number} refused {{"userId":7716,"token":"canary-context","exception":"[object] (RuntimeException(code: 0): Login refused at /home/canaryuser/Sites/shop/app/Login.php:12)
+[stacktrace]
+#0 /home/canaryuser/Sites/shop/app/Http/Kernel.php(44): loginFrame()
+"}}
+[2026-10-24 {time}] local.WARNING: Account of canaryname{} was locked
+"#,
+            ["anna", "bora", "cem"][number as usize % 3]
+        )
+    };
+    let mut log = String::new();
+    for slice in 0..12 {
+        let (hour, minute) = (10 + slice / 6, slice % 6 * 10);
+        log += &record(format!("{hour}:{minute:02}:00"), slice);
+        if slice == 6 {
+            for second in 1..9 {
+                log += &record(format!("{hour}:{minute:02}:{second:02}"), 20 + second);
+            }
+        }
+    }
+    // Only after the comparison point
+    log += "[2026-10-24 11:55:00] local.ERROR: Signup of canary@example.com failed\n";
+    let log = Log::new("canarydirectory", &log);
+    let path = log.path();
+    let options = ["--all", "--spikes", "10", "--compare", "11:00", &path];
+    // The other formats do show them: the log really holds what the page must not
+    let markdown = veylog(&[&["--format", "markdown"], &options[..]].concat());
+    let markdown = String::from_utf8(markdown.stdout).unwrap();
+    for shown in [
+        "@example.com",
+        "203.0.113.",
+        "canaryname",
+        "/home/canaryuser",
+        "canarydirectory",
+    ] {
+        assert!(markdown.contains(shown), "{shown}:\n{markdown}");
+    }
+    for language in ["en", "tr"] {
+        let document = html(&[&["--lang", language], &options[..]].concat());
+        for hidden in [
+            "canary",
+            "example.com",
+            "203.0.113",
+            "7716",
+            "Sites",
+            "/home",
+        ] {
+            assert!(!document.contains(hidden), "{language}: {hidden}");
+        }
+        assert!(document.contains("…/Login.php:12"));
+        assert!(document.contains("<title>veylog: app.log</title>"));
+        // Both sections had rows to leak from
+        let elements = elements(&document);
+        assert!(texts(&elements, "table", "rows").len() >= 3);
+    }
+}
+
+/// Markup, quotes, control characters and a closing script in every place the log reaches.
+#[test]
+fn log_text_is_only_text() {
+    let nasty = r#"</code><script>alert(1)</script><img src=x onerror=alert(2)> "q" 'a' &lt; &amp; <!-- ]]> {{x}} 👩‍💻 ığüşöç"#;
+    let log = format!(
+        "[2026-10-24 10:00:00] local.ERROR: {nasty} \u{1b}[2J\u{202e}ters\n\
+         [2026-10-24 10:00:01] local.ERROR: Bad path {{\"exception\":\"[object] (RuntimeException(code: 0): Bad path at /var/www/shop/app/<b>\\\"x'&.php:5)\\n[stacktrace]\\n#0 /var/www/shop/vendor/laravel/a.php(1): total()\\n\"}}\n"
+    );
+    let log = Log::new("nasty", &log);
+    let path = log.path();
+    let args = ["--lang", "en", "--compare", "10:00:01", &path];
+    let document = html(&args);
+    let found = elements(&document);
+    let pattern = texts(&found, "code", "find")
+        .into_iter()
+        .find(|text| text.contains("alert"))
+        .unwrap();
+    // Spaces are the same as in the pattern of the JSON report
+    let report = json(&["--all", &path]);
+    let rows = report["patterns"]["rows"].as_array().unwrap();
+    let original = rows
+        .iter()
+        .map(|row| row["pattern"].as_str().unwrap())
+        .find(|text| text.contains("alert"))
+        .unwrap();
+    assert_eq!(
+        pattern,
+        original
+            .replace('\u{1b}', "␛")
+            .replace('\u{202e}', "\\u{202e}")
+    );
+    assert!(pattern.contains("👩‍💻 ığüşöç"));
+    let files = texts(&found, "td", "place");
+    assert!(
+        files.iter().any(|file| file.contains("<b>\"x'&.php:5")),
+        "{files:?}"
+    );
+
+    // Only the elements the writer makes, one style and one script, no handler, no address
+    let known = [
+        "html", "head", "meta", "title", "style", "body", "header", "div", "h1", "span", "label",
+        "select", "option", "dl", "dt", "dd", "p", "main", "section", "h2", "h3", "table", "thead",
+        "tbody", "tr", "th", "td", "svg", "rect", "a", "b", "input", "button", "details",
+        "summary", "code", "time", "wbr", "footer", "script",
+    ];
+    for element in &found {
+        assert!(known.contains(&element.name.as_str()), "{element:?}");
+        for (name, value) in &element.attributes {
+            assert!(!name.starts_with("on") && name != "src" && name != "style");
+            assert!(name != "href" || value.starts_with('#'), "{value}");
+            assert!(!value.contains("alert"), "{value}");
+            if name.starts_with("data-") && name != "data-key" {
+                assert!(value.bytes().all(|byte| byte.is_ascii_digit()), "{value}");
+            }
+        }
+    }
+    for single in ["style", "script"] {
+        let count = found.iter().filter(|element| element.name == single);
+        assert_eq!(count.count(), 1, "{single}");
+    }
+    let body = document.split_once("<body>").unwrap().1;
+    let body = body.split_once("<script>").unwrap().0;
+    assert!(!body.chars().any(|c| c.is_control() && c != '\n'));
+}
+
+/// The page works alone: it names no other address, and its policy allows only its own two parts.
+#[test]
+fn the_document_needs_nothing_else() {
+    let document = html(&["--lang", "tr", "--all", SAMPLE]);
+    assert!(
+        document
+            .starts_with("<!DOCTYPE html>\n<html lang=\"tr\">\n<head>\n<meta charset=\"utf-8\">\n")
+    );
+    assert!(document.ends_with("</script>\n</body>\n</html>\n"));
+    assert!(html(&["--lang", "en", SAMPLE]).contains("<html lang=\"en\">"));
+    for part in [STYLE, SCRIPT] {
+        assert_eq!(document.matches(part).count(), 1);
+        for forbidden in [
+            "://",
+            "url(",
+            "@import",
+            "</",
+            "innerHTML",
+            "eval(",
+            "fetch(",
+            "XMLHttpRequest",
+            "Storage",
+            "cookie",
+            "import(",
+        ] {
+            assert!(!part.contains(forbidden), "{forbidden}");
+        }
+    }
+    let elements = elements(&document);
+    let policy = elements
+        .iter()
+        .find(|element| element.attribute("http-equiv") == Some("Content-Security-Policy"))
+        .and_then(|element| element.attribute("content"))
+        .unwrap();
+    let [style, script] = [STYLE, SCRIPT].map(|part| base64(&sha256::sha256_hex(part.as_bytes())));
+    assert_eq!(
+        policy,
+        format!(
+            "default-src 'none'; style-src 'sha256-{style}'; script-src 'sha256-{script}'; base-uri 'none'; form-action 'none'"
+        ),
+        "put the new hashes in src/html/mod.rs"
+    );
+}
+
+/// Without the script the report is whole, and nothing that needs the script is shown.
+#[test]
+fn controls_are_hidden_until_the_script_starts() {
+    let found = elements(&html(&["--lang", "en", SAMPLE]));
+    let mut controls = 0;
+    for element in &found {
+        if element.is(&element.name, "needs-js") {
+            assert!(element.attribute("hidden").is_some(), "{element:?}");
+            controls += 1;
+        }
+        // Hidden parts other than the controls: the text for a search without a result and the
+        // button of a long table
+        if element.attribute("hidden").is_some() && !element.is(&element.name, "needs-js") {
+            let id = element.attribute("id").unwrap();
+            assert!(["no-match", "more"].contains(&id), "{id}");
+        }
+    }
+    assert_eq!(controls, 3);
+    let sorted: Vec<&str> = found
+        .iter()
+        .filter(|element| element.attribute("aria-sort") == Some("descending"))
+        .map(|element| element.text.as_str())
+        .collect();
+    assert_eq!(sorted, ["Level"]);
+    // Every control has a label around it
+    for id in ["theme", "search", "level"] {
+        let label = format!(
+            "<{} id=\"{id}\"",
+            if id == "search" { "input" } else { "select" }
+        );
+        let document = html(&["--lang", "en", SAMPLE]);
+        let before = document.split_once(&label).unwrap().0;
+        assert!(before.rfind("<label") > before.rfind("</label>"), "{id}");
+    }
+}
+
+#[test]
+fn every_kind_of_nothing_has_its_own_text() {
+    let empty = Log::new("empty", "");
+    for (language, text) in [("en", "The file is empty."), ("tr", "Dosya boş.")] {
+        let found = elements(&html(&["--lang", language, &empty.path()]));
+        assert_eq!(texts(&found, "p", "empty"), [text]);
+        assert!(!found.iter().any(|element| element.name == "input"));
+    }
+    let other = Log::new("other", "not a log\n");
+    let output = veylog(&["--format", "html", &other.path()]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("Warning: "));
+    let found = elements(std::str::from_utf8(&output.stdout).unwrap());
+    let reason = "The file has no record in a known log format.";
+    assert_eq!(texts(&found, "p", "empty"), [reason]);
+
+    let found = elements(&html(&["--level", "emergency", SAMPLE]));
+    let reason = texts(&found, "p", "empty");
+    assert!(reason[0].starts_with("No record matches the filter."));
+    let totals: Vec<&str> = found
+        .iter()
+        .skip_while(|element| !element.is("dl", "totals"))
+        .filter(|element| element.name == "dd")
+        .take(4)
+        .map(|element| element.text.as_str())
+        .collect();
+    assert_eq!(totals, ["59", "0", "0", "0"]);
+}
+
+#[test]
+fn standard_input_has_a_name_in_the_language() {
+    for (language, name) in [("en", "<standard input>"), ("tr", "<standart girdi>")] {
+        let mut child = command(&["--lang", language, "--format", "html", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let log = fs::read(SAMPLE).unwrap();
+        child.stdin.take().unwrap().write_all(&log).unwrap();
+        let output = child.wait_with_output().unwrap();
+        let found = elements(std::str::from_utf8(&output.stdout).unwrap());
+        let title = found
+            .iter()
+            .find(|element| element.name == "title")
+            .unwrap();
+        assert_eq!(title.text, format!("veylog: {name}"));
+        // The same log, the same page
+        let file = html(&["--lang", language, SAMPLE]);
+        assert_eq!(group_keys(&elements(&file)), group_keys(&found));
+    }
+}
+
+#[test]
+fn the_report_is_whole_before_fail_on_exits() {
+    let output = veylog(&["--format", "html", "--fail-on", "error", SAMPLE]);
+    assert_eq!(output.status.code(), Some(3));
+    let document = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(document, html(&[SAMPLE]));
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("--fail-on: 18 records"), "{message}");
+}
+
+#[test]
+fn html_cannot_be_used_with_the_interface_or_watching() {
+    for args in [
+        &["--tui", "--format", "html", SAMPLE][..],
+        &["--format", "html", "--tui", SAMPLE],
+        &["--watch", "--format=html", SAMPLE],
+        &["-b", "html", SAMPLE, "--watch"],
+        &["-b", "html", "--watch", "--tui", SAMPLE],
+        &["--watch", "--tui", SAMPLE, "-b", "html"],
+    ] {
+        let output = veylog(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(message.contains("html cannot be used with --"), "{message}");
+        assert!(!message.contains('\u{1b}'));
+    }
+}
+
+/// The readable text of the English page has no Turkish left in it. The log is English.
+#[test]
+fn the_english_page_is_english() {
+    let mut log = String::new();
+    for minute in 0..59 {
+        log += &format!("[2026-10-24 10:{minute:02}:00] local.ERROR: Cart {minute} failed\n");
+    }
+    for second in 0..30 {
+        log += &format!("[2026-10-24 10:40:{second:02}] local.ERROR: Cart {second} failed\n");
+    }
+    let log = Log::new("english", &log);
+    let path = log.path();
+    for options in [
+        &["--spikes", "5", "--compare", "10:30"][..],
+        &["--level", "emergency", "--spikes", "5"],
+        &["--last", "10m", "--timezone", "+03:00", "--top", "1"],
+    ] {
+        let found = elements(&html(&[&["--lang", "en"], options, &[&path]].concat()));
+        let page = found.iter().find(|element| element.name == "body").unwrap();
+        let labels = found.iter().filter_map(|one| one.attribute("aria-label"));
+        for text in labels.chain([page.text.as_str()]) {
+            let letters: String = text
+                .chars()
+                .filter(|c| "ğüşıöçĞÜŞİÖÇ".contains(*c))
+                .collect();
+            assert_eq!(letters, "", "{text}");
+        }
+        for word in ["Kalıp", "Dosya", "kayıt", "Adet", "Seviye"] {
+            assert!(!page.text.contains(word), "{word}");
+        }
+    }
+}
