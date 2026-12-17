@@ -1,5 +1,8 @@
 # Bir sürüm etiketi (v0.1.0 gibi) gönderilince GitHub'da bir sürüm açar ve dört sistem için
 # derlenmiş programı ona ekler. Sürüm notu CHANGELOG.md'deki ilgili bölümdür.
+#
+# Bu iş depoya yazabilir ve kullanıcıların indirdiği programı üretir: eylemler etiketle değil
+# commit'le sabitlenir. Bir etiket sonradan başka bir koda taşınabilir, commit taşınamaz.
 name: Sürüm
 
 on:
@@ -17,8 +20,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: taiki-e/create-gh-release-action@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: taiki-e/create-gh-release-action@045e5c0ed9c50cc1f96de7e891a09ad3daea245f # v1.12.0
         with:
           changelog: CHANGELOG.md
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -45,8 +48,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: taiki-e/upload-rust-binary-action@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         with:
           bin: veylog
           target: ${{ matrix.target }}
