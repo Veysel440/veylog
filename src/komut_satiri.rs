@@ -65,11 +65,13 @@ pub enum Bicim {
     Json,
     /// GitHub issue ve PR'larına yapıştırmak için.
     Markdown,
+    /// Tarayıcıda açılan, tek dosyalık, çevrimdışı rapor.
+    Html,
 }
 
 impl Bicim {
     /// Bütün biçimler. Yardım metni ve hata mesajları bu listeden üretilir.
-    pub const HEPSI: [Bicim; 3] = [Bicim::Metin, Bicim::Json, Bicim::Markdown];
+    pub const HEPSI: [Bicim; 4] = [Bicim::Metin, Bicim::Json, Bicim::Markdown, Bicim::Html];
 
     /// Komut satırındaki Türkçe adı.
     pub fn ad(self) -> &'static str {
@@ -77,6 +79,7 @@ impl Bicim {
             Bicim::Metin => "metin",
             Bicim::Json => "json",
             Bicim::Markdown => "markdown",
+            Bicim::Html => "html",
         }
     }
 
@@ -104,6 +107,10 @@ impl Bicim {
             Bicim::Markdown => lang::pick(
                 "GitHub issue ve PR'larına yapıştırmak için",
                 "to paste into GitHub issues and PRs",
+            ),
+            Bicim::Html => lang::pick(
+                "tarayıcıda açılan tek dosya; internet gerekmez",
+                "one file to open in a browser, works offline",
             ),
         }
     }
@@ -830,8 +837,8 @@ Live watching (text format only; cannot be used with --compare or --fail-on):
                           {en_uzun_aralik}.
                           [default: {aralik}]
 
-Interactive interface (needs a terminal; cannot be used with -, --format json or markdown,
---fail-on, --compare or --spikes):
+Interactive interface (needs a terminal; text format only; cannot be used with -, --fail-on,
+--compare or --spikes):
       --tui               Read the log once and browse its patterns with the keyboard:
                           search patterns, exceptions, files and functions, change the
                           order, open the details of an error. Shows every pattern unless
@@ -862,6 +869,7 @@ Examples:
   veylog --sort newest --all storage/logs/laravel.log
   veylog --format json --all storage/logs/laravel.log | jq '.patterns.rows[0]'
   veylog --format markdown storage/logs/laravel.log > report.md
+  veylog --format html --all --compare 15:00 storage/logs/laravel.log > report.html
   veylog --compare 15:00 storage/logs/laravel.log
   veylog --compare 15:00 --fail-on new,increased storage/logs/laravel.log
   veylog --spikes 1 storage/logs/laravel.log
@@ -944,7 +952,7 @@ Canlı izleme (yalnızca metin biçiminde; --karsilastir ve --hata-ver ile kulla
                           arası.
                           [varsayılan: {aralik}]
 
-Etkileşimli arayüz (terminal gerektirir; -, --bicim json ya da markdown, --hata-ver,
+Etkileşimli arayüz (terminal gerektirir; yalnızca metin biçiminde; -, --hata-ver,
 --karsilastir ve --ani-artis ile kullanılamaz):
       --arayuz            Logu bir kez oku, kalıplarında klavyeyle gezin: kalıp, istisna,
                           dosya ve fonksiyonda ara, sırayı değiştir, bir hatanın ayrıntısını
@@ -978,6 +986,7 @@ ve --bitis zamanları raporun saat dilimindedir. JSON çıktısı her dilde ayn�
   veylog --siralama yeni --hepsi storage/logs/laravel.log
   veylog --bicim json --hepsi storage/logs/laravel.log | jq '.patterns.rows[0]'
   veylog --bicim markdown storage/logs/laravel.log > rapor.md
+  veylog --bicim html --hepsi --karsilastir 15:00 storage/logs/laravel.log > rapor.html
   veylog --karsilastir 15:00 storage/logs/laravel.log
   veylog --karsilastir 15:00 --hata-ver yeni,artan storage/logs/laravel.log
   veylog --ani-artis 1 storage/logs/laravel.log
@@ -1456,6 +1465,7 @@ mod testler {
                 "--format markdown",
                 "--format markdown",
             ),
+            (&["--format", "html"], "--format html", "--format html"),
             (&["--fail-on", "error"], "--fail-on", "--fail-on"),
             (&["--compare", "15:00"], "--karsilastir", "--compare"),
             (&["--spikes", "5"], "--ani-artis", "--spikes"),
@@ -1670,12 +1680,16 @@ mod testler {
             (&["-b", "markdown", "a.log"], Bicim::Markdown),
             (&["--biçim=json", "a.log"], Bicim::Json),
             (&["-bmetin", "a.log"], Bicim::Metin),
+            (&["--format", "html", "a.log"], Bicim::Html),
+            (&["--format=html", "a.log"], Bicim::Html),
+            (&["a.log", "-b", "HTML"], Bicim::Html),
+            (&["--bicim", "html", "a.log"], Bicim::Html),
         ] {
             assert_eq!(ozet(argumanlar).bicim, beklenen, "{argumanlar:?}");
         }
         assert_eq!(
             hata(&["--bicim", "xml", "a.log"]).to_string(),
-            "--bicim için geçersiz değer \"xml\": şunlardan biri olmalı: metin, json, markdown"
+            "--bicim için geçersiz değer \"xml\": şunlardan biri olmalı: metin, json, markdown, html"
         );
     }
 
@@ -1762,6 +1776,15 @@ mod testler {
             hata(&["--izle", "-b", "markdown", "a.log"]).to_string(),
             "-b markdown ile --izle birlikte kullanılamaz: izleme yalnızca metin biçimindedir"
         );
+        for argumanlar in [
+            &["--izle", "--bicim", "html", "a.log"][..],
+            &["a.log", "--bicim", "html", "--izle"],
+        ] {
+            assert_eq!(
+                hata(argumanlar).to_string(),
+                "--bicim html ile --izle birlikte kullanılamaz: izleme yalnızca metin biçimindedir"
+            );
+        }
         // Metin biçimi açıkça verilebilir
         assert!(
             ozet(&["--izle", "--bicim", "metin", "a.log"])
@@ -2296,7 +2319,7 @@ mod testler {
             ),
             (
                 &["--format", "xml", "a.log"],
-                "invalid value \"xml\" for --format: must be one of: text, json, markdown",
+                "invalid value \"xml\" for --format: must be one of: text, json, markdown, html",
             ),
             (
                 &["--location", "x", "a.log"],

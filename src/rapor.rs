@@ -6,7 +6,7 @@
 //! alt grupları iki şeye göre birleştirir: Drain'deki küme numaraları ve parmak izleri. Aynı
 //! kalıptaki kayıtlar kodun farklı yerlerinden geliyorsa böylece ayrı satırlarda görünür.
 //!
-//! Özet (`Ozet`) bir kez hesaplanır; metin, JSON ve Markdown çıktıları aynı özeti yazar.
+//! Özet (`Ozet`) bir kez hesaplanır; bütün çıktı biçimleri aynı özeti yazar.
 //! `--karsilastir` verildiyse özet, logun iki yarısının karşılaştırmasını da içerir
 //! (`karsilastirma` modülü); `--ani-artis` verildiyse kalıpların olağan seviyesinden sıçradığı
 //! anları (`ani_artis` modülü).
@@ -604,8 +604,8 @@ fn liste_yaz(ogeler: &[String], sinir: usize) -> String {
     }
 }
 
-/// Raporun bütün bilgileri. Bir kez hesaplanır; metin, JSON ve Markdown çıktıları aynı özeti
-/// farklı biçimlerde yazar. Böylece üç biçimdeki sayılar hep aynıdır.
+/// Raporun bütün bilgileri. Bir kez hesaplanır; metin, JSON, Markdown ve HTML çıktıları
+/// aynı özeti yazar. Böylece bütün biçimlerdeki sayılar aynıdır.
 pub struct Ozet {
     /// Dosyanın yolu, ekranda gösterileceği haliyle.
     pub dosya: String,
@@ -1089,7 +1089,7 @@ pub fn ani_artis_basligi(ani_artislar: &AniArtislar) -> String {
 /// Bir artışın açıklaması: "16:10–16:20 arası 6 kayıt". Artış birden çok dilime yayılıyorsa
 /// zirvesi de yazılır: "16:10–16:40 arası 3 dilimde 25 kayıt, zirve 16:20–16:30". İngilizcede
 /// "6 records in 16:10–16:20", "25 records in 16:10–16:40 (3 slices), peak 16:20–16:30".
-fn ani_artis_aciklamasi(artis: &AniArtis, gosterim: ZamanGosterimi) -> String {
+pub fn ani_artis_aciklamasi(artis: &AniArtis, gosterim: ZamanGosterimi) -> String {
     let aralik = dilim_araligi(artis.baslangic, artis.bitis, gosterim);
     let kayit = lang::counted(artis.kayit_sayisi, "kayıt", "record", "records");
     if artis.dilim_sayisi == 1 {

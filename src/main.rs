@@ -12,6 +12,7 @@ mod distinct;
 mod drain;
 mod filtre;
 mod gate;
+mod html;
 mod istisna_metni;
 mod izle;
 mod json;
@@ -138,6 +139,7 @@ fn main() {
         Bicim::Metin => rapor::metin_yaz(&mut cikti, &ozet),
         Bicim::Json => json::yaz(&mut cikti, &ozet),
         Bicim::Markdown => markdown::yaz(&mut cikti, &ozet),
+        Bicim::Html => html::yaz(&mut cikti, &ozet),
     };
     // Tamponda kalan son satırlar `flush` ile yazılır; varsa hatası da burada ortaya çıkar.
     // `and_then`: yazma başarılıysa flush'ı da dene, ilk hatayı döndür.
