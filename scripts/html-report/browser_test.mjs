@@ -134,7 +134,7 @@ const rows = () =>
         level: row.cells[1].textContent,
         pattern: row.querySelector("code").textContent,
         last: row.querySelectorAll("time")[1].dateTime,
-        place: row.cells[5].textContent,
+        place: row.querySelector(".place").textContent,
       })),
   );
 const counts = async () => (await rows()).map((row) => row.count);
@@ -205,8 +205,8 @@ const manyGroups = (count) =>
     return `[${time}] local.ERROR: Failed {"exception":"[object] (RuntimeException(code: 0): Failed at /var/www/shop/app/Service${at}.php:7)\n[stacktrace]\n${frame}\n"}\n`;
   }).join("");
 
-const LIGHT = "rgb(245, 247, 248)";
-const DARK = "rgb(13, 17, 23)";
+const LIGHT = "rgb(239, 238, 241)";
+const DARK = "rgb(26, 18, 22)";
 const SAMPLE = "ornekler/laravel.log";
 
 const tests = {
@@ -427,13 +427,22 @@ const tests = {
     assert.equal(await inPage(() => document.querySelectorAll("#group-table details[open]").length), 0);
     await size(1440, 900);
 
-    // It stays on the screen with the list and ends with it
+    // It stays on the screen with the list, and beside the sections below it
     await inPage(() => document.querySelector("#group-table tbody tr:nth-child(18)").scrollIntoView({ block: "center" }));
-    const top = await inPage(() => document.getElementById("panel").getBoundingClientRect().top);
-    assert.ok(top >= 0 && top < 60, `${top}`);
+    const seen = () =>
+      inPage(() => {
+        const box = document.querySelector("#panel code").getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= innerHeight && box.right <= document.querySelector("main").getBoundingClientRect().left;
+      });
+    assert.ok(await seen());
     assert.ok(await inPage(() => document.querySelector("#group-table thead th").getBoundingClientRect().top === 0));
     await inPage(() => document.getElementById("comparison").scrollIntoView());
-    assert.ok(await inPage(() => document.getElementById("panel").getBoundingClientRect().bottom <= document.getElementById("comparison").getBoundingClientRect().top));
+    assert.ok(await seen());
+    // On a low screen the field scrolls by itself: the last detail can be reached
+    await size(1280, 600);
+    await inPage(() => document.querySelector("#panel dl div:last-child").scrollIntoView());
+    assert.ok(await inPage(() => document.querySelector("#panel dl div:last-child").getBoundingClientRect().bottom <= innerHeight));
+    await size(1440, 900);
   },
 
   async "500, 501 and 20000 groups: the panel and the numbers beyond the first part"() {
@@ -579,9 +588,15 @@ const tests = {
           if (ratio < 3) weak.push(`${name} ${ratio.toFixed(2)}`);
         };
         for (const control of document.querySelectorAll("input, select, #reset"))
-          against(`border of ${control.id}`, getComputedStyle(control).borderTopColor, control.parentElement);
-        const marked = document.querySelector(".selected > *");
-        against("mark", getComputedStyle(marked).boxShadow.match(/rgb\([^)]*\)/)[0], marked);
+          against(`border of ${control.id}`, getComputedStyle(control).borderBottomColor, control.parentElement);
+        const marked = document.querySelector(".selected summary");
+        against("mark", getComputedStyle(marked, "::before").color, marked);
+        // The weave: the thread of every row, and the motif on its ground
+        for (const thread of document.querySelectorAll(".lane line:not([stroke])")) {
+          if (thread.checkVisibility()) against(`thread ${thread.getAttribute("class")}`, getComputedStyle(thread).stroke, thread.parentElement);
+        }
+        for (const line of document.querySelectorAll("#t-err .ground, #t-crit .ground, #t-note .ground, #t-info .ground, #t-debug .ground"))
+          against(`ground ${line.getAttribute("class")}`, getComputedStyle(line).fill, document.body);
         for (const element of document.querySelectorAll("#search, .selected summary, #more button")) {
           if (!element.checkVisibility()) continue;
           element.focus({ focusVisible: true });
@@ -641,7 +656,7 @@ const tests = {
     assert.equal(await inPage(() => document.querySelectorAll("img, code b, script:not(:last-child)").length), 0);
     assert.equal((await rows())[0].pattern, nasty);
     assert.equal((await panel()).pattern, nasty);
-    assert.equal(await inPage(() => document.querySelectorAll("#panel :not(h3, p, code, dl, dt, dd, div)").length), 0);
+    assert.equal(await inPage(() => document.querySelectorAll("#panel :not(h2, p, code, dl, dt, dd, div, wbr)").length), 0);
     // Even markup that got in could not run: the policy allows one script
     await inPage(() => {
       const script = document.createElement("script");

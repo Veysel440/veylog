@@ -43,7 +43,6 @@
 
     // With room for it the details of one group are beside the list, on paper and on a small
     // screen they are in its row. The panel holds a copy of the selected row's texts only.
-    const split = byId("split");
     const panel = byId("panel");
     const panelBody = byId("panel-body");
     const wide = matchMedia("screen and (min-width: 1200px)");
@@ -53,7 +52,11 @@
     let chosen = false;
     const add = (parent, tag, text, name = "") => {
       const element = document.createElement(tag);
-      element.textContent = text;
+      // A path or a class breaks after one of its parts, not in the middle of a name
+      text.split(/(?<=[/\\])/).forEach((part, at) => {
+        if (at > 0) element.append(document.createElement("wbr"));
+        element.append(part);
+      });
       element.className = name;
       parent.append(element);
     };
@@ -66,10 +69,15 @@
       add(panelBody, "p", label.textContent, label.className);
       add(panelBody, "code", cells[2].querySelector("code").textContent);
       const list = document.createElement("dl");
-      add(list, "dt", table.tHead.rows[0].cells[0].textContent);
-      add(list, "dd", cells[0].textContent);
-      for (const { tagName, textContent } of cells[2].querySelector("dl").children)
-        add(list, tagName, textContent);
+      const fact = (name, value) => {
+        const pair = document.createElement("div");
+        add(pair, "dt", name);
+        add(pair, "dd", value);
+        list.append(pair);
+      };
+      fact(table.tHead.rows[0].cells[0].textContent, cells[0].textContent);
+      for (const name of cells[2].querySelectorAll("dt"))
+        fact(name.textContent, name.nextElementSibling.textContent);
       panelBody.append(list);
     };
     const select = (row, byReader) => {
@@ -95,7 +103,7 @@
       const row = chosen ? selected : null;
       select(null, false);
       docked = beside;
-      split.classList.toggle("docked", docked);
+      document.body.classList.toggle("docked", docked);
       panel.hidden = !docked;
       if (docked) for (const open of body.querySelectorAll("details[open]")) open.open = false;
       else if (row) row.element.querySelector("details").open = true;
