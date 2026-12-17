@@ -100,9 +100,21 @@ fn text(app: &mut App, width: u16, height: u16) -> String {
     screen(app, width, height).join("\n")
 }
 
-/// The row with the `>` mark.
+/// A row without the woven edge, if it has one.
+fn uncovered(row: &str) -> &str {
+    const STITCHES: &str = "▛▜▙▟▚▞▀╋▘▗━ ";
+    let mut letters = row.chars();
+    let edge = letters.by_ref().take(2).all(|one| STITCHES.contains(one));
+    match letters.next() {
+        Some(' ') if edge => letters.as_str(),
+        _ => row,
+    }
+}
+
+/// The row with the `>` mark, from the mark on.
 fn marked(rows: &[String]) -> &str {
-    let marked: Vec<&String> = rows.iter().filter(|row| row.starts_with('>')).collect();
+    let uncovered_rows = rows.iter().map(|row| uncovered(row));
+    let marked: Vec<&str> = uncovered_rows.filter(|row| row.starts_with('>')).collect();
     assert_eq!(marked.len(), 1, "{rows:#?}");
     marked[0]
 }
@@ -257,7 +269,7 @@ fn every_sort_order_is_the_order_of_the_report() {
 }
 
 #[test]
-fn top_limits_the_rows_of_every_order() {
+fn top_limits_the_uncovered_rowsof_every_order() {
     let summary = report(
         SAMPLE_LOG,
         &RaporAyarlari {
@@ -453,8 +465,15 @@ fn layouts() {
     // The names of the panels are on the line that was there before; the list has the keys
     assert!(rows[2].starts_with("━[Kalıplar]━"), "{}", rows[2]);
     assert!(rows[2].contains("━┬─ Ayrıntı ─"), "{}", rows[2]);
-    assert!(rows[3].starts_with("  Adet  Seviye") && rows[3].contains("│ Kayıt      2"));
-    assert!(marked(&rows).starts_with(">    2  CRITICAL   17:06:45  Redis"));
+    assert!(rows[3].starts_with("▛▜   Adet  Seviye") && rows[3].contains("│ Kayıt      2"));
+    assert!(rows[3].contains("Son       İlk → son "), "{}", rows[3]);
+    // The thread of the row, and the row reaches its details
+    let row = marked(&rows);
+    assert!(
+        row.starts_with(">    2  CRITICAL   17:06:45  ·········◆··  Redis"),
+        "{row}"
+    );
+    assert!(row.contains("…► Seviye     CRITICAL"), "{row}");
     let exception = "│ İstisna    RedisException";
     assert!(rows.iter().any(|row| row.contains(exception)), "{rows:#?}");
     assert!(rows[35].ends_with("? Yardım  q Çık"), "{}", rows[35]);
@@ -486,7 +505,7 @@ fn layouts() {
     let rows = screen(&mut app, 40, 10);
     assert!(rows[2].starts_with("━[Ayrıntı]━"), "{rows:#?}");
     assert!(rows.iter().any(|row| row.contains("RedisException")));
-    assert!(rows.iter().all(|row| !row.starts_with('>')));
+    assert!(rows.iter().all(|row| !uncovered(row).starts_with('>')));
     // The rest can be scrolled to
     assert!(rows[8].ends_with('↓'), "{rows:#?}");
     press(&mut app, &[Key::End]);
@@ -525,7 +544,8 @@ fn tab_changes_the_panel_the_keys_act_on() {
         assert_eq!(app.mode, Mode::Detail, "{size}");
         // The list stays, with the same row marked: only the focus has moved
         let detail = screen(&mut app, width, height);
-        assert_eq!(marked(&detail)[..40], marked(&list)[..40], "{size}");
+        let start = |rows| marked(rows).chars().take(40).collect::<String>();
+        assert_eq!(start(&detail), start(&list), "{size}");
         let shown = detail.join("\n");
         assert!(shown.contains("[Ayrıntı]━"), "{size}\n{shown}");
         assert!(!shown.contains("[Kalıplar]"), "{size}\n{shown}");
@@ -609,7 +629,7 @@ fn only_lines_are_faint() {
         terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
         for cell in terminal.backend().buffer().content() {
             if cell.modifier.contains(Modifier::DIM) {
-                assert!(["─", "│", "┬"].contains(&cell.symbol()), "{cell:?}");
+                assert!(["─", "│", "┬", "·"].contains(&cell.symbol()), "{cell:?}");
             }
         }
     }
@@ -769,7 +789,7 @@ fn log_text_cannot_control_the_terminal() {
     let shown = text(&mut app, 120, 36);
     assert!(shown.contains("kötü␛[31m␊ad.log"), "{shown}");
     // The list too says that the characters are there; Ratatui alone would drop them silently
-    let rows = screen(&mut app, 120, 36);
+    let rows = screen(&mut app, 160, 36);
     assert!(marked(&rows).contains("␛[2Jsilindi tab\\u{9b}31m\\u{202e}ters"));
     assert!(shown.contains("␛[2Jsilindi␉tab"), "{shown}");
     assert!(shown.contains("K␛]0;baslik␇otu.php:5"), "{shown}");
@@ -787,7 +807,7 @@ fn long_unicode_text_fits_its_column() {
     for width in 24..130 {
         let rows = screen(&mut app, width, 24);
         // `…` says that the text continues; it is not cut off by the edge
-        let row = marked(&rows).split('│').next().unwrap();
+        let row = marked(&rows).split('►').next().unwrap();
         assert!(row.contains('…'), "{width}: {row}");
     }
     // The details show all of it, here on the whole screen
@@ -829,14 +849,87 @@ fn the_selected_row_is_marked_and_highlighted() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer[(0, 4)].symbol(), ">");
-    for x in 0..80 {
+    // The woven edge is left of it and stays as it is
+    assert!(!buffer[(0, 4)].modifier.contains(Modifier::REVERSED));
+    assert_eq!(buffer[(3, 4)].symbol(), ">");
+    for x in 3..80 {
         let style = Modifier::REVERSED | Modifier::BOLD;
         assert!(buffer[(x, 4)].modifier.contains(style), "{x}");
         // One style: red would be hard to read on the reversed background
         assert_eq!(buffer[(x, 4)].fg, Color::Reset, "{x}");
         assert!(!buffer[(x, 5)].modifier.contains(Modifier::REVERSED), "{x}");
     }
+}
+
+/// The edge is the distribution of the records: every level that has any, in order, and the rows in
+/// proportion.
+#[test]
+fn the_edge_is_woven_from_the_levels() {
+    let mut log = String::new();
+    for (level, count) in [("CRITICAL", 1), ("ERROR", 60), ("INFO", 139)] {
+        for _ in 0..count {
+            log += &record("10:00:00", level, "bir");
+        }
+    }
+    let summary = report(&log, &all_rows());
+    let stripes = |width, height| {
+        let rows = screen(&mut App::new(&summary), width, height);
+        let edge = |row: &String| match row.chars().next() {
+            Some('▛' | '▙') => 'C',
+            Some('▚' | '▞') => 'E',
+            Some('▘' | '▗') => 'I',
+            _ => '-',
+        };
+        rows[3..].iter().map(edge).collect::<String>()
+    };
+    // 33 rows: one for each level, the other 30 by the share
+    let expected = ["C", &"E".repeat(10), &"I".repeat(22)].concat();
+    assert_eq!(stripes(120, 38), expected + "--");
+    // One line less than levels: no edge rather than a wrong one
+    assert!(!stripes(120, 7).contains(['C', 'E', 'I']));
+    // Nor where the list is narrow, or there is nothing to weave
+    assert!(!stripes(50, 30).contains(['C', 'E', 'I']));
+    let empty = report("", &all_rows());
+    let rows = screen(&mut App::new(&empty), 120, 36);
+    assert!(
+        rows[3..34]
+            .iter()
+            .all(|row| !row.starts_with(['▛', '▚', '▘', '━']))
+    );
+}
+
+/// A thread goes from the first record of its group to the last one, on one axis for all.
+#[test]
+fn threads_show_when_the_records_were() {
+    let log = [
+        record("10:00:00", "ERROR", "bir"),
+        record("11:30:00", "WARNING", "orta"),
+        record("11:30:00", "INFO", "uzun"),
+        record("13:00:00", "INFO", "uzun"),
+        record("13:00:00", "ERROR", "son"),
+    ]
+    .concat();
+    let summary = report(&log, &all_rows());
+    let rows = screen(&mut App::new(&summary), 120, 36);
+    let thread = |name: &str| {
+        let row = rows.iter().find(|row| row.contains(name)).unwrap();
+        let cells: Vec<char> = row.chars().collect();
+        // Edge, count, level and time come before it
+        cells[32..44].iter().collect::<String>()
+    };
+    assert_eq!(thread("  bir"), "◆···········");
+    assert_eq!(thread("  orta"), "······◆·····");
+    assert_eq!(thread("  uzun"), "······━━━━━━");
+    assert_eq!(thread("  son"), "···········◆");
+
+    // All at one moment: in the middle, and no division by zero
+    let summary = report(&record("10:00:00", "ERROR", "tek"), &all_rows());
+    let rows = screen(&mut App::new(&summary), 120, 36);
+    assert!(marked(&rows).contains(" ······◆·····  tek"), "{rows:#?}");
+
+    // The pattern comes first: on a narrow screen there are no threads
+    let shown = text(&mut App::new(&sample()), 60, 20);
+    assert!(!shown.contains('◆') && !shown.contains("→"), "{shown}");
 }
 
 #[test]
