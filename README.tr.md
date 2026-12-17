@@ -112,8 +112,12 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   kalıp, istisna, dosya ve fonksiyonda arama, sırayı değiştirme, bir hatanın ayrıntısı.
   `--izle` ile ekran logu izler. Maskelenmemiş örnek mesaj siz isteyene kadar gizlidir
   ([tuşlar ve sınırlar](#etkileşimli-arayüz)).
-- **Üç çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub
-  issue'larına yapıştırmak için Markdown.
+- **HTML rapor.** `--bicim html` raporu tarayıcıda internetsiz açılan tek bir dosya olarak
+  yazar: arama, seviye filtresi, sıralanabilen sütunlar ve ayrıntılar; açık ve koyu tema;
+  telefon ve baskı. Örnek mesajlar ve yığın izleri dosyaya konmaz
+  ([dosyada ne var](#html-rapor)).
+- **Dört çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub
+  issue'larına yapıştırmak için Markdown, tarayıcı için HTML.
 - **İki dil.** Arayüz varsayılan olarak İngilizce; `--dil tr` (ya da `VEYLOG_LANG=tr`, Türkçe
   adıyla `VEYLOG_DIL=tr`) yardımı, raporu ve bütün mesajları Türkçe yazar. Her seçeneğin
   İngilizce adı da geçerlidir (`--last 2h`, `--format json`). JSON çıktısı her dilde aynıdır:
@@ -178,6 +182,7 @@ baytları olduğu gibi aktarır. 5.1'de yönlendirme `cmd` ile yapılabilir:
 
 ```powershell
 cmd /c "veylog --bicim markdown storage\logs\laravel.log > rapor.md"
+cmd /c "veylog --dil tr --bicim html storage\logs\laravel.log > rapor.html"
 ```
 
 ### Cargo ile
@@ -214,7 +219,7 @@ veylog [SEÇENEKLER] <log-dosyası>
 | `-n`, `--ilk <sayı>` | Tabloda gösterilecek satır sayısı. | 10 |
 | `--hepsi` | Tablonun tamamını göster. | |
 | `-s`, `--siralama <ölçüt>` | Tablonun sırası: `onem`, `adet` ya da `yeni`. | `onem` |
-| `-b`, `--bicim <ad>` | Çıktının biçimi: `metin`, `json` ya da `markdown`. | `metin` |
+| `-b`, `--bicim <ad>` | Çıktının biçimi: `metin`, `json`, `markdown` ya da `html`. | `metin` |
 | `-k`, `--karsilastir <zaman>` | Logu bu anda ikiye böl ve iki yarıyı karşılaştır. Zaman: `15:00`, `15:00:30`, `2026-10-24` ya da `"2026-10-24 15:00"`. | |
 | `-a`, `--ani-artis <dakika>` | Logu bu uzunlukta dilimlere böl; her kalıbın WARNING ve üstündeki kayıtlarının olağan seviyesinden sıçradığı anları bul (1–1440). | |
 | `--seviye <seviye>` | Yalnızca bu seviye ve üstündeki kayıtlar: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`. | |
@@ -227,7 +232,7 @@ veylog [SEÇENEKLER] <log-dosyası>
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
 | `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir) ya da `ani-artis` (`--ani-artis` gerekir). `--izle` ile kullanılamaz. | |
 | `--aralik <süre>` | İzlemede girdiye bu sıklıkla bak; raporu en sık bu kadarda bir çiz. Süre `--son` gibi, `ms` de olur (`500ms`); 100 ms ile 1 sa arası. | `2sn` |
-| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json` ya da `markdown`, `--hata-ver`, `--karsilastir` ve `--ani-artis` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
+| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json`, `markdown` ya da `html`, `--hata-ver`, `--karsilastir` ve `--ani-artis` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
 | `--dil <dil>` | Arayüzün dili: `en` ya da `tr`. `VEYLOG_LANG` (ya da `VEYLOG_DIL`) ortam değişkeniyle de seçilir. | `en` |
 | `-h`, `--yardim` | Yardımı göster (`--help` da olur). | |
 | `-V`, `--surum` | Sürümü göster (`--version` da olur). | |
@@ -546,6 +551,31 @@ veylog --bicim json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 `--bicim markdown` aynı özeti GitHub issue ve PR açıklamalarına yapıştırılabilecek tablolar
 olarak yazar. Alanların hepsi [çıktı biçimleri](docs/cikti-bicimleri.md) belgesinde.
 
+### HTML rapor
+
+```bash
+veylog --dil tr --bicim html --hepsi storage/logs/laravel.log > rapor.html
+veylog --dil tr --bicim html --hepsi --karsilastir 15:00 laravel.log > dagitim.html
+veylog --dil tr --bicim html --ani-artis 5 --hata-ver ani-artis laravel.log > artis.html   # kod yine 3
+```
+
+Dosyayı tarayıcıyla açın. Rapor canlı bir sayfa değil, logun bir andaki özetidir ve başka hiçbir
+şeye ihtiyacı yoktur: stil ve betik dosyanın içindedir, hiçbir adrese bağlanmaz, içerik
+güvenlik politikası yalnızca bu iki parçaya izin verir. JavaScript kapalıyken de raporun tümü
+okunur; yalnızca arama, filtre, sıralama ve tema seçimi olmaz.
+
+- **İçinde ne var.** Aynı seçeneklerle öteki biçimlerin verdiği sayılar. Hangi satırların
+  yazılacağını `--ilk` (varsayılan 10) ve `--hepsi` belirler; dışarıda kalan varsa sayfa söyler.
+  Arama yalnızca dosyadaki satırlara bakar. Sayfadaki seviye filtresi grubu en yüksek
+  seviyesiyle birebir seçer; `--seviye` ise o seviye *ve üstündeki* kayıtları seçer.
+- **İçinde ne yok.** Örnek mesajlar, `<*>` yerine gelen değerler, yığın izleri, logun klasörü ve
+  proje dışındaki klasörler (`/home/ali/app/Cart.php` yerine `…/Cart.php`).
+- **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı gibi değerleri değiştirir ama
+  anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı kalıpta
+  kalır.
+- **Boyut.** Varsayılan 10 satırla yaklaşık 24 KB. 20.000 gruplu bir rapor (`--hepsi`) 17 MB
+  tutar ve yaklaşık iki saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
+
 ## Nasıl çalışır
 
 ```text
@@ -556,7 +586,7 @@ laravel.log
   → parmak izi        24 grup
   → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
-  → özet              metin, JSON ya da Markdown
+  → özet              metin, JSON, Markdown ya da HTML
 ```
 
 1. **Kayıtlara ayırma.** `[2026-10-24 14:03:11] production.ERROR: ...` başlığı (ya da
@@ -629,9 +659,11 @@ eklenmeden önce aynı log yaklaşık bir dakika sürüyor ve 40 bin satırlık 
 
 ## Kalite
 
-- **Testler:** 386 birim testi her modülü ayrı ayrı, 54 uçtan uca test derlenmiş programı
+- **Testler:** 506 birim testi her modülü ayrı ayrı, 72 uçtan uca test derlenmiş programı
   çalıştırıp kullanıcının gördüğünü sınar: çıktı metinleri karakter karakter, JSON
-  serde_json ile ayrıştırılarak, Markdown tablosu satır satır.
+  serde_json ile ayrıştırılarak, Markdown tablosu satır satır, HTML rapor öğe öğe ve JSON
+  raporuyla karşılaştırılarak. `scripts/html-report/browser_test.mjs` HTML raporu gerçek bir
+  Chrome'da kullanır; elle çalıştırılır.
 - **Referans karşılaştırmaları:** yukarıdaki tabloda. Kümeleme gerçek ve sentetik loglarda
   [Drain3](https://github.com/logpai/Drain3) ile birebir aynı kümeleri veriyor; esnek eşik
   yalnızca eşiği gevşeten farklılıklarda ayrılır
@@ -713,13 +745,20 @@ src/
 ├── stats.rs         binom dağılımının kuyruğu; seyrek dizilerde medyan ve MAD
 ├── datetime.rs      tarih ve saat hesapları, saat dilimleri
 ├── json.rs          JSON çıktısı
-└── markdown.rs      Markdown çıktısı
+├── markdown.rs      Markdown çıktısı
+└── html/            HTML çıktısı
+    ├── mod.rs       belge; parça parça yazılır
+    ├── escape.rs    logdan gelen metnin kaçırılması
+    ├── report.js    sayfadaki arama, filtre, sıralama ve tema
+    └── style.css    açık ve koyu tema, dar ekran, baskı
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
+tests/html.rs        HTML rapor: sayıları, yapısı ve içinde olmaması gerekenler
 tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu
 benches/             criterion ölçümleri: üretilen iş yüklerinde maskeleme ve Drain, program uçtan uca
 examples/            workload_dump: ölçüm iş yüklerini dosyaya yazar
-scripts/             measure_memory.sh: programın süresi ve en yüksek belleği (Linux)
+scripts/             measure_memory.sh: programın süresi ve en yüksek belleği (Linux);
+                     html-report/browser_test.mjs: HTML rapor gerçek bir Chrome'da
 docs/                ayrıntılı belgeler (docs/benchmarks.md İngilizce)
 ornekler/            kurgusal örnek loglar
 ```

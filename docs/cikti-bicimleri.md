@@ -1,6 +1,6 @@
 # Çıktı biçimleri
 
-Özet bir kez hesaplanır, sonra istenen biçimde yazılır; bu yüzden üç biçimdeki sayılar hep
+Özet bir kez hesaplanır, sonra istenen biçimde yazılır; bu yüzden dört biçimdeki sayılar hep
 aynıdır. `--ilk` ve `--siralama` her biçimde geçerlidir. Örneklerdeki çıktılar Türkçe
 arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--dil tr` ya da
 `VEYLOG_LANG=tr` ile alınır.
@@ -10,8 +10,9 @@ arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--
 | Metin | varsayılan | Terminalde okumak |
 | JSON | `--bicim json` | Betikler, `jq`, CI adımları |
 | Markdown | `--bicim markdown` | GitHub issue ve PR açıklamaları |
+| HTML | `--bicim html` | Tarayıcıda okumak, aramak, paylaşmak |
 
-Metin ve Markdown seçili dilde yazılır (varsayılan İngilizce; `--dil tr` ile başlıklar,
+Metin, Markdown ve HTML seçili dilde yazılır (varsayılan İngilizce; `--dil tr` ile başlıklar,
 etiketler, ondalık ayracı, süre birimleri ve yer tutucular Türkçe: `<NUM>` yerine `<SAYI>`).
 JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer tutucular
 ([arayüz dili](nasil-calisir.md#arayüz-dili)).
@@ -379,3 +380,48 @@ Markdown'da logdan gelen metin için üç tuzak var; üçü de GitHub'ın ayrı�
 Ayrıca CR, Markdown'da da satır sonudur ve tablonun satırını ikiye böler; kontrol
 karakterleri bu yüzden önce sembollere çevrilir
 ([terminal güvenliği](nasil-calisir.md#terminal-güvenliği)).
+
+## HTML
+
+`--bicim html` raporu tek bir dosya olarak standart çıktıya yazar; dosyaya yönlendirip
+tarayıcıyla açın:
+
+```text
+$ veylog --dil tr --bicim html --hepsi --karsilastir 15:00 laravel.log > rapor.html
+```
+
+Windows PowerShell 5.1 yönlendirilen çıktıyı yeniden kodlar; orada
+`cmd /c "veylog … > rapor.html"` kullanın.
+
+Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar standart hataya gider;
+`--hata-ver` koşulu tutunca belge yine tam yazılır ve program 3 koduyla biter. `--izle` ve
+`--arayuz` ile birlikte kullanılamaz (kod 2).
+
+### Sayfa
+
+- Üstte dosyadaki kayıt, filtreye uyan kayıt, ERROR ve üstü kayıt ve grup sayıları ile
+  seviye dağılımı durur. Arama ve filtre bu sayıları değiştirmez.
+- Grup tablosu yazıldığı sırayla gelir; `Adet`, `Seviye`, `İlk` ve `Son` başlıkları sıralar,
+  ikinci basış yönü çevirir. Eşit satırlar raporun sırasını korur; zamanlar ekranda kısa
+  yazılsa da tam tarihle sıralanır.
+- Arama kalıpta, istisnada, dosyada ve fonksiyonda düz metin arar. `I`, `ı`, `İ` ve `i` iki dilde
+  de aynı harf sayılır; bir kelimenin hangi dilde olduğu bilinemez.
+- Sayfanın seviye filtresi birebir eşleşir: `ERROR`, en yüksek seviyesi ERROR olan gruplardır.
+  Komut satırındaki `--seviye error` ise ERROR ve üstündeki kayıtları seçer.
+- 500'den uzun tablo 500'er satır listelenir; arama ve sıralama yine bütün satırlarla yapılır.
+- `--ilk` dışarıda bırakırsa o satırlar dosyada hiç yoktur; sayfa kaçının olmadığını yazar.
+- JavaScript kapalıyken bütün satırlar ve ayrıntılar görünür, denetimler gizli kalır.
+
+### Gizlilik ve güvenlik
+
+Dosyaya konmayanlar: örnek mesajlar, `<*>` konumlarının değerleri, yığın izleri, logun
+klasörü (yalnızca adı yazılır), proje kökünün dışındaki klasörler (`…/Cart.php:12`). Bunun
+karşılığında HTML, Markdown'daki `Örnek` ve `Değerler` sütunlarını taşımaz.
+
+Maskeleme anonimleştirme değildir. Kalıpta kalan bir ad, sınıf ve dosya adları ya da
+tablo adları kurumunuza ait bilgi olabilir; paylaşmadan önce raporu okuyun.
+
+Logdan gelen her metin HTML için kaçırılır, kontrol ve yön değiştiren karakterler görünür
+sembollere çevrilir. Belgenin içerik güvenlik politikası (`Content-Security-Policy`) yalnızca
+özetiyle (SHA-256) tanıttığı tek stile ve tek betiğe izin verir: kaçırmada bir hata olsa bile
+logdaki bir betik çalışmaz ve sayfa dışarıya istek gönderemez.

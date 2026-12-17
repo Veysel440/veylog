@@ -17,7 +17,7 @@ laravel.log
   → parmak izi        24 grup
   → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
-  → özet              metin, JSON ya da Markdown olarak yazılır
+  → özet              metin, JSON, Markdown ya da HTML olarak yazılır
   → canlı izleme      isteğe bağlı (--izle): eklenen kayıtlar okunur, özet yeniden çizilir
 ```
 
@@ -1213,7 +1213,7 @@ kaybolması demektir. Şu üç satırlık log (␛ ve ␍ yine ham baytları gö
 [2026-10-24 10:00:02] local.INFO: Odeme tamam␍HATA: kart reddedildi
 ```
 
-Metin ve Markdown çıktısı bu yüzden logdan ve dosya adından gelen her metni temizler:
+Metin, Markdown ve HTML çıktısı bu yüzden logdan ve dosya adından gelen her metni temizler:
 
 ```text
      1  CRITICAL   10:00:00  10:00:00  Veritabani coktu

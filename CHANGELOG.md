@@ -30,6 +30,12 @@ All notable changes to this project are documented in this file. The format is b
   `--watch` the screen follows a growing or rotated file; Space pauses the screen while reading
   goes on. `--compare` and `--spikes` give a usage error with it. Adds Ratatui (with its Crossterm backend) as a dependency. Reports
   without `--tui` do not change.
+- `--format html` (`--bicim html`): the report as one self-contained HTML file for the browser,
+  in English or Turkish: totals and levels, the groups with search, level filter, sortable
+  columns and details, `--compare` and `--spikes`; light and dark theme, small screens, print. It
+  contacts no address and can be read without JavaScript. Sample messages, the values behind
+  `<*>`, stack traces and directories outside the project are not in the file. Not available
+  with `--watch` and `--tui`. Adds no dependency; the other formats do not change.
 - `--fail-on` (`--hata-ver`): exit with code `3` after writing the report if any of the given
   comma-separated conditions holds: a level (`--fail-on error`: any record at ERROR or above),
   `new` and `increased` (rows of `--compare`) or `spike` (rows of `--spikes`). The conditions
