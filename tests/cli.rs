@@ -1377,7 +1377,8 @@ fn kayitsiz_logda_filtre_sinirlari_1970_olmaz() {
         (&["--baslangic", "15:00"], "  Filtre        : 0 kayıt\n"),
     ] {
         let cikti = veylog(&[secenekler, &[yol]].concat());
-        let stdout = metin(&cikti.stdout);
+        // Dosya adındaki süreç numarası da 1970 olabilir
+        let stdout = metin(&cikti.stdout).replace(yol, "bos.log");
         assert!(
             cikti.status.success(),
             "{secenekler:?}: {}",
