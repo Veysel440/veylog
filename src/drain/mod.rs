@@ -109,8 +109,8 @@ pub use shape::token_core;
 
 use cluster::{TokenCodes, token_bounds};
 use shape::has_digit;
-use similarity::{Shapes, compare, digit_bits, passes_threshold};
-use tree::{LeafPath, Node, Position, branch_key, hash_token};
+use similarity::{Probe, Shapes, compare, digit_bits, passes_threshold};
+use tree::{LeafPath, Node, PROBE_FROM, Position, branch_key, hash_token, pattern_marks};
 
 /// The internal marker of a variable position in a pattern. It contains spaces, so it is never
 /// mistaken for a token of a message. How it is shown: `WILDCARD_DISPLAY`.
@@ -543,8 +543,22 @@ impl Drain {
         cluster.count += 1;
         if cluster.update(tokens) {
             self.changed(tokens.len());
+            self.refresh_marks(id, tokens);
         }
         id
+    }
+
+    /// The pattern of cluster `id` changed when the message joined it: the leaf's marks follow
+    /// (`Node::marks`).
+    fn refresh_marks(&mut self, id: usize, tokens: &[&str]) {
+        let marks: Vec<u32> = pattern_marks(&self.clusters[id]).collect();
+        if let Some(leaf) = self.leaf_mut(tokens)
+            && !leaf.marks.is_empty()
+            // In the order they were opened; the overflow cluster is not among them
+            && let Ok(row) = leaf.cluster_ids.binary_search(&id)
+        {
+            leaf.marks[row * marks.len()..][..marks.len()].copy_from_slice(&marks);
+        }
     }
 
     /// The message's leaf: where `search` lands, mutable.
@@ -601,9 +615,15 @@ impl Drain {
             && self.settings.similarity_threshold > 0.0
         {
             let candidates = self.single_token_candidates(token);
-            self.most_similar(&candidates, tokens, codes, &node.positions)
+            self.most_similar(&candidates, &[], tokens, codes, &node.positions)
         } else {
-            self.most_similar(&node.cluster_ids, tokens, codes, &node.positions)
+            self.most_similar(
+                &node.cluster_ids,
+                &node.marks,
+                tokens,
+                codes,
+                &node.positions,
+            )
         };
         match found {
             Some(id) => Search::Found(id),
@@ -641,11 +661,14 @@ impl Drain {
     /// All the patterns in a leaf have the same length, so comparing the numbers of equal tokens
     /// is the same as comparing ratios.
     ///
+    /// `marks`: the marks of the candidates' patterns (`Node::marks`); empty if there are few.
+    ///
     /// The semantic guard (`Cluster::compatible`) comes first: a cluster with other semantic codes
     /// is not a candidate, however similar.
     fn most_similar(
         &self,
         candidates: &[usize],
+        marks: &[u32],
         tokens: &[&str],
         codes: &[(u32, crate::semantic::CodeKind)],
         positions: &[Position],
@@ -653,11 +676,18 @@ impl Drain {
         let mut best: Option<(usize, (usize, usize))> = None;
         let mut shapes = Shapes::new(tokens, self.settings.structured_context);
         let digits = digit_bits(tokens);
-        for &id in candidates {
+        let probe = (!marks.is_empty()).then(|| Probe::new(tokens, positions, &mut shapes, digits));
+        for (row, &id) in candidates.iter().enumerate() {
+            let best_equal = best.map(|(_, (equal, _))| equal);
+            if let Some(probe) = &probe {
+                let marks = &marks[row * tokens.len()..][..tokens.len()];
+                if !probe.could_join(&self.settings, marks, best_equal) {
+                    continue;
+                }
+            }
             if self.settings.detect().any() && !self.compatible(id, tokens, codes) {
                 continue;
             }
-            let best_equal = best.map(|(_, (equal, _))| equal);
             let Some(result) = compare(
                 &self.settings,
                 &self.clusters[id],
@@ -701,6 +731,17 @@ impl Drain {
             node = node.children.entry(key).or_default();
         }
         node.cluster_ids.push(id);
+        if tokens.len() >= 2 && node.cluster_ids.len() > PROBE_FROM {
+            // The first time, the patterns that came before too
+            let missing = if node.marks.is_empty() {
+                &node.cluster_ids[..]
+            } else {
+                &[id]
+            };
+            for &id in missing {
+                node.marks.extend(pattern_marks(&self.clusters[id]));
+            }
+        }
         // Variable positions are not looked for in single-token messages: there the position is
         // the message itself, and all one-word messages are in the same leaf
         if !self.settings.flexible_threshold || tokens.len() < 2 {

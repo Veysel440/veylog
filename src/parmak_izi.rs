@@ -99,6 +99,7 @@ use crate::istisna_metni::IstisnaMetni;
 use crate::json_okuyucu::{Deger, metni_coz};
 use crate::kayit::Kayit;
 use crate::lang;
+use crate::metin::bol;
 
 /// Her isteğin ya da komutun geçtiği giriş dosyaları. Yığın izinin en dibinde hep bunlar
 /// bulunur; hatanın nerede oluştuğu hakkında bilgi vermezler. `server.php` Laravel 8 ve
@@ -110,18 +111,22 @@ const GIRIS_NOKTALARI: [&str; 3] = ["artisan", "public/index.php", "server.php"]
 /// `/var/www/magaza/vendor/laravel/...` → `/var/www/magaza/`. Ayraç Linux ve macOS'ta `/`,
 /// Windows'ta `\`; iki yanındaki aynı olmalıdır.
 ///
-/// `vendor` kelimesi `v` harfinden aranır: tek bir harfi aramak bir alt dizgi aramasının her
-/// seferindeki hazırlığını gerektirmez. Her istisnalı kayıtta her çerçevenin yoluna bakıldığı
-/// için fark ölçülür: yığın izli loglarda toplam sürenin beşte biri kadardı.
+/// Yol bayt bayt taranır: bu kadar kısa metinlerde bir alt dizgi ya da harf aramasının
+/// hazırlığı taramanın kendisinden uzundur. Her istisnalı kayıtta her çerçevenin yoluna bakıldığı
+/// için fark ölçülür.
 fn vendor_yerleri(yol: &str) -> impl Iterator<Item = usize> + '_ {
     let baytlar = yol.as_bytes();
-    yol.match_indices('v').filter_map(move |(konum, _)| {
-        let ayrac = *baytlar.get(konum.checked_sub(1)?)?;
-        (matches!(ayrac, b'/' | b'\\')
-            && baytlar[konum..].starts_with(b"vendor")
-            && baytlar.get(konum + "vendor".len()) == Some(&ayrac))
-        .then_some(konum)
-    })
+    // `/vendor/`: sekiz bayt
+    baytlar
+        .windows(8)
+        .enumerate()
+        .filter(|(_, pencere)| {
+            pencere[1] == b'v'
+                && matches!(pencere[0], b'/' | b'\\')
+                && pencere[7] == pencere[0]
+                && &pencere[1..7] == b"vendor"
+        })
+        .map(|(konum, _)| konum + 1)
 }
 
 /// Proje kökü için denenen en fazla aday (`vendor_koku`).
@@ -877,7 +882,8 @@ fn sablon_yolu(metin: &str) -> Option<&str> {
 /// İstisna başlığından sınıf adını alır, logda yazıldığı gibi (kaçışlı):
 /// `{"exception":"[object] (ErrorException(code: 0): ...` → `ErrorException`
 fn sinif_bul(satir: &str) -> Option<&str> {
-    let (_, sonrasi) = satir.split_once("[object] (")?;
+    // İstisnası olmayan her kaydın her satırına bakılır
+    let (_, sonrasi) = bol(satir, "[object] (")?;
     let (sinif, _) = sonrasi.split_once("(code: ")?;
     sinif_gecerli(sinif).then_some(sinif)
 }
@@ -968,7 +974,7 @@ fn cerceve_ayristir(satir: &str) -> Option<Cerceve<'_>> {
             cagri: "{main}",
         });
     }
-    let (yer, cagri) = geri.split_once("): ")?; // "/yol/X.php(41" ve "App\\...->toplam(...)"
+    let (yer, cagri) = bol(geri, "): ")?; // "/yol/X.php(41" ve "App\\...->toplam(...)"
     let (dosya, satir_no) = yer.rsplit_once('(')?; // "/yol/X.php" ve "41"
     Some(Cerceve {
         yer: Some(Konum {
@@ -1157,18 +1163,23 @@ fn fonksiyon(cagri: &str, kacisli: bool) -> Option<Fonksiyon<'_>> {
 /// `olustur`. Closure bir dosyanın en üst düzeyinde tanımlandıysa
 /// (`{closure:/var/www/magaza/routes/web.php:21}`) ya da ad PHP 8.4'ten eskiyse
 /// (`App\Services\{closure}`) None.
-fn closure_sahibi(uye: &str) -> Option<&str> {
-    let ic = uye.strip_prefix("{closure:")?.strip_suffix('}')?; // "App\X::olustur():25"
-    let (sahibi, satir) = ic.rsplit_once(':')?; // "App\X::olustur()" ve "25"
-    if satir.is_empty() || !satir.bytes().all(|bayt| bayt.is_ascii_digit()) {
-        return None;
-    }
-    if let Some(konum) = closure_konumu(sahibi) {
+///
+/// Dışa doğru bir döngüyle gidilir, özyinelemeyle değil: derinliği logdaki satır belirler, binlerce
+/// iç içe closure yazılmış bir satır yığını taşırıp programı çökertirdi.
+fn closure_sahibi(mut uye: &str) -> Option<&str> {
+    loop {
+        let ic = uye.strip_prefix("{closure:")?.strip_suffix('}')?; // "App\X::olustur():25"
+        let (sahibi, satir) = ic.rsplit_once(':')?; // "App\X::olustur()" ve "25"
+        if satir.is_empty() || !satir.bytes().all(|bayt| bayt.is_ascii_digit()) {
+            return None;
+        }
+        let Some(konum) = closure_konumu(sahibi) else {
+            // En üst düzeydeki closure'da sahibin yerinde dosyanın yolu vardır, "()" yoktur
+            return Some(uye_adi(sahibi.strip_suffix("()")?));
+        };
         let distaki = &sahibi[konum..];
-        return closure_sahibi(distaki.strip_suffix("()").unwrap_or(distaki));
+        uye = distaki.strip_suffix("()").unwrap_or(distaki);
     }
-    // En üst düzeydeki closure'da sahibin yerinde dosyanın yolu vardır, "()" yoktur
-    Some(uye_adi(sahibi.strip_suffix("()")?))
 }
 
 /// Bir closure'ın sahibi olarak, closure'ı tanımlayan satırın içinde bulunduğu fonksiyonun
@@ -1256,20 +1267,20 @@ fn kisa_metot(uye: &str) -> String {
 /// Laravel 5'te route middleware'leri `Illuminate\Routing\Pipeline`'dan geçerdi. Bağlamın
 /// JSON'unda ters bölüler ikilenir (`Illuminate\\Pipeline\\Pipeline`); iki yazılış da tanınır.
 fn iletici_mi(cagri: &str) -> bool {
-    let Some((sinif, metot)) = cagri.split_once("->") else {
+    let Some(metot) = [
+        r"Illuminate\Pipeline\Pipeline->",
+        r"Illuminate\Routing\Pipeline->",
+        r"Illuminate\\Pipeline\\Pipeline->",
+        r"Illuminate\\Routing\\Pipeline->",
+    ]
+    .iter()
+    .find_map(|sinif| cagri.strip_prefix(sinif)) else {
         return false;
     };
-    let pipeline = matches!(
-        sinif,
-        r"Illuminate\Pipeline\Pipeline"
-            | r"Illuminate\Routing\Pipeline"
-            | r"Illuminate\\Pipeline\\Pipeline"
-            | r"Illuminate\\Routing\\Pipeline"
-    );
     // Metot adı ilk parantezden öncesidir. PHP 8.4'te closure'ın adı da parantez içerir
     // (`carry()`), ama `{closure` ondan önce gelir.
     let ad = metot.split('(').next().unwrap_or_default();
-    pipeline && ad.contains("{closure")
+    ad.contains("{closure")
 }
 
 /// JSON biçiminde bir yer: `/yol/Dosya.php:26`, kaçışlı. Dosyası olmayan çerçeveler için None:
@@ -2537,6 +2548,18 @@ Stack trace:
         assert_eq!(closure_sahibi("{closure:App\\X::y():}"), None);
         assert_eq!(closure_sahibi("{closure:App\\X::y():3a}"), None);
         assert_eq!(closure_sahibi("{closure}"), None);
+        // Derinlik programın yığınına bağlı değil: 64 KB'lık bir yığında yüz bin düzey
+        let derin = format!(
+            "{}App\\X::y(){}:3}}",
+            "{closure:".repeat(100_000),
+            ":3}()".repeat(99_999)
+        );
+        std::thread::Builder::new()
+            .stack_size(64 << 10)
+            .spawn(move || assert_eq!(closure_sahibi(&derin), Some("y")))
+            .unwrap()
+            .join()
+            .unwrap();
         assert_eq!(sahip_adi(r"App\X->olustur"), Some("olustur"));
         assert_eq!(sahip_adi(r"App\X::bul"), Some("bul"));
         assert_eq!(sahip_adi(r"App\yardimci"), Some(r"App\yardimci"));

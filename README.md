@@ -718,6 +718,9 @@ size of the file:
 | The same, four times larger | 2 GB, 6.3 million records | 15 s | 27 MB |
 | A different user name on every line | 40k lines | 0.2 s | 23 MB |
 
+These were measured with version 0.3.0. The unreleased version reads most logs 15–45% faster
+with the same output; see [docs/benchmarks.md](docs/benchmarks.md).
+
 Version 0.1.0 read the whole file into memory: the 2 GB log needed 4 GB of memory and took
 36 seconds.
 
@@ -729,7 +732,7 @@ about a minute and produced a 40,000-row table; now it yields a single pattern,
 
 ## Testing and quality
 
-- **Tests:** 506 unit tests cover each module on its own; 72 end-to-end tests run the compiled
+- **Tests:** 517 unit tests cover each module on its own; 82 end-to-end tests run the compiled
   binary and check what the user sees: output text character by character, JSON parsed with
   serde_json, Markdown tables line by line, the HTML report element by element against the
   JSON one. `scripts/html-report/browser_test.mjs` uses the HTML report in a real Chrome; it is
@@ -809,6 +812,7 @@ src/
 ├── columns.rs       record times and subgroups, compressed with delta and LEB128 encoding
 ├── distinct.rs      distinct message counter: exact, HyperLogLog for many distinct values
 ├── json_okuyucu.rs  dependency-free JSON reader for Monolog's JSON lines
+├── metin.rs         fast splitting of text at a short separator
 ├── mask.rs          replaces variables with placeholders: <NUM>, <IP>, <PATH>...
 ├── drain/           Drain: extracts patterns from masked messages
 │   ├── mod.rs       the tree, the clusterer with its cache and the second pass; settings

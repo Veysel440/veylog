@@ -698,7 +698,9 @@ fn secenek_isle(
             return Ok(Some(Komut::Surum));
         }
         _ => {
-            let oneri = oneri_bul(ad).or_else(|| kisa_oneri(ad));
+            let oneri = bicim_onerisi(ad)
+                .or_else(|| oneri_bul(ad))
+                .or_else(|| kisa_oneri(ad));
             return Err(SecenekHatasi::BilinmeyenSecenek {
                 secenek: secenek.to_owned(),
                 oneri,
@@ -710,6 +712,16 @@ fn secenek_isle(
 
 /// Kısa seçeneklerin adları.
 const KISA_SECENEKLER: [&str; 8] = ["-e", "-n", "-s", "-b", "-k", "-a", "-h", "-V"];
+
+/// Biçimin adı seçenek gibi yazıldıysa (`--html`) biçimi seçen seçenek: `--format html`.
+fn bicim_onerisi(ad: &str) -> Option<&'static str> {
+    Some(match ad {
+        "--html" => lang::pick("--bicim html", "--format html"),
+        "--json" => lang::pick("--bicim json", "--format json"),
+        "--markdown" | "--md" => lang::pick("--bicim markdown", "--format markdown"),
+        _ => return None,
+    })
+}
 
 /// Bilinmeyen bir kısa seçeneğin büyük ya da küçük harfle yazılmış hali bir kısa seçenekse o:
 /// `-v` → `-V`, `-N` → `-n`.
@@ -2015,6 +2027,11 @@ mod testler {
             ("-v", Some("-V")),
             ("-N", Some("-n")),
             ("-H", Some("-h")),
+            // Biçimin adı seçenek gibi yazılmış
+            ("--html", Some("--bicim html")),
+            ("--json", Some("--bicim json")),
+            ("--markdown", Some("--bicim markdown")),
+            ("--md", Some("--bicim markdown")),
             // Hiçbir seçeneğe yakın olmayanlar
             ("--quiet", None),
             ("--xyz", None),

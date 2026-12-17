@@ -23,6 +23,7 @@ mod komut_satiri;
 mod lang;
 mod markdown;
 mod mask;
+mod metin;
 mod okuyucu;
 mod parmak_izi;
 mod rapor;
@@ -37,7 +38,7 @@ use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, IsTerminal, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, BufWriter, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -290,7 +291,7 @@ fn ozet_cikar(
     let mut kopya = None;
     let mut depo;
     // Normal bir dosya değilse (boru, aygıt) standart girdi gibi bir kez okunur
-    let girdi = match dosya {
+    let mut girdi = match dosya {
         Some(dosya) if duz_dosya_mi(&dosya) => {
             let mut girdi = BufReader::with_capacity(TAMPON, dosya);
             let en_yeni = if on_tarama {
@@ -359,12 +360,21 @@ fn ozet_cikar(
             None
         }
     };
-    if depo.gecersiz_utf8() {
+    // Satır var ama hiçbiri bir kayıt başlatmıyor: dosya düz metin değildir (sıkıştırılmış,
+    // UTF-16) ya da, büyük olasılıkla, biçim uymuyor
+    let sayilar = depo.sayilar();
+    let mut kayit_yok = sayilar.kayit == 0 && sayilar.satir > 0;
+    let baska_tur = match &mut girdi {
+        Some(girdi) if kayit_yok => dosya_turu_uyarisi(girdi, gosterilen_yol),
+        _ => None,
+    };
+    if let Some(uyari) = baska_tur {
+        eprintln!("{uyari}");
+        kayit_yok = false;
+    } else if depo.gecersiz_utf8() {
         eprintln!("{}", gecersiz_utf8_uyarisi(gosterilen_yol));
     }
-    // Satır var ama hiçbiri bir kayıt başlatmıyor: büyük olasılıkla biçim uymuyor
-    let sayilar = depo.sayilar();
-    if sayilar.kayit == 0 && sayilar.satir > 0 {
+    if kayit_yok {
         eprintln!(
             "{}",
             kayit_yok_uyarisi(gosterilen_yol, &secenekler.rapor.satir_bicimi)
@@ -448,6 +458,44 @@ fn kopyayi_bitir<R: io::BufRead, W: Write>(kopyalayan: Kopyalayan<R, W>) -> Resu
         .bitir()
         .and_then(|mut yazici| yazici.flush())
         .map_err(Hata::Kopya)
+}
+
+/// Hiç kayıt bulunamayan dosya ilk baytlarına göre sıkıştırılmışsa ya da UTF-16 ise ne
+/// yapılacağını söyleyen uyarı. Döndürülen loglar çoğu zaman sıkıştırılır (`.log.gz`), Windows
+/// PowerShell'in `>` işareti UTF-16 yazar; ikisinde de sorun logun biçimi değildir.
+fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> Option<String> {
+    let mut bas = Vec::with_capacity(4);
+    dosya.seek(SeekFrom::Start(0)).ok()?;
+    dosya.take(4).read_to_end(&mut bas).ok()?;
+    let sikistirilmis = [
+        &[0x1f, 0x8b][..],         // gzip
+        &[0x28, 0xb5, 0x2f, 0xfd], // zstd
+        b"BZh",                    // bzip2
+        &[0xfd, b'7', b'z', b'X'], // xz
+        b"PK\x03\x04",             // zip
+    ]
+    .iter()
+    .any(|imza| bas.starts_with(imza));
+    if sikistirilmis {
+        return Some(match lang::current() {
+            Lang::Tr => format!(
+                "Uyarı: {gosterilen_yol} sıkıştırılmış bir dosya; açıp standart girdiden verin (ör. gzip -dc dosya.log.gz | veylog -)."
+            ),
+            Lang::En => format!(
+                "Warning: {gosterilen_yol} is a compressed file; decompress it into standard input (e.g. gzip -dc file.log.gz | veylog -)."
+            ),
+        });
+    }
+    (bas.starts_with(&[0xff, 0xfe]) || bas.starts_with(&[0xfe, 0xff])).then(|| {
+        match lang::current() {
+            Lang::Tr => format!(
+                "Uyarı: {gosterilen_yol} UTF-16 ile yazılmış; veylog UTF-8 okur, dosyayı UTF-8'e çevirin."
+            ),
+            Lang::En => format!(
+                "Warning: {gosterilen_yol} is UTF-16 text; veylog reads UTF-8, convert the file to UTF-8."
+            ),
+        }
+    })
 }
 
 /// Satır var ama hiçbiri bir kayıt başlatmıyor: büyük olasılıkla biçim uymuyor.

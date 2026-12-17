@@ -3,7 +3,7 @@
 
 /// Is there at least one digit in it? "120ms", "a1b2", "S3" → yes; "<NUM>", "login" → no.
 pub(super) fn has_digit(token: &str) -> bool {
-    token.chars().any(|c| c.is_ascii_digit())
+    token.bytes().any(|byte| byte.is_ascii_digit())
 }
 
 /// The shape of a token: is it a value that comes from code, or an ordinary word?

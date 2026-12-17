@@ -1,6 +1,8 @@
 use super::shape::{Shape, has_digit, token_shape};
-use super::similarity::{Comparison, Shapes, compare, digit_bits, may_pass, passes_threshold};
-use super::tree::Position;
+use super::similarity::{
+    Comparison, Probe, Shapes, compare, digit_bits, may_pass, passes_threshold,
+};
+use super::tree::{PROBE_FROM, Position, pattern_marks};
 use super::*;
 use crate::kayit::deneme::topla;
 use crate::mask::mask;
@@ -1079,7 +1081,7 @@ fn single_token_shortcut_matches_a_full_scan() {
             };
             let tokens = [message.as_str()];
             let full_scan = drain.by_length.get(&1).and_then(|leaf| {
-                drain.most_similar(&leaf.cluster_ids, &tokens, &[], &leaf.positions)
+                drain.most_similar(&leaf.cluster_ids, &[], &tokens, &[], &leaf.positions)
             });
             assert_eq!(
                 drain.search(&tokens, &[]),
@@ -1210,6 +1212,7 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
     let thresholds = [0.0, 0.1, 0.3, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 0.99, 1.0];
     let mut checked = 0;
     let mut rejected_early = 0;
+    let mut ruled_out = 0;
     for flexible in [true, false] {
         for &t in &thresholds {
             let settings = settings_with(t, flexible);
@@ -1228,6 +1231,16 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
                     };
                     let passes = passes_threshold(&settings, &reference, tokens.len());
                     let mut shapes = Shapes::new(tokens, false);
+                    // The look at the marks before the comparison: nor may it drop the cluster
+                    // because of a best one that this cluster equals
+                    let probe = Probe::new(tokens, &positions, &mut shapes, digit_bits(tokens));
+                    let marks: Vec<u32> = pattern_marks(cluster).collect();
+                    let could_join = probe.could_join(&settings, &marks, Some(equal));
+                    assert!(
+                        could_join || !passes,
+                        "ruled out but passes: t={t} flexible={flexible} {tokens:?}"
+                    );
+                    ruled_out += usize::from(!could_join);
                     let result = compare(
                         &settings,
                         cluster,
@@ -1263,6 +1276,66 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
         rejected_early > 50,
         "early rejection was really exercised: {rejected_early}"
     );
+    assert!(ruled_out > 50, "the marks were really used: {ruled_out}");
+}
+
+/// In every leaf the marks are those of its patterns as they are now, wildcards included, and
+/// choosing with them gives the cluster that choosing without them gives.
+#[test]
+fn marks_follow_the_patterns_and_do_not_change_the_choice() {
+    fn check(drain: &Drain, node: &Node, len: usize, seen: &mut (usize, usize)) {
+        for child in node.children.values() {
+            check(drain, child, len, seen);
+        }
+        if len < 2 || node.cluster_ids.len() <= PROBE_FROM {
+            assert!(node.marks.is_empty());
+            return;
+        }
+        let expected: Vec<u32> = node
+            .cluster_ids
+            .iter()
+            .flat_map(|&id| pattern_marks(&drain.clusters[id]))
+            .collect();
+        assert_eq!(node.marks, expected);
+        seen.0 += 1;
+        seen.1 += expected.iter().filter(|&&mark| mark == 0).count();
+        for &id in &node.cluster_ids {
+            let cluster = &drain.clusters[id];
+            let tokens: Vec<&str> = cluster.origin.split_whitespace().collect();
+            let choose = |marks: &[u32]| {
+                drain.most_similar(&node.cluster_ids, marks, &tokens, &[], &node.positions)
+            };
+            assert_eq!(choose(&node.marks), choose(&[]), "{tokens:?}");
+        }
+    }
+    let words = [
+        "alma", "ver", "oku", "yaz", "sil", "bul", "get", "koy", "tut", "at",
+    ];
+    let mut state = 7_u64;
+    let mut next = |limit: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as usize % limit
+    };
+    let mut drain = Drain::new(Settings::default());
+    for _ in 0..4_000 {
+        let len = 3 + next(5);
+        let message: Vec<String> = (0..len)
+            .map(|i| match next(12) {
+                0 => format!("x{}", next(50)),
+                1 => format!("olay_{}", words[next(10)]),
+                _ if i == 0 => words[next(3)].to_owned(),
+                _ => words[next(10)].to_owned(),
+            })
+            .collect();
+        drain.add(&message.join(" "));
+    }
+    let mut seen = (0, 0);
+    for (&len, node) in &drain.by_length {
+        check(&drain, node, len, &mut seen);
+    }
+    assert!(seen.0 >= 10 && seen.1 > 100, "leaves, wildcards: {seen:?}");
 }
 
 #[test]

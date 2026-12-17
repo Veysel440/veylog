@@ -52,7 +52,8 @@ gider: başlık, devam ya da yetim.
   `zcat laravel-2026-10-24.log.gz | veylog -`.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
   `--zaman-bicimi` ile tanıtılır ([log biçimleri](#log-biçimleri)). Satırlardan hiçbiri bir
-  kayıt başlatmıyorsa bir uyarı yazılır.
+  kayıt başlatmıyorsa bir uyarı yazılır. Dosya aslında sıkıştırılmışsa ya da UTF-16 ile
+  yazılmışsa (ilk baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
 - Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın mesajıdır
   ([PHP istisna metni](#php-istisna-metni)).
 - Laravel bağlamı mesajın arkasına JSON olarak yazar: `Mesaj {"bağlam":"..."}`. Bağlam ` {"`
@@ -277,6 +278,11 @@ ile başlayan bir yol ancak bir dosya uzantısıyla bitiyorsa maskelenir
 (`/var/www/magaza/app/X.php`): böylece `GET /api/urunler/15` gibi URL yolları kalıpta kalır.
 Uzantıdan sonra yol sürmemelidir: `GET /api/v1.2/urunler` de bir URL yoludur.
 
+Kuralların hepsi her mesajda denenmez. Önce mesajın baytlarına bir kez bakılır ve hangi kuralın
+bir işareti olduğu bulunur (`://`, `@`, bir rakam...); işareti olmayan kural çalışmaz. En sık
+kural olan sayı düzenli ifadesiz, elle aranır. Sonuç bütün kuralları denemekle aynıdır; bunu
+rastgele 40 bin mesajla bir test sınar.
+
 ## Drain
 
 Kalıp çıkarma için He ve arkadaşlarının
@@ -405,6 +411,10 @@ Bir yaprakta 1 000 küme olunca (en fazla çocuk × 10) hiçbir kümeye benzemey
 yaprağın tek bir taşma kümesinde toplanır; kalıbında yalnızca onlarda ortak olan belirteçler
 kalır. Bir mesaj böylece en fazla 1 000 kümeyle karşılaştırılır: 40 bin böyle mesaj 33 yerine
 1,7 saniyede kümelenir. Gerçek loglarda yapraklar bunun çok altındadır.
+
+8'den fazla kümesi olan bir yaprakta kalıpların belirteçlerinin 4 baytlık özetleri de yan yana
+tutulur. Mesaj önce bu özetlerle karşılaştırılır; seçilmesi artık mümkün olmayan kümelerin metni
+hiç okunmaz. Özetler yalnızca hangi kümelere bakılacağını belirler, sonucu değiştirmez.
 
 İlk belirteci rakamlı mesajların ortak `<*>` dalında birbiriyle ilgisiz mesajlar yan yana
 durur. Orada bir mesaj ailesinden öğrenilen değişken konum, başka bir mesajı ancak öteki

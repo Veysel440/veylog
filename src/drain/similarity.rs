@@ -3,7 +3,7 @@
 use super::Settings;
 use super::cluster::{Cluster, WILDCARD_SPAN};
 use super::shape::{Shape, has_digit, shape_of};
-use super::tree::Position;
+use super::tree::{Position, token_mark};
 
 /// The result of comparing a pattern and a message position by position.
 #[derive(Debug, Clone, Copy)]
@@ -168,6 +168,72 @@ pub(super) fn may_pass(
         t
     };
     best_similarity + MARGIN >= relaxed
+}
+
+/// A message prepared to be told apart from many clusters quickly: for each token its mark
+/// (`token_mark`), and whether a difference at that position would count as variable.
+pub(super) struct Probe {
+    marks: Vec<u32>,
+    /// 1 if the token has a digit or a code-like shape, or the position is variable in the leaf:
+    /// whatever the pattern has there, no other difference is a variable one (`compare`).
+    variable: Vec<u32>,
+}
+
+impl Probe {
+    pub(super) fn new(
+        tokens: &[&str],
+        positions: &[Position],
+        shapes: &mut Shapes<'_>,
+        message_digits: u64,
+    ) -> Self {
+        Probe {
+            marks: tokens.iter().map(|token| token_mark(token)).collect(),
+            variable: tokens
+                .iter()
+                .enumerate()
+                .map(|(i, token)| {
+                    u32::from(
+                        has_digit_at(message_digits, i, token)
+                            || positions.get(i).is_some_and(Position::is_variable)
+                            || shapes.shape(i).is_code(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// Could the message join the cluster with these marks? `false` only when it certainly
+    /// cannot: `compare` and `passes_threshold` would reject it, or it has fewer equal positions
+    /// than the best cluster so far (`best_equal`). Looks only at the marks, so a full leaf is
+    /// searched several times faster.
+    ///
+    /// Let E be the positions with equal marks and W the variable positions among the others; e
+    /// and v are what `compare` would count. Equal tokens have equal marks, so e ≤ E; and each of
+    /// the E − e positions whose marks are equal by chance adds at most one to v, so
+    /// v ≤ W + (E − e). Passing needs e ≥ t·(n − v), hence E ≥ t·(n − W) + (1 − t)·(E − e), and
+    /// with t ≤ 1 at least t·(n − W): what `may_pass` checks with nothing left to look at.
+    pub(super) fn could_join(
+        &self,
+        settings: &Settings,
+        cluster_marks: &[u32],
+        best_equal: Option<usize>,
+    ) -> bool {
+        let (mut equal, mut variable_diffs) = (0u32, 0u32);
+        for ((&mark, &own), &variable) in cluster_marks.iter().zip(&self.marks).zip(&self.variable)
+        {
+            let same = u32::from(mark == own);
+            equal += same;
+            variable_diffs += variable & (same ^ 1);
+        }
+        best_equal.is_none_or(|best| equal as usize >= best)
+            && may_pass(
+                settings,
+                equal as usize,
+                variable_diffs as usize,
+                0,
+                self.marks.len(),
+            )
+    }
 }
 
 /// The shapes of a message's tokens, found as needed. While the message is compared with every

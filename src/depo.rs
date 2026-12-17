@@ -39,7 +39,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead};
 use std::rc::Rc;
 
@@ -64,7 +64,7 @@ enum IstisnaNo {
 }
 
 /// Alt grubu belirleyenler.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AltGrupAnahtari {
     maskeli: u32,
     /// Drain kümesinin numarası.
@@ -76,6 +76,24 @@ struct AltGrupAnahtari {
     /// bütün kayıtlarının satırları aynıdır.
     satir: Option<u32>,
     seviye: Seviye,
+}
+
+/// Her kayıtta bir kez hesaplanır. Alanlar üç 64 bitlik sayıda toplanır; `derive` her alanı ve
+/// her ayırt edici değeri ayrı ayrı yazardı. Eşit anahtarlar aynı sayıları verir; farklı
+/// anahtarlar da farklı sayılar verir.
+impl Hash for AltGrupAnahtari {
+    fn hash<H: Hasher>(&self, ozetleyici: &mut H) {
+        let cift = |ust: u32, alt: u32| (u64::from(ust) << 32) | u64::from(alt);
+        let (tur, istisna) = match self.istisna {
+            IstisnaNo::Yok => (0, 0),
+            IstisnaNo::Iz(no) => (1, no),
+            IstisnaNo::Taslak(no) => (2, no),
+        };
+        let turler = (self.seviye as u32) << 3 | tur << 1 | u32::from(self.satir.is_some());
+        ozetleyici.write_u64(cift(self.maskeli, self.kume));
+        ozetleyici.write_u64(cift(istisna, turler));
+        ozetleyici.write_u64(u64::from(self.satir.unwrap_or(0)));
+    }
 }
 
 /// Maskeli mesajı, Drain kümesi, istisnası (gösterilen satırıyla) ve seviyesi aynı olan

@@ -268,6 +268,46 @@ What remains at 1M (90 gdb stack samples, about ±5 points): going through each 
 token places, about 43%, and reading the pattern's text for tokens of equal length, about 32%.
 The cache simulation at 100k puts the gain in instructions: D1 misses −3%, LL misses unchanged.
 
+### One look at the message, and marks of the patterns
+
+Profiled (callgrind) on simple logs, masking was about 47% of the instructions, mostly regular
+expressions that found nothing; on stack traces, parsing the exception was about 72%; with many
+different messages, the time went to comparing each one with all the clusters of full leaves.
+The changes:
+
+- `src/mask.rs`: one pass over the bytes finds what a message has a sign of (`://`, `@`, a
+  digit...) and only those rules run. A rule's regular expression is compiled the first time it
+  is needed. Numbers, the most frequent rule, are found by hand.
+- `src/drain`: a leaf with more than 8 clusters keeps a 4-byte hash (a mark) of every pattern
+  token in one block of memory. A message is held against the marks first, and only clusters
+  that could still be chosen are compared. Marks never decide the result.
+- `src/metin.rs`: splitting at a short separator without the general substring search, used for
+  stack frames and header lines. Tokens are found without decoding ASCII characters.
+
+Same output as before: `src/mask.rs` compares 40,000 random messages with masking that tries
+every rule; `src/drain/tests.rs` checks that a rejected cluster would not have passed, that the
+marks follow the patterns, and that the choice is the same without them. The binaries before and
+after gave the same output, warnings and exit code in 99 runs (workload files and sample logs;
+JSON, HTML, Markdown and text at several thresholds) and on 3,000 randomly damaged logs.
+
+Before is commit 123ed8d. Binary on files, text report, 7 interleaved runs, medians, on another
+machine than the baseline above (WSL 2), so the times are not comparable with the ones there:
+
+| Workload | Before | After | Change | Peak RSS |
+|---|---:|---:|---:|---:|
+| one kind of record, 1M | 1221 ms | 715 ms | −41% | 13 → 12 MB |
+| 20,000 groups | 265 ms | 219 ms | −17% | 53 → 52 MB |
+| realistic 1M | 2573 ms | 1917 ms | −25% | 71 MB |
+| realistic 100k | 266 ms | 216 ms | −19% | 19 MB |
+| repeated 1M | 2852 ms | 2044 ms | −28% | 207 → 206 MB |
+| long_messages 20k | 139 ms | 47 ms | −66% | 25 MB |
+| stack_traces 5k | 88 ms | 74 ms | −15% | 25 MB |
+| malformed 20k | 151 ms | 141 ms | −7%: within noise | 90 → 89 MB |
+| high_cardinality 20k | 223 ms | 120 ms | −46% | 32 MB |
+
+One run each: high_cardinality 100k 4.5 s → 1.0 s, 1M 188 s → 27 s (before and after in
+different sessions).
+
 ## Evaluated and rejected
 
 Optimizations that were implemented, measured on the baseline above and dropped because the
