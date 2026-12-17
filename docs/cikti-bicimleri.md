@@ -400,7 +400,12 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
 ### Sayfa
 
 - Üstte dosyadaki kayıt, filtreye uyan kayıt, ERROR ve üstü kayıt ve grup sayıları ile
-  seviye dağılımı durur. Arama ve filtre bu sayıları değiştirmez.
+  seviye dağılımı durur. Arama ve filtre bu sayıları değiştirmez. Komut satırında filtre
+  verilmediyse ilk iki sayı aynıdır ve bir kez yazılır.
+- 1200 piksel ve üstünde seçili grubun ayrıntısı tablonun sağında sabit bir paneldedir. Daha dar
+  ekranda, baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca
+  listede görünen bir grubu gösterir; kuralların tamamı
+  [tasarım kataloğundadır](tasarim-katalogu.md).
 - Grup tablosu yazıldığı sırayla gelir; `Adet`, `Seviye`, `İlk` ve `Son` başlıkları sıralar,
   ikinci basış yönü çevirir. Eşit satırlar raporun sırasını korur; zamanlar ekranda kısa
   yazılsa da tam tarihle sıralanır.

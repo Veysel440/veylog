@@ -350,8 +350,8 @@ same message comes from two places; a search finds both, and the details tell th
 
 ```text
  VEYLOG  ornekler/laravel.log                                STATIC  Sort: severity
- File: 59 records  Shown: 2 / 24 groups  Search: null
-────────────────────────────────────────────────────────────────────────────────────
+ File: 59 records  Shown: 2 / 24 groups  Search: null  Last record: 18:31:07
+━[Patterns]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Count  Level      Last      Pattern
       1  ERROR      09:47:12  Attempt to read property "ad" on null
 >     1  ERROR      13:18:20  Attempt to read property "ad" on null
@@ -374,13 +374,19 @@ same message comes from two places; a search finds both, and the details tell th
 | `↑` `↓` or `k` `j` | Select a row; scroll in the details |
 | `PgUp` `PgDn`, `Home` `End` | Go a page, or to the first or last row |
 | `/` | Search as you type. Plain text, case-insensitive; `Enter` applies it, `Esc` cancels it |
-| `Enter` | Open the details: beside the list on a wide terminal, otherwise on the whole screen |
+| `Enter` | Go to the details: beside the list from 110 columns on, below it from 60×20 on, otherwise on the whole screen |
+| `Tab` | Switch between the list and the details when both are on the screen |
 | `o` | In the details: show or hide the unmasked sample and the values of the variables |
 | `s` | Change the order: severity, count, newest |
-| `Esc` | Close the panel, or clear the applied search |
+| `Esc` | Back to the list, or clear the applied search |
 | `Space` | With `--watch`: pause or resume the screen |
 | `?` | Keyboard help |
 | `q`, `Ctrl+C` | Quit. While typing a search `q` is a letter; `Ctrl+C` always quits |
+
+The panel the keys act on has its name in brackets under a heavy line (`━[Details]━`); the selected
+row keeps its `>` in both panels. Colors only repeat what the text says, and your terminal's own
+background and palette are kept. Both interfaces follow the
+[design catalogue](docs/tasarim-katalogu.md) (in Turkish).
 
 Filters, `--sort`, `--location` and the other report options work as usual. Every pattern is
 listed, not only the first 10; with `--top N` only the first N rows of the current order are
@@ -607,6 +613,8 @@ needs nothing else: style and script are inside, no address is contacted, and it
 security policy allows only those two parts. Without JavaScript the whole report can still be
 read; only search, filter, order and the theme choice are missing.
 
+- **Layout.** From 1200 px on the details of the selected group stay beside the list while you
+  scroll, search and sort; on a smaller screen and on paper they are in the group's own row.
 - **What is in it.** The numbers of the other formats, for the same options: `--top` (10 by
   default) and `--all` decide which rows are written, and the page says when some were left
   out. Search looks only at the rows in the file. The level filter of the page picks groups by
@@ -616,7 +624,7 @@ read; only search, filter, order and the theme choice are missing.
 - **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers and
   the like, but it is not anonymization: a name or a company in a message that occurs with one
   value only stays in the pattern.
-- **Size.** About 24 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 17 MB
+- **Size.** About 32 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 17 MB
   and opens in about two seconds; the page lists 500 groups at a time and searches all of them.
 
 ## How it works
