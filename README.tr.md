@@ -379,8 +379,8 @@ ayırıyor:
 
 ```text
  VEYLOG  ornekler/laravel.log                                 SABİT  Sıralama: önem
- Dosya: 59 kayıt  Görünen: 2 / 24 grup  Arama: null
-────────────────────────────────────────────────────────────────────────────────────
+ Dosya: 59 kayıt  Görünen: 2 / 24 grup  Arama: null  Son kayıt: 18:31:07
+━[Kalıplar]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Adet  Seviye     Son       Kalıp
      1  ERROR      09:47:12  Attempt to read property "ad" on null
 >    1  ERROR      13:18:20  Attempt to read property "ad" on null
@@ -403,13 +403,19 @@ ayırıyor:
 | `↑` `↓` ya da `k` `j` | Satır seç; ayrıntıda kaydır |
 | `PgUp` `PgDn`, `Home` `End` | Bir sayfa ya da ilk, son satıra git |
 | `/` | Yazdıkça arar. Düz metindir, büyük küçük harf fark etmez; `Enter` uygular, `Esc` vazgeçer |
-| `Enter` | Ayrıntıyı aç: geniş terminalde listenin yanında, değilse tam ekran |
+| `Enter` | Ayrıntıya geç: 110 sütundan başlayarak listenin yanında, 60×20'den başlayarak altında, değilse tam ekran |
+| `Tab` | İkisi de ekrandaysa liste ile ayrıntı arasında geç |
 | `o` | Ayrıntıda: maskelenmemiş örneği ve değişkenlerin değerlerini göster ya da gizle |
 | `s` | Sırayı değiştir: önem, adet, yeni |
-| `Esc` | Paneli kapat ya da uygulanmış aramayı temizle |
+| `Esc` | Listeye dön ya da uygulanmış aramayı temizle |
 | `Boşluk` | `--izle` ile: ekranı duraklat ya da sürdür |
 | `?` | Klavye yardımı |
 | `q`, `Ctrl+C` | Çık. Arama yazılırken `q` harftir; `Ctrl+C` her zaman çıkar |
+
+Tuşların çalıştığı panelin adı kalın çizginin üstünde köşeli ayraç içindedir (`━[Ayrıntı]━`);
+seçili satırın `>` işareti iki panelde de kalır. Renkler yalnızca metnin söylediğini yineler,
+terminalinizin arka planı ve paleti değişmez. İki arayüzün ortak kuralları
+[tasarım kataloğundadır](docs/tasarim-katalogu.md).
 
 Filtreler, `--siralama`, `--konum` ve raporun öteki seçenekleri aynı çalışır. Yalnızca ilk 10
 değil bütün kalıplar listelenir; `--ilk N` verilirse o anki sıranın ilk N satırı gösterilir ve
@@ -564,6 +570,8 @@ Dosyayı tarayıcıyla açın. Rapor canlı bir sayfa değil, logun bir andaki �
 güvenlik politikası yalnızca bu iki parçaya izin verir. JavaScript kapalıyken de raporun tümü
 okunur; yalnızca arama, filtre, sıralama ve tema seçimi olmaz.
 
+- **Düzen.** 1200 pikselden geniş ekranda seçili grubun ayrıntısı, siz kaydırırken, ararken ve
+  sıralarken listenin yanında kalır; küçük ekranda ve kâğıtta grubun kendi satırındadır.
 - **İçinde ne var.** Aynı seçeneklerle öteki biçimlerin verdiği sayılar. Hangi satırların
   yazılacağını `--ilk` (varsayılan 10) ve `--hepsi` belirler; dışarıda kalan varsa sayfa söyler.
   Arama yalnızca dosyadaki satırlara bakar. Sayfadaki seviye filtresi grubu en yüksek
@@ -573,7 +581,7 @@ okunur; yalnızca arama, filtre, sıralama ve tema seçimi olmaz.
 - **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı gibi değerleri değiştirir ama
   anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı kalıpta
   kalır.
-- **Boyut.** Varsayılan 10 satırla yaklaşık 24 KB. 20.000 gruplu bir rapor (`--hepsi`) 17 MB
+- **Boyut.** Varsayılan 10 satırla yaklaşık 32 KB. 20.000 gruplu bir rapor (`--hepsi`) 17 MB
   tutar ve yaklaşık iki saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
 
 ## Nasıl çalışır

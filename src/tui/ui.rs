@@ -2,7 +2,9 @@
 //!
 //! Text from the log and the file name goes through `gorunur` before anything else, so that it
 //! cannot control the terminal; widths are those of the terminal's cells, not characters.
-//! Colors only repeat what the text already says: the selected row has a `>`, levels are words.
+//! Colors and weights only repeat what the text already says: the selected row has a `>`, levels
+//! are words, and the panel the keys act on has its name in brackets under a heavy line. Faint
+//! text is used for lines only. The terminal's own background and palette are kept.
 
 use std::rc::Rc;
 
@@ -24,51 +26,87 @@ const WIDE: u16 = 110;
 /// and Enter opens the details on the whole screen.
 const STACKED_WIDTH: u16 = 60;
 const STACKED_HEIGHT: u16 = 20;
-/// Height of the details below the list, with their title.
+/// Height of the details below the list, with their title. The border does not move while rows are
+/// selected or the panel changes.
 const STACKED_DETAIL: u16 = 9;
+/// The unmasked sample is below everything else in the details: while it is shown they take all
+/// but this much of the space, the titles of the columns and a few rows.
+const STACKED_LIST: u16 = 5;
 /// The pattern column gives up the time column rather than getting narrower than this.
 const MIN_PATTERN: usize = 20;
 
 const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 const DIM: Style = Style::new().add_modifier(Modifier::DIM);
-const SELECTED: Style = Style::new().add_modifier(Modifier::REVERSED);
+const SELECTED: Style = Style::new().add_modifier(Modifier::REVERSED.union(Modifier::BOLD));
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let mut area = frame.area();
     if area.is_empty() {
         return;
     }
+    // Before the footer, which names the keys that work on this screen
+    let wide = area.width >= WIDE;
+    app.docked = wide || (area.width >= STACKED_WIDTH && area.height >= STACKED_HEIGHT);
     // The smaller the screen, the less is drawn around the list
     let rules = area.height >= 12;
+    let warning = app.live.as_ref().and_then(|live| live.warning.as_ref());
+    let warning = warning.map(|warning| {
+        let text = shorten(&gorunur(warning), usize::from(area.width).saturating_sub(2));
+        Line::styled(format!(" {text}"), BOLD)
+    });
     if area.height >= 5 {
         title(frame, cut_top(&mut area, 1), app);
     }
     if area.height >= 6 {
-        counts(frame, cut_top(&mut area, 1), app);
+        let line = cut_top(&mut area, 1);
+        match &warning {
+            // Without a line of its own a warning matters more than the counts
+            Some(warning) if !rules => frame.render_widget(Paragraph::new(warning.clone()), line),
+            _ => counts(frame, line, app),
+        }
     }
     if area.height >= 3 || app.mode == Mode::Search {
         footer(frame, cut_bottom(&mut area, 1), app);
     }
     if rules {
-        if let Some(warning) = app.live.as_ref().and_then(|live| live.warning.as_ref()) {
-            let text = shorten(&gorunur(warning), usize::from(area.width).saturating_sub(2));
-            let line = Line::styled(format!(" {text}"), BOLD);
-            frame.render_widget(Paragraph::new(line), cut_bottom(&mut area, 1));
+        if let Some(warning) = warning {
+            frame.render_widget(Paragraph::new(warning), cut_bottom(&mut area, 1));
         }
         rule(frame, cut_bottom(&mut area, 1), "", false);
     }
 
-    let wide = frame.area().width >= WIDE;
+    let in_detail = app.mode == Mode::Detail;
+    let list_width = if wide { area.width * 3 / 5 } else { area.width };
     // A panel on the whole screen starts with a line of its own
-    let panel = matches!(app.mode, Mode::Help { .. }) || (app.mode == Mode::Detail && !wide);
+    let panel = matches!(app.mode, Mode::Help { .. }) || (in_detail && !app.docked);
     if rules && !panel {
-        rule(frame, cut_top(&mut area, 1), "", false);
+        let line = cut_top(&mut area, 1);
+        let name = if app.mode == Mode::Search {
+            lang::pick("Arama", "Search")
+        } else {
+            lang::pick("Kalıplar", "Patterns")
+        };
+        let left = Rect {
+            width: list_width,
+            ..line
+        };
+        rule(frame, left, name, !in_detail);
+        if wide {
+            let join = Span::styled(if in_detail { "┳" } else { "┬" }, border_style(in_detail));
+            let x = line.x + list_width;
+            frame.render_widget(Paragraph::new(join), Rect::new(x, line.y, 1, 1));
+            let right = Rect {
+                x: x + 1,
+                width: line.width - list_width - 1,
+                ..line
+            };
+            rule(frame, right, detail_name(), in_detail);
+        }
     }
     match app.mode {
         Mode::Help { from_detail } => help(frame, area, app, from_detail),
-        Mode::Detail if !wide => detail(frame, area, app),
+        Mode::Detail if !app.docked => detail(frame, area, app, true),
         _ if wide => {
-            let list_width = area.width * 3 / 5;
             let list_area = Rect {
                 width: list_width,
                 ..area
@@ -79,19 +117,26 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 width: 1,
                 ..area
             };
-            let bar = vec![Line::styled("│", DIM); usize::from(border.height)];
+            let bar = if in_detail { "┃" } else { "│" };
+            let bar = Line::styled(bar, border_style(in_detail));
+            let bar = vec![bar; usize::from(border.height)];
             frame.render_widget(Paragraph::new(bar), border);
             let detail_area = Rect {
                 x: border.x + 1,
                 width: area.width - list_width - 1,
                 ..area
             };
-            detail(frame, detail_area, app);
+            detail(frame, detail_area, app, !rules);
         }
-        _ if frame.area().width >= STACKED_WIDTH && frame.area().height >= STACKED_HEIGHT => {
-            let below = cut_bottom(&mut area, STACKED_DETAIL);
+        _ if app.docked => {
+            let height = if app.sample_shown {
+                area.height.saturating_sub(STACKED_LIST)
+            } else {
+                STACKED_DETAIL
+            };
+            let below = cut_bottom(&mut area, height);
             list(frame, area, app);
-            detail(frame, below, app);
+            detail(frame, below, app, true);
         }
         _ => list(frame, area, app),
     }
@@ -220,6 +265,21 @@ fn counts(frame: &mut Frame, area: Rect, app: &App) {
         let query = gorunur(&app.query);
         parts.push((1, format!("{} {query}", lang::pick("Arama:", "Search:"))));
     }
+    // Where the log ends now; with room for it, also where the report starts
+    if let Some((oldest, newest)) = summary.zaman_araligi {
+        let last = zaman_goster(newest, summary.zaman_gosterimi());
+        parts.push((
+            6,
+            if area.width >= WIDE {
+                format!(
+                    "{} {oldest} – {last}",
+                    lang::pick("Zaman aralığı:", "Time range:")
+                )
+            } else {
+                format!("{} {last}", lang::pick("Son kayıt:", "Last record:"))
+            },
+        ));
+    }
     let line = format!(" {}", fit(parts, usize::from(area.width).saturating_sub(1)));
     frame.render_widget(Paragraph::new(line), area);
 }
@@ -271,6 +331,9 @@ fn footer(frame: &mut Frame, area: Rect, app: &App) {
                 hint(3, "/", "Ara", "Search"),
                 hint(5, "s", "Sırala", "Sort"),
             ];
+            if app.docked && app.selected.is_some() {
+                parts.insert(2, hint(7, "Tab", "Panel", "Panel"));
+            }
             if !app.query.is_empty() {
                 parts.push(hint(6, "Esc", "Aramayı temizle", "Clear search"));
             }
@@ -285,6 +348,9 @@ fn footer(frame: &mut Frame, area: Rect, app: &App) {
                 hint(4, "o", "Örneği göster", "Show sample")
             };
             let mut parts = vec![scroll, sample];
+            if app.docked {
+                parts.push(hint(5, "Tab", "Liste", "List"));
+            }
             parts.extend(pause);
             parts.extend([back, help, quit]);
             parts
@@ -326,7 +392,7 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
         }
         header += lang::pick("Kalıp", "Pattern");
         frame.render_widget(
-            Paragraph::new(Line::styled(header, DIM)),
+            Paragraph::new(Line::styled(header, BOLD)),
             cut_top(&mut area, 1),
         );
     }
@@ -340,16 +406,19 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
         .map(|&index| {
             let row = &rows[index];
             let selected = Some(index) == app.selected;
+            // Red on the reversed background of the selected row is hard to read: it has one style
+            let (style, level_style) = if selected {
+                (SELECTED, Style::new())
+            } else {
+                (Style::new(), level_style(row.seviye))
+            };
             let mut spans = vec![
                 Span::raw(format!(
                     "{} {:>count$}  ",
                     if selected { '>' } else { ' ' },
                     row.adet
                 )),
-                Span::styled(
-                    format!("{:<level$}  ", row.seviye.ad()),
-                    level_style(row.seviye),
-                ),
+                Span::styled(format!("{:<level$}  ", row.seviye.ad()), level_style),
             ];
             let mut used = fixed;
             if let Some(time) = time {
@@ -362,7 +431,6 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
             let rest = room.saturating_sub(cells(&pattern));
             spans.push(Span::raw(pattern));
             spans.push(Span::raw(" ".repeat(rest)));
-            let style = if selected { SELECTED } else { Style::new() };
             Line::from(spans).style(style)
         })
         .collect();
@@ -404,12 +472,15 @@ fn empty_text(app: &App) -> String {
     }
 }
 
-/// The details of the selected row with their title.
-fn detail(frame: &mut Frame, mut area: Rect, app: &mut App) {
+fn detail_name() -> &'static str {
+    lang::pick("Ayrıntı", "Details")
+}
+
+/// The details of the selected row; `titled`: their name is not on the line above them yet.
+fn detail(frame: &mut Frame, mut area: Rect, app: &mut App, titled: bool) {
     let focused = app.mode == Mode::Detail;
-    if area.height >= 2 {
-        let name = lang::pick("Ayrıntı", "Details");
-        rule(frame, cut_top(&mut area, 1), name, focused);
+    if titled && area.height >= 2 {
+        rule(frame, cut_top(&mut area, 1), detail_name(), focused);
     }
     let Some(row) = app.selected_row() else {
         return;
@@ -451,13 +522,19 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         let beside = width >= column + 12;
         let indent = if beside { column } else { 0 };
         if !beside {
-            lines.push(Line::styled(label, DIM));
+            lines.push(Line::raw(label));
         }
-        for (index, part) in wrap(text, width - indent).into_iter().enumerate() {
+        // A class or a path is read by its names: it is broken after a directory if it can be
+        let parts = if label == file || label == function || label == exception {
+            wrap_at(text, width - indent, &[" ", "/", "\\"])
+        } else {
+            wrap(text, width - indent)
+        };
+        for (index, part) in parts.into_iter().enumerate() {
             let head = if beside && index == 0 { label } else { "" };
             let space = " ".repeat(indent - cells(head).min(indent));
             lines.push(Line::from(vec![
-                Span::styled(head, DIM),
+                Span::raw(head),
                 Span::raw(space),
                 Span::styled(part, style),
             ]));
@@ -490,7 +567,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
                         "konum yok: uygulama kodunda bulunamadı",
                         "no location: not found in application code",
                     ),
-                    DIM,
+                    Style::new(),
                 ),
             }
             if let Some(name) = fingerprint.metot() {
@@ -503,7 +580,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
                 "yok; bu kayıtların konumu bilinmiyor",
                 "none; the location of these records is unknown",
             ),
-            DIM,
+            Style::new(),
         ),
     }
     let zone = app
@@ -539,7 +616,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         } else {
             lang::pick("gizli (Enter, sonra o)", "hidden (Enter, then o)")
         };
-        field(sample, text, DIM);
+        field(sample, text, Style::new());
     }
     lines
 }
@@ -569,6 +646,11 @@ fn help(frame: &mut Frame, mut area: Rect, app: &mut App, from_detail: bool) {
                 "Show or hide the unmasked sample and values",
             ),
             ("Esc, Enter", "Listeye dön", "Back to the list"),
+            (
+                "Tab",
+                "Liste görünüyorsa ona geç; ayrıntı yerinde kalır",
+                "Go to the list if it is visible; the details stay",
+            ),
             ("q, Ctrl+C", "Çık", "Quit"),
         ]
     } else {
@@ -589,6 +671,11 @@ fn help(frame: &mut Frame, mut area: Rect, app: &mut App, from_detail: bool) {
                 "Enter",
                 "Ayrıntıyı aç; aramada: sorguyu uygula",
                 "Open the details; in the search: apply it",
+            ),
+            (
+                "Tab",
+                "Görünen ayrıntıya geç (en az 60×20 ekran)",
+                "Go to the visible details (screen of 60×20 or more)",
             ),
             (
                 "Esc",
@@ -629,11 +716,7 @@ fn help(frame: &mut Frame, mut area: Rect, app: &mut App, from_detail: bool) {
         "Kalıplar maskelenir ama tamamen anonim değildir: tanınmayan değerler içlerinde kalabilir. Paylaşmadan önce okuyun.",
         "Patterns are masked but not fully anonymous: values that were not recognized can remain in them. Read them before sharing.",
     );
-    lines.extend(
-        wrap(note, width)
-            .into_iter()
-            .map(|part| Line::styled(part, DIM)),
-    );
+    lines.extend(wrap(note, width).into_iter().map(Line::raw));
     scrolled(frame, area, lines, &mut app.help_scroll);
 }
 
@@ -680,24 +763,34 @@ fn message(frame: &mut Frame, area: Rect, text: &str) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// A horizontal line, with a name in it if there is one. The panel the keys act on has its name
-/// highlighted.
+fn border_style(focused: bool) -> Style {
+    if focused { Style::new() } else { DIM }
+}
+
+/// A horizontal line, with a name in it if there is one. The panel the keys act on has a heavy
+/// line and its name in brackets, highlighted.
 fn rule(frame: &mut Frame, area: Rect, name: &'static str, focused: bool) {
+    let line = if focused { "━" } else { "─" };
     let mut spans = Vec::new();
     let mut used = 0;
     if !name.is_empty() {
-        let style = if focused { SELECTED } else { BOLD };
-        spans.push(Span::styled("─", DIM));
-        spans.push(Span::styled(format!(" {name} "), style));
+        spans.push(Span::styled(line, border_style(focused)));
+        spans.push(if focused {
+            Span::styled(format!("[{name}]"), SELECTED)
+        } else {
+            Span::styled(format!(" {name} "), BOLD)
+        });
         used = cells(name) + 3;
     }
     let rest = usize::from(area.width).saturating_sub(used);
-    spans.push(Span::styled("─".repeat(rest), DIM));
+    spans.push(Span::styled(line.repeat(rest), border_style(focused)));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn level_style(level: Seviye) -> Style {
-    if level >= Seviye::Error {
+    if level >= Seviye::Critical {
+        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
+    } else if level == Seviye::Error {
         Style::new().fg(Color::Red)
     } else if level == Seviye::Warning {
         Style::new().fg(Color::Yellow)
@@ -799,11 +892,16 @@ fn shorten_start(text: &str, width: usize) -> String {
 /// Breaks a text into lines of at most `width` cells, at a space if there is one. A path or a
 /// class name longer than a line is broken anywhere. An empty text is one empty line.
 fn wrap(text: &str, width: usize) -> Vec<String> {
+    wrap_at(text, width, &[" "])
+}
+
+/// As `wrap`, but a line may end after any of `ends`.
+fn wrap_at(text: &str, width: usize, ends: &[&str]) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
     let mut line = String::new();
     let mut used = 0;
-    // The place after the last space of the line
+    // The place after the last of `ends` on the line
     let mut space = None;
     graphemes(text, |symbol, size| {
         // The line is full and a word ends here: the break replaces the space
@@ -821,7 +919,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         }
         line.push_str(symbol);
         used += size;
-        if symbol == " " {
+        if ends.contains(&symbol) {
             space = Some(line.len());
         }
         true
@@ -874,6 +972,22 @@ mod tests {
             ("漢字", 1, &["漢", "字"]),
         ] {
             assert_eq!(wrap(text, width), expected, "{text} {width}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_broken_after_a_directory() {
+        let path = "app/Http/Middleware/HizSiniri.php:22";
+        for (width, expected) in [
+            (36, &[path][..]),
+            (33, &["app/Http/Middleware/", "HizSiniri.php:22"]),
+            // A name longer than the line is still broken anywhere
+            (
+                10,
+                &["app/Http/", "Middleware", "/", "HizSiniri.", "php:22"],
+            ),
+        ] {
+            assert_eq!(wrap_at(path, width, &["/"]), expected, "{width}");
         }
     }
 
