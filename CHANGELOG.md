@@ -26,9 +26,9 @@ All notable changes to this project are documented in this file. The format is b
 
 - `--tui` (`--arayuz`): browse the report with the keyboard instead of printing it, in English
   or Turkish. Search patterns, exceptions, files and functions while typing, change the order,
-  open the details of an error; the unmasked sample stays hidden until asked for. The log is
-  read once: live watching, `--compare` and `--spikes` are not part of the interface and give a
-  usage error with it. Adds Ratatui (with its Crossterm backend) as a dependency. Reports
+  open the details of an error; the unmasked sample stays hidden until asked for. With
+  `--watch` the screen follows a growing or rotated file; Space pauses the screen while reading
+  goes on. `--compare` and `--spikes` give a usage error with it. Adds Ratatui (with its Crossterm backend) as a dependency. Reports
   without `--tui` do not change.
 - `--fail-on` (`--hata-ver`): exit with code `3` after writing the report if any of the given
   comma-separated conditions holds: a level (`--fail-on error`: any record at ERROR or above),

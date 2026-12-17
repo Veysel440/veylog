@@ -203,6 +203,8 @@ pub enum SecenekHatasi {
     ArayuzStandartGirdi,
     /// `--arayuz`, ama standart girdi ya da çıktı bir terminal değil.
     ArayuzTerminalIster,
+    /// `--arayuz --izle` ile normal olmayan bir dosya (boru, aygıt).
+    ArayuzDuzDosyaIzler,
 }
 
 impl fmt::Display for SecenekHatasi {
@@ -301,6 +303,10 @@ impl fmt::Display for SecenekHatasi {
             SecenekHatasi::ArayuzTerminalIster => f.write_str(lang::pick(
                 "--arayuz için standart girdi ve çıktı bir terminal olmalı; yönlendirilen çıktı için --arayuz olmadan çalıştırın: veylog <log-dosyası>",
                 "--tui needs a terminal on standard input and output; for redirected output run without --tui: veylog <log-file>",
+            )),
+            SecenekHatasi::ArayuzDuzDosyaIzler => f.write_str(lang::pick(
+                "--arayuz --izle yalnızca normal bir dosyayı izler; boru ya da aygıt için --arayuz olmadan çalıştırın: veylog --izle <log-dosyası>",
+                "--tui --watch follows only a regular file; for a pipe or a device run without --tui: veylog --watch <log-file>",
             )),
         }
     }
@@ -476,15 +482,6 @@ where
                 [
                     "arayüz bu bölümü göstermez; --arayuz olmadan çalıştırın",
                     "the interface does not show this section; run without --tui",
-                ],
-            ))
-        } else if izle || aralik.is_some() {
-            let ad = if izle { "--izle" } else { "--aralik" };
-            Some((
-                lang::option_name(ad).to_owned(),
-                [
-                    "arayüz dosyayı bir kez okur; canlı izleme için --arayuz olmadan --izle ile çalıştırın",
-                    "the interface reads the file once; to follow it run --watch without --tui",
                 ],
             ))
         } else {
@@ -834,12 +831,13 @@ Live watching (text format only; cannot be used with --compare or --fail-on):
                           [default: {aralik}]
 
 Interactive interface (needs a terminal; cannot be used with -, --format json or markdown,
---fail-on, --compare, --spikes, --watch or --interval):
+--fail-on, --compare or --spikes):
       --tui               Read the log once and browse its patterns with the keyboard:
                           search patterns, exceptions, files and functions, change the
                           order, open the details of an error. Shows every pattern unless
                           --top is given. Keys: arrows or j k, / search, s sort, Enter
-                          details, ? help, q quit.
+                          details, ? help, q quit. With --watch the screen follows a
+                          regular file; Space pauses the screen, not the reading.
 
       --lang <language>   Language of the interface: en, tr. The {lang_degiskeni} (or {dil_degiskeni})
                           environment variable also sets it. [default: en]
@@ -874,6 +872,7 @@ Examples:
   veylog --location line storage/logs/laravel.log
   veylog --watch --last 1h storage/logs/laravel.log
   veylog --tui --level error --sort count storage/logs/laravel.log
+  veylog --tui --watch --last 1h storage/logs/laravel.log
   zcat laravel-2026-10-24.log.gz | veylog -
 "
         );
@@ -946,12 +945,13 @@ Canlı izleme (yalnızca metin biçiminde; --karsilastir ve --hata-ver ile kulla
                           [varsayılan: {aralik}]
 
 Etkileşimli arayüz (terminal gerektirir; -, --bicim json ya da markdown, --hata-ver,
---karsilastir, --ani-artis, --izle ve --aralik ile kullanılamaz):
+--karsilastir ve --ani-artis ile kullanılamaz):
       --arayuz            Logu bir kez oku, kalıplarında klavyeyle gezin: kalıp, istisna,
                           dosya ve fonksiyonda ara, sırayı değiştir, bir hatanın ayrıntısını
                           aç. --ilk verilmezse bütün kalıplar gösterilir. İngilizce adı
                           --tui. Tuşlar: oklar ya da j k, / ara, s sırala, Enter ayrıntı,
-                          ? yardım, q çık.
+                          ? yardım, q çık. --izle ile ekran normal bir dosyayı izler;
+                          boşluk tuşu ekranı duraklatır, okuma sürer.
 
       --dil <dil>         Arayüzün dili: en, tr. {lang_degiskeni} (ya da {dil_degiskeni}) ortam
                           değişkeniyle de seçilir. [varsayılan: en]
@@ -988,6 +988,7 @@ ve --bitis zamanları raporun saat dilimindedir. JSON çıktısı her dilde ayn�
   veylog --konum satir storage/logs/laravel.log
   veylog --izle --son 1sa storage/logs/laravel.log
   veylog --arayuz --seviye error --siralama adet storage/logs/laravel.log
+  veylog --arayuz --izle --son 1sa storage/logs/laravel.log
   zcat laravel-2026-10-24.log.gz | veylog -
 "
     )
@@ -1411,6 +1412,19 @@ mod testler {
         ] {
             assert_eq!(ozet(argumanlar).rapor.ilk, Some(ilk), "{argumanlar:?}");
         }
+        // Canlı: iki sırada da, aralığıyla ve aynı sınır kuralıyla
+        for argumanlar in [
+            &["--tui", "--watch", "--interval", "500ms", "a.log"][..],
+            &["a.log", "--aralik=500ms", "--izle", "--arayuz"],
+        ] {
+            let secenekler = ozet(argumanlar);
+            assert!(secenekler.arayuz, "{argumanlar:?}");
+            assert_eq!(
+                secenekler.izleme.unwrap().aralik,
+                Duration::from_millis(500)
+            );
+            assert_eq!(secenekler.rapor.ilk, None);
+        }
         // Arayüz verilmeden varsayılan sınır değişmez
         assert_eq!(ozet(&["a.log"]).rapor.ilk, Some(VARSAYILAN_ILK));
         // Filtreler ve ayarlar raporla aynı
@@ -1445,9 +1459,6 @@ mod testler {
             (&["--fail-on", "error"], "--fail-on", "--fail-on"),
             (&["--compare", "15:00"], "--karsilastir", "--compare"),
             (&["--spikes", "5"], "--ani-artis", "--spikes"),
-            (&["--watch"], "--izle", "--watch"),
-            (&["--interval", "2s"], "--aralik", "--interval"),
-            (&["--watch", "--interval", "2s"], "--izle", "--watch"),
         ] {
             let once = [&["--tui"], secenekler, &["a.log"]].concat();
             let sonra = [&["a.log"], secenekler, &["--tui"]].concat();
@@ -1466,6 +1477,29 @@ mod testler {
                 );
             }
         }
+        // Canlı izlemeyle birlikte de aynı; `--aralik` yine yalnızca `--izle` ile
+        for secenek in [
+            &["--format", "json"][..],
+            &["--fail-on", "error"],
+            &["--compare", "15:00"],
+        ] {
+            let argumanlar = [&["--watch", "--tui"], secenek, &["a.log"]].concat();
+            assert!(
+                matches!(
+                    hata(&argumanlar),
+                    SecenekHatasi::ArayuzleKullanilamaz { .. }
+                ),
+                "{argumanlar:?}"
+            );
+        }
+        assert_eq!(
+            hata(&["--tui", "--interval", "2s", "a.log"]),
+            SecenekHatasi::Gerektirir("--aralik", "--izle")
+        );
+        assert_eq!(
+            hata(&["--tui", "--watch", "-"]),
+            SecenekHatasi::ArayuzStandartGirdi
+        );
         assert_eq!(hata(&["--tui", "-"]), SecenekHatasi::ArayuzStandartGirdi);
         assert_eq!(hata(&["-", "--tui"]), SecenekHatasi::ArayuzStandartGirdi);
         assert_eq!(hata(&["--tui"]), SecenekHatasi::DosyaYok);

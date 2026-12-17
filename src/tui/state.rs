@@ -2,7 +2,13 @@
 //!
 //! Nothing here touches the terminal or the file. Rows are never copied: `visible` and
 //! `selected` hold indices into `Ozet::analiz.satirlar`, so a key press only rearranges numbers.
+//! An index is valid only in its own report: when a watched log brings a new one, the selected
+//! row is found again by what it is (`find`).
 
+use std::rc::Rc;
+use std::time::Duration;
+
+use crate::izle::Goruntu;
 use crate::lang;
 use crate::rapor::{KalipSatiri, Ozet, Siralama, gorunur};
 
@@ -87,8 +93,25 @@ impl Scroll {
     }
 }
 
-pub struct App<'o> {
-    pub summary: &'o Ozet,
+/// The state of `--watch`.
+pub struct Live {
+    pub interval: Duration,
+    /// Space: the screen does not change, reading goes on.
+    pub paused: bool,
+    /// The newest report that came while paused; older ones are dropped.
+    pending: Option<Goruntu>,
+    pub rotated: bool,
+    /// The last warning that came after the interface was opened; the earlier ones stand on the
+    /// normal screen.
+    pub warning: Option<String>,
+    /// How many warnings were printed before the interface was opened.
+    printed: usize,
+}
+
+pub struct App {
+    pub summary: Rc<Ozet>,
+    /// None if the report never changes.
+    pub live: Option<Live>,
     pub mode: Mode,
     pub sort: Siralama,
     /// The applied search; while typing, the text typed so far.
@@ -111,10 +134,11 @@ pub struct App<'o> {
     pub sample_shown: bool,
 }
 
-impl<'o> App<'o> {
-    pub fn new(summary: &'o Ozet) -> App<'o> {
+impl App {
+    pub fn new(summary: &Rc<Ozet>) -> App {
         let mut app = App {
-            summary,
+            summary: Rc::clone(summary),
+            live: None,
             mode: Mode::List,
             sort: summary.ayarlar.siralama,
             query: String::new(),
@@ -132,11 +156,88 @@ impl<'o> App<'o> {
         app
     }
 
-    pub fn rows(&self) -> &'o [KalipSatiri] {
+    /// The first report of a watched log. Its warnings are already printed.
+    pub fn watching(first: Goruntu, interval: Duration) -> App {
+        let mut app = App::new(&Rc::new(first.ozet));
+        app.live = Some(Live {
+            interval,
+            paused: false,
+            pending: None,
+            rotated: first.donduruldu,
+            warning: None,
+            printed: first.uyarilar.len(),
+        });
+        app
+    }
+
+    /// A new report of the watched log. While paused it only waits.
+    pub fn update(&mut self, update: Goruntu) -> Action {
+        match &mut self.live {
+            Some(live) if live.paused => live.pending = Some(update),
+            _ => self.replace(update),
+        }
+        Action::Redraw
+    }
+
+    /// Records read since the screen was paused.
+    pub fn waiting(&self) -> usize {
+        let pending = self.live.as_ref().and_then(|live| live.pending.as_ref());
+        pending.map_or(0, |update| {
+            let count = update.ozet.kayit_sayisi;
+            count.saturating_sub(self.summary.kayit_sayisi)
+        })
+    }
+
+    fn pause(&mut self) -> Action {
+        let Some(live) = &mut self.live else {
+            return Action::Nothing;
+        };
+        live.paused = !live.paused;
+        if !live.paused
+            && let Some(update) = live.pending.take()
+        {
+            self.replace(update);
+        }
+        Action::Redraw
+    }
+
+    /// Shows another report. Order, search, open panel and scrolling stay; so does the selected
+    /// row, wherever it is now. If it is gone (it left the time window, or its pattern became
+    /// more general), the row that took its place is selected and the panel with the sample is
+    /// closed: the details of another error must not replace those being read.
+    fn replace(&mut self, update: Goruntu) {
+        let position = self.position();
+        let old = std::mem::replace(&mut self.summary, Rc::new(update.ozet));
+        if let Some(live) = &mut self.live {
+            live.rotated = update.donduruldu;
+            if update.uyarilar.len() > live.printed {
+                live.warning = update.uyarilar.last().cloned();
+            }
+        }
+        let rows = &self.summary.analiz.satirlar;
+        let again = |row: Option<usize>| row.and_then(|row| find(rows, &old.analiz.satirlar[row]));
+        // The same row with another number: nothing of it is reset
+        (self.selected, self.before_search.1) = (again(self.selected), again(self.before_search.1));
+        self.arrange();
+        if self.position().is_none() {
+            let last = self.visible.len().saturating_sub(1);
+            let next = position.unwrap_or(0).min(last);
+            self.selected = self.visible.get(next).copied();
+            self.sample_shown = false;
+            self.detail_scroll = Scroll::default();
+            match &mut self.mode {
+                Mode::Detail => self.mode = Mode::List,
+                Mode::Help { from_detail } => *from_detail = false,
+                Mode::List | Mode::Search => {}
+            }
+        }
+    }
+
+    pub fn rows(&self) -> &[KalipSatiri] {
         &self.summary.analiz.satirlar
     }
 
-    pub fn selected_row(&self) -> Option<&'o KalipSatiri> {
+    pub fn selected_row(&self) -> Option<&KalipSatiri> {
         self.selected.map(|row| &self.rows()[row])
     }
 
@@ -166,6 +267,9 @@ impl<'o> App<'o> {
     pub fn key(&mut self, key: Key) -> Action {
         if key == Key::Interrupt {
             return Action::Quit;
+        }
+        if key == Key::Char(' ') && self.mode != Mode::Search {
+            return self.pause();
         }
         match self.mode {
             Mode::List => self.list_key(key),
@@ -289,15 +393,25 @@ impl<'o> App<'o> {
     /// Puts the rows in the order of `sort`. With `--top N` these are the first N rows of that
     /// order, the rows the report would show with the same `--sort`.
     fn reorder(&mut self) {
+        self.arrange();
+        self.select_visible();
+    }
+
+    /// Applies the query.
+    fn search(&mut self) {
+        self.filter();
+        self.select_visible();
+    }
+
+    /// `ordered` and `visible` for the current report, order and query.
+    fn arrange(&mut self) {
         self.ordered = self.summary.analiz.sirala(self.sort);
         self.ordered
             .truncate(self.summary.ayarlar.ilk.unwrap_or(usize::MAX));
-        self.search();
+        self.filter();
     }
 
-    /// Applies the query. The same row stays selected if it still matches; otherwise the first
-    /// match is selected.
-    fn search(&mut self) {
+    fn filter(&mut self) {
         let query = fold(&self.query);
         let rows = self.rows();
         self.visible = self
@@ -306,10 +420,24 @@ impl<'o> App<'o> {
             .copied()
             .filter(|&row| query.is_empty() || matches(&rows[row], &query))
             .collect();
+    }
+
+    /// The same row stays selected if it is still visible; otherwise the first one is selected.
+    fn select_visible(&mut self) {
         if self.position().is_none() {
             self.select(self.visible.first().copied());
         }
     }
+}
+
+/// The same group in another report: the pattern and the fingerprint are those the report groups
+/// by, so `--location` decides whether a moved line is still the same place. Two groups can look
+/// alike (two clusters whose patterns became equal): the one first seen at the same time is it.
+fn find(rows: &[KalipSatiri], old: &KalipSatiri) -> Option<usize> {
+    let same = |row: &KalipSatiri| row.kalip == old.kalip && row.parmak_izi == old.parmak_izi;
+    rows.iter()
+        .position(|row| same(row) && row.ilk == old.ilk)
+        .or_else(|| rows.iter().position(same))
 }
 
 /// Does the row contain the query? Only what the interface shows without asking is searched, in

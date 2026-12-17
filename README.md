@@ -114,7 +114,8 @@ in Turkish; the report around them is in English.
   watched too. The input is never re-read: each redraw processes only the new bytes.
 - **Interactive interface.** `--tui` opens the report in the terminal and lets you browse it
   with the keyboard: search patterns, exceptions, files and functions, change the order, open
-  the details of an error. The unmasked sample message stays hidden until you ask for it
+  the details of an error; with `--watch` the screen follows the log. The unmasked sample
+  message stays hidden until you ask for it
   ([keys and limits](#interactive-interface)).
 - **Three output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
   for GitHub issues and pull requests.
@@ -230,7 +231,7 @@ veylog [OPTIONS] <log-file>
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
 | `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`) or `spike` (needs `--spikes`). Cannot be combined with `--watch`. | |
 | `--interval <duration>` | In watch mode, check the input this often and redraw at most this often. Durations as for `--last`, plus `ms` (`500ms`); between 100 ms and 1 h. | `2s` |
-| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json` or `markdown`, `--fail-on`, `--compare`, `--spikes`, `--watch` or `--interval`. | |
+| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json` or `markdown`, `--fail-on`, `--compare` or `--spikes`. With `--watch` the screen follows a regular file. | |
 | `--lang <language>` | Interface language: `en` or `tr`. Also set by the `VEYLOG_LANG` environment variable (or its Turkish name, `VEYLOG_DIL`). | `en` |
 | `-h`, `--help` | Show the help. | |
 | `-V`, `--version` | Show the version. | |
@@ -271,6 +272,9 @@ ssh server 'tail -f /var/www/shop/storage/logs/laravel.log' | veylog --watch --s
 
 # Browse the report with the keyboard, most frequent errors first
 veylog --tui --level error --sort count storage/logs/laravel.log
+
+# The same, following the log: Space pauses the screen
+veylog --tui --watch --interval 2s --last 1h storage/logs/laravel.log
 
 # From WSL, the log of a Herd project on Windows
 veylog /mnt/c/Users/you/Herd/shop/storage/logs/laravel.log
@@ -369,6 +373,7 @@ same message comes from two places; a search finds both, and the details tell th
 | `o` | In the details: show or hide the unmasked sample and the values of the variables |
 | `s` | Change the order: severity, count, newest |
 | `Esc` | Close the panel, or clear the applied search |
+| `Space` | With `--watch`: pause or resume the screen |
 | `?` | Keyboard help |
 | `q`, `Ctrl+C` | Quit. While typing a search `q` is a letter; `Ctrl+C` always quits |
 
@@ -381,10 +386,17 @@ Sample messages are not masked and may contain personal or secret data. They are
 first, hidden again whenever you leave the row, and never searched. Patterns are masked but not
 fully anonymous: a value veylog does not recognize as a variable stays in them.
 
-In this first version the interface is static (the header says `STATIC`): it does not follow new
-records, and it does not show `--compare`, `--spikes`, full stack traces or charts. It reads a
-file, not standard input. Warnings about the log are printed before the interface opens and can
-be read after it closes.
+Without `--watch` the interface is static (the header says `STATIC`). With `--watch` it says
+`LIVE` and follows the log by the rules of [live watching](#live-watching): only new bytes are
+read, rotated logs are picked up, `--last 1h` is a sliding window. Keys do not wait for
+`--interval`. `Space` stops only the screen (`PAUSED +12`: 12 records were read since); resuming
+shows the newest report. The selected row stays selected while counts and order change. If it
+disappears, because it left the time window or its pattern became more general, the row that took
+its place is selected and its details and sample are closed.
+
+The interface does not show `--compare`, `--spikes`, full stack traces or charts. It reads a
+file, not standard input, and follows only a regular file. Warnings about the log can be read on
+the normal screen after it closes; while watching, a new one also appears above the keys.
 
 ### Live watching
 
@@ -729,6 +741,7 @@ src/
 ├── izle.rs          --watch: splits appended bytes into lines, detects rotation, redraws the report
 ├── tui/             --tui: the interactive interface
 │   ├── mod.rs       the event loop, terminal events to keys
+│   ├── live.rs      --tui --watch: reads the log on one thread, draws on another
 │   ├── state.rs     visible rows, selection, search, sorting, scrolling
 │   ├── ui.rs        drawing: layouts, list, details, help
 │   ├── terminal.rs  raw mode and the alternate screen; restoring them on exit, error and panic

@@ -220,8 +220,11 @@ bir iştir.
 
 ## Terminal
 
-- Etkileşimli arayüz (`--arayuz`) dosyayı bir kez okur: yeni kayıtları izlemez, karşılaştırma,
-  ani artış, tam yığın izi ve grafik göstermez. Standart girdiden okuyamaz, klavye oradadır.
+- Etkileşimli arayüz (`--arayuz`) karşılaştırma, ani artış, tam yığın izi ve grafik göstermez.
+  Standart girdiden okuyamaz, klavye oradadır; `--izle` ile yalnızca normal bir dosyayı izler.
+- Canlı arayüzde seçili satır kalıbı ve parmak iziyle tanınır. Yeni kayıtlar kalıbı
+  genelleştirirse (`Kullanıcı Ayşe` → `Kullanıcı <*>`) bu başka bir satır sayılır: seçim yerine
+  gelen satıra geçer, açık ayrıntı kapanır.
 - Arayüz açıkken program dışarıdan öldürülürse (`kill`) terminal ham kipte kalabilir; `reset`
   düzeltir. Pencere kapanınca program da biter; `SIGHUP` yok sayılıyorsa (`nohup`) bitmeyip
   işlemciyi meşgul eder (Crossterm 0.29'un okuma döngüsü). Ctrl+C, hata ve panikte terminal

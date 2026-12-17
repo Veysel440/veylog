@@ -110,7 +110,7 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   Girdi yeniden okunmaz: her çizim yalnızca yeni baytları işler.
 - **Etkileşimli arayüz.** `--arayuz` (`--tui`) raporu terminalde açar ve klavyeyle gezdirir:
   kalıp, istisna, dosya ve fonksiyonda arama, sırayı değiştirme, bir hatanın ayrıntısı.
-  Maskelenmemiş örnek mesaj siz isteyene kadar gizlidir
+  `--izle` ile ekran logu izler. Maskelenmemiş örnek mesaj siz isteyene kadar gizlidir
   ([tuşlar ve sınırlar](#etkileşimli-arayüz)).
 - **Üç çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub
   issue'larına yapıştırmak için Markdown.
@@ -227,7 +227,7 @@ veylog [SEÇENEKLER] <log-dosyası>
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
 | `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir) ya da `ani-artis` (`--ani-artis` gerekir). `--izle` ile kullanılamaz. | |
 | `--aralik <süre>` | İzlemede girdiye bu sıklıkla bak; raporu en sık bu kadarda bir çiz. Süre `--son` gibi, `ms` de olur (`500ms`); 100 ms ile 1 sa arası. | `2sn` |
-| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json` ya da `markdown`, `--hata-ver`, `--karsilastir`, `--ani-artis`, `--izle` ve `--aralik` ile kullanılamaz. | |
+| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json` ya da `markdown`, `--hata-ver`, `--karsilastir` ve `--ani-artis` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
 | `--dil <dil>` | Arayüzün dili: `en` ya da `tr`. `VEYLOG_LANG` (ya da `VEYLOG_DIL`) ortam değişkeniyle de seçilir. | `en` |
 | `-h`, `--yardim` | Yardımı göster (`--help` da olur). | |
 | `-V`, `--surum` | Sürümü göster (`--version` da olur). | |
@@ -268,6 +268,9 @@ ssh sunucu 'tail -f /var/www/magaza/storage/logs/laravel.log' | veylog --izle --
 
 # Raporu klavyeyle gez, en sık tekrarlanan hata önce
 veylog --arayuz --seviye error --siralama adet storage/logs/laravel.log
+
+# Aynısı, logu izleyerek: boşluk tuşu ekranı duraklatır
+veylog --arayuz --izle --aralik 2sn --son 1sa storage/logs/laravel.log
 
 # WSL'den, Windows'taki bir Herd projesinin logu
 veylog /mnt/c/Users/Ad/Herd/proje/storage/logs/laravel.log
@@ -399,6 +402,7 @@ ayırıyor:
 | `o` | Ayrıntıda: maskelenmemiş örneği ve değişkenlerin değerlerini göster ya da gizle |
 | `s` | Sırayı değiştir: önem, adet, yeni |
 | `Esc` | Paneli kapat ya da uygulanmış aramayı temizle |
+| `Boşluk` | `--izle` ile: ekranı duraklat ya da sürdür |
 | `?` | Klavye yardımı |
 | `q`, `Ctrl+C` | Çık. Arama yazılırken `q` harftir; `Ctrl+C` her zaman çıkar |
 
@@ -411,9 +415,17 @@ gruplar.
 ayrılınca yeniden gizlenirler ve aramaya katılmazlar. Kalıplar maskelenir ama tamamen anonim
 değildir: veylog'un değişken olarak tanımadığı bir değer içlerinde kalır.
 
-Bu ilk sürümde arayüz sabittir (başlıkta `SABİT` yazar): yeni kayıtları izlemez;
-`--karsilastir`, `--ani-artis`, tam yığın izi ve grafik göstermez. Standart girdiyi değil bir
-dosyayı okur. Logla ilgili uyarılar arayüz açılmadan yazılır, kapanınca okunabilir.
+`--izle` verilmezse arayüz sabittir (başlıkta `SABİT` yazar). `--izle` ile `CANLI` yazar ve logu
+canlı izlemenin kurallarıyla izler: yalnızca yeni baytlar okunur, döndürülen log baştan okunur,
+`--son 1sa` kayan bir penceredir. Tuşlar `--aralik` süresini beklemez. Boşluk tuşu yalnızca
+ekranı durdurur (`DURAKLATILDI +12`: o zamandan beri 12 kayıt okundu); sürdürünce en yeni rapor
+gösterilir. Adetler ve sıra değişirken seçili satır seçili kalır. Satır zaman penceresinden
+çıktığı ya da kalıbı genelleştiği için kaybolursa yerine gelen satır seçilir, ayrıntısı ve örneği
+kapanır.
+
+Arayüz `--karsilastir`, `--ani-artis`, tam yığın izi ve grafik göstermez. Standart girdiyi değil
+bir dosyayı okur, yalnızca normal bir dosyayı izler. Logla ilgili uyarılar arayüz kapanınca olağan
+ekranda okunabilir; izlerken gelen yenisi tuşların üstünde de görünür.
 
 ## Örnekler
 
@@ -671,6 +683,7 @@ src/
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
 ├── tui/             --arayuz: etkileşimli arayüz
 │   ├── mod.rs       olay döngüsü, terminal olaylarından tuşlara
+│   ├── live.rs      --arayuz --izle: logu bir iş parçacığında okur, ötekinde çizer
 │   ├── state.rs     görünen satırlar, seçim, arama, sıralama, kaydırma
 │   ├── ui.rs        çizim: yerleşimler, liste, ayrıntı, yardım
 │   ├── terminal.rs  ham kip ve alternatif ekran; çıkışta, hatada ve panikte geri alınması
