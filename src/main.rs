@@ -100,13 +100,17 @@ fn main() {
     let gosterilen_yol = gorunur(&yol_metni);
 
     if let Some(izleme) = secenekler.izleme {
-        let sonuc = izle::calistir(
-            &secenekler,
-            izleme,
-            standart_girdi,
-            &yol_metni,
-            &gosterilen_yol,
-        );
+        let sonuc = if secenekler.arayuz {
+            tui::watch(&secenekler, izleme, &yol_metni, &gosterilen_yol)
+        } else {
+            izle::calistir(
+                &secenekler,
+                izleme,
+                standart_girdi,
+                &yol_metni,
+                &gosterilen_yol,
+            )
+        };
         if let Err(hata) = sonuc {
             hata_bildir(hata, &gosterilen_yol);
         }
@@ -120,7 +124,7 @@ fn main() {
     // Dosya hataları ve uyarılar buraya kadar yazıldı. Arayüz ayrı bir ekranda açılır;
     // kapanınca uyarılar yerinde durur.
     if secenekler.arayuz {
-        if let Err(hata) = tui::run(&ozet) {
+        if let Err(hata) = tui::run(ozet) {
             hata_bildir(Hata::Arayuz(hata), &gosterilen_yol);
         }
         return;
@@ -202,6 +206,8 @@ pub(crate) enum Hata {
     /// Etkileşimli arayüz açılamadı ya da çalışırken terminalde bir hata oldu. Terminal,
     /// hata buraya gelmeden eski haline döner.
     Arayuz(io::Error),
+    /// Arayüzde izlenmesi istenen dosya normal bir dosya değil.
+    ArayuzDuzDosyaIzler,
 }
 
 /// Hatayı yazar ve uygun kodla çıkar: kullanım hataları 2, dosya ve çıktı hataları 1.
@@ -247,6 +253,7 @@ fn hata_bildir(hata: Hata, gosterilen_yol: &str) -> ! {
             }
             process::exit(1);
         }
+        Hata::ArayuzDuzDosyaIzler => kullanim_hatasi(&SecenekHatasi::ArayuzDuzDosyaIzler),
         // Okuyan program kapandıysa (BrokenPipe) sessizce, başarıyla biter
         Hata::Yazma(hata) => {
             yazma_sonucunu_denetle(Err(hata));

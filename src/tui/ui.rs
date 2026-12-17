@@ -4,6 +4,8 @@
 //! cannot control the terminal; widths are those of the terminal's cells, not characters.
 //! Colors only repeat what the text already says: the selected row has a `>`, levels are words.
 
+use std::rc::Rc;
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -11,6 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::state::{App, Mode, Scroll};
+use crate::izle::aralik_yaz;
 use crate::kayit::Seviye;
 use crate::lang;
 use crate::rapor::{KalipSatiri, Siralama, degerler_metni, gorunur, zaman_goster};
@@ -30,7 +33,7 @@ const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 const DIM: Style = Style::new().add_modifier(Modifier::DIM);
 const SELECTED: Style = Style::new().add_modifier(Modifier::REVERSED);
 
-pub fn draw(frame: &mut Frame, app: &mut App<'_>) {
+pub fn draw(frame: &mut Frame, app: &mut App) {
     let mut area = frame.area();
     if area.is_empty() {
         return;
@@ -47,6 +50,11 @@ pub fn draw(frame: &mut Frame, app: &mut App<'_>) {
         footer(frame, cut_bottom(&mut area, 1), app);
     }
     if rules {
+        if let Some(warning) = app.live.as_ref().and_then(|live| live.warning.as_ref()) {
+            let text = shorten(&gorunur(warning), usize::from(area.width).saturating_sub(2));
+            let line = Line::styled(format!(" {text}"), BOLD);
+            frame.render_widget(Paragraph::new(line), cut_bottom(&mut area, 1));
+        }
         rule(frame, cut_bottom(&mut area, 1), "", false);
     }
 
@@ -110,7 +118,7 @@ fn cut_bottom(area: &mut Rect, height: u16) -> Rect {
 }
 
 /// The program, the file and the order.
-fn title(frame: &mut Frame, area: Rect, app: &App<'_>) {
+fn title(frame: &mut Frame, area: Rect, app: &App) {
     let width = usize::from(area.width);
     let sort = format!(
         "{}: {} ",
@@ -121,12 +129,43 @@ fn title(frame: &mut Frame, area: Rect, app: &App<'_>) {
             other => other.gosterilen_ad(),
         }
     );
-    // The report does not follow the file: the screen says so
-    let fixed = format!("{}  {sort}", lang::pick("SABİT", "STATIC"));
+    // Does the report follow the file? On a narrow screen a static one leaves this out; a
+    // watched one leaves the order out instead, a paused screen must not look like a live one
+    let alternatives = match &app.live {
+        None => vec![
+            format!("{}  {sort}", lang::pick("SABİT", "STATIC")),
+            sort.clone(),
+        ],
+        Some(live) => {
+            let name = if live.paused {
+                lang::pick("DURAKLATILDI", "PAUSED")
+            } else {
+                lang::pick("CANLI", "LIVE")
+            };
+            let more = match app.waiting() {
+                _ if !live.paused => format!("{name} {}", aralik_yaz(live.interval)),
+                0 => name.to_owned(),
+                count => format!("{name} +{count}"),
+            };
+            vec![
+                format!("{more}  {sort}"),
+                format!("{name}  {sort}"),
+                format!("{more} "),
+                format!("{name} "),
+            ]
+        }
+    };
     let name = " VEYLOG  ";
-    let right = [fixed, sort]
-        .into_iter()
-        .find(|right| cells(name) + 14 + cells(right) <= width)
+    let fits = |right: &&String, file| cells(name) + file + cells(right) <= width;
+    let right = alternatives
+        .iter()
+        .find(|right| fits(right, 14))
+        // The file gives way to the state of a watched log, not to the order of a static one
+        .or_else(|| {
+            let state = app.live.as_ref().and(alternatives.last());
+            state.filter(|state| fits(state, 0))
+        })
+        .cloned()
         .unwrap_or_default();
     let room = width.saturating_sub(cells(name) + cells(&right) + 2);
     let file = shorten_start(&gorunur(&app.summary.dosya), room);
@@ -142,8 +181,8 @@ fn title(frame: &mut Frame, area: Rect, app: &App<'_>) {
 
 /// Three different counts, each with its name: the records of the file, the records the filter
 /// let into the report and the groups the search left visible.
-fn counts(frame: &mut Frame, area: Rect, app: &App<'_>) {
-    let summary = app.summary;
+fn counts(frame: &mut Frame, area: Rect, app: &App) {
+    let summary = &app.summary;
     let records = |count| lang::counted(count, "kayıt", "record", "records");
     let mut parts = vec![(
         4,
@@ -174,6 +213,9 @@ fn counts(frame: &mut Frame, area: Rect, app: &App<'_>) {
     if let Some(limit) = summary.ayarlar.ilk {
         parts.push((2, format!("{} {limit}", lang::option_name("--ilk"))));
     }
+    if app.live.as_ref().is_some_and(|live| live.rotated) {
+        parts.push((5, lang::pick("döndürüldü", "rotated").to_owned()));
+    }
     if !app.query.is_empty() {
         let query = gorunur(&app.query);
         parts.push((1, format!("{} {query}", lang::pick("Arama:", "Search:"))));
@@ -183,7 +225,7 @@ fn counts(frame: &mut Frame, area: Rect, app: &App<'_>) {
 }
 
 /// The keys of the current mode; while searching, the text being typed.
-fn footer(frame: &mut Frame, area: Rect, app: &App<'_>) {
+fn footer(frame: &mut Frame, area: Rect, app: &App) {
     let width = usize::from(area.width);
     let hint = |priority, key: &str, tr: &str, en: &str| {
         (priority, format!("{key} {}", lang::pick(tr, en)))
@@ -192,6 +234,14 @@ fn footer(frame: &mut Frame, area: Rect, app: &App<'_>) {
     let scroll = hint(3, "↑↓", "Kaydır", "Scroll");
     let back = hint(1, "Esc", "Geri", "Back");
     let help = hint(2, "?", "Yardım", "Help");
+    let space = lang::pick("Boşluk", "Space");
+    let pause = app.live.as_ref().map(|live| {
+        if live.paused {
+            hint(0, space, "Devam", "Resume")
+        } else {
+            hint(4, space, "Duraklat", "Pause")
+        }
+    });
     let parts = match app.mode {
         Mode::Search => {
             // The end of the text is where the user types: the beginning is cut
@@ -224,6 +274,7 @@ fn footer(frame: &mut Frame, area: Rect, app: &App<'_>) {
             if !app.query.is_empty() {
                 parts.push(hint(6, "Esc", "Aramayı temizle", "Clear search"));
             }
+            parts.extend(pause);
             parts.extend([hint(1, "?", "Yardım", "Help"), quit]);
             parts
         }
@@ -233,7 +284,10 @@ fn footer(frame: &mut Frame, area: Rect, app: &App<'_>) {
             } else {
                 hint(4, "o", "Örneği göster", "Show sample")
             };
-            vec![scroll, sample, back, help, quit]
+            let mut parts = vec![scroll, sample];
+            parts.extend(pause);
+            parts.extend([back, help, quit]);
+            parts
         }
         Mode::Help { .. } => vec![scroll, back, quit],
     };
@@ -241,12 +295,13 @@ fn footer(frame: &mut Frame, area: Rect, app: &App<'_>) {
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn list(frame: &mut Frame, mut area: Rect, app: &mut App<'_>) {
+fn list(frame: &mut Frame, mut area: Rect, app: &mut App) {
     if app.visible.is_empty() {
         message(frame, area, &empty_text(app));
         return;
     }
-    let rows = app.rows();
+    let summary = Rc::clone(&app.summary);
+    let rows = &summary.analiz.satirlar;
     let width = usize::from(area.width);
     // As wide as the largest count of the report: the columns do not move while scrolling
     let largest = rows.iter().map(|row| row.adet).max().unwrap_or(0);
@@ -257,7 +312,7 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App<'_>) {
         .map(|level| level.ad().len())
         .max()
         .unwrap_or(0);
-    let display = app.summary.zaman_gosterimi();
+    let display = summary.zaman_gosterimi();
     let fixed = 2 + count + 2 + level + 2;
     let time = (fixed + display.genislik() + 2 + MIN_PATTERN <= width).then(|| display.genislik());
 
@@ -316,8 +371,15 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App<'_>) {
 
 /// Why there is nothing to list. An empty file, a file in an unknown format, a filter nothing
 /// passes and a search nothing matches need different things from the user.
-fn empty_text(app: &App<'_>) -> String {
-    let summary = app.summary;
+fn empty_text(app: &App) -> String {
+    let summary = &app.summary;
+    if summary.satir_sayisi == 0 && app.live.is_some() {
+        return lang::pick(
+            "Henüz kayıt yok; dosya izleniyor.",
+            "No records yet; the file is being watched.",
+        )
+        .to_owned();
+    }
     if summary.satir_sayisi == 0 {
         return lang::pick("Dosya boş.", "The file is empty.").to_owned();
     }
@@ -343,7 +405,7 @@ fn empty_text(app: &App<'_>) -> String {
 }
 
 /// The details of the selected row with their title.
-fn detail(frame: &mut Frame, mut area: Rect, app: &mut App<'_>) {
+fn detail(frame: &mut Frame, mut area: Rect, app: &mut App) {
     let focused = app.mode == Mode::Detail;
     if area.height >= 2 {
         let name = lang::pick("Ayrıntı", "Details");
@@ -357,7 +419,7 @@ fn detail(frame: &mut Frame, mut area: Rect, app: &mut App<'_>) {
     scrolled(frame, area, lines, &mut app.detail_scroll);
 }
 
-fn detail_lines(app: &App<'_>, row: &KalipSatiri, width: usize) -> Vec<Line<'static>> {
+fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let labels = [
         lang::pick("Kayıt", "Records"),
@@ -483,7 +545,7 @@ fn detail_lines(app: &App<'_>, row: &KalipSatiri, width: usize) -> Vec<Line<'sta
 }
 
 /// Keyboard help for the list or for the details.
-fn help(frame: &mut Frame, mut area: Rect, app: &mut App<'_>, from_detail: bool) {
+fn help(frame: &mut Frame, mut area: Rect, app: &mut App, from_detail: bool) {
     let name = if from_detail {
         lang::pick("Klavye: ayrıntı", "Keyboard: details")
     } else {
@@ -541,10 +603,15 @@ fn help(frame: &mut Frame, mut area: Rect, app: &mut App<'_>, from_detail: bool)
             ("q, Ctrl+C", "Çık", "Quit"),
         ]
     };
+    let pause = (
+        lang::pick("Boşluk", "Space"),
+        "Ekranı duraklat ya da sürdür; okuma sürer",
+        "Pause or resume the screen; reading goes on",
+    );
     let width = usize::from(area.width).saturating_sub(3);
     let column = 12.min(width / 2);
     let mut lines = Vec::new();
-    for &(key, tr, en) in keys {
+    for &(key, tr, en) in keys.iter().chain(app.live.is_some().then_some(&pause)) {
         for (index, part) in wrap(lang::pick(tr, en), width - column)
             .into_iter()
             .enumerate()

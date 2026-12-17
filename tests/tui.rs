@@ -281,6 +281,143 @@ fn messages_are_not_lost_with_the_screen() {
     assert!(before.contains("contains invalid UTF-8"), "{before:?}");
 }
 
+/// A log in the temporary directory, deleted with the test.
+struct Log(std::path::PathBuf);
+
+impl Log {
+    fn new(name: &str, text: &str) -> Log {
+        let name = format!("veylog-live-{}-{name}.log", std::process::id());
+        let log = Log(std::env::temp_dir().join(name));
+        std::fs::write(&log.0, text).unwrap();
+        log
+    }
+
+    fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+
+    fn append(&self, text: impl AsRef<[u8]>) {
+        let mut file = OpenOptions::new().append(true).open(&self.0).unwrap();
+        file.write_all(text.as_ref()).unwrap();
+    }
+
+    fn rotated(&self) -> std::path::PathBuf {
+        self.0.with_extension("old")
+    }
+}
+
+impl Drop for Log {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(self.rotated());
+    }
+}
+
+fn record(message: &str) -> String {
+    format!("[2026-10-24 10:00:00] local.ERROR: {message}\n")
+}
+
+#[test]
+fn the_screen_follows_a_growing_log() {
+    let log = Log::new("growing", &record("First failed"));
+    let mut terminal = Terminal::open();
+    let settings = terminal.stty(&["-g"]);
+    let mut child = terminal.start(&["--tui", "--watch", "--interval", "500ms", log.path()]);
+    terminal.wait_for("LIVE 500 ms");
+    terminal.wait_for("Shown: 1 / 1 group");
+    // A stack trace written in two pieces belongs to one record
+    log.append(record("Second failed").trim_end().to_owned() + " {\"exception\":\"[object] (Runti");
+    log.append("meException(code: 0): Second failed at /var/www/shop/app/Cart.php:7)\n[stacktrace]\n#0 /var/www/shop/vendor/laravel/a.php(1): total()\n\"}\n");
+    terminal.wait_for("Shown: 2 / 2 groups");
+    terminal.press("/second\r");
+    terminal.wait_for("app/Cart.php:7");
+
+    // Paused: the file is read, the screen stays
+    terminal.press(" ");
+    terminal.wait_for("PAUSED");
+    log.append(record("Third failed"));
+    terminal.wait_for("PAUSED +1");
+    terminal.wait_for("File: 2 records");
+    terminal.press(" ");
+    terminal.wait_for("File: 3 records");
+    terminal.wait_for("Shown: 1 / 3 groups");
+
+    // Rotated: the old records stay, the new file is read from its start
+    std::fs::rename(&log.0, log.rotated()).unwrap();
+    std::fs::write(&log.0, record("Second failed again")).unwrap();
+    terminal.wait_for("File: 4 records");
+    terminal.wait_for("Shown: 2 / 4 groups");
+
+    // A warning: on the screen now, on the normal screen after it
+    log.append(b"[2026-10-24 10:00:09] local.ERROR: bad \xff byte\n");
+    terminal.wait_for(" Warning: ");
+    terminal.press("q");
+    assert_eq!(child.exit_code(), Some(0));
+    assert_eq!(terminal.stty(&["-g"]), settings);
+    let start = Instant::now();
+    let after = loop {
+        let text = terminal.text();
+        let after = text.split_once(LEAVE_SCREEN).map_or("", |(_, after)| after);
+        if after.ends_with("\n") || start.elapsed() > Duration::from_secs(20) {
+            break after.to_owned();
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(
+        after.matches("contains invalid UTF-8").count(),
+        1,
+        "{after:?}"
+    );
+    // In the interface only its shortened form was drawn
+    let text = terminal.text();
+    let (interface, _) = text.split_once(LEAVE_SCREEN).unwrap();
+    assert!(interface.starts_with(ENTER_SCREEN));
+    assert!(!interface.contains("replaced by"), "{interface:?}");
+}
+
+/// Keys do not wait for the interval, and nothing is written while nothing happens.
+#[test]
+fn a_long_interval_does_not_block_the_keys() {
+    for keys in ["q", "\u{3}", "/q\u{3}", " q"] {
+        let mut terminal = Terminal::open();
+        let settings = terminal.stty(&["-g"]);
+        let mut child = terminal.start(&[
+            "--tui",
+            "--watch",
+            "--interval",
+            "1h",
+            "ornekler/laravel.log",
+        ]);
+        terminal.wait_for("Shown: 24 / 24 groups");
+        terminal.press("\u{1b}[B");
+        terminal.wait_for(">     6  ERROR");
+        thread::sleep(Duration::from_millis(400));
+        let written = terminal.text().len();
+        thread::sleep(Duration::from_millis(600));
+        assert_eq!(terminal.text().len(), written, "drawn without a change");
+        terminal.press(keys);
+        assert_eq!(child.exit_code(), Some(0), "{keys:?}");
+        assert_eq!(terminal.stty(&["-g"]), settings, "{keys:?}");
+    }
+}
+
+/// Only a regular file can be watched; the terminal is not touched. A pipe is not even opened:
+/// that would wait until somebody writes to it.
+#[test]
+fn a_device_or_a_pipe_cannot_be_watched_in_the_interface() {
+    let pipe = Log::new("pipe", "");
+    std::fs::remove_file(&pipe.0).unwrap();
+    let made = Command::new("mkfifo").arg(&pipe.0).status().unwrap();
+    assert!(made.success());
+    for path in ["/dev/null", pipe.path()] {
+        let terminal = Terminal::open();
+        let mut child = terminal.start(&["--tui", "--watch", path]);
+        assert_eq!(child.exit_code(), Some(2), "{path}");
+        terminal.wait_for("follows only a regular file");
+        assert!(!terminal.text().contains('\u{1b}'), "{:?}", terminal.text());
+    }
+}
+
 /// One end on a terminal is not enough.
 #[test]
 fn both_ends_must_be_a_terminal() {

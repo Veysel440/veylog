@@ -1,46 +1,69 @@
-//! The interactive interface (`--tui`): browses the patterns of a finished report.
+//! The interactive interface (`--tui`): browses the patterns of a report.
 //!
-//! The report (`rapor::Ozet`) is computed before the terminal is touched and never changes
-//! here; keys only change what is shown (`state`), drawing only reads it (`ui`). The program
-//! waits for the next event without a timer and draws only when something changed.
+//! The first report (`rapor::Ozet`) is computed before the terminal is touched. Keys only change
+//! what is shown (`state`), drawing only reads it (`ui`). Without `--watch` the report never
+//! changes and the program waits for the next key without a timer; with it, `live` replaces the
+//! report as the log grows. Either way the screen is drawn only when something changed.
 
+mod live;
 mod state;
 mod terminal;
 mod ui;
 
 use std::io;
+use std::rc::Rc;
 
 use ratatui::Terminal;
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::izle::Goruntu;
 use crate::rapor::Ozet;
+pub use live::watch;
 use state::{Action, App, Key};
 
 /// Shows the report until the user quits. When this returns, also with an error, the terminal
 /// is in its previous state.
-pub fn run(summary: &Ozet) -> io::Result<()> {
-    let mut app = App::new(summary);
+pub fn run(summary: Ozet) -> io::Result<()> {
+    let mut app = App::new(&Rc::new(summary));
+    show(&mut app, || event::read().map(Input::Terminal))
+}
+
+/// Opens the interface, runs the event loop and restores the terminal.
+fn show(app: &mut App, next: impl FnMut() -> io::Result<Input>) -> io::Result<()> {
     let session = terminal::Session::open()?;
     let result = Terminal::new(CrosstermBackend::new(io::stdout()))
-        .and_then(|mut screen| event_loop(&mut screen, &mut app, event::read));
+        .and_then(|mut screen| event_loop(&mut screen, app, next));
     // The first error is the cause; a failed restore matters only if there was none
     result.and(session.close())
 }
 
-/// Draws, waits for an event, applies it. `next` is the terminal's events; tests give their own.
+/// What the event loop waits for.
+enum Input {
+    Terminal(Event),
+    /// The watched log changed.
+    Update(Box<Goruntu>),
+    /// Nothing more can come: watching stopped with an error.
+    End,
+}
+
+/// Draws, waits for an input, applies it. `next` gives the inputs; tests give their own.
 fn event_loop<B: Backend<Error = io::Error>>(
     screen: &mut Terminal<B>,
-    app: &mut App<'_>,
-    mut next: impl FnMut() -> io::Result<Event>,
+    app: &mut App,
+    mut next: impl FnMut() -> io::Result<Input>,
 ) -> io::Result<()> {
     loop {
         screen.draw(|frame| ui::draw(frame, app))?;
         loop {
             let action = match next()? {
-                Event::Key(event) => key(event).map_or(Action::Nothing, |key| app.key(key)),
-                Event::Resize(..) => Action::Redraw,
-                _ => Action::Nothing,
+                Input::Terminal(Event::Key(event)) => {
+                    key(event).map_or(Action::Nothing, |key| app.key(key))
+                }
+                Input::Terminal(Event::Resize(..)) => Action::Redraw,
+                Input::Terminal(_) => Action::Nothing,
+                Input::Update(update) => app.update(*update),
+                Input::End => Action::Quit,
             };
             match action {
                 Action::Redraw => break,

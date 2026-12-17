@@ -1961,11 +1961,19 @@ fn arayuz_acilamiyorsa_terminale_dokunmaz() {
         ),
         (
             &["--tui", "--watch", "ornekler/laravel.log"],
-            "--watch cannot be used with --tui",
+            terminal_ister,
+        ),
+        (
+            &["--watch", "--tui", "--spikes", "5", "ornekler/laravel.log"],
+            "--spikes cannot be used with --tui",
+        ),
+        (
+            &["-", "--watch", "--tui"],
+            "--tui cannot read the log from standard input",
         ),
         (
             &["--interval", "2s", "--tui", "ornekler/laravel.log"],
-            "--interval cannot be used with --tui",
+            "--interval can only be used with --watch",
         ),
         (
             &["--tui", "-"],

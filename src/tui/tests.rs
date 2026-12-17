@@ -3,6 +3,8 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Write};
+use std::rc::Rc;
+use std::time::Duration;
 
 use ratatui::backend::{CrosstermBackend, TestBackend};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -12,16 +14,18 @@ use ratatui::text::Span;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 
 use super::state::{Action, App, Key, Mode};
-use super::{event_loop, key, ui};
+use super::{Input, event_loop, key, ui};
 use crate::filtre::Filtre;
+use crate::izle::Goruntu;
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
+use crate::parmak_izi::KonumTuru;
 use crate::rapor::{KalipSatiri, Ozet, RaporAyarlari, Siralama};
 
 const SAMPLE_LOG: &str = include_str!("../../ornekler/laravel.log");
 
-fn report(log: &str, settings: &RaporAyarlari) -> Ozet {
-    Ozet::metinden("ornekler/laravel.log", log, settings).unwrap()
+fn report(log: &str, settings: &RaporAyarlari) -> Rc<Ozet> {
+    Rc::new(Ozet::metinden("ornekler/laravel.log", log, settings).unwrap())
 }
 
 /// The settings `--tui` uses: no limit unless `--top` is given.
@@ -42,38 +46,38 @@ fn level(level: Seviye) -> RaporAyarlari {
     }
 }
 
-fn sample() -> Ozet {
+fn sample() -> Rc<Ozet> {
     report(SAMPLE_LOG, &all_rows())
 }
 
-fn press(app: &mut App<'_>, keys: &[Key]) {
+fn press(app: &mut App, keys: &[Key]) {
     for &key in keys {
         app.key(key);
     }
 }
 
-fn type_text(app: &mut App<'_>, text: &str) {
+fn type_text(app: &mut App, text: &str) {
     for letter in text.chars() {
         assert_eq!(app.key(Key::Char(letter)), Action::Redraw, "{letter}");
     }
 }
 
 /// Clears the previous search and applies this one.
-fn search(app: &mut App<'_>, text: &str) {
+fn search(app: &mut App, text: &str) {
     press(app, &[Key::Esc, Key::Char('/')]);
     type_text(app, text);
     press(app, &[Key::Enter]);
 }
 
 /// How many rows a search leaves.
-fn count(summary: &Ozet, query: &str) -> usize {
+fn count(summary: &Rc<Ozet>, query: &str) -> usize {
     let mut app = App::new(summary);
     search(&mut app, query);
     app.visible.len()
 }
 
 /// The screen as text, one string per row, trailing spaces removed.
-fn screen(app: &mut App<'_>, width: u16, height: u16) -> Vec<String> {
+fn screen(app: &mut App, width: u16, height: u16) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| ui::draw(frame, app)).unwrap();
     let buffer = terminal.backend().buffer();
@@ -92,7 +96,7 @@ fn screen(app: &mut App<'_>, width: u16, height: u16) -> Vec<String> {
         .collect()
 }
 
-fn text(app: &mut App<'_>, width: u16, height: u16) -> String {
+fn text(app: &mut App, width: u16, height: u16) -> String {
     screen(app, width, height).join("\n")
 }
 
@@ -103,7 +107,7 @@ fn marked(rows: &[String]) -> &str {
     marked[0]
 }
 
-fn location(app: &App<'_>) -> String {
+fn location(app: &App) -> String {
     let fingerprint = app.selected_row().unwrap().parmak_izi.as_ref().unwrap();
     fingerprint.konum_metni().unwrap()
 }
@@ -588,7 +592,7 @@ fn the_english_screen_has_no_turkish() {
     let _language = lang::scoped(Lang::En);
     let log = "[2026-10-24 10:00:00] local.ERROR: Cart 15 failed\n\
                [2026-10-24 10:00:05] local.ERROR: Cart 16 failed\n";
-    let summary = Ozet::metinden("app.log", log, &all_rows()).unwrap();
+    let summary = Rc::new(Ozet::metinden("app.log", log, &all_rows()).unwrap());
     for keys in [
         &[][..],
         &[Key::Enter],
@@ -617,6 +621,7 @@ fn the_english_screen_has_no_turkish() {
 fn log_text_cannot_control_the_terminal() {
     let log = "[2026-10-24 10:00:00] local.ERROR: \u{1b}[2Jsilindi\ttab\u{9b}31m\u{202e}ters {\"exception\":\"[object] (RuntimeException(code: 0): x at /var/www/app/K\u{1b}]0;baslik\u{7}otu.php:5)\"}\n";
     let summary = Ozet::metinden("kötü\u{1b}[31m\nad.log", log, &all_rows()).unwrap();
+    let summary = Rc::new(summary);
     let mut app = App::new(&summary);
     press(&mut app, &[Key::Enter, Key::Char('o')]);
     for (width, height) in [(120, 36), (80, 24), (40, 10)] {
@@ -766,8 +771,15 @@ impl Write for Output<'_> {
 
 /// Runs the event loop with these events: its result, the frames drawn, the events left.
 fn run(events: Vec<io::Result<Event>>, fail_after: usize) -> (io::Result<()>, usize, usize) {
-    let summary = sample();
-    let mut app = App::new(&summary);
+    let inputs = events.into_iter().map(|event| event.map(Input::Terminal));
+    run_app(&mut App::new(&sample()), inputs.collect(), fail_after)
+}
+
+fn run_app(
+    app: &mut App,
+    events: Vec<io::Result<Input>>,
+    fail_after: usize,
+) -> (io::Result<()>, usize, usize) {
     let mut frames = 0;
     let mut events = VecDeque::from(events);
     let output = Output {
@@ -778,7 +790,7 @@ fn run(events: Vec<io::Result<Event>>, fail_after: usize) -> (io::Result<()>, us
         viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
     };
     let mut terminal = Terminal::with_options(CrosstermBackend::new(output), options).unwrap();
-    let result = event_loop(&mut terminal, &mut app, || {
+    let result = event_loop(&mut terminal, app, || {
         events.pop_front().expect("the loop should have ended")
     });
     drop(terminal);
@@ -887,4 +899,311 @@ fn random_keys_keep_the_state_consistent() {
             }
         }
     }
+}
+
+/// A watched log at one moment.
+fn moment(log: &str, settings: &RaporAyarlari) -> Goruntu {
+    Goruntu {
+        ozet: Ozet::metinden("ornekler/laravel.log", log, settings).unwrap(),
+        donduruldu: false,
+        uyarilar: Vec::new(),
+    }
+}
+
+fn watching(log: &str, settings: &RaporAyarlari) -> App {
+    App::watching(moment(log, settings), Duration::from_secs(2))
+}
+
+fn record(time: &str, level: &str, message: &str) -> String {
+    format!("[2026-10-24 {time}] local.{level}: {message}\n")
+}
+
+/// An exception thrown in `Cart->total()` at this line of the file.
+fn cart_error(time: &str, line: u32) -> String {
+    record(
+        time,
+        "ERROR",
+        &format!(
+            "Undefined key {{\"exception\":\"[object] (ErrorException(code: 0): Undefined key at /var/www/shop/app/Cart.php:{line})\n[stacktrace]\n#0 /var/www/shop/app/Cart.php({line}): App\\\\Cart->price()\n#1 /var/www/shop/app/Shop.php(9): App\\\\Cart->total()\n#2 {{main}}\n\"}}"
+        ),
+    )
+}
+
+#[test]
+fn a_new_report_keeps_what_the_user_is_doing() {
+    let start = record("10:00:00", "ERROR", "Ödeme alınamadı")
+        + &record("10:00:01", "INFO", "Sepet boşaltıldı");
+    let mut app = watching(&start, &all_rows());
+    press(&mut app, &[Key::Char('s'), Key::Char('s')]);
+    search(&mut app, "boşal");
+    press(&mut app, &[Key::Enter, Key::Char('o')]);
+    screen(&mut app, 40, 10);
+    press(&mut app, &[Key::Down]);
+    let (sort, scroll, old) = (app.sort, app.detail_scroll, app.selected);
+    assert!(scroll.top > 0);
+    // New rows before it, and one more record of its own
+    let grown = record("09:00:00", "CRITICAL", "Disk doldu")
+        + &start
+        + &record("10:00:02", "ALERT", "Yedek boşalmadı")
+        + &record("10:00:03", "INFO", "Sepet boşaltıldı");
+    assert_eq!(app.update(moment(&grown, &all_rows())), Action::Redraw);
+    assert_ne!(app.selected, old, "the row has another number now");
+    let row = app.selected_row().unwrap();
+    assert_eq!((row.kalip.as_str(), row.adet), ("Sepet boşaltıldı", 2));
+    assert_eq!(app.mode, Mode::Detail);
+    assert!(app.sample_shown);
+    assert_eq!((app.sort, app.detail_scroll), (sort, scroll));
+    assert_eq!((app.query.as_str(), app.visible.len()), ("boşal", 2));
+}
+
+/// Whether a moved line is the same error is decided by `--location`, as in the report.
+#[test]
+fn the_selected_row_is_found_by_the_rules_of_the_location() {
+    let settings = |konum_turu| RaporAyarlari {
+        konum_turu,
+        // A window the first record leaves
+        filtre: Filtre {
+            son: Some(3_600),
+            ..Filtre::default()
+        },
+        ..all_rows()
+    };
+    let other = record("10:30:00", "CRITICAL", "Disk doldu");
+    let before = cart_error("10:00:00", 12) + &other;
+    let after = before.clone() + &cart_error("11:15:00", 15);
+    for (kind, kept) in [(KonumTuru::Metot, true), (KonumTuru::Satir, false)] {
+        let mut app = watching(&before, &settings(kind));
+        search(&mut app, "undefined");
+        press(&mut app, &[Key::Esc, Key::Enter, Key::Char('o')]);
+        assert!(location(&app).contains("Cart.php:12"), "{kind:?}");
+        app.update(moment(&after, &settings(kind)));
+        assert_eq!(app.rows().len(), 2, "{kind:?}");
+        assert_eq!(app.mode == Mode::Detail, kept, "{kind:?}");
+        assert_eq!(app.sample_shown, kept, "{kind:?}");
+        assert!(app.position().is_some());
+        if kept {
+            assert!(location(&app).contains("Cart.php:15"));
+        }
+    }
+}
+
+#[test]
+fn a_lost_row_closes_its_details() {
+    let start = record("10:00:00", "ERROR", "Ödeme alınamadı")
+        + &record("10:00:01", "INFO", "Kullanıcı Ayşe giriş yaptı")
+        + &record("10:00:02", "INFO", "Sepet boşaltıldı");
+    // The pattern becomes `Kullanıcı <*> giriş yaptı`
+    let names = ["Ali", "Can", "Ece", "Nil", "Efe"];
+    let grown = start.clone()
+        + &names
+            .map(|name| record("10:01:00", "INFO", &format!("Kullanıcı {name} giriş yaptı")))
+            .concat();
+    for help in [false, true] {
+        let mut app = watching(&start, &all_rows());
+        press(&mut app, &[Key::Down, Key::Enter, Key::Char('o')]);
+        assert!(app.selected_row().unwrap().kalip.contains("Ayşe"));
+        if help {
+            press(&mut app, &[Key::Char('?')]);
+        }
+        app.update(moment(&grown, &all_rows()));
+        let list = if help {
+            Mode::Help { from_detail: false }
+        } else {
+            Mode::List
+        };
+        assert_eq!((app.mode, app.sample_shown), (list, false));
+        // The selection stays where it was on the list
+        assert_eq!(app.position(), Some(1));
+    }
+    // Everything is gone, then something comes
+    let mut app = watching(&start, &all_rows());
+    press(&mut app, &[Key::End, Key::Enter]);
+    app.update(moment("", &all_rows()));
+    assert_eq!((app.selected, app.mode), (None, Mode::List));
+    text(&mut app, 80, 24);
+    app.update(moment(&start, &all_rows()));
+    assert_eq!(app.position(), Some(0));
+}
+
+#[test]
+fn a_new_report_does_not_disturb_the_search() {
+    let start = record("10:00:00", "ERROR", "Ödeme alınamadı")
+        + &record("10:00:01", "INFO", "Sepet boşaltıldı");
+    let grown = record("09:00:00", "CRITICAL", "Disk doldu") + &start;
+    let mut app = watching(&start, &all_rows());
+    press(&mut app, &[Key::Down, Key::Char('/')]);
+    // Space is a letter here
+    type_text(&mut app, "ödeme a");
+    assert_eq!(app.query, "ödeme a");
+    assert!(!app.live.as_ref().unwrap().paused);
+    app.update(moment(&grown, &all_rows()));
+    assert_eq!((app.mode, app.visible.len()), (Mode::Search, 1));
+    // Esc goes back to the row selected before the search, whatever its number is now
+    press(&mut app, &[Key::Esc]);
+    assert!(app.selected_row().unwrap().kalip.contains("Sepet"));
+    assert_eq!(app.visible.len(), 3);
+}
+
+#[test]
+fn space_pauses_only_the_screen() {
+    let line = record("10:00:00", "ERROR", "Ödeme alınamadı");
+    let mut app = watching(&line, &all_rows());
+    let shown = |app: &mut App| text(app, 80, 24);
+    assert!(shown(&mut app).contains("CANLI 2 sn  Sıralama: önem"));
+    assert_eq!(app.key(Key::Char(' ')), Action::Redraw);
+    let paused = shown(&mut app);
+    assert!(paused.contains("DURAKLATILDI  Sıralama"), "{paused}");
+    assert!(paused.contains("Boşluk Devam"), "{paused}");
+    app.update(moment(&line.repeat(3), &all_rows()));
+    app.update(moment(&line.repeat(8), &all_rows()));
+    let waiting = shown(&mut app);
+    assert!(waiting.contains("DURAKLATILDI +7"), "{waiting}");
+    assert!(waiting.contains("Dosya: 1 kayıt"), "{waiting}");
+    // The keys still work on the report shown
+    press(&mut app, &[Key::Enter]);
+    assert_eq!(app.selected_row().unwrap().adet, 1);
+    assert_eq!(app.key(Key::Char(' ')), Action::Redraw);
+    assert_eq!(
+        (app.mode, app.selected_row().unwrap().adet),
+        (Mode::Detail, 8)
+    );
+    assert!(!shown(&mut app).contains("DURAKLATILDI"));
+    // Nothing came: pausing and resuming change nothing else
+    press(&mut app, &[Key::Char(' '), Key::Char(' ')]);
+    assert_eq!(app.selected_row().unwrap().adet, 8);
+
+    let mut fixed = App::new(&sample());
+    assert_eq!(fixed.key(Key::Char(' ')), Action::Nothing);
+    assert!(!text(&mut fixed, 120, 36).contains("Boşluk"));
+}
+
+#[test]
+fn the_watched_screen_says_its_state() {
+    let line = record("10:00:00", "ERROR", "Cart 5 failed");
+    for (language, live, paused, empty, rotated) in [
+        (
+            Lang::Tr,
+            "CANLI",
+            "DURAKLATILDI",
+            "dosya izleniyor",
+            "döndürüldü",
+        ),
+        (Lang::En, "LIVE", "PAUSED", "being watched", "rotated"),
+    ] {
+        let _language = lang::scoped(language);
+        assert!(text(&mut watching("", &all_rows()), 80, 24).contains(empty));
+        let mut app = watching(&line, &all_rows());
+        for (width, height) in [(120, 36), (80, 24), (40, 10)] {
+            let rows = screen(&mut app, width, height);
+            assert!(rows[0].contains(live), "{rows:#?}");
+        }
+        let mut update = moment(&line, &all_rows());
+        update.donduruldu = true;
+        update.uyarilar = vec!["Dikkat\u{1b}[2J ".to_owned() + &"uzun ".repeat(40)];
+        app.update(update);
+        let rows = screen(&mut app, 80, 24);
+        assert!(rows[1].contains(rotated), "{rows:#?}");
+        assert!(rows[22].starts_with(" Dikkat␛[2J uzun"), "{rows:#?}");
+        assert!(rows[22].ends_with('…'), "{rows:#?}");
+        press(&mut app, &[Key::Char(' ')]);
+        for (width, height) in [(120, 36), (80, 24), (40, 10), (30, 6)] {
+            let rows = screen(&mut app, width, height);
+            assert!(rows[0].contains(paused), "{rows:#?}");
+        }
+        press(&mut app, &[Key::Char('?')]);
+        let help = lang::pick("okuma sürer", "reading goes on");
+        assert!(text(&mut app, 80, 24).contains(help));
+    }
+    // Warnings printed before the interface was opened are not repeated
+    let mut first = moment(&line, &all_rows());
+    first.uyarilar = vec!["Eski".to_owned()];
+    let mut app = App::watching(first, Duration::from_secs(2));
+    let mut update = moment(&line, &all_rows());
+    update.uyarilar = vec!["Eski".to_owned()];
+    app.update(update);
+    assert!(!text(&mut app, 80, 24).contains("Eski"));
+}
+
+#[test]
+fn the_loop_draws_new_reports_and_ends_with_the_watching() {
+    let line = record("10:00:00", "ERROR", "Ödeme alınamadı");
+    let update = |count| {
+        Ok(Input::Update(Box::new(moment(
+            &line.repeat(count),
+            &all_rows(),
+        ))))
+    };
+    let mut app = watching(&line, &all_rows());
+    let events = vec![
+        pressed(KeyCode::Up).map(Input::Terminal),
+        update(2),
+        update(3),
+        Ok(Input::End),
+        update(4),
+    ];
+    let (result, frames, left) = run_app(&mut app, events, usize::MAX);
+    result.unwrap();
+    assert_eq!((frames, left), (3, 1));
+    assert_eq!(app.selected_row().unwrap().adet, 3);
+}
+
+/// Fast typing while reports come: random keys, reports of a growing and a shrinking window.
+#[test]
+fn random_keys_and_reports_keep_the_state_consistent() {
+    let starts: Vec<usize> = SAMPLE_LOG
+        .match_indices("\n[2026")
+        .map(|(at, _)| at + 1)
+        .collect();
+    let settings = RaporAyarlari {
+        ilk: Some(9),
+        ..RaporAyarlari::default()
+    };
+    let keys = [
+        Key::Up,
+        Key::Down,
+        Key::End,
+        Key::Enter,
+        Key::Enter,
+        Key::Esc,
+        Key::Backspace,
+        Key::Char('/'),
+        Key::Char('s'),
+        Key::Char('o'),
+        Key::Char('?'),
+        Key::Char('a'),
+        Key::Char(' '),
+    ];
+    let mut state = 7_u32;
+    let mut random = |limit: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) as usize % limit
+    };
+    let mut app = watching("", &settings);
+    let mut samples = 0;
+    for _ in 0..1_500 {
+        if random(4) == 0 {
+            // Mostly growing at the end, sometimes a later start: rows also disappear
+            let (from, to) = (random(12), starts.len() - 1 - random(12));
+            let log = &SAMPLE_LOG[starts[from]..starts[to]];
+            let before = app.selected_row().map(|row| row.kalip.clone());
+            let was_shown = app.sample_shown;
+            app.update(moment(log, &settings));
+            if app.sample_shown {
+                samples += 1;
+                assert!(was_shown);
+                assert_eq!(app.selected_row().map(|row| row.kalip.clone()), before);
+            }
+        } else {
+            assert_ne!(app.key(keys[random(keys.len())]), Action::Quit);
+        }
+        assert_eq!(app.selected.is_none(), app.visible.is_empty());
+        assert_eq!(app.position().is_some(), app.selected.is_some());
+        assert!(app.visible.len() <= 9);
+        if app.sample_shown {
+            let detail = matches!(app.mode, Mode::Detail | Mode::Help { from_detail: true });
+            assert!(detail);
+        }
+        screen(&mut app, 20 + random(120) as u16, 2 + random(36) as u16);
+    }
+    assert!(samples > 5, "{samples}: the test saw too little");
 }

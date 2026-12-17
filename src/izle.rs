@@ -38,6 +38,10 @@
 //! **Çizim.** Çıktı bir terminalse her çizimde ekran temizlenir, durum satırı ve uyarılar en
 //! alttadır; değilse (bir dosyaya ya da boruya yazılıyorsa) çizimler bir ayırıcı satırla art arda
 //! yazılır, durum satırı başlarındadır. Geri kalanı olağan metin raporudur.
+//!
+//! **Arayüz.** `--arayuz` ile rapor yazılmaz: izleyici çizici yerine her değişiklikte bir
+//! `Goruntu` üretir, onu `tui::live` gösterir. Okuma, döndürme, sessizlik ve pencere kuralları
+//! aynıdır.
 
 use std::collections::HashMap;
 #[cfg(any(unix, test))]
@@ -400,9 +404,23 @@ impl DosyaKaynagi {
 
     /// Dosyayı kaldığı yerden sonuna kadar okur; her parçayı `isle`ye verir. Hiç bayt
     /// gelmediyse false.
-    pub fn oku(&mut self, mut isle: impl FnMut(&[u8])) -> io::Result<bool> {
+    #[cfg(test)]
+    pub fn oku(&mut self, isle: impl FnMut(&[u8])) -> io::Result<bool> {
+        self.oku_surdukce(&|| true, isle)
+    }
+
+    /// `oku` gibi; `surer` false döndürünce parçalar arasında bırakır. Kalan baytlar bir sonraki
+    /// okumada gelir.
+    fn oku_surdukce(
+        &mut self,
+        surer: &dyn Fn() -> bool,
+        mut isle: impl FnMut(&[u8]),
+    ) -> io::Result<bool> {
         let mut geldi = false;
         loop {
+            if !surer() {
+                return Ok(geldi);
+            }
             match self.dosya.read(&mut self.parca) {
                 Ok(0) => return Ok(geldi),
                 Ok(okunan) => {
@@ -656,6 +674,15 @@ fn sanal_terminali_ac() -> bool {
     true
 }
 
+/// İzlemenin bir anı: arayüzün gösterdiği her şey.
+pub struct Goruntu {
+    pub ozet: Ozet,
+    /// Log en az bir kez döndürüldü.
+    pub donduruldu: bool,
+    /// Şimdiye kadarki uyarılar, çıkış sırasıyla.
+    pub uyarilar: Vec<String>,
+}
+
 /// İzlemenin durumu: depo, toplanmakta olan kayıt, bekleyen satır ve çizim.
 pub struct Izleyici<'a> {
     secenekler: &'a Secenekler,
@@ -669,7 +696,8 @@ pub struct Izleyici<'a> {
     /// Döndürmeden sonra: bu sıradan önceki kayıtlar artık yeniden okunamaz.
     ilk_okunabilir: usize,
     donduruldu: bool,
-    cizici: Cizici,
+    /// Raporu yazan; arayüzde None (rapor yazılmaz, `goruntu_adimi` ile alınır).
+    cizici: Option<Cizici>,
     /// Son çizimdeki satır sayıları ve depodaki kayıt sayısı: değişmediyse çizilmez.
     son_cizilen: Option<(SatirSayilari, usize)>,
     /// Girdiden en son bayt gelen an.
@@ -702,14 +730,15 @@ struct Uyarilar {
 
 impl<'a> Izleyici<'a> {
     /// `yeniden_okunabilir`: dosya izleniyorsa yolu (örnekler ondan okunur); standart girdide
-    /// None (ani artış istendiyse geçici bir kopya tutulmaya çalışılır).
+    /// None (ani artış istendiyse geçici bir kopya tutulmaya çalışılır). `cizici` None ise ne
+    /// rapor ne uyarı yazılır: ikisi de `Goruntu` ile verilir.
     pub fn new(
         secenekler: &'a Secenekler,
         izleme: Izleme,
         yol_metni: &'a str,
         gosterilen_yol: &'a str,
         yeniden_okunabilir: Option<&Path>,
-        cizici: Cizici,
+        cizici: Option<Cizici>,
     ) -> Izleyici<'a> {
         let rapor = &secenekler.rapor;
         // Zaman sınırları her çizimde uygulanır; okunurken yalnızca seviye süzülür
@@ -764,10 +793,17 @@ impl<'a> Izleyici<'a> {
         }
     }
 
+    /// Şimdiye kadarki uyarılar.
+    pub fn uyarilar(&self) -> &[String] {
+        &self.uyarilar
+    }
+
     /// Bir uyarı: standart hataya yazılır; terminalde ekran her çizimde temizlendiği için
-    /// çizimlerde de gösterilir.
+    /// çizimlerde de gösterilir. Arayüz açıkken yazılmaz, ekranı bozardı.
     fn uyari(&mut self, uyari: String) {
-        eprintln!("{uyari}");
+        if self.cizici.is_some() {
+            eprintln!("{uyari}");
+        }
         self.uyarilar.push(uyari);
     }
 
@@ -855,6 +891,18 @@ impl<'a> Izleyici<'a> {
 
     /// Raporu depodan üretip çizer.
     pub fn ciz(&mut self) -> Result<(), Hata> {
+        let ozet = self.ozetle()?;
+        let durum = self.durum_satiri();
+        if let Some(cizici) = &mut self.cizici {
+            cizici
+                .ciz(&durum, &self.uyarilar, &ozet)
+                .map_err(Hata::Yazma)?;
+        }
+        Ok(())
+    }
+
+    /// Raporu depodan üretir. Bundan sonra yeni bir şey okunana kadar `degisti` false döner.
+    fn ozetle(&mut self) -> Result<Ozet, Hata> {
         self.depo.ara_durum(OkumaSonucu {
             sayilar: self.toplayici.sayilar(),
             gecersiz_utf8: self.tampon.gecersiz_utf8(),
@@ -923,12 +971,8 @@ impl<'a> Izleyici<'a> {
             )
         }
         .map_err(Hata::Ozet)?;
-        let durum = self.durum_satiri();
-        self.cizici
-            .ciz(&durum, &self.uyarilar, &ozet)
-            .map_err(Hata::Yazma)?;
         self.son_cizilen = Some(self.durum());
-        Ok(())
+        Ok(ozet)
     }
 
     /// Raporun başındaki satır:
@@ -987,14 +1031,53 @@ impl<'a> Izleyici<'a> {
         }
     }
 
-    /// Dosya izlemenin bir adımı: eldeki dosyada yeni ne varsa okunur; yolda artık başka bir
-    /// dosya varsa (döndürme) eskisi bitmiş sayılır ve yenisi baştan okunur; sessizlik
-    /// denetlenir; bir şey değiştiyse (ilk adımda her zaman) rapor çizilir.
+    /// Dosya izlemenin bir adımı: yeni ne varsa okunur; bir şey değiştiyse (ilk adımda her
+    /// zaman) rapor çizilir.
     fn dosya_adimi(&mut self, kaynak: &mut DosyaKaynagi, ilk: bool) -> Result<(), Hata> {
-        kaynak.oku(|parca| self.isle(parca)).map_err(Hata::Okuma)?;
+        if self.oku_adimi(kaynak, ilk, &|| true)? {
+            self.ciz()?;
+        }
+        Ok(())
+    }
+
+    /// `dosya_adimi`nin arayüzdeki hali: çizilecek bir şey varsa görüntüsünü verir. `surer`
+    /// false döndürürse okuma bırakılır ve görüntü üretilmez.
+    pub fn goruntu_adimi(
+        &mut self,
+        kaynak: &mut DosyaKaynagi,
+        ilk: bool,
+        surer: &dyn Fn() -> bool,
+    ) -> Result<Option<Goruntu>, Hata> {
+        if !self.oku_adimi(kaynak, ilk, surer)? || !surer() {
+            return Ok(None);
+        }
+        Ok(Some(Goruntu {
+            ozet: self.ozetle()?,
+            donduruldu: self.donduruldu,
+            uyarilar: self.uyarilar.clone(),
+        }))
+    }
+
+    /// Eldeki dosyada yeni ne varsa okunur; yolda artık başka bir dosya varsa (döndürme) eskisi
+    /// bitmiş sayılır ve yenisi baştan okunur; sessizlik denetlenir. Rapor yeniden üretilmeli mi?
+    fn oku_adimi(
+        &mut self,
+        kaynak: &mut DosyaKaynagi,
+        ilk: bool,
+        surer: &dyn Fn() -> bool,
+    ) -> Result<bool, Hata> {
+        kaynak
+            .oku_surdukce(surer, |parca| self.isle(parca))
+            .map_err(Hata::Okuma)?;
+        // Yarıda bırakılan dosyanın kalanı bir döndürmede kaybolurdu: adım burada biter
+        if !surer() {
+            return Ok(false);
+        }
         if kaynak.dondurme_denetle() == Dondurme::Donduruldu {
             self.donduruldu();
-            kaynak.oku(|parca| self.isle(parca)).map_err(Hata::Okuma)?;
+            kaynak
+                .oku_surdukce(surer, |parca| self.isle(parca))
+                .map_err(Hata::Okuma)?;
         }
         if ilk && let Some(gecen) = kaynak.degismeden_gecen() {
             match Instant::now().checked_sub(gecen) {
@@ -1006,10 +1089,7 @@ impl<'a> Izleyici<'a> {
             }
         }
         self.sessizligi_denetle();
-        if ilk || self.degisti() {
-            self.ciz()?;
-        }
-        Ok(())
+        Ok(ilk || self.degisti())
     }
 
     /// Bir akışı (standart girdi) bitene kadar izler; bitince son raporu çizer.
@@ -1065,7 +1145,7 @@ pub fn calistir(
             yol_metni,
             gosterilen_yol,
             None,
-            Cizici::standart_cikti(),
+            Some(Cizici::standart_cikti()),
         );
         return izleyici.akis_izle(akis_baslat(io::stdin()));
     }
@@ -1078,7 +1158,7 @@ pub fn calistir(
             yol_metni,
             gosterilen_yol,
             Some(&secenekler.dosya),
-            Cizici::standart_cikti(),
+            Some(Cizici::standart_cikti()),
         );
         izleyici.dosya_izle(kaynak)
     } else {
@@ -1089,7 +1169,7 @@ pub fn calistir(
             yol_metni,
             gosterilen_yol,
             None,
-            Cizici::standart_cikti(),
+            Some(Cizici::standart_cikti()),
         );
         izleyici.akis_izle(akis_baslat(dosya))
     }
@@ -1405,7 +1485,7 @@ mod testler {
             "deneme.log",
             "deneme.log",
             None,
-            Cizici::new(Box::new(yazilan.clone()), false),
+            Some(Cizici::new(Box::new(yazilan.clone()), false)),
         )
     }
 
@@ -1601,7 +1681,7 @@ mod testler {
             "deneme.log",
             "deneme.log",
             Some(yol),
-            Cizici::new(Box::new(yazilan.clone()), false),
+            Some(Cizici::new(Box::new(yazilan.clone()), false)),
         )
     }
 
@@ -1642,6 +1722,92 @@ mod testler {
             "{metin}"
         );
         assert!(metin.contains("Ödeme alınamadı"), "{metin}");
+        fs::remove_file(&yol).ok();
+    }
+
+    /// Arayüzün aldığı görüntüler: yalnızca bir şey değişince gelir, yarım kalan bir kaydı
+    /// içermez, döndürmeyi söyler; rapor metin izlemesindekiyle aynıdır.
+    #[test]
+    fn goruntu_yalnizca_degisince_verilir() {
+        let secenekler = secenekler(&["--izle", "--arayuz", "deneme.log"]);
+        let yol = gecici_yol("goruntu.log");
+        let ekle = |metin: &str| {
+            let mut dosya = fs::OpenOptions::new().append(true).open(&yol).unwrap();
+            dosya.write_all(metin.as_bytes()).unwrap();
+        };
+        fs::write(&yol, "").unwrap();
+        let mut izleyici = Izleyici::new(
+            &secenekler,
+            secenekler.izleme.expect("--izle"),
+            "deneme.log",
+            "deneme.log",
+            Some(&yol),
+            None,
+        );
+        let mut kaynak = DosyaKaynagi::ac(&yol).unwrap();
+        let mut adim = |izleyici: &mut Izleyici, ilk: bool| {
+            let goruntu = izleyici.goruntu_adimi(&mut kaynak, ilk, &|| true);
+            goruntu.ok().unwrap()
+        };
+        // İlki boş bir dosyada da verilir
+        assert_eq!(adim(&mut izleyici, true).unwrap().ozet.kayit_sayisi, 0);
+        assert!(adim(&mut izleyici, false).is_none());
+        // İkinci kaydın yığın izi yarım: kayıt sessizliğe kadar raporda yok
+        ekle(&format!("{KAYIT}{KAYIT}{}", &DEVAM[..20]));
+        let goruntu = adim(&mut izleyici, false).unwrap();
+        assert_eq!(goruntu.ozet.analiz.satirlar[0].adet, 1);
+        assert!(adim(&mut izleyici, false).is_none());
+        ekle(&DEVAM[20..]);
+        adim(&mut izleyici, false);
+        izleyici.son_veri = Instant::now() - Duration::from_secs(3);
+        let goruntu = adim(&mut izleyici, false).unwrap();
+        assert_eq!(goruntu.ozet.analiz.satirlar[0].adet, 2);
+        assert!(!goruntu.donduruldu);
+        assert!(goruntu.uyarilar.is_empty());
+        let butun = Ozet::metinden(
+            "deneme.log",
+            &format!("{KAYIT}{KAYIT}{DEVAM}"),
+            &secenekler.rapor,
+        );
+        let metni = |ozet: &Ozet| {
+            let mut metin = Vec::new();
+            rapor::metin_yaz(&mut metin, ozet).unwrap();
+            String::from_utf8(metin).unwrap()
+        };
+        assert_eq!(metni(&goruntu.ozet), metni(&butun.unwrap()));
+        // Kısalan dosya: eski kayıtlar kalır, uyarı görüntüyle gelir
+        fs::write(&yol, b"\xff\n").unwrap();
+        let goruntu = adim(&mut izleyici, false).unwrap();
+        assert!(goruntu.donduruldu);
+        assert_eq!(goruntu.ozet.analiz.satirlar[0].adet, 2);
+        assert_eq!(goruntu.uyarilar.len(), 1);
+        assert_eq!(izleyici.uyarilar(), goruntu.uyarilar);
+        fs::remove_file(&yol).ok();
+    }
+
+    /// Arayüz kapanınca uzun bir okuma parçalar arasında bırakılır.
+    #[test]
+    fn goruntu_okumasi_birakilabilir() {
+        let secenekler = secenekler(&["--izle", "--arayuz", "deneme.log"]);
+        let yol = gecici_yol("birakilan.log");
+        fs::write(&yol, KAYIT.repeat(5 * TAMPON / KAYIT.len())).unwrap();
+        let mut izleyici = Izleyici::new(
+            &secenekler,
+            secenekler.izleme.expect("--izle"),
+            "deneme.log",
+            "deneme.log",
+            Some(&yol),
+            None,
+        );
+        let mut kaynak = DosyaKaynagi::ac(&yol).unwrap();
+        let sorulan = std::cell::Cell::new(0);
+        let surer = || {
+            sorulan.set(sorulan.get() + 1);
+            sorulan.get() <= 2
+        };
+        let goruntu = izleyici.goruntu_adimi(&mut kaynak, false, &surer);
+        assert!(goruntu.ok().unwrap().is_none());
+        assert_eq!(kaynak.konum(), 2 * TAMPON as u64);
         fs::remove_file(&yol).ok();
     }
 
