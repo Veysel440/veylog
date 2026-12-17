@@ -112,6 +112,10 @@ in Turkish; the report around them is in English.
   reading new records and redraws the report as they arrive; with `--last 1h` it always shows
   the last hour. Rotated logs are picked up from the start, and a `tail -f` stream can be
   watched too. The input is never re-read: each redraw processes only the new bytes.
+- **Interactive interface.** `--tui` opens the report in the terminal and lets you browse it
+  with the keyboard: search patterns, exceptions, files and functions, change the order, open
+  the details of an error. The unmasked sample message stays hidden until you ask for it
+  ([keys and limits](#interactive-interface)).
 - **Three output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
   for GitHub issues and pull requests.
 - **Two languages.** The help, the report and every message are available in English (the
@@ -124,7 +128,8 @@ in Turkish; the report around them is in English.
   same strings can be passed with `--pattern` and `--time-format`.
 - **Safe output.** Control characters in log messages (ESC, CR) never reach the terminal as
   commands: whoever can write to the log cannot change how the report looks on screen.
-- **A single dependency.** Only [regex](https://crates.io/crates/regex). The JSON reader and
+- **Two dependencies.** [regex](https://crates.io/crates/regex), and
+  [Ratatui](https://ratatui.rs) with its Crossterm backend for `--tui`. The JSON reader and
   writer, Drain, the statistics and the argument parser are hand-written and tested against
   reference implementations (serde_json, SciPy, NumPy, Drain3).
 
@@ -225,6 +230,7 @@ veylog [OPTIONS] <log-file>
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
 | `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`) or `spike` (needs `--spikes`). Cannot be combined with `--watch`. | |
 | `--interval <duration>` | In watch mode, check the input this often and redraw at most this often. Durations as for `--last`, plus `ms` (`500ms`); between 100 ms and 1 h. | `2s` |
+| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json` or `markdown`, `--fail-on`, `--compare`, `--spikes`, `--watch` or `--interval`. | |
 | `--lang <language>` | Interface language: `en` or `tr`. Also set by the `VEYLOG_LANG` environment variable (or its Turkish name, `VEYLOG_DIL`). | `en` |
 | `-h`, `--help` | Show the help. | |
 | `-V`, `--version` | Show the version. | |
@@ -262,6 +268,9 @@ ssh server 'cat /var/www/shop/storage/logs/laravel.log' | veylog -
 # Watch a log live: check every 2 seconds, show the last hour; quit with Ctrl+C
 veylog --watch --last 1h storage/logs/laravel.log
 ssh server 'tail -f /var/www/shop/storage/logs/laravel.log' | veylog --watch --spikes 1 -
+
+# Browse the report with the keyboard, most frequent errors first
+veylog --tui --level error --sort count storage/logs/laravel.log
 
 # From WSL, the log of a Herd project on Windows
 veylog /mnt/c/Users/you/Herd/shop/storage/logs/laravel.log
@@ -312,7 +321,7 @@ these names:
 | `--compare` | `--karsilastir` | `--watch` | `--izle` |
 | `--spikes` | `--ani-artis` | `--interval` | `--aralik` |
 | `--level` | `--seviye` | `--lang` | `--dil` |
-| `--fail-on new`, `increased`, `spike` | `--hata-ver yeni`, `artan`, `ani-artis` | | |
+| `--fail-on new`, `increased`, `spike` | `--hata-ver yeni`, `artan`, `ani-artis` | `--tui` | `--arayuz` |
 
 ### Filters
 
@@ -324,6 +333,58 @@ day, as with `--compare`. `--last` and time-only bounds need to know where the l
 the log is scanned once beforehand; standard input arriving through a pipe is copied to a
 temporary file meanwhile. Records outside the filter are neither masked nor clustered, so a
 filtered report is faster: the last two hours of a 500 MB log are summarized in 1.8 seconds.
+
+### Interactive interface
+
+`--tui` reads the log once, then lets you browse the report instead of printing it. Here the
+same message comes from two places; a search finds both, and the details tell them apart:
+
+```text
+ VEYLOG  ornekler/laravel.log                                STATIC  Sort: severity
+ File: 59 records  Shown: 2 / 24 groups  Search: null
+────────────────────────────────────────────────────────────────────────────────────
+  Count  Level      Last      Pattern
+      1  ERROR      09:47:12  Attempt to read property "ad" on null
+>     1  ERROR      13:18:20  Attempt to read property "ad" on null
+
+─ Details ──────────────────────────────────────────────────────────────────────────
+ Records    1
+ Level      ERROR
+ Exception  ErrorException
+ File       app/Http/Controllers/UrunController.php:72
+ Function   App\Http\Controllers\UrunController->goster
+ First      2026-10-24 13:18:20
+ Last       2026-10-24 13:18:20
+ Pattern    Attempt to read property "ad" on null                                  ↓
+────────────────────────────────────────────────────────────────────────────────────
+ ↑↓ Select  Enter Details  / Search  s Sort  Esc Clear search  ? Help  q Quit
+```
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` or `k` `j` | Select a row; scroll in the details |
+| `PgUp` `PgDn`, `Home` `End` | Go a page, or to the first or last row |
+| `/` | Search as you type. Plain text, case-insensitive; `Enter` applies it, `Esc` cancels it |
+| `Enter` | Open the details: beside the list on a wide terminal, otherwise on the whole screen |
+| `o` | In the details: show or hide the unmasked sample and the values of the variables |
+| `s` | Change the order: severity, count, newest |
+| `Esc` | Close the panel, or clear the applied search |
+| `?` | Keyboard help |
+| `q`, `Ctrl+C` | Quit. While typing a search `q` is a letter; `Ctrl+C` always quits |
+
+Filters, `--sort`, `--location` and the other report options work as usual. Every pattern is
+listed, not only the first 10; with `--top N` only the first N rows of the current order are
+shown and searched. The header keeps three counts apart: the records of the file, the records
+that pass the filter, and the groups left by the search.
+
+Sample messages are not masked and may contain personal or secret data. They are hidden at
+first, hidden again whenever you leave the row, and never searched. Patterns are masked but not
+fully anonymous: a value veylog does not recognize as a variable stays in them.
+
+In this first version the interface is static (the header says `STATIC`): it does not follow new
+records, and it does not show `--compare`, `--spikes`, full stack traces or charts. It reads a
+file, not standard input. Warnings about the log are printed before the interface opens and can
+be read after it closes.
 
 ### Live watching
 
@@ -567,7 +628,7 @@ in [How it works](docs/nasil-calisir.md) and
 | Decision | Why |
 |---|---|
 | Streaming | The file is read line by line and records are not kept; only what the summary needs accumulates, in compressed form. A 2 GB log is summarized with 27 MB of memory ([details](docs/nasil-calisir.md#akışlı-okuma-ve-bellek)). |
-| A single dependency: `regex` | Writing JSON with serde would grow the dependencies from 5 crates to 15, and parsing arguments with clap to 22. JSON is only read and written, and its rules are short ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)); clap's messages are English-only and it does not accept decimal commas. |
+| Few dependencies: `regex`, and Ratatui for `--tui` | Drawing on every terminal, including the Windows console, is not something to write by hand; Ratatui is used without its default features. The rest is: writing JSON with serde would have grown the dependencies from 5 crates to 15, and parsing arguments with clap to 22. JSON is only read and written, and its rules are short ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)); clap's messages are English-only and it does not accept decimal commas. |
 | Hand-written parts are tested against references | The JSON reader against serde_json (2,000 random values and 17,944 lines from real logs), the binomial tail against SciPy, median and MAD against NumPy, date arithmetic against Python's `datetime`, clustering against Drain3. |
 | Median and MAD instead of the mean | The mean and the standard deviation shift with a single burst; the median and the MAD stay in place even if up to half of the slices are bursts. |
 | An exact binomial test | Valid with few records too; the false alarm rate stays below 1%. Approximate tests (such as a z-test) are unreliable at small counts. |
@@ -666,6 +727,12 @@ src/
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── okuyucu.rs       reads the input line by line; sparse index for re-reading a record
 ├── izle.rs          --watch: splits appended bytes into lines, detects rotation, redraws the report
+├── tui/             --tui: the interactive interface
+│   ├── mod.rs       the event loop, terminal events to keys
+│   ├── state.rs     visible rows, selection, search, sorting, scrolling
+│   ├── ui.rs        drawing: layouts, list, details, help
+│   ├── terminal.rs  raw mode and the alternate screen; restoring them on exit, error and panic
+│   └── tests.rs     tests of the state and of the drawn screens
 ├── filtre.rs        --level, --since, --until, --last: resolves bounds relative to the end of the log
 ├── gate.rs          --fail-on: conditions checked after the report, exit code 3
 ├── kayit.rs         gathers lines into records: header or JSON line, level, message
@@ -693,6 +760,7 @@ src/
 ├── json.rs          JSON output
 └── markdown.rs      Markdown output
 tests/cli.rs         end-to-end tests that run the compiled binary
+tests/tui.rs         the interface in a real (pseudo) terminal, on Unix
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt
 benches/             criterion benchmarks: masking and Drain on generated workloads, the binary end to end
 examples/            workload_dump: writes the benchmark workloads to files

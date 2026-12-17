@@ -29,20 +29,21 @@ mod satir_bicimi;
 mod semantic;
 mod stats;
 mod time_format;
+mod tui;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, BufWriter, IsTerminal, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use depo::{Depo, DepoAyarlari};
 use filtre::FiltreHatasi;
-use komut_satiri::{Bicim, DIL_DEGISKENLERI, Komut, Secenekler};
+use komut_satiri::{Bicim, DIL_DEGISKENLERI, Komut, SecenekHatasi, Secenekler};
 use lang::Lang;
 use okuyucu::{Kopyalayan, OrnekIstegi, OrnekKaynagi, YenidenOkuyucu};
 use rapor::{Ozet, OzetHatasi, gorunur};
@@ -80,22 +81,12 @@ fn main() {
             ));
             return;
         }
-        Err(hata) => {
-            // Kullanım hataları 2 koduyla biter; dosya ve çıktı hataları 1 ile. Böylece onu
-            // çağıran bir betik hatanın türünü ayırt edebilir. Mesaj kullanıcının yazdığı
-            // argümanları içerebilir; içlerindeki kontrol karakterleri terminale ham gitmesin.
-            eprintln!("veylog: {}", gorunur(&hata.to_string()));
-            eprintln!("{}", komut_satiri::kullanim());
-            eprintln!(
-                "{}",
-                lang::pick(
-                    "Ayrıntılar için: veylog --dil tr --yardim",
-                    "For details: veylog --help"
-                )
-            );
-            process::exit(2);
-        }
+        Err(hata) => kullanim_hatasi(&hata),
     };
+    // Dosya okunmadan önce: büyük bir log boşuna özetlenmesin
+    if secenekler.arayuz && !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
+        kullanim_hatasi(&SecenekHatasi::ArayuzTerminalIster);
+    }
     // `-` standart girdidir: `zcat laravel-2026-10-24.log.gz | veylog -`
     let standart_girdi = secenekler.dosya.as_os_str() == "-";
     let yol = if standart_girdi {
@@ -126,6 +117,14 @@ fn main() {
         Ok(ozet) => ozet,
         Err(hata) => hata_bildir(hata, &gosterilen_yol),
     };
+    // Dosya hataları ve uyarılar buraya kadar yazıldı. Arayüz ayrı bir ekranda açılır;
+    // kapanınca uyarılar yerinde durur.
+    if secenekler.arayuz {
+        if let Err(hata) = tui::run(&ozet) {
+            hata_bildir(Hata::Arayuz(hata), &gosterilen_yol);
+        }
+        return;
+    }
     if standart_girdi && secenekler.bicim == Bicim::Json {
         ozet.dosya = STANDART_GIRDI_JSON.to_owned();
     }
@@ -146,6 +145,22 @@ fn main() {
         eprintln!("veylog: {}", gate::message(&tutanlar));
         process::exit(gate::EXIT_CODE);
     }
+}
+
+/// Kullanım hatasını yazar ve 2 koduyla çıkar; dosya ve çıktı hataları 1 ile biter. Böylece
+/// programı çağıran bir betik hatanın türünü ayırt edebilir. Mesaj kullanıcının yazdığı
+/// argümanları içerebilir; içlerindeki kontrol karakterleri terminale ham gitmesin.
+fn kullanim_hatasi(hata: &SecenekHatasi) -> ! {
+    eprintln!("veylog: {}", gorunur(&hata.to_string()));
+    eprintln!("{}", komut_satiri::kullanim());
+    eprintln!(
+        "{}",
+        lang::pick(
+            "Ayrıntılar için: veylog --dil tr --yardim",
+            "For details: veylog --help"
+        )
+    );
+    process::exit(2);
 }
 
 /// Arayüzün dilini seçer: `--lang` (`--dil`), yoksa `VEYLOG_LANG`, yoksa `VEYLOG_DIL`, yoksa
@@ -184,6 +199,9 @@ pub(crate) enum Hata {
     Ozet(OzetHatasi),
     /// Çıktı yazılamadı (canlı izlemede her çizim yazılır).
     Yazma(io::Error),
+    /// Etkileşimli arayüz açılamadı ya da çalışırken terminalde bir hata oldu. Terminal,
+    /// hata buraya gelmeden eski haline döner.
+    Arayuz(io::Error),
 }
 
 /// Hatayı yazar ve uygun kodla çıkar: kullanım hataları 2, dosya ve çıktı hataları 1.
@@ -221,6 +239,13 @@ fn hata_bildir(hata: Hata, gosterilen_yol: &str) -> ! {
         Hata::Filtre(hata) => {
             eprintln!("veylog: {hata}");
             process::exit(2);
+        }
+        Hata::Arayuz(hata) => {
+            match lang::current() {
+                Lang::Tr => eprintln!("veylog: terminal arayüzü çalıştırılamadı: {hata}"),
+                Lang::En => eprintln!("veylog: cannot run the terminal interface: {hata}"),
+            }
+            process::exit(1);
         }
         // Okuyan program kapandıysa (BrokenPipe) sessizce, başarıyla biter
         Hata::Yazma(hata) => {

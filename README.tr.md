@@ -108,6 +108,10 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   okumaya devam eder ve yeni kayıt geldikçe raporu yeniden çizer; `--son 1sa` ile hep son bir
   saat görünür. Döndürülen log baştan okunur, `tail -f` ile gelen bir akış da izlenebilir.
   Girdi yeniden okunmaz: her çizim yalnızca yeni baytları işler.
+- **Etkileşimli arayüz.** `--arayuz` (`--tui`) raporu terminalde açar ve klavyeyle gezdirir:
+  kalıp, istisna, dosya ve fonksiyonda arama, sırayı değiştirme, bir hatanın ayrıntısı.
+  Maskelenmemiş örnek mesaj siz isteyene kadar gizlidir
+  ([tuşlar ve sınırlar](#etkileşimli-arayüz)).
 - **Üç çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub
   issue'larına yapıştırmak için Markdown.
 - **İki dil.** Arayüz varsayılan olarak İngilizce; `--dil tr` (ya da `VEYLOG_LANG=tr`, Türkçe
@@ -121,9 +125,10 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   tarih biçimi verdiyse aynı dizgeler `--desen` ve `--zaman-bicimi` ile verilir.
 - **Güvenli çıktı.** Log mesajlarındaki kontrol karakterleri (ESC, CR) terminale komut olarak
   ulaşmaz: logu yazabilen biri raporun ekranda nasıl göründüğünü değiştiremez.
-- **Tek bağımlılık.** Yalnızca [regex](https://crates.io/crates/regex). JSON okuyucu ve
-  yazıcı, Drain, istatistik hesapları ve komut satırı ayrıştırıcı elle yazıldı; doğrulukları
-  referans uygulamalarla (serde_json, scipy, numpy, Drain3) karşılaştırılarak sınanır.
+- **İki bağımlılık.** [regex](https://crates.io/crates/regex) ve `--arayuz` için Crossterm arka
+  ucuyla [Ratatui](https://ratatui.rs). JSON okuyucu ve yazıcı, Drain, istatistik hesapları ve
+  komut satırı ayrıştırıcı elle yazıldı; doğrulukları referans uygulamalarla (serde_json, scipy,
+  numpy, Drain3) karşılaştırılarak sınanır.
 
 ## Kurulum
 
@@ -222,6 +227,7 @@ veylog [SEÇENEKLER] <log-dosyası>
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
 | `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir) ya da `ani-artis` (`--ani-artis` gerekir). `--izle` ile kullanılamaz. | |
 | `--aralik <süre>` | İzlemede girdiye bu sıklıkla bak; raporu en sık bu kadarda bir çiz. Süre `--son` gibi, `ms` de olur (`500ms`); 100 ms ile 1 sa arası. | `2sn` |
+| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json` ya da `markdown`, `--hata-ver`, `--karsilastir`, `--ani-artis`, `--izle` ve `--aralik` ile kullanılamaz. | |
 | `--dil <dil>` | Arayüzün dili: `en` ya da `tr`. `VEYLOG_LANG` (ya da `VEYLOG_DIL`) ortam değişkeniyle de seçilir. | `en` |
 | `-h`, `--yardim` | Yardımı göster (`--help` da olur). | |
 | `-V`, `--surum` | Sürümü göster (`--version` da olur). | |
@@ -260,6 +266,9 @@ ssh sunucu 'cat /var/www/magaza/storage/logs/laravel.log' | veylog -
 veylog --izle --son 1sa storage/logs/laravel.log
 ssh sunucu 'tail -f /var/www/magaza/storage/logs/laravel.log' | veylog --izle --ani-artis 1 -
 
+# Raporu klavyeyle gez, en sık tekrarlanan hata önce
+veylog --arayuz --seviye error --siralama adet storage/logs/laravel.log
+
 # WSL'den, Windows'taki bir Herd projesinin logu
 veylog /mnt/c/Users/Ad/Herd/proje/storage/logs/laravel.log
 ```
@@ -282,6 +291,7 @@ seçili dildeki adları gösterir:
 | `--karsilastir` | `--compare` | `--izle` | `--watch` |
 | `--ani-artis` | `--spikes` | `--aralik` | `--interval` |
 | `--seviye` | `--level` | `--dil` | `--lang` |
+| `--hata-ver yeni`, `artan`, `ani-artis` | `--fail-on new`, `increased`, `spike` | `--arayuz` | `--tui` |
 
 Yazım hatalarında en yakın seçenek önerilir:
 
@@ -352,6 +362,58 @@ veylog: --hata-ver: en az ERROR seviyesinde 18 kayıt ve 3 yeni kalıp
 $ echo $?
 3
 ```
+
+### Etkileşimli arayüz
+
+`--arayuz` (İngilizce adıyla `--tui`) logu bir kez okur, raporu yazmak yerine klavyeyle
+gezdirir. Aşağıda aynı mesaj iki ayrı yerden geliyor; arama ikisini de buluyor, ayrıntı onları
+ayırıyor:
+
+```text
+ VEYLOG  ornekler/laravel.log                                 SABİT  Sıralama: önem
+ Dosya: 59 kayıt  Görünen: 2 / 24 grup  Arama: null
+────────────────────────────────────────────────────────────────────────────────────
+  Adet  Seviye     Son       Kalıp
+     1  ERROR      09:47:12  Attempt to read property "ad" on null
+>    1  ERROR      13:18:20  Attempt to read property "ad" on null
+
+─ Ayrıntı ──────────────────────────────────────────────────────────────────────────
+ Kayıt      1
+ Seviye     ERROR
+ İstisna    ErrorException
+ Dosya      app/Http/Controllers/UrunController.php:72
+ Fonksiyon  App\Http\Controllers\UrunController->goster
+ İlk        2026-10-24 13:18:20
+ Son        2026-10-24 13:18:20
+ Kalıp      Attempt to read property "ad" on null                                  ↓
+────────────────────────────────────────────────────────────────────────────────────
+ ↑↓ Seç  Enter Ayrıntı  / Ara  s Sırala  Esc Aramayı temizle  ? Yardım  q Çık
+```
+
+| Tuş | İşlevi |
+|---|---|
+| `↑` `↓` ya da `k` `j` | Satır seç; ayrıntıda kaydır |
+| `PgUp` `PgDn`, `Home` `End` | Bir sayfa ya da ilk, son satıra git |
+| `/` | Yazdıkça arar. Düz metindir, büyük küçük harf fark etmez; `Enter` uygular, `Esc` vazgeçer |
+| `Enter` | Ayrıntıyı aç: geniş terminalde listenin yanında, değilse tam ekran |
+| `o` | Ayrıntıda: maskelenmemiş örneği ve değişkenlerin değerlerini göster ya da gizle |
+| `s` | Sırayı değiştir: önem, adet, yeni |
+| `Esc` | Paneli kapat ya da uygulanmış aramayı temizle |
+| `?` | Klavye yardımı |
+| `q`, `Ctrl+C` | Çık. Arama yazılırken `q` harftir; `Ctrl+C` her zaman çıkar |
+
+Filtreler, `--siralama`, `--konum` ve raporun öteki seçenekleri aynı çalışır. Yalnızca ilk 10
+değil bütün kalıplar listelenir; `--ilk N` verilirse o anki sıranın ilk N satırı gösterilir ve
+aranır. Başlık üç sayıyı ayırır: dosyadaki kayıtlar, filtreye uyan kayıtlar ve aramada görünen
+gruplar.
+
+Örnek mesajlar maskelenmemiştir; kişisel ya da gizli veri içerebilir. Başta gizlidirler, satırdan
+ayrılınca yeniden gizlenirler ve aramaya katılmazlar. Kalıplar maskelenir ama tamamen anonim
+değildir: veylog'un değişken olarak tanımadığı bir değer içlerinde kalır.
+
+Bu ilk sürümde arayüz sabittir (başlıkta `SABİT` yazar): yeni kayıtları izlemez;
+`--karsilastir`, `--ani-artis`, tam yığın izi ve grafik göstermez. Standart girdiyi değil bir
+dosyayı okur. Logla ilgili uyarılar arayüz açılmadan yazılır, kapanınca okunabilir.
 
 ## Örnekler
 
@@ -520,7 +582,7 @@ Her adımın ayrıntısı, gerekçesi ve gerçek loglarda nasıl sınandığı
 | Karar | Neden |
 |---|---|
 | Akışlı okuma | Dosya satır satır okunur, kayıtlar saklanmaz; özet için gerekenler sıkıştırılmış olarak birikir. 2 GB'lık bir log 27 MB bellekle özetlenir ([ayrıntılar](docs/nasil-calisir.md#akışlı-okuma-ve-bellek)). |
-| Tek bağımlılık: `regex` | serde ile JSON yazmak bağımlılıkları 5 paketten 15'e, clap ile argüman ayrıştırmak 22'ye çıkarırdı. JSON yalnızca okunuyor ve yazılıyor, kuralları kısa ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)); clap'in mesajları İngilizce ve virgüllü ondalığı tanımıyor. |
+| Az bağımlılık: `regex`, `--arayuz` için Ratatui | Windows konsolu dahil her terminalde çizim yapmak elle yazılacak bir iş değil; Ratatui varsayılan özellikleri kapalı kullanılır. Gerisi elle yazılır: serde ile JSON yazmak bağımlılıkları 5 paketten 15'e, clap ile argüman ayrıştırmak 22'ye çıkarırdı. JSON yalnızca okunuyor ve yazılıyor, kuralları kısa ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)); clap'in mesajları İngilizce ve virgüllü ondalığı tanımıyor. |
 | Elle yazılan parçalar referansla sınanır | JSON okuyucu serde_json ile (2 000 rastgele değer, gerçek loglardan 17 944 satır), binom kuyruğu scipy ile, medyan ve MAD numpy ile, tarih hesabı Python'un `datetime`'ı ile, kümeleme Drain3 ile karşılaştırılır. |
 | Ortalama yerine medyan ve MAD | Ortalama ve standart sapma tek bir patlamayla kayar; medyan ve MAD dilimlerin yarısına kadarı patlama olsa bile yerinde kalır. |
 | Kesin binom testi | Az kayıtta da geçerlidir; yanlış alarm oranı %1'i geçmez. Yaklaşık testler (z testi) küçük sayılarda yanılır. |
@@ -607,6 +669,12 @@ src/
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
 ├── okuyucu.rs       girdiyi satır satır okur; bir kaydı yeniden okumak için seyrek dizin
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
+├── tui/             --arayuz: etkileşimli arayüz
+│   ├── mod.rs       olay döngüsü, terminal olaylarından tuşlara
+│   ├── state.rs     görünen satırlar, seçim, arama, sıralama, kaydırma
+│   ├── ui.rs        çizim: yerleşimler, liste, ayrıntı, yardım
+│   ├── terminal.rs  ham kip ve alternatif ekran; çıkışta, hatada ve panikte geri alınması
+│   └── tests.rs     durumun ve çizilen ekranların testleri
 ├── filtre.rs        --seviye, --baslangic, --bitis, --son: sınırların logun sonuna göre çözülmesi
 ├── gate.rs          --hata-ver: rapordan sonra denetlenen koşullar, 3 çıkış kodu
 ├── kayit.rs         satırları kayıtlara toplar: başlık ya da JSON satırı, seviye, mesaj
@@ -634,6 +702,7 @@ src/
 ├── json.rs          JSON çıktısı
 └── markdown.rs      Markdown çıktısı
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
+tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu
 benches/             criterion ölçümleri: üretilen iş yüklerinde maskeleme ve Drain, program uçtan uca
 examples/            workload_dump: ölçüm iş yüklerini dosyaya yazar

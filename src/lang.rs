@@ -104,7 +104,7 @@ pub fn option_name(name: &'static str) -> &'static str {
 
 /// The Turkish and English names of the long options. Both work in every language; the help text
 /// and the messages show the one in the selected language.
-pub const OPTION_NAMES: [(&str, &str); 21] = [
+pub const OPTION_NAMES: [(&str, &str); 22] = [
     ("--esik", "--threshold"),
     ("--konum", "--location"),
     ("--ilk", "--top"),
@@ -123,6 +123,7 @@ pub const OPTION_NAMES: [(&str, &str); 21] = [
     ("--izle", "--watch"),
     ("--aralik", "--interval"),
     ("--hata-ver", "--fail-on"),
+    ("--arayuz", "--tui"),
     ("--dil", "--lang"),
     ("--yardim", "--help"),
     ("--surum", "--version"),
