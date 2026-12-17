@@ -69,6 +69,25 @@ All notable changes to this project are documented in this file. The format is b
   `docs/review/`. The v1 dataset, its baseline, the historical accuracy test and the binary are
   unchanged; a missing metric in a comparison is now `INCOMPARABLE` instead of `CHANGED`.
 
+- A file in which no record is found and which is compressed (gzip, zstd, bzip2, xz, zip) or
+  written in UTF-16 now gets a warning that says so and what to do, instead of the advice to
+  describe its format with `--pattern`. The report and the exit code do not change.
+- `--html`, `--json`, `--markdown` and `--md` are still unknown options, but the error now
+  suggests `--format html` and so on.
+
+### Security
+
+- A stack trace with thousands of closures nested in one another (`{closure:{closure:...`)
+  overflowed the stack and ended veylog: a 0.6 MB log was enough with a stack of 1 MB, as on
+  Windows, and a 5.6 MB log with the 8 MB of Linux. Nothing but the report was lost, but whoever
+  can write to the log could stop it from being read. The nesting is now followed with a loop;
+  800,000 levels are read with a stack of 1 MB.
+- `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, -0650, -0659). Only the tests use it; it has
+  never been part of the binary.
+- A new workflow checks `Cargo.lock` against the RustSec advisories every week and whenever it
+  changes. The release workflow, which can write to the repository, now pins its actions to
+  commits instead of tags.
+
 ### Fixes
 
 - Characters that change how text is displayed without being control characters reached the
@@ -87,6 +106,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Performance
 
+- Reading is faster on all but one of the measured logs, with the same output and the same
+  memory: 41% less time for a million similar records, 19–28% less for realistic Laravel logs,
+  about 65% less for long messages, and 45% less for 20,000 messages that nearly all differ.
+  Malformed logs take about the same time. Masking looks at a message once and runs only the
+  rules it has a sign of; numbers are found without a regular expression; splitting text in
+  stack traces and headers is cheaper; and a message is held against short hashes of a full
+  leaf's patterns before their text is read. A million different messages are summarized in 27
+  seconds instead of 188. See `docs/benchmarks.md`.
 - Drain gives a candidate cluster up as soon as it can no longer pass the similarity threshold
   or beat the best cluster found so far. The clusters are the same as before. On
   high-cardinality logs (almost every message a new pattern) clustering is 22–36% faster with

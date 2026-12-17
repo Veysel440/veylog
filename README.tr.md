@@ -671,6 +671,9 @@ okunur; bellek dosyanın boyuyla değil, farklı mesajların sayısı ve uzunlu�
 | Aynısı, dört kat büyük | 2 GB, 6,3 milyon kayıt | 15 sn | 27 MB |
 | Her satırda başka bir kullanıcı adı | 40 bin satır | 0,2 sn | 23 MB |
 
+Bu ölçümler 0.3.0 sürümünündür. Yayımlanmamış sürüm çoğu logu aynı çıktıyla %15–45 daha hızlı
+okur; bkz. [docs/benchmarks.md](docs/benchmarks.md).
+
 0.1.0 dosyanın tamamını belleğe okuyordu: 2 GB'lık log 4 GB bellek istiyor ve 36 saniye
 sürüyordu.
 
@@ -681,7 +684,7 @@ eklenmeden önce aynı log yaklaşık bir dakika sürüyor ve 40 bin satırlık 
 
 ## Kalite
 
-- **Testler:** 506 birim testi her modülü ayrı ayrı, 72 uçtan uca test derlenmiş programı
+- **Testler:** 517 birim testi her modülü ayrı ayrı, 82 uçtan uca test derlenmiş programı
   çalıştırıp kullanıcının gördüğünü sınar: çıktı metinleri karakter karakter, JSON
   serde_json ile ayrıştırılarak, Markdown tablosu satır satır, HTML rapor öğe öğe ve JSON
   raporuyla karşılaştırılarak. `scripts/html-report/browser_test.mjs` HTML raporu gerçek bir
@@ -751,6 +754,7 @@ src/
 ├── columns.rs       kayıtların zamanları ve alt grupları, delta ve LEB128 ile sıkıştırılmış
 ├── distinct.rs      farklı mesaj sayacı: tam, çok sayıda farklı değerde HyperLogLog
 ├── json_okuyucu.rs  Monolog'un JSON satırları için kütüphanesiz JSON okuyucu
+├── metin.rs         metni kısa bir ayraçtan hızlı böler
 ├── mask.rs          değişkenleri yer tutucularla değiştirir: <SAYI>, <IP>, <YOL>...
 ├── drain/           Drain: maskelenmiş mesajlardan kalıp çıkarır
 │   ├── mod.rs       ağaç, önbellekli kümeleyici ve ikinci geçiş; ayarlar
