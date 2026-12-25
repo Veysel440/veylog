@@ -139,6 +139,9 @@ All notable changes to this project are documented in this file. The format is b
   clustering against a labeled set of 182 messages (pairwise precision, recall, F1, false
   merges, false splits, template accuracy) and asserts the measured baseline. See
   `docs/benchmarks.md`.
+- Accuracy Lab (test-only): the quality gate computes the numerator of every metric again from the
+  findings of the run and the dataset, so an edited exact group, record grouping, legacy template,
+  rare group or singleton count no longer passes as a valid report.
 - `src/drain.rs` is split into `src/drain/` by responsibility (tree, cluster, similarity,
   token shapes, tests). No change in behaviour: the golden outputs, the unit tests and the
   accuracy baseline are unchanged.
