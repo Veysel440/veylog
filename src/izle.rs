@@ -56,7 +56,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::datetime::format_duration_full;
 use crate::depo::{Depo, DepoAyarlari};
 use crate::filtre::Filtre;
-use crate::kayit::{KayitToplayici, SatirSayilari};
+use crate::kayit::{KayitToplayici, SatirSayilari, yarim_json_satiri};
 use crate::komut_satiri::{Izleme, Secenekler};
 use crate::lang::{self, Lang};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SATIR_SINIRI, YenidenOkuyucu};
@@ -85,6 +85,9 @@ pub fn aralik_yaz(aralik: Duration) -> String {
         (saniye, milisaniye) => format!("{} {milisaniye} ms", format_duration_full(saniye)),
     }
 }
+
+/// Sessizlikte, satır sonu gelmemiş yarım bir JSON satırının kaç aralık bekletileceği.
+const YARIM_BEKLEME: u32 = 10;
 
 /// Parçalar halinde gelen baytları satırlara ayırır. `\n` ile bitmemiş son satır bekletilir;
 /// kalanı gelince verilir. Satır sonları `str::lines` gibidir: `\n` ya da `\r\n`. Bir satırın
@@ -204,6 +207,11 @@ impl SatirTamponu {
         }
         let metin = crate::okuyucu::utf8_metin(baytlar, &mut self.gecersiz_utf8);
         satir(&metin, bas);
+    }
+
+    /// Bekleyen satır yazılmakta olan bir JSON kaydı mı?
+    fn yarim_json(&self) -> bool {
+        !self.kesildi && yarim_json_satiri(&String::from_utf8_lossy(&self.bekleyen))
     }
 
     /// Satır sonu gelmemiş baytlar bekliyor mu?
@@ -846,11 +854,16 @@ impl<'a> Izleyici<'a> {
     }
 
     /// Girdi bir aralık boyunca sessiz kaldıysa bekleyen satır ve toplanmakta olan kayıt
-    /// tamamlanmış sayılır.
+    /// tamamlanmış sayılır. Ortasında kesilen bir JSON satırı `YARIM_BEKLEME` aralık bekler:
+    /// tamponlu bir boru (`tail -f | grep | veylog`) satırları ortalarından böler.
     pub fn sessizligi_denetle(&mut self) {
-        if (self.toplayici.bekliyor() || self.tampon.bekleyen_var())
-            && self.son_veri.elapsed() >= self.aralik
-        {
+        let sessiz = self.son_veri.elapsed();
+        if !(self.toplayici.bekliyor() || self.tampon.bekleyen_var()) || sessiz < self.aralik {
+            return;
+        }
+        if sessiz < self.aralik.saturating_mul(YARIM_BEKLEME) && self.tampon.yarim_json() {
+            self.toplayici.bitir(&mut self.depo);
+        } else {
             self.bitir();
         }
     }
@@ -869,6 +882,7 @@ impl<'a> Izleyici<'a> {
     pub fn donduruldu(&mut self) {
         self.bitir();
         self.tampon.sifirla();
+        self.toplayici.yeni_girdi();
         self.depo.yeni_girdi();
         self.ilk_okunabilir = self.depo.kayit_sayisi();
         self.donduruldu = true;
@@ -1531,6 +1545,39 @@ mod testler {
         izleyici.son_veri = Instant::now() - Duration::from_millis(150);
         izleyici.sessizligi_denetle();
         assert_eq!(izleyici.kayit_sayisi(), 5);
+    }
+
+    #[test]
+    fn ortasindan_bolunen_json_satiri_sessizlikte_beklenir() {
+        let secenekler = secenekler(&["--izle", "--aralik", "100ms", "deneme.log"]);
+        let yazilan = Yazilan::default();
+        let mut izleyici = izleyici(&secenekler, &yazilan);
+        let satir = r#"{"message":"Ödeme","context":{},"level_name":"ERROR","datetime":"2026-10-24T10:00:00+00:00"}"#;
+        let sus = |izleyici: &mut Izleyici<'_>, ms| {
+            izleyici.son_veri = Instant::now() - Duration::from_millis(ms);
+            izleyici.sessizligi_denetle();
+        };
+        // "Ö"nün ortasından bölünür
+        izleyici.isle(format!("{satir}\n").as_bytes());
+        izleyici.isle(&satir.as_bytes()[..13]);
+        sus(&mut izleyici, 150);
+        assert_eq!(izleyici.kayit_sayisi(), 1, "tamamlanan kayıt beklemez");
+        assert!(izleyici.tampon.bekleyen_var());
+        izleyici.isle(&satir.as_bytes()[13..]);
+        izleyici.isle(b"\n");
+        sus(&mut izleyici, 150);
+        assert_eq!(izleyici.kayit_sayisi(), 2);
+        let sayilar = izleyici.toplayici.sayilar();
+        assert_eq!((sayilar.kayit, sayilar.devam), (2, 0));
+        // Devamı hiç gelmezse yarım kayıt da rapora girer
+        izleyici.isle(&satir.as_bytes()[..30]);
+        sus(&mut izleyici, 5_000);
+        assert_eq!(izleyici.kayit_sayisi(), 3);
+        // Satır sonu eksik ama tam bir satır beklemez
+        izleyici.isle(b"\n");
+        izleyici.isle(satir.as_bytes());
+        sus(&mut izleyici, 150);
+        assert_eq!(izleyici.kayit_sayisi(), 4);
     }
 
     #[test]
