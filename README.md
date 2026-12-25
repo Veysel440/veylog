@@ -718,7 +718,7 @@ size of the file:
 | The same, four times larger | 2 GB, 6.3 million records | 15 s | 27 MB |
 | A different user name on every line | 40k lines | 0.2 s | 23 MB |
 
-These were measured with version 0.3.0. The unreleased version reads most logs 15–45% faster
+These were measured with version 0.3.0. Version 0.4.0 reads most logs 15–45% faster
 with the same output; see [docs/benchmarks.md](docs/benchmarks.md).
 
 Version 0.1.0 read the whole file into memory: the 2 GB log needed 4 GB of memory and took
