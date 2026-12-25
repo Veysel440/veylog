@@ -86,7 +86,7 @@ fn runs_by_key<'a>(
 /// The value of a `{numerator, denominator}` ratio; `None` when undefined or missing.
 fn ratio_value(ratio: &Value) -> Option<f64> {
     let (n, d) = (ratio["numerator"].as_f64()?, ratio["denominator"].as_f64()?);
-    (d > 0.0).then(|| n / d)
+    (d > 0.0).then_some(n / d)
 }
 
 /// The part of a payload a baseline keeps and the comparison reads: identity, and per run the
