@@ -1,6 +1,13 @@
 # Accuracy Lab — açık teknik işler (Faz 01.1 sonrası)
 
-**Durum:** Kayıt altına alındı, hiçbiri başlatılmadı. Bu görevde yeni bir üretim algoritması
+**25 Aralık 2026 güncellemesi** — Aşağıdaki tablo Faz 01.1 sonundaki durumu gösterir.
+O3, Faz 02B'de eklenen `raw_parsed_messages` ile giderildi. Test artık her senaryodaki
+ham mesajları sırayla da denetliyor. O2 açık kalıyor. `broken-json` örneğinde ilk ve
+son mesaj okunuyor, kesik ikinci satır bağımsız kayıt sayılmıyor. Bu kontrol mevcut
+davranışı belgeler. P12'nin koşullu v1 onayı kaynak biçimi veri setini kapsamıyor.
+v1 kabul kaydı için [kabul prosedürüne](accuracy-baseline-acceptance.md) bakın.
+
+**Faz 01.1 sonunda:** Kayıt altına alındı, hiçbiri başlatılmadı. Bu görevde yeni bir üretim algoritması
 veya büyük bir refactoring yapılmadı. Faz 02A başlatılmadı.
 
 | No | Başlık | Kanıt | Etki | Önerilen sonraki adım | Kapsam |

@@ -45,6 +45,7 @@ mod kayit {
 #[path = "support/accuracy_lab/mod.rs"]
 mod accuracy_lab;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -72,7 +73,7 @@ const LIMITATIONS: [&str; 8] = [
     "Diagnostic categories are assigned only with evidence; the rest is `unknown`.",
     "B-cubed metrics are not computed (optional in the specification).",
     "Messages are clustered as given. 48 v1 messages end in ` {...}`; in a Laravel text log the parser would take that as context and cluster only the text before it (Monolog JSON logs keep it).",
-    "On v1 no leaf position exceeds max_children, so the second pass never runs and every order gives the same result; order sensitivity is covered by the parity tests, not by v1.",
+    "On v1 no leaf position exceeds max_children, so the second pass never runs. The eight orders of the full profile give the same result, but not every order does: shuffle-1 groups two events of the development split differently (`v1_depends_on_the_order`).",
 ];
 
 /// Known limits of the second-pass set, written into its reports.
@@ -325,6 +326,54 @@ fn full_profile() {
         "full gate failed:\n{}",
         gate.errors.join("\n")
     );
+}
+
+/// Drain depends on the order on v1 too, although the eight orders of the full profile agree. The
+/// message `class=App\Jobs\SendOrderConfirmation queue=default` is equally close to the messages
+/// of its queue and to the same job on the queue `emails`: whichever of them comes first decides
+/// whether the class or the queue becomes the wildcard. With seed 1 the queue does for that job,
+/// and the events of the two queues share a cluster. If the engine stops depending on the order
+/// here, this test fails: then it and the note in `LIMITATIONS` have to change.
+#[test]
+fn v1_depends_on_the_order() {
+    let dataset = load(V1);
+    let split = &dataset.splits[0];
+    assert_eq!(split.name, "development");
+    let settings = Settings::default();
+    let run = |order| runner::run(split, &dataset.cases, order, &settings).unwrap();
+    let dispatched = |run: &RunResult| -> BTreeSet<String> {
+        run.patterns
+            .iter()
+            .filter(|pattern| pattern.starts_with("Job dispatched:"))
+            .cloned()
+            .collect()
+    };
+    let set =
+        |items: &[&str]| -> BTreeSet<String> { items.iter().map(|s| s.to_string()).collect() };
+    let by_queue = [
+        "Job dispatched: id=<UUID> <*> queue=default",
+        "Job dispatched: id=<UUID> <*> queue=emails",
+    ];
+
+    let canonical = run(Order::Canonical);
+    assert_eq!(canonical.scores.clusters, 66);
+    assert_eq!(dispatched(&canonical), set(&by_queue));
+    assert!(canonical.split_groups().is_empty());
+
+    let shuffled = run(Order::Shuffle(1));
+    assert!(!shuffled.second_pass);
+    assert_eq!(shuffled.scores.clusters, 67);
+    let mut mixed = set(&by_queue);
+    mixed.insert(r"Job dispatched: id=<UUID> class=App\Jobs\SendOrderConfirmation <*>".to_owned());
+    assert_eq!(dispatched(&shuffled), mixed);
+    let (default, emails) = (
+        "dev.queue.dispatched-default",
+        "dev.queue.dispatched-emails",
+    );
+    assert_eq!(shuffled.split_groups(), set(&[default, emails]));
+    let merged = (default.to_owned(), emails.to_owned());
+    assert!(shuffled.merged_pairs().contains(&merged));
+    assert!(!canonical.merged_pairs().contains(&merged));
 }
 
 /// Second-pass set, smoke profile: canonical and seed 42, gated on the set's own baseline. Runs
