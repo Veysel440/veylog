@@ -336,7 +336,7 @@ fn validate_run(at: &str, run: &Value, expected: &Expectation, errors: &mut Vec<
                 // `value` is optional: the baseline (`comparison::view`) keeps the exact ratio only,
                 // and the comparison never reads `value`; where present it must match
                 if let Some(value) = ratio.get("value") {
-                    let expected_value = (d > 0).then(|| n as f64 / d as f64);
+                    let expected_value = (d > 0).then_some(n as f64 / d as f64);
                     let ok = match (value.as_f64(), expected_value) {
                         (None, None) => value.is_null(),
                         (Some(v), Some(e)) => (v - e).abs() <= 1e-12 * e.abs().max(1.0),
