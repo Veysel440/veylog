@@ -116,6 +116,18 @@ bir iştir.
 - JSON satırlarında yalnızca Monolog'un alan adları tanınır (`message`, `level_name`,
   `datetime`); başka bir JSON şeması (ör. Elastic'in ECS'i, `@timestamp`) kayıt sayılmaz.
   `--desen` yalnızca metin satırları içindir.
+- Yarım yazılmış bir JSON satırının mesajı satırın kendisidir (en fazla 1 KB); bağlamının okunabilen kısmı da
+  kalıpta ve raporda görünür, HTML raporda da. Zamanı satırın sonunda olduğu için önceki
+  kaydınki yazılır. Seviyesi kesilen yerden sonraysa, bağlamında bir istisna başlıyorsa ERROR,
+  yoksa WARNING sayılır.
+- Yarım bir JSON satırı yalnızca bir JSON kaydından sonra tanınır: ilk kayıttan önce gelirse
+  yetim satır, bir metin kaydından sonra gelirse onun devam satırı sayılır (Laravel, HTTP
+  hatalarına yanıtın gövdesini kısaltarak böyle ekler). Başı eksik bir satır (`tail -c`) kayıt
+  sayılmaz.
+- Aynı satıra yapışan tam kayıtlar bulunur. Tam bir değerin beklendiği yerde (`"context":`)
+  kesilen bir satıra yapışan ikinci yarım satır ise ondan ayırt edilemez, ikisi tek kayıt olur.
+- Canlı izlemede ortasından bölünen bir JSON satırı 10 aralık bekletilir; devamı gelmezse
+  yarım kayıt olarak rapora girer.
 - Bir logda tek bir metin biçimi okunur: `--desen` verilince Laravel'in biçimindeki satırlar
   kayıt başlatmaz. JSON satırları her biçimde okunur.
 - `--zaman-bicimi` yalnızca metin satırlarına uygulanır; JSON satırlarının zamanı ISO 8601

@@ -304,7 +304,7 @@ impl KayitAlici for Depo {
         };
         self.columns.push(zaman.epoch_seconds(), no);
         if self.yeni_girdi || sira.is_multiple_of(DIZIN_ARALIGI) {
-            self.dizin.ekle(sira, bilgi.konum);
+            self.dizin.kaydi_ekle(sira, kayit, bilgi);
             self.yeni_girdi = false;
         }
     }
@@ -1280,6 +1280,183 @@ mod testler {
             depo.dizin().kayitlar(),
             [konum(0), konum(DIZIN_ARALIGI), konum(2 * DIZIN_ARALIGI)]
         );
+    }
+
+    #[test]
+    fn bozuk_json_kaydindan_baslayan_blok_yeniden_okunur() {
+        // Filtre ilk kaydı dışarıda bırakır: dizinin ilk kaydı bozuk satırdır. Her blok da bozuk
+        // bir satırla başlar
+        let bozuk =
+            |sira: usize| format!(r#"{{"message":"Yarım {sira}","context":{{}},"level":400,"le"#);
+        let mut metin = String::from(
+            r#"{"message":"Tam","context":{},"level_name":"INFO","datetime":"2026-10-24T09:00:00+00:00"}"#,
+        );
+        for sira in 0..=DIZIN_ARALIGI {
+            metin.push('\n');
+            metin.push_str(&bozuk(sira));
+        }
+        let filtre = Filtre {
+            seviye: Some(Seviye::Error),
+            ..Filtre::default()
+        }
+        .coz(None)
+        .unwrap();
+        let mut depo = Depo::new(DepoAyarlari {
+            filtre: Some(filtre),
+            ..DepoAyarlari::default()
+        });
+        let sonuc = okuyucu::oku(metin.as_bytes(), &SatirBicimi::default(), &mut depo).unwrap();
+        depo.okuma_bitti(sonuc);
+        assert_eq!(depo.kayit_sayisi(), DIZIN_ARALIGI + 1);
+        let mut kaynak = okuyucu::YenidenOkuyucu::new(
+            std::io::Cursor::new(metin.as_bytes()),
+            depo.dizin().clone(),
+            depo.filtre().copied(),
+            depo.saat_dilimi(),
+        );
+        let maskeli = crate::mask::mask(&bozuk(0)).into_owned();
+        let istekler = [0, 1, DIZIN_ARALIGI].map(|sira| OrnekIstegi {
+            sira,
+            maskeli: &maskeli,
+            seviye: Seviye::Error,
+        });
+        let bulunan = kaynak.mesajlar(&istekler).unwrap();
+        assert!(!kaynak.degisti());
+        for sira in [0, 1, DIZIN_ARALIGI] {
+            assert_eq!(bulunan[&sira], bozuk(sira));
+        }
+    }
+
+    /// Yarım kalan yazmalar, eksik satır sonları ve NUL'larla rastgele bozulan bir JSON logu:
+    /// tam yazılan her kayıt ve her yarım yazma sırasıyla, değişmeden bulunur; yeniden okuma aynı
+    /// kayıtları görür.
+    #[test]
+    fn rastgele_bozulan_json_logunda_tam_kayit_kaybolmaz() {
+        let baglamlar = [
+            r#"{}"#,
+            r#"{"ip":"203.0.113.24","dizi":[1,{"a":null}]}"#,
+            // Metin ve nesne olarak bir Monolog kaydı
+            r#"{"govde":"{\"message\":\"ic\",\"level_name\":\"DEBUG\",\"datetime\":\"2020-01-01T00:00:00+00:00\"}"}"#,
+            r#"{"kayit":{"message":"ic","level_name":"DEBUG","datetime":"2020-01-01T00:00:00+00:00"},"son":1}"#,
+            r#"{"exception":{"class":"E","message":"m","code":0,"file":"/var/www/app/A.php:3"}}"#,
+        ];
+        for tohum in 1..=40_u64 {
+            let mut durum = tohum.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut rastgele = |sinir: usize| {
+                durum ^= durum << 13;
+                durum ^= durum >> 7;
+                durum ^= durum << 17;
+                usize::try_from(durum % sinir as u64).unwrap()
+            };
+            let (mut metin, mut tamlar) = (String::new(), Vec::new());
+            // Beklenen yarım kayıtlar ve satır sonu gelmemiş olanı
+            let mut yarimlar: Vec<String> = Vec::new();
+            let mut acik = String::new();
+            let mut kapat = |acik: &mut String| {
+                let yarim = acik.trim_end_matches('\0');
+                // `{` ve `{"` başka bir şeyin de başı olabilir
+                if yarim.len() > 2 {
+                    yarimlar.push(yarim.to_owned());
+                }
+                acik.clear();
+            };
+            let adet = if tohum == 1 { 3 * DIZIN_ARALIGI } else { 120 };
+            for no in 0..adet {
+                let seviye = Seviye::HEPSI[rastgele(8)];
+                let mesaj = format!("Kayıt {no} 🚀");
+                let kayit = format!(
+                    r#"{{"message":"{mesaj}","context":{},"level":400,"level_name":"{}","channel":"l","datetime":"2026-10-24T09:00:00.5+00:00","extra":{{}}}}"#,
+                    baglamlar[rastgele(baglamlar.len())],
+                    seviye.ad(),
+                );
+                if no > 0 && rastgele(4) == 0 {
+                    let mut kesik = 1 + rastgele(kayit.len() - 1);
+                    while !kayit.is_char_boundary(kesik) {
+                        kesik -= 1;
+                    }
+                    let kesik = &kayit[..kesik];
+                    metin.push_str(kesik);
+                    // Bir değerin beklendiği yerde kesilene yapışan, onun değeri sayılır; başı
+                    // tanınmayacak kadar kısa olan da öncekinin devamı
+                    if !kesik.starts_with(r#"{"message""#)
+                        || acik.trim_end_matches('\0').ends_with([':', '[', ','])
+                    {
+                        acik.push_str(kesik);
+                    } else {
+                        kapat(&mut acik);
+                        acik.push_str(kesik);
+                    }
+                } else {
+                    kapat(&mut acik);
+                    metin.push_str(&kayit);
+                    tamlar.push((mesaj, seviye));
+                }
+                let ara = ["", "\0\0\0", "\0\n", "\n", "\n", "\n"][rastgele(6)];
+                metin.push_str(ara);
+                if ara.ends_with('\n') {
+                    kapat(&mut acik);
+                } else if !acik.is_empty() {
+                    acik.push_str(ara);
+                }
+            }
+            kapat(&mut acik);
+            let (kayitlar, _) = crate::kayit::deneme::topla(&metin);
+            let bulunan: Vec<(String, Seviye)> = kayitlar
+                .iter()
+                .filter(|kayit| !kayit.mesaj.starts_with('{'))
+                .map(|kayit| (kayit.mesaj.clone(), kayit.seviye))
+                .collect();
+            // Listeler uzun: yalnızca ilk fark yazılır
+            let fark =
+                (0..tamlar.len().max(bulunan.len())).find(|&no| bulunan.get(no) != tamlar.get(no));
+            if let Some(no) = fark {
+                let satir = metin
+                    .lines()
+                    .find(|satir| satir.contains(&format!("\"{}\"", tamlar[no].0)));
+                panic!(
+                    "tohum {tohum}: {:?} beklendi, {:?} bulundu: {satir:?}",
+                    tamlar.get(no),
+                    bulunan.get(no)
+                );
+            }
+            let bozuklar: Vec<&str> = kayitlar
+                .iter()
+                .map(|kayit| &*kayit.mesaj)
+                .filter(|mesaj| mesaj.starts_with('{'))
+                .collect();
+            assert_eq!(bozuklar.len(), yarimlar.len(), "tohum {tohum}");
+            for (bozuk, yarim) in bozuklar.iter().zip(&yarimlar) {
+                assert_eq!(*bozuk, yarim.trim(), "tohum {tohum}");
+            }
+
+            let depo = metinden(&metin);
+            assert_eq!(depo.kayit_sayisi(), kayitlar.len());
+            let maskeliler: Vec<String> = kayitlar
+                .iter()
+                .map(|kayit| crate::mask::mask(&kayit.mesaj).into_owned())
+                .collect();
+            let istekler: Vec<OrnekIstegi<'_>> = kayitlar
+                .iter()
+                .zip(&maskeliler)
+                .enumerate()
+                .map(|(sira, (kayit, maskeli))| OrnekIstegi {
+                    sira,
+                    maskeli,
+                    seviye: kayit.seviye,
+                })
+                .collect();
+            let mut kaynak = okuyucu::YenidenOkuyucu::new(
+                std::io::Cursor::new(metin.as_bytes()),
+                depo.dizin().clone(),
+                None,
+                None,
+            );
+            let yeniden = kaynak.mesajlar(&istekler).unwrap();
+            assert!(!kaynak.degisti(), "tohum {tohum}");
+            for (sira, kayit) in kayitlar.iter().enumerate() {
+                assert_eq!(yeniden[&sira], kayit.mesaj, "tohum {tohum}");
+            }
+        }
     }
 
     #[test]

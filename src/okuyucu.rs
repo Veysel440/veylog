@@ -23,7 +23,7 @@ use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use crate::datetime::{DateTime, TimeZone, ZoneConverter};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{
-    Kayit, KayitAlici, KayitBilgisi, KayitToplayici, SatirSayilari, Seviye, kayit_baslangici,
+    Kayit, KayitAlici, KayitBilgisi, KayitToplayici, SatirSayilari, Seviye, kayit_baslangiclari,
 };
 use crate::mask::mask;
 use crate::satir_bicimi::SatirBicimi;
@@ -44,6 +44,17 @@ pub const DIZIN_ARALIGI: usize = 1024;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeyrekDizin {
     kayitlar: Vec<(usize, u64)>,
+    /// Dizindeki kayıtlardan yalnızca konumuyla yeniden okunamayanlar, sıra numaralarıyla.
+    ozeller: Vec<(usize, OzelBaslangic)>,
+}
+
+/// Yeniden okumaya satırının başından ve önceki satırlar bilinmeden başlanamayan bir kayıt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OzelBaslangic {
+    /// Kaydın satırındaki yeri: aynı satırda ondan önce başka kayıtlar olabilir.
+    parca: u32,
+    /// Bozuk bir JSON kaydının önceki kayıttan aldığı zaman (`KayitToplayici::bozuk_kayittan`).
+    onceki_zaman: Option<String>,
 }
 
 impl SeyrekDizin {
@@ -56,6 +67,27 @@ impl SeyrekDizin {
             "dizin sıraya göre artmalı"
         );
         self.kayitlar.push((sira, konum));
+    }
+
+    /// Bir kaydı, yeniden okunması için gerekenlerle ekler.
+    pub fn kaydi_ekle(&mut self, sira: usize, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+        self.ekle(sira, bilgi.konum);
+        if bilgi.parca > 0 || kayit.bozuk() {
+            let ozel = OzelBaslangic {
+                parca: bilgi.parca,
+                onceki_zaman: kayit.bozuk().then(|| kayit.zaman().to_owned()),
+            };
+            self.ozeller.push((sira, ozel));
+        }
+    }
+
+    /// Dizindeki `sira`. kaydın özel başlangıcı, varsa.
+    fn ozel(&self, sira: usize) -> Option<&OzelBaslangic> {
+        let yer = self
+            .ozeller
+            .binary_search_by_key(&sira, |&(no, _)| no)
+            .ok()?;
+        Some(&self.ozeller[yer].1)
     }
 
     /// `sira`. kaydı içeren blok: sırası `sira`dan büyük olmayan en son dizin kaydının sırası
@@ -231,10 +263,10 @@ pub fn en_yeni_zaman<R: BufRead>(
     let mut cevirici = ZoneConverter::new(dilim);
     let mut en_yeni = None;
     while let Some((satir, _)) = okuyucu.sonraki()? {
-        if let Some(kayit) = kayit_baslangici(bicim, &satir) {
+        kayit_baslangiclari(bicim, &satir, |kayit| {
             let (zaman, _) = cevirici.convert(kayit.zaman());
             en_yeni = Some(en_yeni.map_or(zaman, |en_yeni: DateTime| en_yeni.max(zaman)));
-        }
+        });
     }
     Ok(en_yeni)
 }
@@ -374,6 +406,9 @@ impl<R: BufRead + Seek> YenidenOkuyucu<R> {
 struct Arayan<'b, 'i> {
     filtre: Option<&'b CozulmusFiltre>,
     cevirici: &'b mut ZoneConverter,
+    /// Bloğun ilk kaydının satırı ve o satırdaki yeri: satırın ondan önceki kayıtları önceki
+    /// bloktadır.
+    bas: (u64, u32),
     /// Bir sonraki kaydın sıra numarası.
     siradaki: usize,
     /// Bloktaki, henüz gelmemiş istekler; sıralı.
@@ -383,7 +418,10 @@ struct Arayan<'b, 'i> {
 }
 
 impl KayitAlici for Arayan<'_, '_> {
-    fn kayit(&mut self, kayit: &Kayit<'_>, _: KayitBilgisi) {
+    fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+        if (bilgi.konum, bilgi.parca) < self.bas {
+            return;
+        }
         let Some((istek, kalan)) = self.aranan.split_first() else {
             return;
         };
@@ -427,11 +465,16 @@ impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<R> {
             };
             self.girdi.seek(SeekFrom::Start(konum))?;
             let mut okuyucu = SatirOkuyucu::konumdan(&mut self.girdi, konum);
-            let mut toplayici = KayitToplayici::new(self.bicim.clone());
+            let ozel = self.dizin.ozel(ilk_sira);
+            let mut toplayici = match ozel.and_then(|ozel| ozel.onceki_zaman.as_deref()) {
+                Some(zaman) => KayitToplayici::bozuk_kayittan(self.bicim.clone(), zaman),
+                None => KayitToplayici::new(self.bicim.clone()),
+            };
             // Alanlar ayrı ayrı ödünç alınır: okuyucu girdiyi, arayan çeviriciyi
             let mut arayan = Arayan {
                 filtre: self.filtre.as_ref(),
                 cevirici: &mut self.cevirici,
+                bas: (konum, ozel.map_or(0, |ozel| ozel.parca)),
                 siradaki: ilk_sira,
                 aranan: blok,
                 bulunanlar: &mut bulunanlar,
