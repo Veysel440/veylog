@@ -1736,7 +1736,8 @@ fn izleme_dosyaya_eklenenleri_okur_ve_normal_raporla_ayni_sonucu_verir() {
     let (log, parcalar) = ornek_parcalari();
     let yol = gecici_dosya("izlenen.log", &log[parcalar[0].clone()]);
     let yol_metni = yol.to_str().unwrap();
-    let izlenen = Izlenen::baslat(&["--izle", "--aralik", "500ms", yol_metni]);
+    // Ağır yükte ilk çizimden önce yarım satır sessizlik nedeniyle kapanmasın.
+    let izlenen = Izlenen::baslat(&["--izle", "--aralik", "5sn", yol_metni]);
     izlenen.bekle("ilk çizim", |cikti| cikti.starts_with("İzleniyor: "));
     let mut dosya = fs::OpenOptions::new().append(true).open(&yol).unwrap();
     for parca in &parcalar[1..] {
@@ -1760,7 +1761,7 @@ fn izleme_dosyaya_eklenenleri_okur_ve_normal_raporla_ayni_sonucu_verir() {
     let son = son_cizim(&stdout);
     assert!(
         son.starts_with(&format!(
-            "İzleniyor: {yol_metni} · her 500 ms · 59 kayıt · son kayıt 2026-10-24 18:31:07\n"
+            "İzleniyor: {yol_metni} · her 5 sn · 59 kayıt · son kayıt 2026-10-24 18:31:07\n"
         )),
         "{son}"
     );

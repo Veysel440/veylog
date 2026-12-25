@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Added
 
 - Semantic codes (experimental, off by default, not reachable from the command line):
@@ -483,7 +485,8 @@ First release.
 - A Turkish command line: decimal commas, option names with Turkish characters, typo
   suggestions, distinct exit codes.
 
-[Unreleased]: https://github.com/Veysel440/veylog/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Veysel440/veylog/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Veysel440/veylog/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Veysel440/veylog/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Veysel440/veylog/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Veysel440/veylog/releases/tag/v0.1.0
