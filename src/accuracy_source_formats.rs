@@ -281,6 +281,14 @@ fn raw_parsed_messages() {
         let store = depo::metinden(&text);
         let mut raw = RawMessages(Vec::new());
         crate::okuyucu::oku(text.as_bytes(), store.satir_bicimi(), &mut raw).expect("in memory");
+        // P12 excludes this fixture from v1 approval. Check both surviving records by position so that
+        // another dropped line cannot produce the same aggregate score.
+        if name == "broken-json" {
+            assert_eq!(messages.len(), 3);
+            assert_eq!(raw.0, [messages[0], messages[2]], "{name}");
+        } else {
+            assert_eq!(raw.0, messages, "{name}");
+        }
         // The raw messages are those the store masked
         let masked: Vec<String> = store
             .kayitlar()
