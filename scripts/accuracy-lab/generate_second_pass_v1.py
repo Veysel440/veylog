@@ -10,9 +10,9 @@ voucher names) are variables, so each family is one gold group with a `<*>` at t
 They were written from the policy, not from veylog's output.
 
 Why this set exists: on v1 no leaf position takes more than `max_children` (100) different
-values, so Drain's second pass never runs and every order gives the same result. Here each
-family has its own first token, so it sits in its own leaf, and the number of different values
-at its variable position is chosen around the limit: 99, 100, 101 and 150 (development), and
+values, so Drain's second pass never runs, and the eight orders of the lab give the same result.
+Here each family has its own first token, so it sits in its own leaf, and the number of different
+values at its variable position is chosen around the limit: 99, 100, 101 and 150 (development), and
 mixed families with repeated, Unicode, rare and frequent messages (evaluation).
 """
 
