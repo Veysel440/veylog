@@ -15,6 +15,16 @@ bir iştir.
   [değişken](nasil-calisir.md#değişken-konumlar) sayılır. Koddan geldiği biçiminden belli olan
   değerler (sınıf adları, sabitler, olay adları, tırnaklı anahtarlar) bu sınırı beklemez
   ([kategorik konumlar](nasil-calisir.md#kategorik-konumlar)).
+- 100'den fazla farklı değer görülen konum, yalnızca o kalıp için değil, aynı uzunlukta ve aynı
+  kelimeyle başlayan bütün mesajlar için değişken sayılır. `Job started <ad>` 101 farklı adla
+  görülürse `Job queue stopped` ile `Job queue paused` da `Job queue <*>` olarak birleşir.
+- Mesajın ilk kelimesi değişkense ve sıradan bir kelimeyse (`ayşe giriş yaptı`) ilk 99 farklı
+  kelimenin her biri ayrı kalıp olur. Mesajlar ilk kelimelerine göre ayrıldıktan sonra
+  birbirleriyle karşılaştırılmaz; daha çok değer görülmesi bu ayrımı kaldırmaz.
+- Kalıplar kayıtların sırasına bağlıdır. İki farklı mesaja eşit derecede benzeyen bir mesajda
+  hangisi önce geldiyse o belirleyicidir: `S3 upload failed for file <yol>` kayıtları loga göre
+  olaya (`completed`, `failed`) ya da dosyaya göre gruplanabilir. Aynı log her zaman aynı raporu
+  verir.
 - Aynı kodsal biçimdeki iki değer başka bir fark olsa da birleştirebilir: `syntax error,
   unexpected identifier "x", expecting "function"` ile `syntax error, unexpected token "}",
   expecting ";"` iki tırnaklı değerde ayrıldığı için eşik gevşer ve `identifier` ile `token`
@@ -32,6 +42,8 @@ bir iştir.
 - Linux ve macOS'ta `/` ile başlayan bir yol ancak bir dosya uzantısıyla bitiyorsa maskelenir;
   `/var/www/magaza/storage` gibi uzantısız yollar maskelenmez. View hatalarının ekindeki yol
   dışında, boşluk içeren bir yolun (`C:\Program Files\...`) yalnızca ilk parçası maskelenir.
+- IPv6 adresleri tanınmaz: yalnızca tek başına duran rakam grupları maskelenir (`fe80::1` →
+  `fe80::<SAYI>`).
 - ANSI renk kodları (`␛[31m`) rakam içerdiği için Drain onları değişken sayar; renk kodlu
   kısa mesajlar aynı uzunluktaki başka renk kodlu mesajlarla birleşebilir.
 - Kelime sınırları ASCII'dir: ASCII olmayan bir harfe yapışık rakam (`Sipariş5`, `4üncü`)
@@ -229,6 +241,7 @@ bir iştir.
   düzeltir. Pencere kapanınca program da biter; `SIGHUP` yok sayılıyorsa (`nohup`) bitmeyip
   işlemciyi meşgul eder (Crossterm 0.29'un okuma döngüsü). Ctrl+C, hata ve panikte terminal
   kendiliğinden eski haline döner.
-- Yazı yönünü değiştiren Unicode karakterleri (ör. U+202E, "Trojan Source") temizlenmez.
-  Kontrol karakteri değiller ve terminali yönetemezler, ama destekleyen terminallerde ve
-  GitHub'da yazının görünüşünü karıştırabilirler.
+- Yazı yönünü değiştiren ve görünmeyen Unicode karakterleri (ör. U+202E, "Trojan Source")
+  `\u{202e}` biçiminde yazılır. ZWJ ve ZWNJ (U+200D, U+200C) olduğu gibi kalır: emojilerde ve
+  Farsça gibi yazılarda gereklidirler. Görünmedikleri için yalnızca bunlarla ayrılan iki mesaj
+  raporda aynı görünebilir.

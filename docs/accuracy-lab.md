@@ -210,11 +210,14 @@ validates both, fail-closed, before and around the comparison.
 - **A payload** (baseline or current): schema and protocol keys, settings, known split and order
   IDs, the seed that belongs to the order, record and group counts equal to the dataset's,
   cluster counts in range, every required metric present with numerator ≤ denominator and, where
-  present, a `value` that matches it (the baseline keeps exact ratios only), ratios consistent with the pair counts and the group counts
-  (precision, recall, F1 and strict template in full; the denominators of exact groups, legacy
-  template and record grouping; must/cannot-link from the case lists; rare groups and
-  singletons only numerator ≤ denominator), every run `COMPLETED`, merge and split lists consistent with their counts, every critical case of the split
-  exactly once and not both passed and failed, and the manifest digest of the dataset.
+  present, a `value` that matches it (the baseline keeps exact ratios only), every ratio computed
+  again: precision, recall and F1 from the pair counts; strict template from the template misses;
+  exact groups, record grouping, rare groups and singletons from the merge and split lists and the
+  dataset's group sizes; legacy template from the misses and the expected templates; must-link and
+  cannot-link from the case lists. The gold pairs must be the dataset's. Every run is `COMPLETED`,
+  merge and split lists match their counts, name only known groups and agree with the template
+  misses, every critical case of the split is there exactly once and not both passed and failed,
+  and the manifest digest is the dataset's.
 - **The profile matrix**: the current payload must hold exactly the profile's runs (smoke: 2
   splits × `canonical`, `shuffle-42`; full: 2 × 8). The baseline's other runs are allowed to be
   missing from the current payload only in the smoke profile, and only those.
