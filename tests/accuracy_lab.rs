@@ -1412,6 +1412,73 @@ mod gate_scenarios {
         });
     }
 
+    // 15b (O5) — numerators that stay below their denominators, each edited on its own: they are
+    // computed again from the merges, splits and template misses
+    #[test]
+    fn numerators_are_recomputed() {
+        both(|profile| {
+            for metric in [
+                "exact_groups",
+                "record_grouping",
+                "legacy_template",
+                "rare_groups",
+                "singletons",
+            ] {
+                let gate = gate_with(
+                    profile,
+                    |b| {
+                        let ratio = &mut run_mut(b, "evaluation", "canonical")["metrics"][metric];
+                        let numerator = ratio["numerator"].as_u64().unwrap();
+                        assert!(numerator < ratio["denominator"].as_u64().unwrap());
+                        ratio["numerator"] = json!(numerator + 1);
+                    },
+                    |_| {},
+                );
+                stops(&gate, &format!("metric {metric} "));
+            }
+        });
+    }
+
+    // 15c (O5) — findings that do not fit the dataset or each other
+    #[test]
+    fn findings_that_do_not_fit() {
+        type Edit = fn(&mut Value);
+        let edits: [(&str, Edit); 5] = [
+            ("false_splits: unknown group nobody", |run| {
+                run["false_splits"][0]["group_id"] = json!("nobody")
+            }),
+            ("template_misses: unknown group nobody", |run| {
+                run["template_misses"][0]["group_id"] = json!("nobody")
+            }),
+            ("listed twice", |run| {
+                run["template_misses"][1] = run["template_misses"][0].clone()
+            }),
+            ("is merged or split but not listed", |run| {
+                let merged = run["false_merges"][0]["groups"][0]["group_id"].clone();
+                run["template_misses"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|miss| miss["group_id"] != merged)
+            }),
+            ("does not match the dataset", |run| {
+                for (key, by) in [("fn", 1), ("gold_positive", 1)] {
+                    let value = run["pairs"][key].as_u64().unwrap();
+                    run["pairs"][key] = json!(value + by);
+                }
+            }),
+        ];
+        both(|profile| {
+            for (error, edit) in edits {
+                let gate = gate_with(
+                    profile,
+                    |b| edit(run_mut(b, "evaluation", "canonical")),
+                    |_| {},
+                );
+                stops(&gate, error);
+            }
+        });
+    }
+
     // 16
     #[test]
     fn empty_and_incomplete_baseline_payload() {

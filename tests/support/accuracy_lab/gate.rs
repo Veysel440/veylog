@@ -85,7 +85,15 @@ pub struct Expectation {
 pub struct SplitExpectation {
     pub records: u64,
     pub groups: u64,
+    /// Every gold group by ID: what the findings of a run are checked against.
+    pub gold: BTreeMap<String, GoldGroup>,
     pub cases: BTreeMap<String, CaseKind>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GoldGroup {
+    pub records: u64,
+    pub expected_template: String,
 }
 
 impl Expectation {
@@ -100,9 +108,19 @@ impl Expectation {
                     .filter(|c| c.split == s.name)
                     .map(|c| (c.case_id.clone(), c.kind))
                     .collect();
+                let mut gold: BTreeMap<String, GoldGroup> = BTreeMap::new();
+                for record in &s.records {
+                    gold.entry(record.group_id.clone())
+                        .or_insert_with(|| GoldGroup {
+                            records: 0,
+                            expected_template: record.expected_template.clone(),
+                        })
+                        .records += 1;
+                }
                 let expectation = SplitExpectation {
                     records: s.records.len() as u64,
                     groups: s.group_count() as u64,
+                    gold,
                     cases,
                 };
                 (s.name.clone(), expectation)
@@ -386,9 +404,24 @@ fn validate_run(at: &str, run: &Value, expected: &Expectation, errors: &mut Vec<
         groups.zip(misses).map(|(g, m)| g.saturating_sub(m)),
         groups,
     );
-    expect_ratio("exact_groups", None, groups);
-    expect_ratio("legacy_template", None, groups);
-    expect_ratio("record_grouping", None, records.map(u128::from));
+    match recomputed(run, split_expected) {
+        Ok(counts) => {
+            for (name, (n, d)) in counts {
+                expect_ratio(name, Some(n), Some(d));
+            }
+        }
+        Err(found) => errors.extend(found.into_iter().map(|e| format!("{at}: {e}"))),
+    }
+    let gold_pairs: u128 = split_expected
+        .gold
+        .values()
+        .map(|g| u128::from(g.records) * u128::from(g.records - 1) / 2)
+        .sum();
+    if gp != gold_pairs {
+        errors.push(format!(
+            "{at}: gold_positive {gp} does not match the dataset ({gold_pairs})"
+        ));
+    }
 
     // Findings
     for (list, count_key) in [
@@ -463,6 +496,97 @@ fn validate_run(at: &str, run: &Value, expected: &Expectation, errors: &mut Vec<
         expect_ratio(name, Some(passed), Some(total));
     }
     errors.extend(ratio_errors);
+}
+
+/// Metric → its numerator and denominator.
+type Counts = Vec<(&'static str, (u128, u128))>;
+
+/// The ratios of whole groups, computed again from the findings of the run and the dataset's group
+/// sizes and templates: a numerator edited on its own does not match them.
+///
+/// A group is exact if it is in no false merge and in no false split. A group that is not exact can
+/// still have the expected template in its largest cluster: it is a strict template miss whose
+/// actual pattern is the expected one, and it counts for `legacy_template` only.
+fn recomputed(run: &Value, expected: &SplitExpectation) -> Result<Counts, Vec<String>> {
+    let mut errors = Vec::new();
+    let mut inexact: BTreeSet<&str> = BTreeSet::new();
+    let list = |key: &str| run[key].as_array().into_iter().flatten();
+    let merged = list("false_merges")
+        .flat_map(|merge| merge["groups"].as_array().into_iter().flatten())
+        .map(|group| ("false_merges", group));
+    let split = list("false_splits").map(|group| ("false_splits", group));
+    for (key, group) in merged.chain(split) {
+        // An ID that is missing or not a string is reported with the lists themselves
+        let Some(id) = group["group_id"].as_str() else {
+            continue;
+        };
+        if expected.gold.contains_key(id) {
+            inexact.insert(id);
+        } else {
+            errors.push(format!("{key}: unknown group {id}"));
+        }
+    }
+    let mut missed: BTreeSet<&str> = BTreeSet::new();
+    let mut legacy_misses = 0;
+    for miss in list("template_misses") {
+        let Some(id) = miss["group_id"].as_str() else {
+            continue;
+        };
+        let Some(gold) = expected.gold.get(id) else {
+            errors.push(format!("template_misses: unknown group {id}"));
+            continue;
+        };
+        if !missed.insert(id) {
+            errors.push(format!("template_misses: group {id} listed twice"));
+        }
+        match miss["actual"].as_str() {
+            Some(actual) if actual == gold.expected_template => {
+                if !inexact.contains(id) {
+                    errors.push(format!(
+                        "template_misses: group {id} is exact and has the expected template"
+                    ));
+                }
+            }
+            Some(_) => legacy_misses += 1,
+            None => errors.push(format!("template_misses: group {id} has no actual pattern")),
+        }
+    }
+    // A strict hit needs an exact group
+    for id in inexact.difference(&missed) {
+        errors.push(format!(
+            "template_misses: group {id} is merged or split but not listed"
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let of = |sizes: std::ops::RangeInclusive<u64>| -> (u128, u128) {
+        let groups = expected
+            .gold
+            .iter()
+            .filter(|(_, g)| sizes.contains(&g.records));
+        let exact = groups
+            .clone()
+            .filter(|(id, _)| !inexact.contains(id.as_str()));
+        (exact.count() as u128, groups.count() as u128)
+    };
+    let total = expected.gold.len() as u128;
+    let exact_records: u64 = expected
+        .gold
+        .iter()
+        .filter(|(id, _)| !inexact.contains(id.as_str()))
+        .map(|(_, g)| g.records)
+        .sum();
+    Ok(vec![
+        ("exact_groups", of(1..=u64::MAX)),
+        (
+            "record_grouping",
+            (u128::from(exact_records), u128::from(expected.records)),
+        ),
+        ("legacy_template", (total - legacy_misses, total)),
+        ("rare_groups", of(2..=3)),
+        ("singletons", of(1..=1)),
+    ])
 }
 
 /// Validates a baseline document: exact keys, review value, digest, payload, and the complete
