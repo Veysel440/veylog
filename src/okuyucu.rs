@@ -44,75 +44,72 @@ pub const DIZIN_ARALIGI: usize = 1024;
 /// ondan büyük olmayan en son dizin kaydından başlanarak bulunur.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeyrekDizin {
-    kayitlar: Vec<(usize, u64)>,
-    /// Dizindeki kayıtlardan yalnızca konumuyla yeniden okunamayanlar, sıra numaralarıyla.
-    ozeller: Vec<(usize, OzelBaslangic)>,
+    kayitlar: Vec<DizinKaydi>,
 }
 
-/// Yeniden okumaya satırının başından ve önceki satırlar bilinmeden başlanamayan bir kayıt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct OzelBaslangic {
+/// Dizindeki bir kayıt ve okumaya ondan başlamak için gerekenler. Satırın nasıl okunacağı
+/// önceki satırlara da bağlıdır; onlar yeniden okunmadığı için bağlamı saklanır.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct DizinKaydi {
+    sira: usize,
+    konum: u64,
     /// Kaydın satırındaki yeri: aynı satırda ondan önce başka kayıtlar olabilir.
     parca: u32,
-    /// Satırın geldiği bağlam ve kaydın zamanı: bozuk bir JSON kaydı onu önceki kayıttan alır
-    /// (`KayitToplayici::ortadan`).
     baglam: Baglam,
+    /// Bozuk bir JSON kaydının önceki kayıttan aldığı zaman; öteki kayıtlarda boş.
     zaman: String,
 }
 
 impl SeyrekDizin {
     /// Bir kaydı ekler; sıra numaraları artarak eklenir.
-    pub fn ekle(&mut self, sira: usize, konum: u64) {
+    pub fn ekle(&mut self, sira: usize, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+        let zaman = if kayit.bozuk() { kayit.zaman() } else { "" };
+        self.dizine(DizinKaydi {
+            sira,
+            konum: bilgi.konum,
+            parca: bilgi.parca,
+            baglam: bilgi.baglam,
+            zaman: zaman.to_owned(),
+        });
+    }
+
+    fn dizine(&mut self, kayit: DizinKaydi) {
         debug_assert!(
             self.kayitlar
                 .last()
-                .is_none_or(|&(onceki, _)| onceki < sira),
+                .is_none_or(|onceki| onceki.sira < kayit.sira),
             "dizin sıraya göre artmalı"
         );
-        self.kayitlar.push((sira, konum));
+        self.kayitlar.push(kayit);
     }
 
-    /// Bir kaydı, yeniden okunması için gerekenlerle ekler.
-    pub fn kaydi_ekle(&mut self, sira: usize, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
-        self.ekle(sira, bilgi.konum);
-        if bilgi.parca > 0 || kayit.bozuk() {
-            let ozel = OzelBaslangic {
-                parca: bilgi.parca,
-                baglam: bilgi.baglam,
-                zaman: kayit.zaman().to_owned(),
-            };
-            self.ozeller.push((sira, ozel));
-        }
-    }
-
-    /// Dizindeki `sira`. kaydın özel başlangıcı, varsa.
-    fn ozel(&self, sira: usize) -> Option<&OzelBaslangic> {
-        let yer = self
-            .ozeller
-            .binary_search_by_key(&sira, |&(no, _)| no)
-            .ok()?;
-        Some(&self.ozeller[yer].1)
-    }
-
-    /// `sira`. kaydı içeren blok: sırası `sira`dan büyük olmayan en son dizin kaydının sırası
-    /// ve konumu. Dizin boşsa ya da ilk kaydı `sira`dan sonraysa None.
-    fn blok(&self, sira: usize) -> Option<(usize, u64)> {
-        let sonraki = self.kayitlar.partition_point(|&(bas, _)| bas <= sira);
-        sonraki.checked_sub(1).map(|no| self.kayitlar[no])
+    /// `sira`. kaydı içeren bloğun başı: sırası `sira`dan büyük olmayan en son dizin kaydı.
+    /// Dizin boşsa ya da ilk kaydı `sira`dan sonraysa None.
+    fn blok(&self, sira: usize) -> Option<&DizinKaydi> {
+        let sonraki = self.kayitlar.partition_point(|kayit| kayit.sira <= sira);
+        sonraki.checked_sub(1).map(|no| &self.kayitlar[no])
     }
 
     /// Dizindeki kayıtlar: (sıra, konum).
     #[cfg(test)]
-    pub fn kayitlar(&self) -> &[(usize, u64)] {
-        &self.kayitlar
+    pub fn kayitlar(&self) -> Vec<(usize, u64)> {
+        self.kayitlar
+            .iter()
+            .map(|kayit| (kayit.sira, kayit.konum))
+            .collect()
     }
 }
 
+#[cfg(test)]
 impl FromIterator<(usize, u64)> for SeyrekDizin {
     fn from_iter<T: IntoIterator<Item = (usize, u64)>>(kayitlar: T) -> Self {
         let mut dizin = SeyrekDizin::default();
         for (sira, konum) in kayitlar {
-            dizin.ekle(sira, konum);
+            dizin.dizine(DizinKaydi {
+                sira,
+                konum,
+                ..DizinKaydi::default()
+            });
         }
         dizin
     }
@@ -465,22 +462,18 @@ impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<R> {
         let mut bulunanlar = HashMap::new();
         // Aynı bloktaki kayıtlar tek okumada bulunur
         for blok in istenenler.chunk_by(|a, b| self.dizin.blok(a.sira) == self.dizin.blok(b.sira)) {
-            let Some((ilk_sira, konum)) = self.dizin.blok(blok[0].sira) else {
+            let Some(ilk) = self.dizin.blok(blok[0].sira) else {
                 continue;
             };
-            self.girdi.seek(SeekFrom::Start(konum))?;
-            let mut okuyucu = SatirOkuyucu::konumdan(&mut self.girdi, konum);
-            let ozel = self.dizin.ozel(ilk_sira);
-            let mut toplayici = match ozel {
-                Some(ozel) => KayitToplayici::ortadan(self.bicim.clone(), ozel.baglam, &ozel.zaman),
-                None => KayitToplayici::new(self.bicim.clone()),
-            };
+            self.girdi.seek(SeekFrom::Start(ilk.konum))?;
+            let mut okuyucu = SatirOkuyucu::konumdan(&mut self.girdi, ilk.konum);
+            let mut toplayici = KayitToplayici::ortadan(self.bicim.clone(), ilk.baglam, &ilk.zaman);
             // Alanlar ayrı ayrı ödünç alınır: okuyucu girdiyi, arayan çeviriciyi
             let mut arayan = Arayan {
                 filtre: self.filtre.as_ref(),
                 cevirici: &mut self.cevirici,
-                bas: (konum, ozel.map_or(0, |ozel| ozel.parca)),
-                siradaki: ilk_sira,
+                bas: (ilk.konum, ilk.parca),
+                siradaki: ilk.sira,
                 aranan: blok,
                 bulunanlar: &mut bulunanlar,
                 degisti: &mut self.degisti,
@@ -812,7 +805,7 @@ mod testler {
 
     impl KayitAlici for HerKayitDizinde {
         fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
-            self.dizin.kaydi_ekle(self.kayitlar.len(), kayit, bilgi);
+            self.dizin.ekle(self.kayitlar.len(), kayit, bilgi);
             self.kayitlar.push((
                 kayit.mesaj().to_owned(),
                 kayit.seviye(),
@@ -852,7 +845,7 @@ mod testler {
                     7 => format!(r#"{{"message":"y","context":{{"a":[{}]}}"#, tam(no)),
                     _ => r#"{"message":"Unauthenticated."}"#.to_owned(),
                 });
-                metin.push_str(["", "\n", "\n", "\0\0", "\u{feff}"][rastgele(5)]);
+                metin.push_str(["", "\n", "\n", "\0\0", "\u{feff}", "\n "][rastgele(6)]);
             }
             let bicim = SatirBicimi::default();
             let mut alici = HerKayitDizinde::default();
