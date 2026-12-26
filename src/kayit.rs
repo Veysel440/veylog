@@ -770,14 +770,17 @@ fn satirin_parcalari<'a>(satir: &'a str, mut baglam: Baglam, mut al: impl FnMut(
 ///
 /// Onu kapsayan nesne ardından sürüyorsa değerdir. Bir değerin yerindeyse ya da önündeki metin
 /// bir JSON satırının başı değilse ancak Monolog'un her kayda yazdığı kanal adı varsa kayıttır.
-/// Bir JSON logu değilse önündeki metin bir Monolog satırının başı olmalıdır; bir metin kaydının
-/// devamında bir değerin yerindeki nesne kayıt sayılmaz.
+/// Bir JSON logu değilse önündeki metin, ne kadar kısa kesilmiş olursa olsun, bir Monolog
+/// satırının başı olmalıdır; bir metin kaydının devamında bir değerin yerindeki nesne kayıt
+/// sayılmaz.
 fn yapisik_kayit_mi(onu: &str, nesne: &str, ardi: &str, baglam: Baglam) -> bool {
+    let yarim_satir =
+        || onu.starts_with(JSON_BASI) || (!onu.is_empty() && JSON_BASI.starts_with(onu));
     !ardi.starts_with([',', '}', ']'])
         && match baglam {
             Baglam::Json => true,
-            Baglam::Yok => onu.starts_with(JSON_BASI),
-            Baglam::Metin => onu.starts_with(JSON_BASI) && !deger_bekliyor(onu),
+            Baglam::Yok => yarim_satir(),
+            Baglam::Metin => yarim_satir() && !deger_bekliyor(onu),
         }
         && (onu.starts_with('{') && !deger_bekliyor(onu) || nesne.contains("\"channel\""))
 }
@@ -787,28 +790,26 @@ fn deger_bekliyor(metin: &str) -> bool {
     metin.ends_with([':', '[', ','])
 }
 
-/// Bir JSON logunda, içinde tam kayıt olmayan bir metni art arda yarım kalmış kayıtlarına ayırır:
-/// `{"message":"bir{"message":"iki` iki parçadır. Önlerinde başka bir metin varsa o da bir
-/// parçadır. Bir değerin yerindeki nesne (`"errors":[{"message":...`) ayrılmaz; tam o yerde
-/// kesilmiş bir kayda yapışan ikinci yarım kayıt da ondan ayırt edilemez. JSON olmayan bir
-/// metnin ardındaki iki nokta ise değer bekletmez: `PHP Warning: {"message":...`.
+/// Bir JSON logunda, içinde tam kayıt olmayan bir JSON metnini art arda yarım kalmış kayıtlarına
+/// ayırır: `{"message":"bir{"message":"iki` iki parçadır. Bir değerin yerindeki nesne
+/// (`"errors":[{"message":...`) ayrılmaz; tam o yerde kesilmiş bir kayda yapışan ikinci yarım
+/// kayıt da ondan ayırt edilemez.
 ///
-/// Başka bir bağlamda metin tek parçadır: yarım kayıtlar orada zaten kayıt sayılmaz.
+/// Başka bir metin tek parçadır: `Response: {"message":"The given data (truncated...)` bir
+/// kaydın metnidir, ona yapışmış yarım bir kayıttan ayırt edilemez.
 fn yarimlara_ayir<'a>(metin: &'a str, baglam: Baglam, mut al: impl FnMut(&'a str)) {
     let mut kalan = metin.trim_end_matches('\0');
-    if baglam != Baglam::Json {
+    if baglam != Baglam::Json || !kalan.starts_with('{') {
         al(kalan);
         return;
     }
-    let mut bas = usize::from(kalan.starts_with('{'));
+    let mut bas = 1;
     while let Some(yer) = kalan[bas..].find(JSON_BASI) {
         let onu = kalan[..bas + yer].trim_end_matches(bosluk_mu);
-        if deger_bekliyor(onu) && (kalan.starts_with('{') || !onu.ends_with(':')) {
+        if deger_bekliyor(onu) {
             bas += yer + 1;
         } else {
-            if !onu.is_empty() {
-                al(onu);
-            }
+            al(onu);
             kalan = &kalan[bas + yer..];
             bas = 1;
         }
@@ -1447,16 +1448,28 @@ mod testler {
         // Bir JSON satırı gibi başlayan satıra yapışan kayıt metin kaydından sonra da bulunur
         let metin = [bas, &format!("{{\"message\":\"ya{g}")].join("\n");
         assert_eq!(topla(&metin).0.len(), 2);
-        // Bir JSON logunda araya giren metnin ardındaki yarım kayıt da kayıttır
-        for cop in ["PHP Warning: foo", "PHP Warning: "] {
-            let metin = [g, &format!("{cop}{{\"message\":\"bir{{\"message\":\"iki")].join("\n");
-            let (kayitlar, sayilar) = topla(&metin);
-            assert_eq!((kayitlar.len(), sayilar.devam), (3, 1), "{cop}");
+        // Bir JSON logunda da başka bir metnin içindeki yarım ya da kayıt olmayan JSON o metnindir
+        for devam in [
+            r#"Response: {"message":"The given data was invalid.","errors":{"em (truncated...)"#,
+            r#"Response: {"message":"Unauthenticated."}"#,
+            r#"PHP Warning: foo{"message":"bir{"message":"iki"#,
+            r#""k":{"message":"a"},"level":400,"level_name":"ERROR","extra":{}}"#,
+        ] {
+            let (kayitlar, sayilar) = topla(&[g, devam].join("\n"));
+            assert_eq!((kayitlar.len(), sayilar.devam), (1, 1), "{devam}");
         }
-        // İlk satır yarımsa, bir değerin yerinde kesilmiş de olsa, ona yapışan kayıt bulunur
-        for yarim in [r#"{"message":"ya"#, r#"{"message":"ya","context":"#] {
+        // İlk satır yarımsa, bir değerin yerinde ya da ilk baytlarında kesilmiş de olsa, ona
+        // yapışan kayıt bulunur
+        for yarim in [
+            r#"{"message":"ya"#,
+            r#"{"message":"ya","context":"#,
+            "{\"mess",
+            "{",
+        ] {
             assert_eq!(topla(&format!("{yarim}{g}")).0.len(), 1, "{yarim}");
         }
+        let metin = [bas, &format!("{{\"mess{g}")].join("\n");
+        assert_eq!(topla(&metin).0.len(), 2);
     }
 
     #[test]

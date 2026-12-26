@@ -304,7 +304,7 @@ impl KayitAlici for Depo {
         };
         self.columns.push(zaman.epoch_seconds(), no);
         if self.yeni_girdi || sira.is_multiple_of(DIZIN_ARALIGI) {
-            self.dizin.kaydi_ekle(sira, kayit, bilgi);
+            self.dizin.ekle(sira, kayit, bilgi);
             self.yeni_girdi = false;
         }
     }
