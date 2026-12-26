@@ -125,7 +125,10 @@ bir iştir.
   hatalarına yanıtın gövdesini kısaltarak böyle ekler). Başı eksik bir satır (`tail -c`)
   kayıt sayılmaz; başka bir metnin ardındaki yarım JSON (`Response: {"message":"The gi`) da o
   metnindir.
-- Aynı satıra yapışan tam kayıtlar bulunur. İlk kayıttan önce ve bir metin kaydının devamında
+- Aynı satıra yapışan tam kayıtlar bulunur. Bir JSON logunda başka bir metnin ardındaki tam
+  kayıt da (`dump: {"message":...}`) sayılır: metin onu alıntılıyor olabilir ama araya giren bir
+  metne yapışmış gerçek bir kayıttan ayırt edilemez. Zamanı en yeniyse `--last` penceresi de ona
+  göre belirlenir. İlk kayıttan önce ve bir metin kaydının devamında
   ise ancak satır, yarım da olsa, `{"message"` ile başlıyorsa aranırlar: `Payload: {"message":...}` kaydın
   metnidir. Metin kaydının devamında, bir değerin beklendiği yerde kesilen satıra
   (`"context":`) yapışan kayıt da onun metni sayılır. `[zaman]` ile başlayan her satır metin

@@ -99,8 +99,10 @@ All notable changes to this project are documented in this file. The format is b
   own, with the fragment (at most 1 KB) as its message and the time of the record before it. Its
   level is read from the fragment if it is there; otherwise it is ERROR if an exception starts in
   its context and WARNING if not. NUL bytes at the start of a line, in text logs too, no longer
-  hide the record after them. With `--watch`, a JSON line that arrives in two halves is waited for longer
-  before it counts as cut. Logs without such lines give the same report.
+  hide the record after them. With `--watch`, a JSON line that arrives in two halves is waited
+  for longer before it counts as cut. A complete record quoted in a plain line of a JSON log
+  counts as a record too, since it cannot be told from one glued to that line. Logs without such
+  lines give the same report.
 - Characters that change how text is displayed without being control characters reached the
   terminal and Markdown unchanged: bidirectional overrides and isolates (U+202A–U+202E,
   U+2066–U+2069, U+200E, U+200F, U+061C), the zero-width space (U+200B), the word joiner
