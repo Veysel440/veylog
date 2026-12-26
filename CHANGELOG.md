@@ -70,6 +70,10 @@ All notable changes to this project are documented in this file. The format is b
   Laravel and Monolog logs; review worksheets and a labeling-policy v2 decision table under
   `docs/review/`. The v1 dataset, its baseline, the historical accuracy test and the binary are
   unchanged; a missing metric in a comparison is now `INCOMPARABLE` instead of `CHANGED`.
+- Accuracy Lab (test-only): the baseline of the source-format fixture now records the commit and
+  the state of the tree it was measured on, the digests of its payload and its fixture, and a
+  review record once accepted, under the same rules as the baselines of the datasets. Before, it
+  could not be accepted at all. The measured numbers are the same.
 
 - A file in which no record is found and which is compressed (gzip, zstd, bzip2, xz, zip) or
   written in UTF-16 now gets a warning that says so and what to do, instead of the advice to

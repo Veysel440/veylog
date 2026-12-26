@@ -59,6 +59,7 @@ tests/support/accuracy_lab/
   report.rs      versioned JSON and Markdown
   comparison.rs  comparison with the reviewed baseline
   gate.rs        the quality gate: payload and baseline validation, statuses (Faz 01.1)
+  provenance.rs  what every baseline records: commit, tree, digest, review
   json_keys.rs   std-only JSON scanner that rejects a key written twice (Faz 01.1)
   sha256.rs      SHA-256 (no new dependency)
 src/accuracy_parity.rs                 #[cfg(test)]: adapter vs. the real store and report
@@ -324,8 +325,11 @@ changed any family's final partition.
 nested and embedded JSON, multiline records, escaped quotes, a broken JSON line, whitespace
 variants) and the messages a person reads in them. `src/accuracy_source_formats.rs` reads them
 with the real reading path and reports parser metrics (records and messages) apart from
-clustering metrics, compared exactly with the fixture's baseline. See the fixture's README for
-what is measured and the known limit (messages are compared after masking).
+clustering metrics, compared exactly with the fixture's baseline. That baseline has the same
+document and the same provenance rules as the datasets' (`provenance.rs`, used by both); its
+payload names the fixture by the SHA-256 of `expected.json`, which holds the logs' digests. See
+the fixture's README for what is measured and the known limit (messages are compared after
+masking).
 
 ## Semantic codes experiment (Faz 02A)
 

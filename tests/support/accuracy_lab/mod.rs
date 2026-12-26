@@ -10,6 +10,7 @@
 //! - `report`: the versioned JSON and Markdown report;
 //! - `comparison`: comparing a report with the reviewed baseline;
 //! - `gate`: validation of the baseline and the current payload, coverage, and the statuses;
+//! - `provenance`: what every baseline records about its measurement and its review;
 //! - `json_keys`: rejecting duplicate keys in JSON objects (serde_json keeps the last one).
 //!
 //! Nothing here is part of the binary; see `docs/accuracy-lab.md`.
@@ -21,6 +22,7 @@ pub mod gate;
 pub mod json_keys;
 pub mod metrics;
 pub mod ordering;
+pub mod provenance;
 pub mod report;
 pub mod runner;
 pub mod sha256;

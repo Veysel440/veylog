@@ -640,21 +640,7 @@ fn write_candidate(lab: Lab, output: &str) {
     );
     // Only what the comparison reads: small enough to review
     let payload = comparison::view(&payload);
-    let text = report::canonical(&payload);
-    let environment = report::environment("full");
-    if environment["dirty"] != Value::Bool(false) {
-        println!(
-            "WARNING: measured on a working tree with uncommitted changes (or unknown); such a \
-             candidate can never be accepted as REVIEWED"
-        );
-    }
-    let document = serde_json::json!({
-        "review": "REVIEW_PENDING",
-        "note": "Measured on the commit in `environment`; not approved until a person reviews it.",
-        "payload_sha256": accuracy_lab::sha256::sha256_hex(text.as_bytes()),
-        "environment": environment,
-        "payload": payload,
-    });
+    let document = accuracy_lab::provenance::candidate(&payload, "full");
     let path = output_dir(output).join("baseline-candidate.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     // Pretty, except one run per line: a change to a run is one changed line in a diff
