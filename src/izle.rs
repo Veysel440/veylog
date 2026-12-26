@@ -867,10 +867,11 @@ impl<'a> Izleyici<'a> {
                 .tampon
                 .bekleyen_satir()
                 .is_some_and(|satir| self.toplayici.yarim_json_mu(&satir));
-        if yarim {
-            self.toplayici.bitir(&mut self.depo);
-        } else {
+        if !yarim {
             self.bitir();
+        } else if !self.toplayici.metin_bekliyor() {
+            // Bir metin kaydı ise satırıyla birlikte bekler: satır onun devamı olabilir
+            self.toplayici.bitir(&mut self.depo);
         }
     }
 
@@ -1599,8 +1600,13 @@ mod testler {
             (tam, tam),
             (tam, r#"{"message":"bir"#),
             (tam, r#"{"message":"bir","context":{},"le"#),
+            (tam, r#"{"message":"bir","#),
+            (tam, r#"{"message":"bir: "#),
+            (tam, r#"{"message":"bir","context":"#),
             (tam, "PHP Warning: foo"),
+            (tam, "PHP Warning: "),
             ("", "foo "),
+            ("", r#"{"message":"bir","context":"#),
             ("[2026-10-24 10:00:00] l.INFO: metin", r#"{"message":"bir"#),
         ] {
             let bas = format!("{once}\n{onu}");
@@ -1620,6 +1626,22 @@ mod testler {
                 assert_eq!(say(bulunan), say(sayilar), "{onu} | {yer}");
                 assert_eq!(izleyici.kayit_sayisi(), beklenen.len());
             }
+        }
+    }
+
+    /// Bir metin kaydının devamı olan yarım gövde, beklerken kaydından ayrılmaz.
+    #[test]
+    fn bekletilen_govde_metin_kaydinin_devamidir() {
+        let secenekler = secenekler(&["--izle", "--aralik", "100ms", "deneme.log"]);
+        let yazilan = Yazilan::default();
+        let mut izleyici = izleyici(&secenekler, &yazilan);
+        izleyici.isle(b"[2026-10-24 10:00:00] l.ERROR: HTTP 422:\n{\"message\":\"Gecersiz\",\"er");
+        for (ms, kayit, devam) in [(150, 0, 0), (2_000, 1, 1)] {
+            izleyici.son_veri = Instant::now() - Duration::from_millis(ms);
+            izleyici.sessizligi_denetle();
+            let sayilar = izleyici.toplayici.sayilar();
+            assert_eq!((sayilar.devam, sayilar.yetim), (devam, 0), "{ms} ms");
+            assert_eq!(izleyici.kayit_sayisi(), kayit, "{ms} ms");
         }
     }
 
