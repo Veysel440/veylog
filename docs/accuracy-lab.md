@@ -280,6 +280,8 @@ Changing the tracked baseline:
    `review: REVIEW_PENDING` unless the review is complete; then set `REVIEWED` and add
    `review_record` (below).
 5. Never edit a baseline by hand to make a test pass, and never let a test write it.
+6. Merge the pull request with a merge commit. Squashing or rebasing replaces the commit that
+   the baseline names, and its history no longer leads to it.
 
 ## Baseline provenance (Faz 01.1, H09)
 

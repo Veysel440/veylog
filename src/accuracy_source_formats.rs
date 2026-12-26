@@ -312,6 +312,10 @@ fn source_format_profile() {
         "the source-format result differs from the baseline; review the candidate:\n{}",
         errors.join("\n")
     );
+    // A pending baseline may come from a dirty tree; the tracked one does not
+    let environment = &baseline["environment"];
+    assert!(provenance::full_commit(environment), "{environment}");
+    assert_eq!(environment["dirty"], json!(false), "{environment}");
 }
 
 /// Every way a baseline can be wrong stops the profile, and only a baseline with a clean

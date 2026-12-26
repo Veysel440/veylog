@@ -1,9 +1,9 @@
 {
   "environment": {
     "arch": "x86_64",
-    "commit": "419d9ea93c31da54408a6cdd9383766fdcdf87fd",
+    "commit": "6ce7c67b576e17a841ab8691218aeb56861afea5",
     "debug_assertions": true,
-    "dirty": true,
+    "dirty": false,
     "os": "windows",
     "profile": "source-formats",
     "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)"
