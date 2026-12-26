@@ -114,6 +114,26 @@ const KAYIT_ALANLARI: &[(&str, Secim)] = &[
     ("context", Secim::Alanlar(&[("exception", Secim::Hepsi)])),
 ];
 
+/// Bozuk bir Monolog satırının (yarım yazılmış ya da başka bir satırla karışmış) bozulduğu yere
+/// kadar okunabilen seviye alanları: `level_name` ve `level`. Bir alan ancak ardından `,` ya da
+/// `}` geliyorsa okunmuş sayılır: satırın sonundaki `"level":40`, 400'ün yarısı olabilir. Satır
+/// bozuk değilse, yani geçerli bir JSON değeriyse None.
+pub fn bozuk_satir(metin: &str) -> Option<Deger<'_>> {
+    let mut okuyucu = Okuyucu {
+        kaynak: metin,
+        konum: 0,
+    };
+    if tamamini_oku(metin, Secim::Hicbiri).is_ok() || okuyucu.siradaki() != Some(b'{') {
+        return None;
+    }
+    let mut alanlar = Vec::new();
+    // Hata beklenir; ondan önce okunan alanlar listede kalır
+    let _ = okuyucu.alanlari_oku(1, Secim::Alanlar(SEVIYE_ALANLARI), &mut alanlar);
+    Some(Deger::Nesne(alanlar))
+}
+
+const SEVIYE_ALANLARI: &[(&str, Secim)] = &[("level_name", Secim::Hepsi), ("level", Secim::Hepsi)];
+
 fn tamamini_oku(metin: &str, secim: Secim) -> Result<Option<Deger<'_>>, OkumaHatasi> {
     let mut okuyucu = Okuyucu {
         kaynak: metin,
@@ -142,16 +162,22 @@ pub enum Onek {
 /// Metnin başında bir JSON değeri var mı? Değer kurulmaz, yalnızca denetlenir. Değerden önceki
 /// boşluklar atlanır.
 pub fn onek(metin: &str) -> Onek {
+    onek_oku(metin).0
+}
+
+/// `onek` ve buna karar vermek için okunan bayt sayısı.
+pub fn onek_oku(metin: &str) -> (Onek, usize) {
     let mut okuyucu = Okuyucu {
         kaynak: metin,
         konum: 0,
     };
-    match okuyucu.deger(0, Secim::Hicbiri) {
+    let onek = match okuyucu.deger(0, Secim::Hicbiri) {
         Ok(_) => Onek::Tam(okuyucu.konum),
         // Hata metnin sonundaysa okuyucu yalnızca devamını bekliyordu
         Err(hata) if hata.konum >= metin.len() => Onek::Yarim,
         Err(_) => Onek::Gecersiz,
-    }
+    };
+    (onek, okuyucu.konum)
 }
 
 /// Bir değerin ne kadarının bellekte kurulacağı.
@@ -294,13 +320,24 @@ impl<'a> Okuyucu<'a> {
         if derinlik > EN_FAZLA_DERINLIK {
             return Err(self.hata("iç içe çok fazla dizi ya da nesne var"));
         }
-        self.konum += 1; // {
         let mut alanlar = Vec::new();
-        let kur = secim != Secim::Hicbiri;
+        self.alanlari_oku(derinlik, secim, &mut alanlar)?;
+        Ok((secim != Secim::Hicbiri).then_some(Deger::Nesne(alanlar)))
+    }
+
+    /// Nesnenin `{`'den `}`'ye alanları; seçilenler `alanlar`a eklenir. Hata olursa ondan önce
+    /// tamamlanan alanlar listede kalır.
+    fn alanlari_oku(
+        &mut self,
+        derinlik: usize,
+        secim: Secim,
+        alanlar: &mut Vec<(&'a str, Deger<'a>)>,
+    ) -> Result<(), OkumaHatasi> {
+        self.konum += 1; // {
         self.bosluk_atla();
         if self.siradaki() == Some(b'}') {
             self.konum += 1;
-            return Ok(kur.then_some(Deger::Nesne(alanlar)));
+            return Ok(());
         }
         loop {
             self.bosluk_atla();
@@ -320,17 +357,19 @@ impl<'a> Okuyucu<'a> {
                     .map_or(Secim::Hicbiri, |&(_, alt)| alt),
                 diger => diger,
             };
-            if let Some(deger) = self.deger(derinlik, alt)? {
+            let deger = self.deger(derinlik, alt)?;
+            self.bosluk_atla();
+            let son = match self.siradaki() {
+                Some(b',') => false,
+                Some(b'}') => true,
+                _ => return Err(self.hata("`,` ya da `}` bekleniyordu")),
+            };
+            self.konum += 1;
+            if let Some(deger) = deger {
                 alanlar.push((anahtar, deger));
             }
-            self.bosluk_atla();
-            match self.siradaki() {
-                Some(b',') => self.konum += 1,
-                Some(b'}') => {
-                    self.konum += 1;
-                    return Ok(kur.then_some(Deger::Nesne(alanlar)));
-                }
-                _ => return Err(self.hata("`,` ya da `}` bekleniyordu")),
+            if son {
+                return Ok(());
             }
         }
     }
@@ -686,6 +725,35 @@ mod testler {
         // Derinlik sınırı geçilince geçersiz, metin bitmemişse bile
         assert_eq!(onek(&"[".repeat(1_000)), Onek::Gecersiz);
         assert_eq!(onek(&"[".repeat(EN_FAZLA_DERINLIK)), Onek::Yarim);
+    }
+
+    #[test]
+    fn bozuk_satirin_tamamlanan_seviyesi_okunur() {
+        let alan = |metin: &str, ad: &str| {
+            bozuk_satir(metin)
+                .unwrap_or_else(|| panic!("bozuk sayılmadı: {metin}"))
+                .alan(ad)
+                .map(serdeye)
+        };
+        let bas = r#"{"message":"x","context":{"level":100,"level_name":"DEBUG"},"level":400"#;
+        assert_eq!(alan(bas, "level"), None); // 4001'in başı olabilirdi
+        assert_eq!(alan(&format!("{bas},"), "level"), Some(Value::from(400)));
+        let adli = format!(r#"{bas},"level_name":"ERROR","datetime":"2026"#);
+        assert_eq!(alan(&adli, "level_name"), Some(Value::from("ERROR")));
+        // Bağlamdaki aynı adlı alan kaydın seviyesi değildir
+        assert_eq!(
+            alan(r#"{"message":"x","context":{"level":100,"#, "level"),
+            None
+        );
+        // Yarım bir satırın ardına yazılmış tam bir satır
+        assert_eq!(
+            alan(&format!(r#"{bas},"lev{bas}"#), "level"),
+            Some(Value::from(400))
+        );
+        for gecerli in ["{}", r#"{"message":"x"}  "#, "[1]"] {
+            assert_eq!(bozuk_satir(gecerli), None, "{gecerli}");
+        }
+        assert_eq!(bozuk_satir("düz metin"), None);
     }
 
     #[test]

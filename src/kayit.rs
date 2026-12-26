@@ -17,6 +17,9 @@
 //! {"message":"Mesaj","context":{},"level":400,"level_name":"ERROR","channel":"production","datetime":"2026-10-24T14:03:11.123456+00:00","extra":{}}
 //! ```
 //!
+//! Yarım yazılmış bir JSON satırı (disk doldu, süreç yazarken öldü) da bir kayıttır; mesajı
+//! satırın kendisidir (`KayitToplayici`).
+//!
 //! Başlık satırının biçimi `satir_bicimi` modülündedir: varsayılan Laravel'inkidir, başkası
 //! `--desen` ile verilir.
 //!
@@ -33,7 +36,7 @@ use std::mem;
 
 use crate::datetime;
 use crate::istisna_metni::{self, IstisnaMetni};
-use crate::json_okuyucu::{self, Deger};
+use crate::json_okuyucu::{self, Deger, Onek};
 use crate::satir_bicimi::{Baslik, BaslikYeri, SatirBicimi, Tanima};
 
 /// Laravel log seviyeleri. Sıralama önem sırasıdır: Debug en düşük, Emergency en yüksek.
@@ -67,6 +70,21 @@ impl Seviye {
         Seviye::HEPSI
             .into_iter()
             .find(|seviye| seviye.ad() == metin)
+    }
+
+    /// Monolog'un seviye sayısından seviyeye çevirir: "400" → Seviye::Error
+    fn monolog_sayisindan(sayi: &str) -> Option<Seviye> {
+        Some(match sayi {
+            "100" => Seviye::Debug,
+            "200" => Seviye::Info,
+            "250" => Seviye::Notice,
+            "300" => Seviye::Warning,
+            "400" => Seviye::Error,
+            "500" => Seviye::Critical,
+            "550" => Seviye::Alert,
+            "600" => Seviye::Emergency,
+            _ => return None,
+        })
     }
 
     /// Ekrana yazarken kullanılacak ad.
@@ -116,6 +134,8 @@ pub struct Kayit<'a> {
     json_istisna: Option<Deger<'a>>,
     /// Mesaj PHP'nin istisna metni mi (`Log::error($e)`)?
     istisna_metni: bool,
+    /// Kayıt bozuk bir JSON satırı mı? Zamanı kendisinden önceki kaydınkidir.
+    bozuk: bool,
 }
 
 impl<'a> Kayit<'a> {
@@ -131,6 +151,7 @@ impl<'a> Kayit<'a> {
             json: false,
             json_istisna: None,
             istisna_metni: false,
+            bozuk: false,
         }
     }
 
@@ -143,6 +164,12 @@ impl<'a> Kayit<'a> {
 
     pub fn seviye(&self) -> Seviye {
         self.seviye
+    }
+
+    /// Kayıt bozuk bir JSON satırı mı? Böyle bir satır ancak bir JSON kaydından sonra tanınır ve
+    /// zamanı onunkidir: yalnızca kendi satırından yeniden okunamaz.
+    pub fn bozuk(&self) -> bool {
+        self.bozuk
     }
 
     /// Bağlam JSON'u olmadan mesajın kendisi; en fazla `MESAJ_SINIRI` bayt.
@@ -225,6 +252,34 @@ pub struct KayitBilgisi {
     pub sira: usize,
     /// Kaydın başlık satırının girdideki bayt konumu. Kayıt sonradan buradan yeniden okunabilir.
     pub konum: u64,
+    /// Kayıt satırın kaçıncı parçasıdır (`satirin_parcalari`); satır tek parçaysa 0.
+    pub parca: u32,
+    /// Satırın geldiği bağlam: parçaların sınırları ve numaraları ona bağlıdır.
+    pub baglam: Baglam,
+}
+
+/// Bir satırdan önce okunanların biçimi. Başlık olmayan bir satırın neyin parçası olduğunu
+/// belirler: bir metin kaydının devamında JSON parçaları kaydın metnidir, bir JSON logunda
+/// yarım kalmış kayıtlardır.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Baglam {
+    /// Henüz kayıt okunmadı.
+    #[default]
+    Yok,
+    Metin,
+    Json,
+}
+
+impl Baglam {
+    /// Satırın başlığına bakıldıktan sonraki bağlam. Seviyesi tanınmayan ya da yarım kalmış bir
+    /// başlık kayıt sayılmaz ama metin biçimindedir: ardındaki satırlar onun devamıdır.
+    fn baslikla(self, tanima: &Tanima<'_>, baslik_satiri: &str) -> Baglam {
+        match tanima {
+            Tanima::Baslik(_) | Tanima::TaninmayanSeviye => Baglam::Metin,
+            Tanima::Degil if zamanla_baslar(baslik_satiri) => Baglam::Metin,
+            Tanima::Degil => self,
+        }
+    }
 }
 
 /// Tamamlanan kayıtları alan taraf: özetin deposu ya da testlerde bir liste.
@@ -292,10 +347,22 @@ pub fn bayt_siniri(metin: &str, sinir: usize) -> &str {
 /// kayda kadar o kayda eklenir. Toplanmakta olan kayıt yeni bir kayıt başlayınca ya da `bitir`
 /// çağrılınca tamamlanır ve alıcıya verilir.
 ///
+/// Bir JSON kaydından sonra gelen, bir Monolog satırı gibi başlayan ama geçerli JSON olmayan
+/// satır yarım yazılmış bir kayıttır ve kendi kaydı olur: mesajı satırın kendisi, zamanı önceki
+/// kaydınki, seviyesi okunabiliyorsa satırdakidir (`bozuk_satirin_seviyesi`). Bir metin
+/// kaydından sonra gelen aynı satır devam satırıdır: Laravel'in HTTP istemcisi hata mesajına
+/// yanıtın gövdesini kısaltarak ekler, o da böyle başlayabilir. Girdinin ilk JSON kaydından önce
+/// gelirse zamanı bilinemez, kayıt olmaz.
+///
+/// Yarım satırın satır sonu da yazılmamıştır: ondan sonraki kayıt aynı satıra yapışır. Böyle bir
+/// satır parçalarına ayrılır, içindeki tam kayıtlar kaybolmaz (`satirin_parcalari`).
+///
 /// Bazı Windows araçları dosyanın başına bir UTF-8 BOM'u (U+FEFF) yazar. Atılmazsa satır `[`
 /// ile başlamaz ve kayıt bir önceki kaydın devam satırı sayılır. BOM her satırın başında
 /// atılır: birden çok dosya birleştirildiğinde (`cat a.log b.log | veylog -`) her dosyanın
-/// BOM'u kendi ilk satırındadır.
+/// BOM'u kendi ilk satırındadır. Satır başındaki NUL baytları da atılır: `logrotate` dosyayı
+/// `copytruncate` ile boşaltınca eski konumundan yazmayı sürdüren süreç başta NUL'dan bir boşluk
+/// bırakır, elektrik kesintisi de dosyanın sonunda.
 #[derive(Debug, Default)]
 pub struct KayitToplayici {
     /// Satırların biçimi: hangi satır bir kaydı başlatır.
@@ -303,7 +370,12 @@ pub struct KayitToplayici {
     bekleyen: Bekleyen,
     /// Toplanmakta olan metin kaydının başlık satırı.
     baslik: String,
-    /// Toplanmakta olan JSON kaydının zamanı ve çözülmüş mesajının tamamı.
+    /// Son kaydın biçimi. Bekleyen kayıt verildikten sonra da bilinir: canlı izlemede kayıt
+    /// sessizlikte tamamlanır.
+    baglam: Baglam,
+    /// İşlenen satırın geldiği bağlam.
+    satir_baglami: Baglam,
+    /// Son JSON kaydının zamanı ve toplanmakta olanın çözülmüş mesajının tamamı.
     json_zaman: String,
     json_govde: String,
     /// Toplanmakta olan kaydın devam satırları art arda ve her birinin bittiği yer. Tamponlar
@@ -330,8 +402,8 @@ enum Bekleyen {
     /// İstisnası olmayan bir JSON kaydı; alanları `json_*`'da. Devam satırları beklenir:
     /// istisna onlarda olabilir.
     Json(KayitBilgisi, Seviye),
-    /// İstisnalı bir JSON kaydı. Gereken her şey JSON satırındaydı; satır gelir gelmez alıcıya
-    /// verildi. Devam satırları yalnızca sayılır.
+    /// İstisnalı ya da bozuk bir JSON kaydı. Gereken her şey JSON satırındaydı; satır gelir
+    /// gelmez alıcıya verildi. Devam satırları yalnızca sayılır.
     Verildi,
 }
 
@@ -345,16 +417,66 @@ impl KayitToplayici {
         }
     }
 
+    /// Okumaya girdinin ortasından, bir satırın başından başlayan bir toplayıcı. `zaman`: bağlam
+    /// JSON'sa önceki JSON kaydının zamanı.
+    pub fn ortadan(bicim: SatirBicimi, baglam: Baglam, zaman: &str) -> Self {
+        KayitToplayici {
+            baglam,
+            json_zaman: zaman.to_owned(),
+            ..KayitToplayici::new(bicim)
+        }
+    }
+
+    /// Yeni bir girdi başlıyor (döndürülen dosya): bozuk bir satır önceki girdinin kaydına
+    /// bağlanmaz.
+    pub fn yeni_girdi(&mut self) {
+        self.baglam = Baglam::Yok;
+    }
+
+    /// Satır sonu gelmemiş bu satır yazılmakta olan bir JSON kaydının ortasında mı kesiliyor?
+    /// Canlı izlemede devamı gelebilir.
+    pub fn yarim_json_mu(&self, satir: &str) -> bool {
+        let satir = satir_basi(satir);
+        let baslik_satiri = bayt_siniri(satir, BASLIK_SINIRI);
+        let tanima = self.bicim.tani(baslik_satiri);
+        if matches!(tanima, Tanima::Baslik(_)) {
+            return false;
+        }
+        // İlk kayıttan önce de satırın sonunda bir JSON kaydı başlamış olabilir
+        let baglam = match self.baglam.baslikla(&tanima, baslik_satiri) {
+            Baglam::Yok => Baglam::Json,
+            baglam => baglam,
+        };
+        let mut son = None;
+        satirin_parcalari(satir, baglam, |_, parca| {
+            son = match parca {
+                Parca::Kayit(_) => None,
+                Parca::Diger(metin) => Some(metin),
+            };
+        });
+        son.is_some_and(|parca| {
+            (baglam == Baglam::Json || parca.starts_with('{')) && json_ortasinda_mi(parca)
+        })
+    }
+
+    /// Toplanmakta olan kayıt bir metin kaydı mı? Ardından gelen satırlar onun devamı olabilir.
+    pub fn metin_bekliyor(&self) -> bool {
+        matches!(self.bekleyen, Bekleyen::Metin(..))
+    }
+
     /// Bir satırı işler. `konum`: satırın girdideki bayt konumu.
     pub fn satir<A: KayitAlici + ?Sized>(&mut self, satir: &str, konum: u64, alici: &mut A) {
         self.sayilar.satir += 1;
-        let satir = satir.strip_prefix('\u{feff}').unwrap_or(satir);
+        let satir = satir_basi(satir);
         let baslik_satiri = bayt_siniri(satir, BASLIK_SINIRI);
-        match self.bicim.tani(baslik_satiri) {
+        let tanima = self.bicim.tani(baslik_satiri);
+        self.baglam = self.baglam.baslikla(&tanima, baslik_satiri);
+        self.satir_baglami = self.baglam;
+        match tanima {
             Tanima::Baslik(baslik) => {
                 let yer = baslik.yeri(baslik_satiri);
                 self.bitir(alici);
-                let bilgi = self.yeni_kayit(konum);
+                let bilgi = self.yeni_kayit(konum, 0);
                 self.baslik.clear();
                 self.baslik.push_str(baslik_satiri);
                 self.bekleyen = Bekleyen::Metin(bilgi, yer);
@@ -363,19 +485,52 @@ impl KayitToplayici {
             Tanima::TaninmayanSeviye => self.sayilar.taninmayan_seviye += 1,
             Tanima::Degil => {}
         }
-        if let Some(kayit) = json_satiri_ayristir(satir) {
+        satirin_parcalari(satir, self.baglam, |no, parca| match parca {
+            Parca::Kayit(kayit) => self.json_kaydi(&kayit, konum, no, alici),
+            Parca::Diger(metin) => self.diger_parca(metin, konum, no, alici),
+        });
+    }
+
+    /// Tam bir JSON kaydı.
+    fn json_kaydi<A: KayitAlici + ?Sized>(
+        &mut self,
+        kayit: &Kayit<'_>,
+        konum: u64,
+        parca: u32,
+        alici: &mut A,
+    ) {
+        self.bitir(alici);
+        let bilgi = self.yeni_kayit(konum, parca);
+        self.baglam = Baglam::Json;
+        self.json_zaman.clear();
+        self.json_zaman.push_str(&kayit.zaman);
+        if kayit.json_istisna.is_some() {
+            alici.kayit(kayit, bilgi);
+            self.bekleyen = Bekleyen::Verildi;
+        } else {
+            self.json_govde.clear();
+            self.json_govde.push_str(&kayit.govde);
+            self.bekleyen = Bekleyen::Json(bilgi, kayit.seviye);
+        }
+    }
+
+    /// Tam bir kayıt olmayan satır ya da satır parçası: bozuk bir JSON kaydı, bir devam satırı
+    /// ya da yetim.
+    fn diger_parca<A: KayitAlici + ?Sized>(
+        &mut self,
+        satir: &str,
+        konum: u64,
+        parca: u32,
+        alici: &mut A,
+    ) {
+        if let Some(seviye) = (self.baglam == Baglam::Json)
+            .then(|| bozuk_satirin_seviyesi(satir))
+            .flatten()
+        {
             self.bitir(alici);
-            let bilgi = self.yeni_kayit(konum);
-            if kayit.json_istisna.is_some() {
-                alici.kayit(&kayit, bilgi);
-                self.bekleyen = Bekleyen::Verildi;
-            } else {
-                self.json_zaman.clear();
-                self.json_zaman.push_str(&kayit.zaman);
-                self.json_govde.clear();
-                self.json_govde.push_str(&kayit.govde);
-                self.bekleyen = Bekleyen::Json(bilgi, kayit.seviye);
-            }
+            let bilgi = self.yeni_kayit(konum, parca);
+            alici.kayit(&bozuk_kayit(satir, &self.json_zaman, seviye), bilgi);
+            self.bekleyen = Bekleyen::Verildi;
         } else if matches!(self.bekleyen, Bekleyen::Yok) {
             self.sayilar.yetim += 1;
         } else {
@@ -443,6 +598,7 @@ impl KayitToplayici {
                     json: true,
                     json_istisna: None,
                     istisna_metni: false,
+                    bozuk: false,
                 };
                 kayit.istisna_metnine_bak();
                 alici.kayit(&kayit, bilgi);
@@ -466,29 +622,279 @@ impl KayitToplayici {
     }
 
     /// Yeni başlayan kaydın bilgisi: sıra numarası ve konumu.
-    fn yeni_kayit(&mut self, konum: u64) -> KayitBilgisi {
+    fn yeni_kayit(&mut self, konum: u64, parca: u32) -> KayitBilgisi {
         let bilgi = KayitBilgisi {
             sira: self.sayilar.kayit,
             konum,
+            parca,
+            baglam: self.satir_baglami,
         };
         self.sayilar.kayit += 1;
         bilgi
     }
 }
 
-/// Satır bir kaydın başlangıcıysa (verilen biçimde bir başlık ya da bir JSON kaydı) o kayıt;
-/// devam satırları olmadan. Satırın başındaki BOM atılır.
+/// Kayıtların yalnızca başlangıçlarına bakan tarayıcı: devam satırları toplanmaz.
 ///
-/// Toplayıcıyla aynı kararı verir; başlık satırının da toplayıcıdaki gibi yalnızca ilk
-/// `BASLIK_SINIRI` baytına bakılır. Kaydın zamanı ve seviyesi kesindir; mesajı ise metin
-/// biçiminde PHP'nin istisna metniyse (o devam satırlarına uzanır) başlıktaki gibidir.
-pub fn kayit_baslangici<'a>(bicim: &SatirBicimi, satir: &'a str) -> Option<Kayit<'a>> {
-    let satir = satir.strip_prefix('\u{feff}').unwrap_or(satir);
-    match bicim.baslik(bayt_siniri(satir, BASLIK_SINIRI)) {
-        Some(baslik) => Some(Kayit::basliktan(baslik)),
-        None => json_satiri_ayristir(satir),
+/// Toplayıcıyla aynı kararı verir, bozuk JSON satırları dışında: onlar burada kayıt sayılmaz.
+/// Zamanları önceki kaydınki olduğu için en yeni zamanı değiştirmezler.
+pub struct BaslangicTarayici<'b> {
+    bicim: &'b SatirBicimi,
+    baglam: Baglam,
+}
+
+impl<'b> BaslangicTarayici<'b> {
+    pub fn new(bicim: &'b SatirBicimi) -> Self {
+        BaslangicTarayici {
+            bicim,
+            baglam: Baglam::Yok,
+        }
+    }
+
+    /// Satırda başlayan tam kayıtlar (verilen biçimde bir başlık ya da JSON kayıtları) `alan`a
+    /// verilir; devam satırları olmadan. Satır parçalara ayrılmadıysa en fazla bir kayıttır.
+    ///
+    /// Başlık satırının toplayıcıdaki gibi yalnızca ilk `BASLIK_SINIRI` baytına bakılır. Kaydın
+    /// zamanı ve seviyesi kesindir; mesajı ise metin biçiminde PHP'nin istisna metniyse (o devam
+    /// satırlarına uzanır) başlıktaki gibidir.
+    pub fn satir<'a>(&mut self, satir: &'a str, mut alan: impl FnMut(Kayit<'a>)) {
+        let satir = satir_basi(satir);
+        let baslik_satiri = bayt_siniri(satir, BASLIK_SINIRI);
+        let tanima = self.bicim.tani(baslik_satiri);
+        self.baglam = self.baglam.baslikla(&tanima, baslik_satiri);
+        if let Tanima::Baslik(baslik) = tanima {
+            alan(Kayit::basliktan(baslik));
+            return;
+        }
+        satirin_parcalari(satir, self.baglam, |_, parca| {
+            if let Parca::Kayit(kayit) = parca {
+                self.baglam = Baglam::Json;
+                alan(kayit);
+            }
+        });
     }
 }
+
+/// Satır köşeli parantez içinde bir zamanla mı başlıyor: `[2026-10-24 14:03:11] ...`
+fn zamanla_baslar(satir: &str) -> bool {
+    satir
+        .strip_prefix('[')
+        .and_then(|geri| geri.split_once(']'))
+        .is_some_and(|(zaman, _)| datetime::is_record_time(zaman))
+}
+
+/// Satırın başındaki BOM ve NUL baytları atılmış hali.
+fn satir_basi(satir: &str) -> &str {
+    satir.trim_start_matches(['\u{feff}', '\0'])
+}
+
+/// Başlık olmayan bir satırın bir parçası.
+enum Parca<'a> {
+    /// Tam bir JSON kaydı.
+    Kayit(Kayit<'a>),
+    /// Geri kalan her şey.
+    Diger(&'a str),
+}
+
+/// Monolog'un bir JSON satırının başı.
+const JSON_BASI: &str = "{\"message\"";
+
+/// Başlık olmayan bir satırı parçalarına ayırır ve sırayla, numaralarıyla `al`a verir.
+///
+/// Neredeyse her satır tek parçadır. Ama yarım kalan bir yazmanın satır sonu da eksiktir; süreç
+/// (ya da başka bir süreç) sonraki kaydı aynı satıra yazar: `{"message":"yar{"message":"tam",...}`.
+/// Satırdaki her tam kayıt bir parçadır; kalan kısımlar yarım kayıtlarına ayrılır
+/// (`yarimlara_ayir`).
+///
+/// Bir metin kaydının devamında ise JSON alıntı olabilir (`Payload: {"message":...}`, bir yığın
+/// izindeki değer): orada ancak satır bir Monolog satırı gibi başlıyorsa parçalanır. İlk
+/// kayıttan önce de öyledir: girdi bir metin kaydının ortasından başlıyor olabilir (`tail`).
+///
+/// Parçaların sınırları yalnızca satıra ve geldiği bağlama bağlıdır: ikisini bilen, yeniden
+/// okuyan taraf da aynı numaraları bulur.
+fn satirin_parcalari<'a>(satir: &'a str, mut baglam: Baglam, mut al: impl FnMut(u32, Parca<'a>)) {
+    if let Some(kayit) = json_satiri_ayristir(satir) {
+        al(0, Parca::Kayit(kayit));
+        return;
+    }
+    let mut no = 0;
+    let mut ver = |parca| {
+        al(no, parca);
+        no += 1;
+    };
+    // Üç alan adından ilk bitenin son geçtiği yer: ondan sonra tam bir kayıt başlayamaz. Bir kez
+    // aranır; her adımda yeniden aransa dev bir satır satırın karesi kadar sürerdi
+    let son_baslangic = ALAN_ADLARI.iter().map(|ad| satir.rfind(ad)).min().flatten();
+    let mut kalan = satir;
+    // Tam bir kaydın arandığı yer; `kalan`ın ondan önceki kısmı henüz verilmedi
+    let mut bas = 0;
+    // İç içe nesnelerin her biri baştan okunur; gerçek bir satırda birkaç taneyi geçmez.
+    // Kayıt çıkmayan okumaların toplamı sınırlıdır: dev, iç içe bir satır dakikalar sürmesin
+    let mut hak = satir.len().saturating_mul(8);
+    while son_baslangic.is_some_and(|son| satir.len() - kalan.len() + bas <= son) {
+        let (bulunan, okunan) = bastaki_json_kaydi(&kalan[bas..]);
+        if let Some((kayit, son)) = bulunan {
+            let onu = kalan[..bas].trim_end_matches(bosluk_mu);
+            let ardi = kalan[bas + son..].trim_start_matches(bosluk_mu);
+            if bas == 0 || yapisik_kayit_mi(onu, &kalan[bas..bas + son], ardi, baglam) {
+                if !onu.is_empty() {
+                    yarimlara_ayir(onu, baglam, |yarim| ver(Parca::Diger(yarim)));
+                }
+                ver(Parca::Kayit(kayit));
+                baglam = Baglam::Json;
+                kalan = ardi;
+                bas = 0;
+                continue;
+            }
+        }
+        let Some(kalan_hak) = hak.checked_sub(okunan) else {
+            break;
+        };
+        hak = kalan_hak;
+        // Bakılan nesnenin kendi başı atlanır
+        let atla = usize::from(kalan[bas..].starts_with('{'));
+        match kalan[bas + atla..].find(JSON_BASI) {
+            Some(yer) => bas += atla + yer,
+            None => break,
+        }
+    }
+    // Hiç kayıt bulunmadıysa satır boş da olsa verilir: o da bir satırdır
+    if kalan.len() == satir.len() || !kalan.is_empty() {
+        yarimlara_ayir(kalan, baglam, |yarim| ver(Parca::Diger(yarim)));
+    }
+}
+
+/// Satırın ortasında bulunan tam nesne satıra yapışmış bir kayıt mı, yoksa oradaki bir metnin
+/// ya da bozuk bir satırın bağlamındaki bir değer mi? `onu` ve `ardi`: önündeki ve ardındaki
+/// metin.
+///
+/// Onu kapsayan nesne ardından sürüyorsa değerdir. Bir değerin yerindeyse ya da önündeki metin
+/// bir JSON satırının başı değilse ancak Monolog'un her kayda yazdığı kanal adı varsa kayıttır.
+/// Bir JSON logu değilse önündeki metin, ne kadar kısa kesilmiş olursa olsun, bir Monolog
+/// satırının başı olmalıdır; bir metin kaydının devamında bir değerin yerindeki nesne kayıt
+/// sayılmaz.
+fn yapisik_kayit_mi(onu: &str, nesne: &str, ardi: &str, baglam: Baglam) -> bool {
+    let yarim_satir =
+        || onu.starts_with(JSON_BASI) || (!onu.is_empty() && JSON_BASI.starts_with(onu));
+    !ardi.starts_with([',', '}', ']'])
+        && match baglam {
+            Baglam::Json => true,
+            Baglam::Yok => yarim_satir(),
+            Baglam::Metin => yarim_satir() && !deger_bekliyor(onu),
+        }
+        && (onu.starts_with('{') && !deger_bekliyor(onu) || nesne.contains("\"channel\""))
+}
+
+/// Yarım bir JSON metni bir değerin ya da ögenin beklendiği yerde mi bitiyor?
+fn deger_bekliyor(metin: &str) -> bool {
+    metin.ends_with([':', '[', ','])
+}
+
+/// Bir JSON logunda, içinde tam kayıt olmayan bir JSON metnini art arda yarım kalmış kayıtlarına
+/// ayırır: `{"message":"bir{"message":"iki` iki parçadır. Bir değerin yerindeki nesne
+/// (`"errors":[{"message":...`) ayrılmaz; tam o yerde kesilmiş bir kayda yapışan ikinci yarım
+/// kayıt da ondan ayırt edilemez.
+///
+/// Başka bir metin tek parçadır: `Response: {"message":"The given data (truncated...)` bir
+/// kaydın metnidir, ona yapışmış yarım bir kayıttan ayırt edilemez.
+fn yarimlara_ayir<'a>(metin: &'a str, baglam: Baglam, mut al: impl FnMut(&'a str)) {
+    let mut kalan = metin.trim_end_matches('\0');
+    if baglam != Baglam::Json || !kalan.starts_with('{') {
+        al(kalan);
+        return;
+    }
+    let mut bas = 1;
+    while let Some(yer) = kalan[bas..].find(JSON_BASI) {
+        let onu = kalan[..bas + yer].trim_end_matches(bosluk_mu);
+        if deger_bekliyor(onu) {
+            bas += yer + 1;
+        } else {
+            al(onu);
+            kalan = &kalan[bas + yer..];
+            bas = 1;
+        }
+    }
+    al(kalan);
+}
+
+/// Metin bir Monolog satırının ortasında mı bitiyor: ya son baytları böyle bir satırın başı
+/// (`...{"mess`) ya da içinde başlayan bir satır bir yanlışlık olmadan, bitmeden kesiliyor.
+/// Başlayan her satıra bakılır: sonuncusu, yarım bir satırın değer beklenen yerine yapışmış
+/// olabilir (`{"message":"bir",{"message":"iki`).
+fn json_ortasinda_mi(metin: &str) -> bool {
+    if (1..JSON_BASI.len()).any(|son| metin.ends_with(&JSON_BASI[..son])) {
+        return true;
+    }
+    let metin = yarim_sozcuksuz(metin);
+    // `satirin_parcalari`ndaki gibi: dev, iç içe bir satır satırın karesi kadar sürmesin
+    let mut hak = metin.len().saturating_mul(8);
+    let mut bas = 0;
+    while let Some(yer) = metin[bas..].find(JSON_BASI) {
+        bas += yer;
+        let (onek, okunan) = json_okuyucu::onek_oku(&metin[bas..]);
+        if onek == Onek::Yarim {
+            return true;
+        }
+        let Some(kalan_hak) = hak.checked_sub(okunan) else {
+            break;
+        };
+        hak = kalan_hak;
+        bas += 1;
+    }
+    false
+}
+
+/// Ortasında kesilmiş bir sabitle (`:tru`) ya da kaçışla (`\u00`) biten metnin ondan önceki kısmı:
+/// okuyucu bunlarla biten metne yarım değil geçersiz der.
+fn yarim_sozcuksuz(metin: &str) -> &str {
+    let harfsiz = metin.trim_end_matches(|harf: char| harf.is_ascii_lowercase());
+    let sabit = &metin[harfsiz.len()..];
+    if deger_bekliyor(harfsiz)
+        && ["true", "false", "null"]
+            .iter()
+            .any(|s| s.starts_with(sabit))
+    {
+        return harfsiz;
+    }
+    match metin.rfind("\\u") {
+        Some(yer)
+            if metin.len() - yer < 6
+                && metin[yer + 2..]
+                    .bytes()
+                    .all(|bayt| bayt.is_ascii_hexdigit()) =>
+        {
+            &metin[..yer]
+        }
+        _ => metin,
+    }
+}
+
+/// Parçaların arasında atılan karakterler: boşluklar, NUL ve BOM (satır sonu eksik bir dosyanın
+/// ardına eklenen dosyanınki).
+fn bosluk_mu(harf: char) -> bool {
+    matches!(harf, '\0' | '\u{feff}') || harf.is_ascii_whitespace()
+}
+
+/// Metnin başında tam bir JSON kaydı varsa kayıt ve bittiği yer; ardından okunan bayt sayısı.
+fn bastaki_json_kaydi(metin: &str) -> (Option<(Kayit<'_>, usize)>, usize) {
+    if !metin.starts_with('{') {
+        return (None, 0);
+    }
+    let (onek, okunan) = json_okuyucu::onek_oku(metin);
+    let kayit = match onek {
+        Onek::Tam(son) => json_satiri_ayristir(&metin[..son]).map(|kayit| (kayit, son)),
+        Onek::Yarim | Onek::Gecersiz => None,
+    };
+    (kayit, okunan)
+}
+
+/// Bir JSON kaydında bulunması gereken üç alanın adı metinde geçiyor mu? Okumadan önce ucuz bir
+/// ön eleme.
+fn kayit_alanlari_var(metin: &str) -> bool {
+    ALAN_ADLARI.iter().all(|ad| metin.contains(ad))
+}
+
+const ALAN_ADLARI: [&str; 3] = ["\"datetime\"", "\"level_name\"", "\"message\""];
 
 /// Satır Monolog'un JSON biçiminde bir kayıtsa ondan yeni bir kayıt oluşturur.
 ///
@@ -499,11 +905,7 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
     // Okumaya çalışmadan önce ucuz bir ön eleme: JSON kaydı `{` ile başlar ve üç alanın
     // adını taşır. Kaydın devam satırlarındaki JSON (bir HTTP yanıtının gövdesi) böylece hiç
     // ayrıştırılmaz.
-    if !satir.starts_with('{')
-        || !satir.contains("\"datetime\"")
-        || !satir.contains("\"level_name\"")
-        || !satir.contains("\"message\"")
-    {
+    if !satir.starts_with('{') || !kayit_alanlari_var(satir) {
         return None;
     }
     let deger = json_okuyucu::kayit_oku(satir).ok()?;
@@ -535,9 +937,71 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
         json: true,
         json_istisna,
         istisna_metni: false,
+        bozuk: false,
     };
     kayit.istisna_metnine_bak();
     Some(kayit)
+}
+
+/// Satır bozuk bir Monolog satırıysa (onun gibi başlıyor ama geçerli JSON değil) seviyesi.
+///
+/// Sırasıyla: bozulan yerden önce okunabilen `level_name` ya da `level`; satırın sonu yerindeyse
+/// (`}`) oradaki `level_name`; bağlamda bir istisna başlıyorsa ERROR, Laravel'in istisnaları
+/// yazdığı seviye. Hiçbiri yoksa WARNING: seviyesi bilinmeyen bir satır DEBUG gibi gizlenmez,
+/// ama hata da sayılmaz.
+fn bozuk_satirin_seviyesi(satir: &str) -> Option<Seviye> {
+    // En az `{"m`: tek başına `{` ya da `{"` başka bir şeyin de başı olabilir
+    let kisa = satir.len() > 2 && JSON_BASI.starts_with(satir);
+    if !kisa && !satir.starts_with(JSON_BASI) {
+        return None;
+    }
+    let alanlar = json_okuyucu::bozuk_satir(satir)?;
+    let ad = alanlar.alan("level_name").and_then(Deger::ham_metin);
+    let sayi = match alanlar.alan("level") {
+        Some(Deger::Sayi(sayi)) => Some(*sayi),
+        _ => None,
+    };
+    let sondaki_ad = || {
+        // Ardından Monolog'un sonraki alanı gelmeli: bağlamda da bu adda bir alan olabilir
+        let (_, ardi) = satir
+            .trim_end()
+            .strip_suffix('}')?
+            .rsplit_once("\"level_name\":\"")?;
+        let (ad, ardi) = ardi.split_once('"')?;
+        [",\"channel\":", ",\"datetime\":"]
+            .iter()
+            .any(|alan| ardi.starts_with(alan))
+            .then_some(ad)
+    };
+    let istisnali = || satir.contains("\"exception\":{\"class\":\"");
+    Some(
+        ad.and_then(Seviye::ayristir)
+            .or_else(|| sayi.and_then(Seviye::monolog_sayisindan))
+            .or_else(|| sondaki_ad().and_then(Seviye::ayristir))
+            .or_else(|| istisnali().then_some(Seviye::Error))
+            .unwrap_or(Seviye::Warning),
+    )
+}
+
+/// Bozuk bir JSON kaydının mesajının en fazla baytı. Mesaj burada bir cümle değil ham JSON'dur;
+/// ötesi bağlamdır, her satırda başkadır ve kalıba bir şey katmaz.
+const BOZUK_MESAJ_SINIRI: usize = 1 << 10;
+
+/// Bozuk bir JSON satırının kaydı: mesajı satırın kendisidir.
+fn bozuk_kayit<'a>(satir: &'a str, zaman: &'a str, seviye: Seviye) -> Kayit<'a> {
+    let govde = Cow::Borrowed(bayt_siniri(satir, BOZUK_MESAJ_SINIRI));
+    Kayit {
+        zaman: Cow::Borrowed(zaman),
+        seviye,
+        mesaj: ilk_satir(&govde),
+        baglam: "",
+        govde,
+        devam_satirlari: Vec::new(),
+        json: true,
+        json_istisna: None,
+        istisna_metni: false,
+        bozuk: true,
+    }
 }
 
 /// Mesajın ilk satırı, baştaki ve sondaki boşluklar atılmış olarak. Metin biçiminde çok
@@ -613,6 +1077,15 @@ mod testler {
     use super::*;
     use crate::time_format::TimeFormat;
 
+    /// Satırda başlayan ilk tam kayıt.
+    fn kayit_baslangici<'a>(bicim: &SatirBicimi, satir: &'a str) -> Option<Kayit<'a>> {
+        let mut ilk = None;
+        BaslangicTarayici::new(bicim).satir(satir, |kayit| {
+            ilk.get_or_insert(kayit);
+        });
+        ilk
+    }
+
     /// Laravel'in biçimindeki bir başlık satırından kayıt, devam satırları olmadan.
     fn baslik_ayristir(satir: &str) -> Option<Kayit<'_>> {
         SatirBicimi::default().baslik(satir).map(Kayit::basliktan)
@@ -633,6 +1106,7 @@ mod testler {
                 json: false,
                 json_istisna: None,
                 istisna_metni: false,
+                bozuk: false,
             })
         );
     }
@@ -740,17 +1214,309 @@ mod testler {
         assert_eq!(
             bilgiler,
             [
-                KayitBilgisi { sira: 0, konum: 0 },
+                KayitBilgisi {
+                    sira: 0,
+                    konum: 0,
+                    parca: 0,
+                    baglam: Baglam::Metin,
+                },
                 KayitBilgisi {
                     sira: 1,
-                    konum: konum("{\"message\"")
+                    konum: konum("{\"message\""),
+                    parca: 0,
+                    baglam: Baglam::Metin,
                 },
                 KayitBilgisi {
                     sira: 2,
-                    konum: konum("[2026-10-24 11:00:00]")
+                    konum: konum("[2026-10-24 11:00:00]"),
+                    parca: 0,
+                    baglam: Baglam::Metin,
                 },
             ]
         );
+    }
+
+    #[test]
+    fn bozuk_json_satiri_kendi_kaydidir() {
+        let tam = r#"{"message":"Tam","context":{},"level":200,"level_name":"INFO","channel":"local","datetime":"2026-10-24T09:00:00+00:00","extra":{}}"#;
+        let istisnali = r#"{"message":"İstisnalı","context":{"exception":{"class":"E","file":"/a.php:3"}},"level_name":"ERROR","datetime":"2026-10-24T09:00:05+00:00"}"#;
+        // (satır, beklenen seviye): kesildiği yere göre
+        let bozuklar = [
+            (r#"{"message":"Ödeme al"#, Seviye::Warning),
+            (
+                r#"{"message":"x","context":{"level":600,"a":"#,
+                Seviye::Warning,
+            ),
+            (r#"{"message":"x","context":{},"level":50"#, Seviye::Warning),
+            (
+                r#"{"message":"x","context":{},"level":500,"level_na"#,
+                Seviye::Critical,
+            ),
+            (
+                r#"{"message":"x","context":{},"level":400,"level_name":"ERROR","dat"#,
+                Seviye::Error,
+            ),
+        ];
+        for (once, zaman) in [
+            (tam, "2026-10-24T09:00:00+00:00"),
+            (istisnali, "2026-10-24T09:00:05+00:00"),
+        ] {
+            for (bozuk, seviye) in bozuklar {
+                let (kayitlar, sayilar) = topla(&[once, bozuk, "kuyruk", bozuk, tam].join("\n"));
+                assert_eq!((sayilar.kayit, sayilar.devam, sayilar.yetim), (4, 1, 0));
+                for kayit in &kayitlar[1..3] {
+                    assert_eq!(kayit.mesaj, bozuk);
+                    assert_eq!(kayit.seviye, seviye, "{bozuk}");
+                    assert_eq!(kayit.zaman, zaman);
+                }
+                // Çevresindeki kayıtlar değişmez
+                assert!(kayitlar[0].devam.is_empty());
+                assert_eq!(kayitlar[3].mesaj, "Tam");
+            }
+        }
+    }
+
+    /// Bir satırdaki kayıtlar: (mesaj, seviye, parça); ardından devam ve yetim satır sayıları.
+    fn ozetle(metin: &str) -> (Vec<(String, Seviye, u32)>, usize, usize) {
+        let (kayitlar, sayilar) = topla(metin);
+        let kayitlar = kayitlar
+            .into_iter()
+            .map(|kayit| (kayit.mesaj, kayit.seviye, kayit.bilgi.parca))
+            .collect();
+        (kayitlar, sayilar.devam, sayilar.yetim)
+    }
+
+    #[test]
+    fn yapisik_satirdaki_tam_kayitlar_bulunur() {
+        let tam = |mesaj: &str| {
+            format!(
+                r#"{{"message":"{mesaj}","context":{{}},"level":400,"level_name":"ERROR","channel":"l","datetime":"2026-10-24T09:00:00+00:00","extra":{{}}}}"#
+            )
+        };
+        let a = tam("a");
+        let (b, e, w) = (tam("b"), Seviye::Error, Seviye::Warning);
+        let nul = "\0".repeat(5);
+        // (JSON kaydından sonra gelen satır, içindeki kayıtlar, devam sayılan parçalar)
+        let ic = r#"{"message":"x","context":{"kayit":"#;
+        type Beklenen<'a> = Vec<(&'a str, Seviye, u32)>;
+        let ornekler: Vec<(String, Beklenen<'_>, usize)> = vec![
+            (format!("{a}{b}"), vec![("a", e, 0), ("b", e, 1)], 0),
+            (
+                format!(r#"{{"message":"ya{b}"#),
+                vec![(r#"{"message":"ya"#, w, 0), ("b", e, 1)],
+                0,
+            ),
+            (
+                format!(r#"{{"me{b}"#),
+                vec![(r#"{"me"#, w, 0), ("b", e, 1)],
+                0,
+            ),
+            // Yarım satır bir değerin beklendiği yerde kesilmiş: kayıt onun değeri değildir
+            (format!("{ic}{b}"), vec![(ic, w, 0), ("b", e, 1)], 0),
+            (
+                format!(r#"{a}{{"message":"ya"#),
+                vec![("a", e, 0), (r#"{"message":"ya"#, w, 1)],
+                0,
+            ),
+            (
+                format!(r#"{{"message":"y{nul}{b}{nul}"#),
+                vec![(r#"{"message":"y"#, w, 0), ("b", e, 1)],
+                0,
+            ),
+            (format!("{nul}{b}"), vec![("b", e, 0)], 0),
+            (format!(r#"{b}evel":200}}"#), vec![("b", e, 0)], 1),
+            // Bozuk satırın bağlamındaki kayda benzeyen değer kayıt değildir; satırın kendi
+            // seviyesi okunur
+            (format!("{ic}{b},\"c\":\t1}},\"level\":550,"), vec![], 0),
+        ];
+        for (satir, mut beklenen, devam) in ornekler {
+            if beklenen.is_empty() {
+                beklenen = vec![(&satir, Seviye::Alert, 0)];
+            }
+            let mut hepsi = vec![("a", e, 0)];
+            hepsi.extend(beklenen);
+            hepsi.push(("b", e, 0));
+            let (kayitlar, bulunan_devam, yetim) = ozetle(&[&*a, &*satir, &*b].join("\n"));
+            let kayitlar: Vec<_> = kayitlar.iter().map(|(m, s, p)| (&**m, *s, *p)).collect();
+            assert_eq!(kayitlar, hepsi, "{satir}");
+            assert_eq!((bulunan_devam, yetim), (devam, 0), "{satir}");
+        }
+        // Tam kaydın ardında ya da önünde bir JSON satırının başı olmayan metin
+        for (ara, devam) in [
+            ("\u{feff}", 0),
+            ("\u{fffd}", 1),
+            ("ğ\"}", 1),
+            ("🚀", 1),
+            ("x\"}", 1),
+        ] {
+            let (kayitlar, bulunan, _) = ozetle(&format!("{a}{ara}{b}"));
+            assert_eq!((kayitlar.len(), bulunan), (2, devam), "{ara}");
+        }
+        for onu in ["PHP Warning:  foo", r#"","context":{},"level":400"#, " "] {
+            let (kayitlar, ..) = ozetle(&format!("{a}\n{onu}{b}"));
+            assert_eq!(kayitlar.len(), 2, "{onu}");
+        }
+        // Art arda yarım kalanlar ayrı kayıtlardır, her biri kendi seviyesiyle
+        let bir = r#"{"message":"bir","context":{},"level":100,"le"#;
+        let iki = r#"{"message":"iki","context":{},"level":500,"le"#;
+        let (kayitlar, ..) = ozetle(&format!("{a}\n{bir}{iki}{nul}\n"));
+        assert_eq!(
+            kayitlar[1..],
+            [
+                (bir.to_owned(), Seviye::Debug, 0),
+                (iki.to_owned(), Seviye::Critical, 1)
+            ]
+        );
+        // Değerin yerindeki nesne ayrılmaz
+        let hatalar = r#"{"message":"x","context":{"errors":[{"message":"y"},{"message":"z"#;
+        assert_eq!(ozetle(&format!("{a}\n{hatalar}")).0.len(), 2);
+
+        // Önünde kayıt yoksa yarım parça yetimdir, tam kayıt yine bulunur. Metin kaydından sonra
+        // yarım parça onun devamıdır
+        let satir = format!(r#"{{"message":"ya{b}"#);
+        assert_eq!(ozetle(&satir), (vec![("b".into(), e, 1)], 0, 1));
+        let (kayitlar, devam, _) = ozetle(&format!("[2026-10-24 09:00:00] l.INFO: m\n{satir}"));
+        assert_eq!((kayitlar.len(), devam), (2, 1));
+        // Metin biçiminde de baştaki NUL atılır
+        let (kayitlar, ..) = ozetle(&format!("{nul}[2026-10-24 09:00:00] l.INFO: m"));
+        assert_eq!(kayitlar, [("m".to_owned(), Seviye::Info, 0)]);
+    }
+
+    #[test]
+    fn bozuk_satirin_seviyesi_sondan_ve_istisnadan_da_bulunur() {
+        for (satir, seviye) in [
+            // Ortası bozuk, sonu yerinde
+            (
+                "{\"message\":\"a\tb\",\"level\":500,\"level_name\":\"CRITICAL\",\"channel\":\"l\",\"extra\":{}}",
+                Seviye::Critical,
+            ),
+            // Bağlamdaki istisnanın içinde kesilmiş
+            (
+                r#"{"message":"x","context":{"exception":{"class":"E","trace":["/a.php:1"#,
+                Seviye::Error,
+            ),
+            // Bağlamdaki bir `level_name` satırın seviyesi değildir
+            (
+                r#"{"message":"x","context":{"exception":{"class":"E"},"is":{"level_name":"DEBUG"}"#,
+                Seviye::Error,
+            ),
+            // Mesajın metninde geçen istisna satırın istisnası değildir
+            (
+                r#"{"message":"\"exception\":{\"class\":\"E"#,
+                Seviye::Warning,
+            ),
+        ] {
+            assert_eq!(bozuk_satirin_seviyesi(satir), Some(seviye), "{satir}");
+        }
+        for satir in ["{", "{\"", r#"{"a"#, r#"{"message":"x"}"#, "x"] {
+            assert_eq!(bozuk_satirin_seviyesi(satir), None, "{satir}");
+        }
+    }
+
+    #[test]
+    fn metin_kaydinin_devamindaki_kayit_alintidir() {
+        let g = r#"{"message":"G","context":{},"level_name":"ERROR","channel":"l","datetime":"2026-12-01T10:00:00+05:00"}"#;
+        let bas = "[2026-10-24 08:00:00] local.ERROR: Log aktarımı başarısız";
+        let son = "[2026-10-24 09:00:00] local.INFO: Son";
+        for devam in [
+            format!("Payload: {g}"),
+            format!("line \"{g}\" rejected"),
+            format!("laravel.log:12:{g}"),
+            format!("    {g}"),
+            format!("#0 /a.php(3): send('{g}')"),
+            format!("[2026-10-24 08:00:00] local.TRACE: Gonderilen {g}"),
+            format!("{{\"a\":1}} {g}"),
+            format!("{{\"error\":\"x\",\"log\":[{g}... (truncated...)"),
+            format!("{{\"message\":\"a\",\"log\":{g} (truncated...)"),
+        ] {
+            let metin = [bas, &devam, "#1 {main}", son].join("\n");
+            let (kayitlar, sayilar) = topla(&metin);
+            assert_eq!((kayitlar.len(), sayilar.devam), (2, 2), "{devam}");
+            assert_eq!(kayitlar[0].devam, [&*devam, "#1 {main}"]);
+            // Girdi bir metin kaydının ortasından başlıyorsa da alıntıdır
+            if !devam.starts_with(['[', '{']) {
+                let kesik = r#"{"message":"Bir","errors":{"em (truncated...)"#;
+                let (kayitlar, sayilar) = topla(&[&devam, kesik, "#1 {main}", son].join("\n"));
+                assert_eq!((kayitlar.len(), sayilar.yetim), (1, 3), "{devam}");
+            }
+            // Bir JSON kaydından sonra yapışık bir kayıttır
+            let metin = [g, &devam].join("\n");
+            if !devam.starts_with('[') && !devam.ends_with(['d', ')']) {
+                assert_eq!(topla(&metin).0.len(), 2, "{devam}");
+            }
+        }
+        // Bir JSON satırı gibi başlayan satıra yapışan kayıt metin kaydından sonra da bulunur
+        let metin = [bas, &format!("{{\"message\":\"ya{g}")].join("\n");
+        assert_eq!(topla(&metin).0.len(), 2);
+        // Bir JSON logunda da başka bir metnin içindeki yarım ya da kayıt olmayan JSON o metnindir
+        for devam in [
+            r#"Response: {"message":"The given data was invalid.","errors":{"em (truncated...)"#,
+            r#"Response: {"message":"Unauthenticated."}"#,
+            r#"PHP Warning: foo{"message":"bir{"message":"iki"#,
+            r#""k":{"message":"a"},"level":400,"level_name":"ERROR","extra":{}}"#,
+        ] {
+            let (kayitlar, sayilar) = topla(&[g, devam].join("\n"));
+            assert_eq!((kayitlar.len(), sayilar.devam), (1, 1), "{devam}");
+        }
+        // İlk satır yarımsa, bir değerin yerinde ya da ilk baytlarında kesilmiş de olsa, ona
+        // yapışan kayıt bulunur
+        for yarim in [
+            r#"{"message":"ya"#,
+            r#"{"message":"ya","context":"#,
+            "{\"mess",
+            "{",
+        ] {
+            assert_eq!(topla(&format!("{yarim}{g}")).0.len(), 1, "{yarim}");
+        }
+        let metin = [bas, &format!("{{\"mess{g}")].join("\n");
+        assert_eq!(topla(&metin).0.len(), 2);
+    }
+
+    #[test]
+    fn bozuk_json_satiri_sayilmayanlar() {
+        let json = r#"{"message":"Tam","context":{},"level_name":"INFO","datetime":"2026-10-24T09:00:00+00:00"}"#;
+        let metin = "[2026-10-24 10:00:00] local.ERROR: HTTP request returned status code 422:";
+        let kesik =
+            r#"{"message":"The given data was invalid.","errors":{"email":["The em (truncated...)"#;
+        let sayi = |satirlar: &[&str]| {
+            let sayilar = topla(&satirlar.join("\n")).1;
+            (sayilar.kayit, sayilar.devam, sayilar.yetim)
+        };
+        // Metin kaydının devamı: Laravel'in kısalttığı bir HTTP yanıtı
+        assert_eq!(sayi(&[metin, kesik]), (1, 1, 0));
+        assert_eq!(sayi(&[json, metin, kesik]), (2, 1, 0));
+        // Ondan önce kayıt yoksa zamanı bilinemez
+        assert_eq!(sayi(&[kesik, json]), (1, 0, 1));
+        // Geçerli ama kayıt olmayan JSON, başka satırlar
+        assert_eq!(
+            sayi(&[
+                json,
+                r#"{"message":"Unauthenticated."}"#,
+                "{",
+                r#"{"a":"#,
+                "düz"
+            ]),
+            (1, 4, 0)
+        );
+        assert_eq!(sayi(&[json, "{\"message\":\"U.\"}\0\0"]), (1, 1, 0));
+        // Seviyesi tanınmayan bir başlık kayıt değildir ama ardındaki satır metin biçimindedir
+        let iz = "[2026-10-24 10:00:00] local.TRACE: HTTP 422:";
+        assert_eq!(sayi(&[json, iz, kesik]), (1, 2, 0));
+        // Uzun bir satırın yalnızca başı mesaj olur
+        let uzun = format!("{{\"message\":\"{}", "ş".repeat(5_000));
+        let mesaj = &topla(&[json, &uzun].join("\n")).0[1].mesaj;
+        assert_eq!(mesaj, bayt_siniri(&uzun, BOZUK_MESAJ_SINIRI));
+        // Kayıt sessizlikte tamamlandıktan sonra da tanınır; yeni bir girdide tanınmaz
+        let mut kayitlar = Vec::new();
+        let mut toplayici = KayitToplayici::default();
+        toplayici.satir(json, 0, &mut kayitlar);
+        toplayici.bitir(&mut kayitlar);
+        toplayici.satir(kesik, 1, &mut kayitlar);
+        assert_eq!(kayitlar.len(), 2);
+        toplayici.bitir(&mut kayitlar);
+        toplayici.yeni_girdi();
+        toplayici.satir(kesik, 0, &mut kayitlar);
+        assert_eq!((kayitlar.len(), toplayici.sayilar().yetim), (2, 1));
     }
 
     #[test]

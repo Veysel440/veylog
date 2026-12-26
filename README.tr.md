@@ -613,8 +613,10 @@ laravel.log
 
 1. **Kayıtlara ayırma.** `[2026-10-24 14:03:11] production.ERROR: ...` başlığı (ya da
    `--desen`'e uyan bir satır) veya Monolog'un bir JSON satırı yeni bir kayıt başlatır; stack
-   trace gibi satırlar bir sonraki başlığa kadar o kayda bağlanır. Mesaj PHP'nin istisna
-   metniyse (`Log::error($e)`) kaydın mesajı istisnanın mesajıdır.
+   trace gibi satırlar bir sonraki başlığa kadar o kayda bağlanır. Bir JSON kaydından sonra
+   gelen, yazılırken yarım kalmış bir JSON satırı kendi kaydıdır; ona yapışan tam kayıt da
+   bulunur. Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın
+   mesajıdır.
 2. **Maskeleme.** URL, dosya yolu, e-posta, UUID, zaman, IP ve sayılar yer tutucu olur:
    `Kullanıcı 381 giriş yaptı` → `Kullanıcı <SAYI> giriş yaptı`.
 3. **Drain.** Maskelenmiş mesajlar sabit derinlikli bir ağaçta kümelenir; değişen konumlar

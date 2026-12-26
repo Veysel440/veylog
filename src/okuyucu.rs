@@ -23,7 +23,8 @@ use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use crate::datetime::{DateTime, TimeZone, ZoneConverter};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{
-    Kayit, KayitAlici, KayitBilgisi, KayitToplayici, SatirSayilari, Seviye, kayit_baslangici,
+    Baglam, BaslangicTarayici, Kayit, KayitAlici, KayitBilgisi, KayitToplayici, SatirSayilari,
+    Seviye,
 };
 use crate::mask::mask;
 use crate::satir_bicimi::SatirBicimi;
@@ -43,40 +44,72 @@ pub const DIZIN_ARALIGI: usize = 1024;
 /// ondan büyük olmayan en son dizin kaydından başlanarak bulunur.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeyrekDizin {
-    kayitlar: Vec<(usize, u64)>,
+    kayitlar: Vec<DizinKaydi>,
+}
+
+/// Dizindeki bir kayıt ve okumaya ondan başlamak için gerekenler. Satırın nasıl okunacağı
+/// önceki satırlara da bağlıdır; onlar yeniden okunmadığı için bağlamı saklanır.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct DizinKaydi {
+    sira: usize,
+    konum: u64,
+    /// Kaydın satırındaki yeri: aynı satırda ondan önce başka kayıtlar olabilir.
+    parca: u32,
+    baglam: Baglam,
+    /// Bozuk bir JSON kaydının önceki kayıttan aldığı zaman; öteki kayıtlarda boş.
+    zaman: String,
 }
 
 impl SeyrekDizin {
     /// Bir kaydı ekler; sıra numaraları artarak eklenir.
-    pub fn ekle(&mut self, sira: usize, konum: u64) {
+    pub fn ekle(&mut self, sira: usize, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+        let zaman = if kayit.bozuk() { kayit.zaman() } else { "" };
+        self.dizine(DizinKaydi {
+            sira,
+            konum: bilgi.konum,
+            parca: bilgi.parca,
+            baglam: bilgi.baglam,
+            zaman: zaman.to_owned(),
+        });
+    }
+
+    fn dizine(&mut self, kayit: DizinKaydi) {
         debug_assert!(
             self.kayitlar
                 .last()
-                .is_none_or(|&(onceki, _)| onceki < sira),
+                .is_none_or(|onceki| onceki.sira < kayit.sira),
             "dizin sıraya göre artmalı"
         );
-        self.kayitlar.push((sira, konum));
+        self.kayitlar.push(kayit);
     }
 
-    /// `sira`. kaydı içeren blok: sırası `sira`dan büyük olmayan en son dizin kaydının sırası
-    /// ve konumu. Dizin boşsa ya da ilk kaydı `sira`dan sonraysa None.
-    fn blok(&self, sira: usize) -> Option<(usize, u64)> {
-        let sonraki = self.kayitlar.partition_point(|&(bas, _)| bas <= sira);
-        sonraki.checked_sub(1).map(|no| self.kayitlar[no])
+    /// `sira`. kaydı içeren bloğun başı: sırası `sira`dan büyük olmayan en son dizin kaydı.
+    /// Dizin boşsa ya da ilk kaydı `sira`dan sonraysa None.
+    fn blok(&self, sira: usize) -> Option<&DizinKaydi> {
+        let sonraki = self.kayitlar.partition_point(|kayit| kayit.sira <= sira);
+        sonraki.checked_sub(1).map(|no| &self.kayitlar[no])
     }
 
     /// Dizindeki kayıtlar: (sıra, konum).
     #[cfg(test)]
-    pub fn kayitlar(&self) -> &[(usize, u64)] {
-        &self.kayitlar
+    pub fn kayitlar(&self) -> Vec<(usize, u64)> {
+        self.kayitlar
+            .iter()
+            .map(|kayit| (kayit.sira, kayit.konum))
+            .collect()
     }
 }
 
+#[cfg(test)]
 impl FromIterator<(usize, u64)> for SeyrekDizin {
     fn from_iter<T: IntoIterator<Item = (usize, u64)>>(kayitlar: T) -> Self {
         let mut dizin = SeyrekDizin::default();
         for (sira, konum) in kayitlar {
-            dizin.ekle(sira, konum);
+            dizin.dizine(DizinKaydi {
+                sira,
+                konum,
+                ..DizinKaydi::default()
+            });
         }
         dizin
     }
@@ -229,12 +262,13 @@ pub fn en_yeni_zaman<R: BufRead>(
 ) -> io::Result<Option<DateTime>> {
     let mut okuyucu = SatirOkuyucu::new(girdi);
     let mut cevirici = ZoneConverter::new(dilim);
+    let mut tarayici = BaslangicTarayici::new(bicim);
     let mut en_yeni = None;
     while let Some((satir, _)) = okuyucu.sonraki()? {
-        if let Some(kayit) = kayit_baslangici(bicim, &satir) {
+        tarayici.satir(&satir, |kayit| {
             let (zaman, _) = cevirici.convert(kayit.zaman());
             en_yeni = Some(en_yeni.map_or(zaman, |en_yeni: DateTime| en_yeni.max(zaman)));
-        }
+        });
     }
     Ok(en_yeni)
 }
@@ -374,6 +408,9 @@ impl<R: BufRead + Seek> YenidenOkuyucu<R> {
 struct Arayan<'b, 'i> {
     filtre: Option<&'b CozulmusFiltre>,
     cevirici: &'b mut ZoneConverter,
+    /// Bloğun ilk kaydının satırı ve o satırdaki yeri: satırın ondan önceki kayıtları önceki
+    /// bloktadır.
+    bas: (u64, u32),
     /// Bir sonraki kaydın sıra numarası.
     siradaki: usize,
     /// Bloktaki, henüz gelmemiş istekler; sıralı.
@@ -383,7 +420,10 @@ struct Arayan<'b, 'i> {
 }
 
 impl KayitAlici for Arayan<'_, '_> {
-    fn kayit(&mut self, kayit: &Kayit<'_>, _: KayitBilgisi) {
+    fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+        if (bilgi.konum, bilgi.parca) < self.bas {
+            return;
+        }
         let Some((istek, kalan)) = self.aranan.split_first() else {
             return;
         };
@@ -422,17 +462,18 @@ impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<R> {
         let mut bulunanlar = HashMap::new();
         // Aynı bloktaki kayıtlar tek okumada bulunur
         for blok in istenenler.chunk_by(|a, b| self.dizin.blok(a.sira) == self.dizin.blok(b.sira)) {
-            let Some((ilk_sira, konum)) = self.dizin.blok(blok[0].sira) else {
+            let Some(ilk) = self.dizin.blok(blok[0].sira) else {
                 continue;
             };
-            self.girdi.seek(SeekFrom::Start(konum))?;
-            let mut okuyucu = SatirOkuyucu::konumdan(&mut self.girdi, konum);
-            let mut toplayici = KayitToplayici::new(self.bicim.clone());
+            self.girdi.seek(SeekFrom::Start(ilk.konum))?;
+            let mut okuyucu = SatirOkuyucu::konumdan(&mut self.girdi, ilk.konum);
+            let mut toplayici = KayitToplayici::ortadan(self.bicim.clone(), ilk.baglam, &ilk.zaman);
             // Alanlar ayrı ayrı ödünç alınır: okuyucu girdiyi, arayan çeviriciyi
             let mut arayan = Arayan {
                 filtre: self.filtre.as_ref(),
                 cevirici: &mut self.cevirici,
-                siradaki: ilk_sira,
+                bas: (ilk.konum, ilk.parca),
+                siradaki: ilk.sira,
                 aranan: blok,
                 bulunanlar: &mut bulunanlar,
                 degisti: &mut self.degisti,
@@ -753,6 +794,93 @@ mod testler {
                 .all(|sira| bulunan[sira] == kayitlar[*sira].mesaj)
         );
         assert!(!kaynak.degisti());
+    }
+
+    /// Her kaydı ayrı bir blok olarak dizine yazan alıcı.
+    #[derive(Default)]
+    struct HerKayitDizinde {
+        kayitlar: Vec<(String, Seviye, bool, String)>,
+        dizin: SeyrekDizin,
+    }
+
+    impl KayitAlici for HerKayitDizinde {
+        fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+            self.dizin.ekle(self.kayitlar.len(), kayit, bilgi);
+            self.kayitlar.push((
+                kayit.mesaj().to_owned(),
+                kayit.seviye(),
+                kayit.bozuk(),
+                kayit.zaman().to_owned(),
+            ));
+        }
+    }
+
+    /// Metin, JSON, yarım ve alıntı satırların rastgele bitiştiği loglarda her kayıt, okumaya
+    /// ondan başlanınca da aynı kayıttır; ön tarama da aynı tam kayıtları görür.
+    #[test]
+    fn her_kayit_kendi_yerinden_yeniden_okunur() {
+        let tam = |no: usize| {
+            format!(
+                r#"{{"message":"tam {no}","context":{{}},"level_name":"ERROR","channel":"l","datetime":"2026-10-24T09:{:02}:{:02}+00:00"}}"#,
+                no / 60 % 60,
+                no % 60
+            )
+        };
+        for tohum in 1..=60_u64 {
+            let mut durum = tohum.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut rastgele = |sinir: usize| {
+                durum ^= durum << 13;
+                durum ^= durum >> 7;
+                durum ^= durum << 17;
+                usize::try_from(durum % sinir as u64).unwrap()
+            };
+            let mut metin = String::new();
+            for no in 0..80 {
+                metin.push_str(&match rastgele(9) {
+                    0..=2 => tam(no),
+                    3 => tam(no)[..1 + rastgele(60)].to_owned(),
+                    4 => format!("\n[2026-10-24 10:00:{:02}] l.ERROR: metin {no}", no % 60),
+                    5 => format!("Payload: {}", tam(no)),
+                    6 => "çöp ".to_owned(),
+                    7 => format!(r#"{{"message":"y","context":{{"a":[{}]}}"#, tam(no)),
+                    _ => r#"{"message":"Unauthenticated."}"#.to_owned(),
+                });
+                metin.push_str(["", "\n", "\n", "\0\0", "\u{feff}", "\n "][rastgele(6)]);
+            }
+            let bicim = SatirBicimi::default();
+            let mut alici = HerKayitDizinde::default();
+            oku(metin.as_bytes(), &bicim, &mut alici).unwrap();
+            let kayitlar = alici.kayitlar;
+
+            let mut tarayici = BaslangicTarayici::new(&bicim);
+            let mut tamlar = Vec::new();
+            for satir in metin.lines() {
+                tarayici.satir(satir, |kayit| tamlar.push(kayit.zaman().to_owned()));
+            }
+            let beklenen: Vec<&String> = kayitlar
+                .iter()
+                .filter(|kayit| !kayit.2)
+                .map(|kayit| &kayit.3)
+                .collect();
+            assert_eq!(tamlar.iter().collect::<Vec<_>>(), beklenen, "tohum {tohum}");
+
+            let maskeliler: Vec<String> = kayitlar
+                .iter()
+                .map(|kayit| mask(&kayit.0).into_owned())
+                .collect();
+            let mut kaynak =
+                YenidenOkuyucu::new(Cursor::new(metin.as_bytes()), alici.dizin, None, None);
+            for (sira, kayit) in kayitlar.iter().enumerate() {
+                let istek = OrnekIstegi {
+                    sira,
+                    maskeli: &maskeliler[sira],
+                    seviye: kayit.1,
+                };
+                let bulunan = kaynak.mesajlar(&[istek]).unwrap();
+                assert_eq!(bulunan.get(&sira), Some(&kayit.0), "tohum {tohum}, {sira}");
+            }
+            assert!(!kaynak.degisti());
+        }
     }
 
     #[test]
