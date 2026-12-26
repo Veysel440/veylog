@@ -124,10 +124,12 @@ bir iştir.
   yetim satır, bir metin kaydından sonra gelirse onun devam satırı sayılır (Laravel, HTTP
   hatalarına yanıtın gövdesini kısaltarak böyle ekler). Başı eksik bir satır (`tail -c`) kayıt
   sayılmaz.
-- Aynı satıra yapışan tam kayıtlar bulunur. Bir metin kaydının devamında ise ancak satır `{` ile
-  başlıyorsa aranırlar: `Payload: {"message":...}` kaydın metnidir. `[zaman]` ile başlayan her
-  satır metin biçiminde sayılır; bir JSON logunda ardından gelen yarım satırlar bir sonraki tam
-  kayda kadar tanınmaz.
+- Aynı satıra yapışan tam kayıtlar bulunur. İlk kayıttan önce ve bir metin kaydının devamında
+  ise ancak satır `{"message"` ile başlıyorsa aranırlar: `Payload: {"message":...}` kaydın
+  metnidir. Metin kaydının devamında, bir değerin beklendiği yerde kesilen satıra
+  (`"context":`) yapışan kayıt da onun metni sayılır. `[zaman]` ile başlayan her satır metin
+  biçimindedir; bir JSON logunda ardından gelen yarım satırlar bir sonraki tam kayda kadar
+  tanınmaz.
 - Tam bir değerin beklendiği yerde (`"context":`) kesilen bir satıra yapışan ikinci yarım satır
   ondan ayırt edilemez, ikisi tek kayıt olur.
 - Canlı izlemede ortasından bölünen bir JSON satırı 10 aralık bekletilir; devamı gelmezse
