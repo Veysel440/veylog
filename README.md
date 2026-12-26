@@ -656,7 +656,9 @@ laravel.log
 
 1. **Splitting into records.** A header such as `[2026-10-24 14:03:11] production.ERROR: ...`
    (or a line that matches `--pattern`), or a Monolog JSON line, starts a new record; lines
-   such as stack traces are attached to it until the next header. If the message is PHP's
+   such as stack traces are attached to it until the next header. A JSON line
+   that was cut while it was written, after a JSON record, is a record of its own, and a
+   complete record glued to it is still found. If the message is PHP's
    exception text (`Log::error($e)`), the record's message is the exception's message.
 2. **Masking.** URLs, file paths, e-mail addresses, UUIDs, timestamps, IP addresses and
    numbers become placeholders: `User 381 logged in` → `User <NUM> logged in`.

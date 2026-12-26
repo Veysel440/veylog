@@ -88,6 +88,19 @@ bu biçimi kolay okur:
 veylog bir satırı şu şartlarla kayıt sayar: `{` ile başlar, baştan sona geçerli bir JSON
 nesnesidir ve `datetime` (geçerli bir zaman), `level_name` (bilinen bir seviye) ve `message`
 alanları vardır. Biri eksikse satır, metin biçimindeki gibi bir önceki kaydın devam satırıdır.
+
+Bir yazma yarım kalabilir (disk doldu, süreç yazarken öldü):
+
+```text
+{"message":"Ödeme alınamadı","context":{"sip{"message":"Kuyruk dolu","context":{},"level":400,...}
+```
+
+Yarım satırın satır sonu da yazılmamıştır; sonraki kayıt aynı satıra yapışır. Böyle bir satır
+parçalarına ayrılır: içindeki tam kayıtlar öteki kayıtlar gibi okunur. Yarım parça bir JSON
+kaydından sonra geliyorsa kendi kaydıdır: mesajı parçanın kendisi, zamanı önceki kaydınkidir.
+Seviyesi parçadan okunur; okunamıyorsa, bağlamında bir istisna başlıyorsa ERROR, yoksa
+WARNING'dir. Satır başındaki NUL baytları (`copytruncate` ile döndürülen loglarda olur) atılır.
+
 İki biçim aynı dosyada karışık olabilir: kanalın biçimlendiricisi değiştirilince eski kayıtlar
 metin, yenileri JSON olarak kalır.
 

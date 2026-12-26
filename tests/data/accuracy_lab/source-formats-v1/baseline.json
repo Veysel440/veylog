@@ -167,30 +167,28 @@
     {
       "clustering": {
         "clusters_from_expected": 2,
-        "clusters_from_parsed": 1,
+        "clusters_from_parsed": 2,
         "from_expected_messages": {
           "gold_pairs": 1,
           "predicted_pairs": 1,
           "true_positive": 1
         },
-        "from_parsed_records": null,
+        "from_parsed_records": {
+          "gold_pairs": 1,
+          "predicted_pairs": 1,
+          "true_positive": 1
+        },
         "gold_groups": 2
       },
       "format": "monolog-json",
       "name": "broken-json",
       "parser": {
-        "message_mismatches": [
-          {
-            "expected_masked": "{\"message\":\"Cache warmed in 55ms\",\"context\":{},\"level\":<NUM>,\"level_na",
-            "parsed_masked": "Cache warmed in 61ms",
-            "record": 1
-          }
-        ],
-        "messages_compared": 2,
-        "messages_exact": 1,
-        "record_count_matches": false,
+        "message_mismatches": [],
+        "messages_compared": 3,
+        "messages_exact": 3,
+        "record_count_matches": true,
         "records_expected": 3,
-        "records_parsed": 2
+        "records_parsed": 3
       }
     },
     {

@@ -54,9 +54,9 @@ The result must equal `baseline.json` (same scenarios, same numbers); a candidat
 
 ## Measured (REVIEW_PENDING)
 
-- Parser: 8 of 9 scenarios give the expected records and messages. In `broken-json` the
-  truncated line is not a record of its own: 2 records found of 3 (the line is taken as part of
-  the record before it). This is measured, not changed: the reading path is production code.
+- Parser: all 9 scenarios give the expected records and messages. Before 0.4.0 the truncated line
+  of `broken-json` was taken as part of the record before it (2 records found of 3); the reading
+  path was fixed (O2 in `docs/review/accuracy-open-issues.md`) and the baseline measured again.
 - Clustering: in `trailing-context` (logged in / logged out) and `embedded-json` (rejected /
   accepted) the two gold groups end up in one cluster both from the parsed records and from the
   expected messages: the merge is Drain's (one differing word in a short message), not the

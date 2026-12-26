@@ -2,9 +2,9 @@
 
 **25 Aralık 2026 güncellemesi** — Aşağıdaki tablo Faz 01.1 sonundaki durumu gösterir.
 O3, Faz 02B'de eklenen `raw_parsed_messages` ile giderildi. Test artık her senaryodaki
-ham mesajları sırayla da denetliyor. O2 açık kalıyor. `broken-json` örneğinde ilk ve
-son mesaj okunuyor, kesik ikinci satır bağımsız kayıt sayılmıyor. Bu kontrol mevcut
-davranışı belgeler. O5 giderildi: kapı bütün metrik paylarını birleşme, bölünme ve şablon
+ham mesajları sırayla da denetliyor. O2 giderildi: bir JSON kaydından sonra gelen,
+`{"message"` ile başlayan ama geçerli JSON olmayan satır kendi kaydıdır (P12, a seçeneği).
+`broken-json` örneğinde üç kayıt da okunuyor. O5 giderildi: kapı bütün metrik paylarını birleşme, bölünme ve şablon
 listelerinden, veri setinin grup boyutları ve şablonlarıyla yeniden hesaplıyor
 (`numerators_are_recomputed`, `findings_that_do_not_fit`). P12'nin koşullu v1 onayı kaynak biçimi veri setini kapsamıyor.
 v1 kabul kaydı için [kabul prosedürüne](accuracy-baseline-acceptance.md) bakın.

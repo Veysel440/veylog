@@ -237,6 +237,7 @@ impl SatirBicimi {
     }
 
     /// Satır bir kaydın başlığıysa başlıktan okunanlar.
+    #[cfg(test)]
     pub fn baslik<'a>(&self, satir: &'a str) -> Option<Baslik<'a>> {
         match self.tani(satir) {
             Tanima::Baslik(baslik) => Some(baslik),
