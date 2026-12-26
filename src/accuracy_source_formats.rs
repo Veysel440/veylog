@@ -14,25 +14,39 @@
 //!   difference between the two is what the reading path costs or gains.
 //!
 //! The numbers are compared with the tracked `baseline.json` of the fixture, exactly, fail-closed
-//! (a missing, extra or duplicated scenario fails). The baseline is never written by the test: a
-//! candidate goes to `<target>/tmp/accuracy-lab/source-formats/` and a person copies it.
+//! (a missing, extra or duplicated scenario fails). The baseline is a document like those of the
+//! lab's datasets and follows the same rules (`provenance`): the commit and the tree it was
+//! measured on, the digest of its payload, and a review record once a person accepts it. It is
+//! never written by the test: a candidate goes to `<target>/tmp/accuracy-lab/source-formats/` and
+//! a person copies it.
 //! Nothing here changes production code.
 
 #[path = "../tests/support/accuracy_lab/json_keys.rs"]
 #[allow(dead_code)]
 mod json_keys;
+#[path = "../tests/support/accuracy_lab/provenance.rs"]
+mod provenance;
+#[path = "../tests/support/accuracy_lab/sha256.rs"]
+#[allow(dead_code)]
+mod sha256;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use self::sha256::sha256_hex;
 use crate::accuracy_parity::adapter;
 use crate::depo;
 use crate::drain::Settings;
 use crate::mask::mask;
 
 const FIXTURE: &str = "tests/data/accuracy_lab/source-formats-v1";
+const VERSION: &str = "source-formats-v1";
+/// Version of the payload's shape.
+const PAYLOAD_SCHEMA_VERSION: u64 = 1;
+/// Version of what `measure` counts and how.
+const MEASUREMENT_VERSION: u64 = 1;
 
 fn fixture_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -40,22 +54,16 @@ fn fixture_path(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Reads a JSON file of the fixture, refusing a key written twice in one object.
-fn read_json(name: &str) -> Value {
+/// Reads a JSON file of the fixture, refusing a key written twice in one object. Returns its
+/// SHA-256 too.
+fn read_json(name: &str) -> (Value, String) {
     let text = std::fs::read_to_string(fixture_path(name))
         .unwrap_or_else(|e| panic!("{FIXTURE}/{name}: {e}"));
     if let Err(e) = json_keys::check(&text) {
         panic!("{FIXTURE}/{name}: {e}");
     }
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{FIXTURE}/{name}: {e}"))
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    // The lab's SHA-256, compiled here too
-    #[path = "../tests/support/accuracy_lab/sha256.rs"]
-    #[allow(dead_code)]
-    mod sha256;
-    sha256::sha256_hex(bytes)
+    let value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{FIXTURE}/{name}: {e}"));
+    (value, sha256_hex(text.as_bytes()))
 }
 
 /// Pairwise counts of an assignment against gold labels: (true positives, predicted pairs,
@@ -150,18 +158,11 @@ fn measure(scenario: &Value) -> Value {
     json!({"name": name, "format": scenario["format"], "parser": parser, "clustering": clustering})
 }
 
-/// Where the candidate goes: `<target>/tmp/accuracy-lab/source-formats`, the test binary being
-/// `<target>/<profile>/deps/<name>`.
-fn output_dir() -> PathBuf {
-    let exe = std::env::current_exe().expect("test binary path");
-    let target = exe.ancestors().nth(3).expect("target directory");
-    target.join("tmp/accuracy-lab/source-formats")
-}
-
-#[test]
-fn source_format_profile() {
-    let expected = read_json("expected.json");
-    assert_eq!(expected["fixture_version"], json!("source-formats-v1"));
+/// Everything measured on the fixture, and nothing else: it depends only on the binary, the
+/// fixture and the settings. The digest of `expected.json` covers the logs too (it holds theirs).
+fn payload() -> Value {
+    let (expected, expected_sha256) = read_json("expected.json");
+    assert_eq!(expected["fixture_version"], json!(VERSION));
     let scenarios = expected["scenarios"].as_array().expect("scenarios");
     let names: BTreeSet<&str> = scenarios
         .iter()
@@ -172,20 +173,111 @@ fn source_format_profile() {
         scenarios.len(),
         "a scenario name is used twice"
     );
+    json!({
+        "schema_version": PAYLOAD_SCHEMA_VERSION,
+        "protocol": {
+            "profile": "source-formats",
+            "measurement_version": MEASUREMENT_VERSION,
+            "message_comparison": "masked",
+        },
+        "engine": {"settings": provenance::settings_json(&Settings::default())},
+        "dataset": {
+            "version": VERSION,
+            "labeling_policy_version": expected["labeling_policy_version"],
+            "review_status": expected["review_status"],
+            "expected_sha256": expected_sha256,
+            "scenarios": scenarios.len(),
+            "records": scenarios
+                .iter()
+                .map(|s| s["records"].as_array().expect("records").len())
+                .sum::<usize>(),
+        },
+        "scenarios": scenarios.iter().map(measure).collect::<Vec<_>>(),
+    })
+}
 
-    let results: Vec<Value> = scenarios.iter().map(measure).collect();
-    let again: Vec<Value> = scenarios.iter().map(measure).collect();
-    assert_eq!(results, again, "the profile is not deterministic");
-    let candidate = json!({
-        "fixture_version": "source-formats-v1",
-        "review": "REVIEW_PENDING",
-        "scenarios": results,
-    });
-    let dir = output_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let text = serde_json::to_string_pretty(&candidate).unwrap() + "\n";
-    std::fs::write(dir.join("baseline-candidate.json"), &text).unwrap();
-    for result in &results {
+/// The scenarios of a payload by name. A missing list, a scenario without a name and a name used
+/// twice are errors.
+fn by_name(payload: &Value) -> Result<BTreeMap<&str, &Value>, String> {
+    let list = payload["scenarios"]
+        .as_array()
+        .ok_or("the payload has no scenario list")?;
+    let mut map = BTreeMap::new();
+    for scenario in list {
+        let name = scenario["name"].as_str().ok_or("a scenario has no name")?;
+        if map.insert(name, scenario).is_some() {
+            return Err(format!("scenario {name} appears twice"));
+        }
+    }
+    Ok(map)
+}
+
+/// The differences of two JSON values, one line per innermost value that is not equal.
+fn differences(path: &str, tracked: &Value, current: &Value, out: &mut Vec<String>) {
+    match (tracked, current) {
+        (Value::Object(a), Value::Object(b)) => {
+            for key in a.keys().chain(b.keys().filter(|key| !a.contains_key(*key))) {
+                differences(&format!("{path}.{key}"), &tracked[key], &current[key], out);
+            }
+        }
+        _ if tracked != current => out.push(format!("{path}: baseline {tracked}, now {current}")),
+        _ => {}
+    }
+}
+
+/// Checks the tracked baseline document against the current payload, fail-closed: a valid
+/// document (`provenance::validate`), measured with this protocol on this fixture, with the same
+/// scenarios and the same numbers. Returns every error, none when they agree.
+///
+/// Stricter than the lab's datasets on purpose: here any change fails, reviewed or not.
+fn check_baseline(document: &Value, current: &Value) -> Vec<String> {
+    let mut errors = provenance::validate(document);
+    let tracked = &document["payload"];
+    for part in ["schema_version", "protocol", "engine", "dataset"] {
+        differences(part, &tracked[part], &current[part], &mut errors);
+    }
+    match (by_name(tracked), by_name(current)) {
+        (Ok(before), Ok(now)) => {
+            for name in now.keys().filter(|name| !before.contains_key(*name)) {
+                errors.push(format!("scenario {name} is not in the baseline"));
+            }
+            for (name, scenario) in before {
+                match now.get(name) {
+                    Some(result) => differences(name, scenario, result, &mut errors),
+                    None => errors.push(format!("scenario {name} is only in the baseline")),
+                }
+            }
+        }
+        (before, now) => errors.extend([before.err(), now.err()].into_iter().flatten()),
+    }
+    // Whatever the checks above do not name: another key, another order
+    if errors.is_empty() && tracked != current {
+        errors.push("the baseline payload is not the current one".to_owned());
+    }
+    errors
+}
+
+/// Where the candidate goes: `<target>/tmp/accuracy-lab/source-formats`. A unit test does not
+/// get `CARGO_TARGET_TMPDIR`, and how deep the test binary lies depends on the Cargo version;
+/// Cargo marks the target directory itself with `CACHEDIR.TAG`.
+fn output_dir() -> PathBuf {
+    let exe = std::env::current_exe().expect("test binary path");
+    let target = exe
+        .ancestors()
+        .find(|dir| dir.join("CACHEDIR.TAG").is_file())
+        .unwrap_or_else(|| exe.parent().expect("directory of the test binary"));
+    target.join("tmp/accuracy-lab/source-formats")
+}
+
+#[test]
+fn source_format_profile() {
+    let current = payload();
+    assert_eq!(
+        provenance::canonical(&current),
+        provenance::canonical(&payload()),
+        "the profile is not deterministic"
+    );
+    for result in current["scenarios"].as_array().unwrap() {
         let p = &result["parser"];
         let c = &result["clustering"];
         println!(
@@ -200,43 +292,139 @@ fn source_format_profile() {
             c["gold_groups"],
         );
     }
-    println!(
-        "  candidate: {}",
-        dir.join("baseline-candidate.json").display()
-    );
 
-    // Fail-closed against the tracked baseline: same scenarios, same numbers
-    let baseline = read_json("baseline.json");
-    assert_eq!(
-        baseline["fixture_version"], candidate["fixture_version"],
-        "baseline of another fixture"
+    let candidate = provenance::candidate(&current, "source-formats");
+    assert_eq!(check_baseline(&candidate, &current), Vec::<String>::new());
+    let path = output_dir().join("baseline-candidate.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = serde_json::to_string_pretty(&candidate).unwrap() + "\n";
+    std::fs::write(&path, text).unwrap();
+    println!("  candidate: {}", path.display());
+
+    let (baseline, _) = read_json("baseline.json");
+    println!(
+        "  labels {}, baseline {}",
+        current["dataset"]["review_status"], baseline["review"]
     );
-    // This baseline has no provenance record yet (H09 applies to the lab baselines): until it
-    // has one, it can only be pending
-    assert_eq!(
-        baseline["review"], "REVIEW_PENDING",
-        "the source-format baseline can only be REVIEW_PENDING: it has no provenance record"
+    let errors = check_baseline(&baseline, &current);
+    assert!(
+        errors.is_empty(),
+        "the source-format result differs from the baseline; review the candidate:\n{}",
+        errors.join("\n")
     );
-    let by_name = |doc: &Value| -> BTreeMap<String, Value> {
-        let list = doc["scenarios"].as_array().expect("baseline scenarios");
-        let map: BTreeMap<String, Value> = list
-            .iter()
-            .map(|s| (s["name"].as_str().unwrap_or("").to_owned(), s.clone()))
-            .collect();
-        assert_eq!(map.len(), list.len(), "a scenario appears twice");
-        map
+    // A pending baseline may come from a dirty tree; the tracked one does not
+    let environment = &baseline["environment"];
+    assert!(provenance::full_commit(environment), "{environment}");
+    assert_eq!(environment["dirty"], json!(false), "{environment}");
+}
+
+/// Every way a baseline can be wrong stops the profile, and only a baseline with a clean
+/// measurement commit and a review record can be accepted.
+#[test]
+fn a_wrong_baseline_is_refused() {
+    let current = payload();
+    let mut valid = provenance::candidate(&current, "source-formats");
+    valid["environment"]["commit"] = json!("0123456789abcdef0123456789abcdef01234567");
+    valid["environment"]["dirty"] = json!(true);
+    // The errors after an edit; `sign` computes the digest again, as a careful editor would
+    let check = |sign: bool, edit: &dyn Fn(&mut Value)| {
+        let mut document = valid.clone();
+        edit(&mut document);
+        if sign {
+            let digest = sha256_hex(provenance::canonical(&document["payload"]).as_bytes());
+            document["payload_sha256"] = json!(digest);
+        }
+        check_baseline(&document, &current).join("\n")
     };
-    let (tracked, current) = (by_name(&baseline), by_name(&candidate));
-    assert_eq!(
-        tracked.keys().collect::<Vec<_>>(),
-        current.keys().collect::<Vec<_>>(),
-        "the baseline does not cover exactly the fixture's scenarios"
-    );
-    for (name, result) in &current {
-        assert_eq!(
-            &tracked[name], result,
-            "{name}: the source-format result differs from the baseline; review the candidate"
-        );
+    assert_eq!(check(false, &|_| {}), "", "pending, on a dirty tree");
+
+    type Edit = fn(&mut Value);
+    let broken: [(&str, bool, Edit); 13] = [
+        ("payload_sha256 does not match", false, |d| {
+            d["payload"]["scenarios"][0]["parser"]["records_parsed"] = json!(3);
+        }),
+        (
+            "trailing-context.parser.records_parsed: baseline 3, now 4",
+            true,
+            |d| {
+                d["payload"]["scenarios"][0]["parser"]["records_parsed"] = json!(3);
+            },
+        ),
+        (
+            "trailing-context.parser.extra: baseline 1, now null",
+            true,
+            |d| {
+                d["payload"]["scenarios"][0]["parser"]["extra"] = json!(1);
+            },
+        ),
+        (
+            "scenario trailing-context is not in the baseline",
+            true,
+            |d| {
+                d["payload"]["scenarios"].as_array_mut().unwrap().remove(0);
+            },
+        ),
+        ("scenario other is only in the baseline", true, |d| {
+            d["payload"]["scenarios"][0]["name"] = json!("other");
+        }),
+        ("scenario trailing-context appears twice", true, |d| {
+            let first = d["payload"]["scenarios"][0].clone();
+            d["payload"]["scenarios"]
+                .as_array_mut()
+                .unwrap()
+                .push(first);
+        }),
+        ("the payload has no scenario list", true, |d| {
+            d["payload"]["scenarios"] = Value::Null;
+        }),
+        ("dataset.expected_sha256", true, |d| {
+            d["payload"]["dataset"]["expected_sha256"] = json!("0");
+        }),
+        ("engine.settings.max_children", true, |d| {
+            d["payload"]["engine"]["settings"]["max_children"] = json!(50);
+        }),
+        ("not the current one", true, |d| {
+            d["payload"]["extra"] = json!(1)
+        }),
+        ("missing environment", false, |d| {
+            d.as_object_mut().unwrap().remove("environment");
+        }),
+        ("unknown key scenarios", false, |d| {
+            d["scenarios"] = json!([])
+        }),
+        ("unknown review", false, |d| d["review"] = json!("APPROVED")),
+    ];
+    for (expected, sign, edit) in broken {
+        let errors = check(sign, &edit);
+        assert!(errors.contains(expected), "{expected}: {errors:?}");
+    }
+
+    // Accepting it: the lab's rules
+    let accept = |d: &mut Value| {
+        d["review"] = json!("REVIEWED");
+        d["environment"]["dirty"] = json!(false);
+        d["review_record"] = json!({"reviewed_by": "maintainer", "reviewed_on": "2026-12-26",
+                                    "decision_record": "docs/review/accuracy-policy-decisions.md"});
+    };
+    assert_eq!(check(false, &accept), "");
+    let refused: [(&str, Edit); 4] = [
+        ("clean working tree", |d| {
+            d["environment"]["dirty"] = json!(true);
+        }),
+        ("full commit hash", |d| {
+            d["environment"]["commit"] = json!("0123456");
+        }),
+        ("review_record.reviewed_by", |d| {
+            d["review_record"]["reviewed_by"] = json!(" ");
+        }),
+        ("not REVIEWED", |d| d["review"] = json!("REVIEW_PENDING")),
+    ];
+    for (expected, edit) in refused {
+        let errors = check(false, &|d| {
+            accept(d);
+            edit(d);
+        });
+        assert!(errors.contains(expected), "{expected}: {errors:?}");
     }
 }
 
@@ -265,7 +453,7 @@ impl crate::kayit::KayitAlici for RawMessages {
 /// The numbers are asserted: a change in the reading path that only masking hid shows here.
 #[test]
 fn raw_parsed_messages() {
-    let expected = read_json("expected.json");
+    let (expected, _) = read_json("expected.json");
     let mut totals = (0usize, 0usize, 0usize);
     let mut lines = Vec::new();
     for scenario in expected["scenarios"].as_array().expect("scenarios") {
