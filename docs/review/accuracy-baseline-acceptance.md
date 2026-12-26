@@ -56,7 +56,7 @@ ve o andan sonra mevcut baseline INCOMPARABLE olur. Bu yüzden sıra şudur:
 | Set | İncelenecek | Baseline durumu | Not |
 |---|---|---|---|
 | `second-pass-v1` | `development.jsonl`, `evaluation.jsonl`, `cases.json` (772 kayıt, 11 grup, 10 vaka) | `ca0aa8a` commit'inde, temiz ağaçta, REVIEW_PENDING | Aynı prosedür: manifest kararı → yeni aday (`second_pass_baseline_candidate`) → kabul. Eski baseline'ın commit'i üretecin commit'idir |
-| `source-formats-v1` | `expected.json` (9 senaryo; P11, P12, P13 açık soruları) | Köken kaydı yok (commit, ağaç, özet tutulmuyor) | Bugün yalnızca REVIEW_PENDING olabilir; test bunu zorunlu kılar. Kabul için önce bir köken biçimi eklenmeli (açık iş O4) |
+| `source-formats-v1` | `expected.json` (9 senaryo; P11, P12, P13 açık soruları) | Commit, ağaç durumu ve özet kayıtlı (O4), REVIEW_PENDING | Aynı prosedür. Manifesti yoktur: etiket kararı `expected.json` içindeki `review_status` alanına üreteç üzerinden işlenir; dosyanın özeti değiştiği için ardından temiz ağaçta yeni aday gerekir (`cargo test --locked --bin veylog source_format_profile`; test eski baseline'a göre kırmızı olur, adayı yine yazar) |
 
 v1'in kabulü bu iki seti kabul edilmiş saymaz. Her setin kaydı ayrı tutulur.
 

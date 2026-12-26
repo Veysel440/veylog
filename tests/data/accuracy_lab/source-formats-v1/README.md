@@ -18,6 +18,9 @@ fixture measures that step on its own, separate from v1 (v1 is not changed).
   and the gold group. `open_question` marks a case labeling policy v1 does not decide; see
   `docs/review/accuracy-policy-decisions.md`.
 - `baseline.json`: the measured numbers, compared exactly by the test. Never written by the test.
+  A document like the baselines of the lab's datasets: `environment` (commit, tree state,
+  toolchain), `payload` (protocol, engine settings, the digest of `expected.json`, the
+  scenarios), `payload_sha256`, `review` and, once accepted, `review_record`.
 
 ## Scenarios
 
@@ -49,8 +52,11 @@ reading path (`depo::metinden`) and reports, apart:
   the records line up), next to the adapter run on the expected messages. The difference is
   what reading costs or gains; the rest is Drain.
 
-The result must equal `baseline.json` (same scenarios, same numbers); a candidate is written to
-`<target>/tmp/accuracy-lab/source-formats/baseline-candidate.json`.
+The result must equal `baseline.json` (same fixture, settings, scenarios and numbers), and the
+document must be valid (`tests/support/accuracy_lab/provenance.rs`; every rule is pinned by
+`a_wrong_baseline_is_refused`). Any change fails, whether the baseline is reviewed or not. A
+candidate is written to `<target>/tmp/accuracy-lab/source-formats/baseline-candidate.json`; one
+measured on a working tree with uncommitted or untracked files can never be accepted.
 
 ## Measured (REVIEW_PENDING)
 
