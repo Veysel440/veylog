@@ -1,249 +1,283 @@
 {
-  "fixture_version": "source-formats-v1",
-  "review": "REVIEW_PENDING",
-  "scenarios": [
-    {
-      "clustering": {
-        "clusters_from_expected": 1,
-        "clusters_from_parsed": 1,
-        "from_expected_messages": {
-          "gold_pairs": 2,
-          "predicted_pairs": 6,
-          "true_positive": 2
-        },
-        "from_parsed_records": {
-          "gold_pairs": 2,
-          "predicted_pairs": 6,
-          "true_positive": 2
-        },
-        "gold_groups": 2
-      },
-      "format": "laravel",
-      "name": "trailing-context",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 4,
-        "messages_exact": 4,
-        "record_count_matches": true,
-        "records_expected": 4,
-        "records_parsed": 4
+  "environment": {
+    "arch": "x86_64",
+    "commit": "6ce7c67b576e17a841ab8691218aeb56861afea5",
+    "debug_assertions": true,
+    "dirty": false,
+    "os": "windows",
+    "profile": "source-formats",
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)"
+  },
+  "note": "Measured on the commit in `environment`; not approved until a person reviews it.",
+  "payload": {
+    "dataset": {
+      "expected_sha256": "23e873ce9465c92dc11b32260babc3983d50109155e8d14e1319ffeb8f5271a0",
+      "labeling_policy_version": "1",
+      "records": 31,
+      "review_status": "REVIEW_PENDING",
+      "scenarios": 9,
+      "version": "source-formats-v1"
+    },
+    "engine": {
+      "settings": {
+        "flexible_threshold": true,
+        "max_children": 100,
+        "prefix_depth": 1,
+        "similarity_threshold": 0.7
       }
     },
-    {
-      "clustering": {
-        "clusters_from_expected": 1,
-        "clusters_from_parsed": 1,
-        "from_expected_messages": {
-          "gold_pairs": 1,
-          "predicted_pairs": 3,
-          "true_positive": 1
-        },
-        "from_parsed_records": {
-          "gold_pairs": 1,
-          "predicted_pairs": 3,
-          "true_positive": 1
-        },
-        "gold_groups": 2
-      },
-      "format": "laravel",
-      "name": "embedded-json",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 3,
-        "messages_exact": 3,
-        "record_count_matches": true,
-        "records_expected": 3,
-        "records_parsed": 3
-      }
+    "protocol": {
+      "measurement_version": 1,
+      "message_comparison": "masked",
+      "profile": "source-formats"
     },
-    {
-      "clustering": {
-        "clusters_from_expected": 2,
-        "clusters_from_parsed": 2,
-        "from_expected_messages": {
-          "gold_pairs": 2,
-          "predicted_pairs": 2,
-          "true_positive": 2
+    "scenarios": [
+      {
+        "clustering": {
+          "clusters_from_expected": 1,
+          "clusters_from_parsed": 1,
+          "from_expected_messages": {
+            "gold_pairs": 2,
+            "predicted_pairs": 6,
+            "true_positive": 2
+          },
+          "from_parsed_records": {
+            "gold_pairs": 2,
+            "predicted_pairs": 6,
+            "true_positive": 2
+          },
+          "gold_groups": 2
         },
-        "from_parsed_records": {
-          "gold_pairs": 2,
-          "predicted_pairs": 2,
-          "true_positive": 2
-        },
-        "gold_groups": 2
+        "format": "laravel",
+        "name": "trailing-context",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 4,
+          "messages_exact": 4,
+          "record_count_matches": true,
+          "records_expected": 4,
+          "records_parsed": 4
+        }
       },
-      "format": "monolog-json",
-      "name": "monolog-message",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 4,
-        "messages_exact": 4,
-        "record_count_matches": true,
-        "records_expected": 4,
-        "records_parsed": 4
-      }
-    },
-    {
-      "clustering": {
-        "clusters_from_expected": 2,
-        "clusters_from_parsed": 2,
-        "from_expected_messages": {
-          "gold_pairs": 1,
-          "predicted_pairs": 1,
-          "true_positive": 1
+      {
+        "clustering": {
+          "clusters_from_expected": 1,
+          "clusters_from_parsed": 1,
+          "from_expected_messages": {
+            "gold_pairs": 1,
+            "predicted_pairs": 3,
+            "true_positive": 1
+          },
+          "from_parsed_records": {
+            "gold_pairs": 1,
+            "predicted_pairs": 3,
+            "true_positive": 1
+          },
+          "gold_groups": 2
         },
-        "from_parsed_records": {
-          "gold_pairs": 1,
-          "predicted_pairs": 1,
-          "true_positive": 1
-        },
-        "gold_groups": 2
+        "format": "laravel",
+        "name": "embedded-json",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 3,
+          "messages_exact": 3,
+          "record_count_matches": true,
+          "records_expected": 3,
+          "records_parsed": 3
+        }
       },
-      "format": "monolog-json",
-      "name": "monolog-context",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 3,
-        "messages_exact": 3,
-        "record_count_matches": true,
-        "records_expected": 3,
-        "records_parsed": 3
-      }
-    },
-    {
-      "clustering": {
-        "clusters_from_expected": 2,
-        "clusters_from_parsed": 2,
-        "from_expected_messages": {
-          "gold_pairs": 2,
-          "predicted_pairs": 2,
-          "true_positive": 2
+      {
+        "clustering": {
+          "clusters_from_expected": 2,
+          "clusters_from_parsed": 2,
+          "from_expected_messages": {
+            "gold_pairs": 2,
+            "predicted_pairs": 2,
+            "true_positive": 2
+          },
+          "from_parsed_records": {
+            "gold_pairs": 2,
+            "predicted_pairs": 2,
+            "true_positive": 2
+          },
+          "gold_groups": 2
         },
-        "from_parsed_records": {
-          "gold_pairs": 2,
-          "predicted_pairs": 2,
-          "true_positive": 2
-        },
-        "gold_groups": 2
+        "format": "monolog-json",
+        "name": "monolog-message",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 4,
+          "messages_exact": 4,
+          "record_count_matches": true,
+          "records_expected": 4,
+          "records_parsed": 4
+        }
       },
-      "format": "laravel",
-      "name": "multiline",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 4,
-        "messages_exact": 4,
-        "record_count_matches": true,
-        "records_expected": 4,
-        "records_parsed": 4
-      }
-    },
-    {
-      "clustering": {
-        "clusters_from_expected": 2,
-        "clusters_from_parsed": 2,
-        "from_expected_messages": {
-          "gold_pairs": 1,
-          "predicted_pairs": 1,
-          "true_positive": 1
+      {
+        "clustering": {
+          "clusters_from_expected": 2,
+          "clusters_from_parsed": 2,
+          "from_expected_messages": {
+            "gold_pairs": 1,
+            "predicted_pairs": 1,
+            "true_positive": 1
+          },
+          "from_parsed_records": {
+            "gold_pairs": 1,
+            "predicted_pairs": 1,
+            "true_positive": 1
+          },
+          "gold_groups": 2
         },
-        "from_parsed_records": {
-          "gold_pairs": 1,
-          "predicted_pairs": 1,
-          "true_positive": 1
-        },
-        "gold_groups": 2
+        "format": "monolog-json",
+        "name": "monolog-context",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 3,
+          "messages_exact": 3,
+          "record_count_matches": true,
+          "records_expected": 3,
+          "records_parsed": 3
+        }
       },
-      "format": "monolog-json",
-      "name": "escaped-quotes",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 3,
-        "messages_exact": 3,
-        "record_count_matches": true,
-        "records_expected": 3,
-        "records_parsed": 3
-      }
-    },
-    {
-      "clustering": {
-        "clusters_from_expected": 2,
-        "clusters_from_parsed": 2,
-        "from_expected_messages": {
-          "gold_pairs": 1,
-          "predicted_pairs": 1,
-          "true_positive": 1
+      {
+        "clustering": {
+          "clusters_from_expected": 2,
+          "clusters_from_parsed": 2,
+          "from_expected_messages": {
+            "gold_pairs": 2,
+            "predicted_pairs": 2,
+            "true_positive": 2
+          },
+          "from_parsed_records": {
+            "gold_pairs": 2,
+            "predicted_pairs": 2,
+            "true_positive": 2
+          },
+          "gold_groups": 2
         },
-        "from_parsed_records": {
-          "gold_pairs": 1,
-          "predicted_pairs": 1,
-          "true_positive": 1
-        },
-        "gold_groups": 2
+        "format": "laravel",
+        "name": "multiline",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 4,
+          "messages_exact": 4,
+          "record_count_matches": true,
+          "records_expected": 4,
+          "records_parsed": 4
+        }
       },
-      "format": "monolog-json",
-      "name": "broken-json",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 3,
-        "messages_exact": 3,
-        "record_count_matches": true,
-        "records_expected": 3,
-        "records_parsed": 3
-      }
-    },
-    {
-      "clustering": {
-        "clusters_from_expected": 2,
-        "clusters_from_parsed": 2,
-        "from_expected_messages": {
-          "gold_pairs": 1,
-          "predicted_pairs": 1,
-          "true_positive": 1
+      {
+        "clustering": {
+          "clusters_from_expected": 2,
+          "clusters_from_parsed": 2,
+          "from_expected_messages": {
+            "gold_pairs": 1,
+            "predicted_pairs": 1,
+            "true_positive": 1
+          },
+          "from_parsed_records": {
+            "gold_pairs": 1,
+            "predicted_pairs": 1,
+            "true_positive": 1
+          },
+          "gold_groups": 2
         },
-        "from_parsed_records": {
-          "gold_pairs": 1,
-          "predicted_pairs": 1,
-          "true_positive": 1
-        },
-        "gold_groups": 2
+        "format": "monolog-json",
+        "name": "escaped-quotes",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 3,
+          "messages_exact": 3,
+          "record_count_matches": true,
+          "records_expected": 3,
+          "records_parsed": 3
+        }
       },
-      "format": "laravel",
-      "name": "nested-context",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 3,
-        "messages_exact": 3,
-        "record_count_matches": true,
-        "records_expected": 3,
-        "records_parsed": 3
-      }
-    },
-    {
-      "clustering": {
-        "clusters_from_expected": 1,
-        "clusters_from_parsed": 1,
-        "from_expected_messages": {
-          "gold_pairs": 6,
-          "predicted_pairs": 6,
-          "true_positive": 6
+      {
+        "clustering": {
+          "clusters_from_expected": 2,
+          "clusters_from_parsed": 2,
+          "from_expected_messages": {
+            "gold_pairs": 1,
+            "predicted_pairs": 1,
+            "true_positive": 1
+          },
+          "from_parsed_records": {
+            "gold_pairs": 1,
+            "predicted_pairs": 1,
+            "true_positive": 1
+          },
+          "gold_groups": 2
         },
-        "from_parsed_records": {
-          "gold_pairs": 6,
-          "predicted_pairs": 6,
-          "true_positive": 6
-        },
-        "gold_groups": 1
+        "format": "monolog-json",
+        "name": "broken-json",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 3,
+          "messages_exact": 3,
+          "record_count_matches": true,
+          "records_expected": 3,
+          "records_parsed": 3
+        }
       },
-      "format": "laravel",
-      "name": "whitespace",
-      "parser": {
-        "message_mismatches": [],
-        "messages_compared": 4,
-        "messages_exact": 4,
-        "record_count_matches": true,
-        "records_expected": 4,
-        "records_parsed": 4
+      {
+        "clustering": {
+          "clusters_from_expected": 2,
+          "clusters_from_parsed": 2,
+          "from_expected_messages": {
+            "gold_pairs": 1,
+            "predicted_pairs": 1,
+            "true_positive": 1
+          },
+          "from_parsed_records": {
+            "gold_pairs": 1,
+            "predicted_pairs": 1,
+            "true_positive": 1
+          },
+          "gold_groups": 2
+        },
+        "format": "laravel",
+        "name": "nested-context",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 3,
+          "messages_exact": 3,
+          "record_count_matches": true,
+          "records_expected": 3,
+          "records_parsed": 3
+        }
+      },
+      {
+        "clustering": {
+          "clusters_from_expected": 1,
+          "clusters_from_parsed": 1,
+          "from_expected_messages": {
+            "gold_pairs": 6,
+            "predicted_pairs": 6,
+            "true_positive": 6
+          },
+          "from_parsed_records": {
+            "gold_pairs": 6,
+            "predicted_pairs": 6,
+            "true_positive": 6
+          },
+          "gold_groups": 1
+        },
+        "format": "laravel",
+        "name": "whitespace",
+        "parser": {
+          "message_mismatches": [],
+          "messages_compared": 4,
+          "messages_exact": 4,
+          "record_count_matches": true,
+          "records_expected": 4,
+          "records_parsed": 4
+        }
       }
-    }
-  ]
+    ],
+    "schema_version": 1
+  },
+  "payload_sha256": "3c797d38da67ad8dc28fb21c8a13c380b1f5501a2c9ef37bccc6fac611f48acf",
+  "review": "REVIEW_PENDING"
 }

@@ -15,13 +15,13 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::{Value, json};
 
 use super::dataset::{CaseKind, Dataset};
 use super::metrics::{self, Ratio};
 use super::ordering::ORDERING_VERSION;
+pub use super::provenance::{canonical, environment, settings_json};
 use super::runner::{self, RunResult};
 use super::sha256::sha256_hex;
 use crate::drain::Settings;
@@ -74,25 +74,6 @@ fn metric(run: &RunResult, name: &str) -> Ratio {
         "cannot_link" => run.case_rate(CaseKind::CannotLink),
         _ => unreachable!("unknown metric {name}"),
     }
-}
-
-/// The engine settings in a payload. `semantic_codes` and `structured_context` are written only
-/// when they are on, so the payload of the default engine is the same as before the settings
-/// existed.
-pub fn settings_json(settings: &Settings) -> Value {
-    let mut value = json!({
-        "prefix_depth": settings.prefix_depth,
-        "similarity_threshold": settings.similarity_threshold,
-        "max_children": settings.max_children,
-        "flexible_threshold": settings.flexible_threshold,
-    });
-    if settings.semantic_codes {
-        value["semantic_codes"] = json!(true);
-    }
-    if settings.structured_context {
-        value["structured_context"] = json!(true);
-    }
-    value
 }
 
 /// Exactness and template hits per family and per tag (a group counts under every tag any of
@@ -347,37 +328,6 @@ pub fn dataset_json(dataset: &Dataset) -> Value {
         "splits": dataset.splits.iter().map(|s| json!({
             "name": s.name, "sha256": s.sha256, "records": s.records.len(), "groups": s.group_count(),
         })).collect::<Vec<_>>(),
-    })
-}
-
-/// Compact JSON of the payload: the bytes the digest and the determinism check use.
-pub fn canonical(payload: &Value) -> String {
-    serde_json::to_string(payload).expect("JSON values serialize")
-}
-
-fn command_output(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
-        .args(args)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-}
-
-/// Where and with what the report was made. Not deterministic, not in the payload.
-pub fn environment(profile: &str) -> Value {
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
-    json!({
-        "commit": command_output("git", &["rev-parse", "HEAD"]),
-        "dirty": command_output("git", &["status", "--porcelain"]).map(|s| !s.is_empty()),
-        "rustc": command_output(&rustc, &["-V"]),
-        "os": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
-        "debug_assertions": cfg!(debug_assertions),
-        "profile": profile,
     })
 }
 
