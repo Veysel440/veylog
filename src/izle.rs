@@ -43,6 +43,7 @@
 //! `Goruntu` üretir, onu `tui::live` gösterir. Okuma, döndürme, sessizlik ve pencere kuralları
 //! aynıdır.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(any(unix, test))]
 use std::fs;
@@ -56,7 +57,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::datetime::format_duration_full;
 use crate::depo::{Depo, DepoAyarlari};
 use crate::filtre::Filtre;
-use crate::kayit::{KayitToplayici, SatirSayilari, yarim_json_satiri};
+use crate::kayit::{KayitToplayici, SatirSayilari};
 use crate::komut_satiri::{Izleme, Secenekler};
 use crate::lang::{self, Lang};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SATIR_SINIRI, YenidenOkuyucu};
@@ -209,9 +210,9 @@ impl SatirTamponu {
         satir(&metin, bas);
     }
 
-    /// Bekleyen satır yazılmakta olan bir JSON kaydı mı?
-    fn yarim_json(&self) -> bool {
-        !self.kesildi && yarim_json_satiri(&String::from_utf8_lossy(&self.bekleyen))
+    /// Satır sonu gelmemiş, kesilmemiş satır.
+    fn bekleyen_satir(&self) -> Option<Cow<'_, str>> {
+        (self.bekleyen_var() && !self.kesildi).then(|| String::from_utf8_lossy(&self.bekleyen))
     }
 
     /// Satır sonu gelmemiş baytlar bekliyor mu?
@@ -861,7 +862,12 @@ impl<'a> Izleyici<'a> {
         if !(self.toplayici.bekliyor() || self.tampon.bekleyen_var()) || sessiz < self.aralik {
             return;
         }
-        if sessiz < self.aralik.saturating_mul(YARIM_BEKLEME) && self.tampon.yarim_json() {
+        let yarim = sessiz < self.aralik.saturating_mul(YARIM_BEKLEME)
+            && self
+                .tampon
+                .bekleyen_satir()
+                .is_some_and(|satir| self.toplayici.yarim_json_mu(&satir));
+        if yarim {
             self.toplayici.bitir(&mut self.depo);
         } else {
             self.bitir();
@@ -1578,6 +1584,43 @@ mod testler {
         izleyici.isle(satir.as_bytes());
         sus(&mut izleyici, 150);
         assert_eq!(izleyici.kayit_sayisi(), 4);
+    }
+
+    /// Satır hangi baytından bölünürse bölünsün, arada sessizlik de olsa, sonuç satırın bir
+    /// kerede okunmasıyla aynıdır.
+    #[test]
+    fn json_satiri_her_baytindan_bolunebilir() {
+        let secenekler = secenekler(&["--izle", "--aralik", "100ms", "deneme.log"]);
+        let yazilan = Yazilan::default();
+        let tam = r#"{"message":"Ö\u001b[1m","context":{"a":[null,true,-1.5e3,{}],"b":false},"level":400,"level_name":"ERROR","channel":"l","datetime":"2026-10-24T10:00:00+00:00"}"#;
+        for (once, onu) in [
+            ("", ""),
+            (tam, ""),
+            (tam, tam),
+            (tam, r#"{"message":"bir"#),
+            (tam, r#"{"message":"bir","context":{},"le"#),
+            (tam, "PHP Warning: foo"),
+            ("", "foo "),
+            ("[2026-10-24 10:00:00] l.INFO: metin", r#"{"message":"bir"#),
+        ] {
+            let bas = format!("{once}\n{onu}");
+            let butun = format!("{bas}{tam}\n");
+            let (beklenen, sayilar) = crate::kayit::deneme::topla(&butun);
+            for bolme in bas.len() + 1..butun.len() - 1 {
+                let mut izleyici = izleyici(&secenekler, &yazilan);
+                izleyici.isle(&butun.as_bytes()[..bolme]);
+                izleyici.son_veri = Instant::now() - Duration::from_millis(150);
+                izleyici.sessizligi_denetle();
+                izleyici.isle(&butun.as_bytes()[bolme..]);
+                izleyici.bitir();
+                let yer = String::from_utf8_lossy(&butun.as_bytes()[bas.len()..bolme]);
+                // Sessizlikte tamamlanan kaydın ardından gelen metin devam değil yetimdir
+                let say = |s: SatirSayilari| (s.satir, s.kayit, s.devam + s.yetim);
+                let bulunan = izleyici.toplayici.sayilar();
+                assert_eq!(say(bulunan), say(sayilar), "{onu} | {yer}");
+                assert_eq!(izleyici.kayit_sayisi(), beklenen.len());
+            }
+        }
     }
 
     #[test]

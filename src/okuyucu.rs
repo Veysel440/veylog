@@ -23,7 +23,8 @@ use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use crate::datetime::{DateTime, TimeZone, ZoneConverter};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{
-    Kayit, KayitAlici, KayitBilgisi, KayitToplayici, SatirSayilari, Seviye, kayit_baslangiclari,
+    Baglam, BaslangicTarayici, Kayit, KayitAlici, KayitBilgisi, KayitToplayici, SatirSayilari,
+    Seviye,
 };
 use crate::mask::mask;
 use crate::satir_bicimi::SatirBicimi;
@@ -53,8 +54,10 @@ pub struct SeyrekDizin {
 struct OzelBaslangic {
     /// Kaydın satırındaki yeri: aynı satırda ondan önce başka kayıtlar olabilir.
     parca: u32,
-    /// Bozuk bir JSON kaydının önceki kayıttan aldığı zaman (`KayitToplayici::bozuk_kayittan`).
-    onceki_zaman: Option<String>,
+    /// Satırın geldiği bağlam ve kaydın zamanı: bozuk bir JSON kaydı onu önceki kayıttan alır
+    /// (`KayitToplayici::ortadan`).
+    baglam: Baglam,
+    zaman: String,
 }
 
 impl SeyrekDizin {
@@ -75,7 +78,8 @@ impl SeyrekDizin {
         if bilgi.parca > 0 || kayit.bozuk() {
             let ozel = OzelBaslangic {
                 parca: bilgi.parca,
-                onceki_zaman: kayit.bozuk().then(|| kayit.zaman().to_owned()),
+                baglam: bilgi.baglam,
+                zaman: kayit.zaman().to_owned(),
             };
             self.ozeller.push((sira, ozel));
         }
@@ -261,9 +265,10 @@ pub fn en_yeni_zaman<R: BufRead>(
 ) -> io::Result<Option<DateTime>> {
     let mut okuyucu = SatirOkuyucu::new(girdi);
     let mut cevirici = ZoneConverter::new(dilim);
+    let mut tarayici = BaslangicTarayici::new(bicim);
     let mut en_yeni = None;
     while let Some((satir, _)) = okuyucu.sonraki()? {
-        kayit_baslangiclari(bicim, &satir, |kayit| {
+        tarayici.satir(&satir, |kayit| {
             let (zaman, _) = cevirici.convert(kayit.zaman());
             en_yeni = Some(en_yeni.map_or(zaman, |en_yeni: DateTime| en_yeni.max(zaman)));
         });
@@ -466,8 +471,8 @@ impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<R> {
             self.girdi.seek(SeekFrom::Start(konum))?;
             let mut okuyucu = SatirOkuyucu::konumdan(&mut self.girdi, konum);
             let ozel = self.dizin.ozel(ilk_sira);
-            let mut toplayici = match ozel.and_then(|ozel| ozel.onceki_zaman.as_deref()) {
-                Some(zaman) => KayitToplayici::bozuk_kayittan(self.bicim.clone(), zaman),
+            let mut toplayici = match ozel {
+                Some(ozel) => KayitToplayici::ortadan(self.bicim.clone(), ozel.baglam, &ozel.zaman),
                 None => KayitToplayici::new(self.bicim.clone()),
             };
             // Alanlar ayrı ayrı ödünç alınır: okuyucu girdiyi, arayan çeviriciyi
@@ -796,6 +801,93 @@ mod testler {
                 .all(|sira| bulunan[sira] == kayitlar[*sira].mesaj)
         );
         assert!(!kaynak.degisti());
+    }
+
+    /// Her kaydı ayrı bir blok olarak dizine yazan alıcı.
+    #[derive(Default)]
+    struct HerKayitDizinde {
+        kayitlar: Vec<(String, Seviye, bool, String)>,
+        dizin: SeyrekDizin,
+    }
+
+    impl KayitAlici for HerKayitDizinde {
+        fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+            self.dizin.kaydi_ekle(self.kayitlar.len(), kayit, bilgi);
+            self.kayitlar.push((
+                kayit.mesaj().to_owned(),
+                kayit.seviye(),
+                kayit.bozuk(),
+                kayit.zaman().to_owned(),
+            ));
+        }
+    }
+
+    /// Metin, JSON, yarım ve alıntı satırların rastgele bitiştiği loglarda her kayıt, okumaya
+    /// ondan başlanınca da aynı kayıttır; ön tarama da aynı tam kayıtları görür.
+    #[test]
+    fn her_kayit_kendi_yerinden_yeniden_okunur() {
+        let tam = |no: usize| {
+            format!(
+                r#"{{"message":"tam {no}","context":{{}},"level_name":"ERROR","channel":"l","datetime":"2026-10-24T09:{:02}:{:02}+00:00"}}"#,
+                no / 60 % 60,
+                no % 60
+            )
+        };
+        for tohum in 1..=60_u64 {
+            let mut durum = tohum.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut rastgele = |sinir: usize| {
+                durum ^= durum << 13;
+                durum ^= durum >> 7;
+                durum ^= durum << 17;
+                usize::try_from(durum % sinir as u64).unwrap()
+            };
+            let mut metin = String::new();
+            for no in 0..80 {
+                metin.push_str(&match rastgele(9) {
+                    0..=2 => tam(no),
+                    3 => tam(no)[..1 + rastgele(60)].to_owned(),
+                    4 => format!("\n[2026-10-24 10:00:{:02}] l.ERROR: metin {no}", no % 60),
+                    5 => format!("Payload: {}", tam(no)),
+                    6 => "çöp ".to_owned(),
+                    7 => format!(r#"{{"message":"y","context":{{"a":[{}]}}"#, tam(no)),
+                    _ => r#"{"message":"Unauthenticated."}"#.to_owned(),
+                });
+                metin.push_str(["", "\n", "\n", "\0\0", "\u{feff}"][rastgele(5)]);
+            }
+            let bicim = SatirBicimi::default();
+            let mut alici = HerKayitDizinde::default();
+            oku(metin.as_bytes(), &bicim, &mut alici).unwrap();
+            let kayitlar = alici.kayitlar;
+
+            let mut tarayici = BaslangicTarayici::new(&bicim);
+            let mut tamlar = Vec::new();
+            for satir in metin.lines() {
+                tarayici.satir(satir, |kayit| tamlar.push(kayit.zaman().to_owned()));
+            }
+            let beklenen: Vec<&String> = kayitlar
+                .iter()
+                .filter(|kayit| !kayit.2)
+                .map(|kayit| &kayit.3)
+                .collect();
+            assert_eq!(tamlar.iter().collect::<Vec<_>>(), beklenen, "tohum {tohum}");
+
+            let maskeliler: Vec<String> = kayitlar
+                .iter()
+                .map(|kayit| mask(&kayit.0).into_owned())
+                .collect();
+            let mut kaynak =
+                YenidenOkuyucu::new(Cursor::new(metin.as_bytes()), alici.dizin, None, None);
+            for (sira, kayit) in kayitlar.iter().enumerate() {
+                let istek = OrnekIstegi {
+                    sira,
+                    maskeli: &maskeliler[sira],
+                    seviye: kayit.1,
+                };
+                let bulunan = kaynak.mesajlar(&[istek]).unwrap();
+                assert_eq!(bulunan.get(&sira), Some(&kayit.0), "tohum {tohum}, {sira}");
+            }
+            assert!(!kaynak.degisti());
+        }
     }
 
     #[test]
