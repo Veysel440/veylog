@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { dogrula, karsilastir } from "./bulut.mjs";
 
 const plan = JSON.parse(readFileSync(new URL("./profiller.json", import.meta.url), "utf8")).duman;
-const gorev = { run_id: "duman-202612271200-abcdef", depo: "Veysel440/veylog", profil: "duman", test_sha: "a".repeat(40), taban_sha: "b".repeat(40), betik_sha: "c".repeat(40), kayit_zamani: "2026-12-27T12:00:00Z" };
+const gorev = { run_id: "duman-202612271200-abcdef", depo: "Veysel440/veylog", profil: "duman", test_sha: "a".repeat(40), taban_sha: "b".repeat(40), betik_sha: "c".repeat(40), kayit_zamani: "2026-12-27T12:00:00Z", yer: "github-actions" };
 const ortak = { cpu_sn: 0.1, tepe_rss_mb: 12, satir: 5, drain_kalibi: 5, joker_satiri: 0, joker_kaydi: 0, sinira_ulasti: false, diger_kaydi: 0, degersiz_kayit: 0 };
 
 function gecerli() {
@@ -19,7 +19,7 @@ function gecerli() {
   return {
     durum: { sema: 1, run_id: gorev.run_id, depo: gorev.depo, profil: "duman", test_sha: gorev.test_sha, taban_sha: gorev.taban_sha, betik_sha: gorev.betik_sha, basladi: "2026-12-27T12:05:00Z", bitti: "2026-12-27T12:10:00Z", durum: "COMPLETED", hata: null },
     sonuc: { sema: 1, run_id: gorev.run_id, hacim, dogruluk, testler: [] },
-    ortam: { sema: 1, run_id: gorev.run_id, uzak: true, sistem: "Linux x86_64", dagitim: "Ubuntu 24.04", islemci: "x", cekirdek: 4, ram_mb: 16000, rustc: "rustc 1.101.0", derleme_sn: { taban: 60, test: 60 }, tohum: 1, mantiksal_butce_mb: 536.87 },
+    ortam: { sema: 1, run_id: gorev.run_id, yer: "github-actions", sistem: "Linux x86_64", dagitim: "Ubuntu 24.04", islemci: "x", cekirdek: 4, ram_mb: 16000, rustc: "rustc 1.101.0", derleme_sn: { taban: 60, test: 60 }, tohum: 1, mantiksal_butce_mb: 536.87 },
   };
 }
 function dosyala({ durum, sonuc, ortam }) {
@@ -62,6 +62,7 @@ test("yanlış birim, tutmayan sayı ve beklenmeyen alan reddedilir", () => {
   ret((g) => { g.sonuc.dogruluk[0].korunan = 200; }, /tutmuyor/);
   ret((g) => { g.sonuc.dogruluk[0].komut = "rm -rf /"; }, /beklenmeyen/);
   ret((g) => { g.ortam.cekirdek = 1; }, /ortam/);
+  ret((g) => { g.ortam.yer = "bilinmiyor"; }, /uzak makinede/);
 });
 
 test("eksik, bozuk ya da sonradan değişmiş dosya reddedilir", () => {

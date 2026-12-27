@@ -2,6 +2,7 @@
 """Runs one cloud test and publishes its results (docs/CLOUD-TEST-MIMARISI.md).
 
     python3 kos.py RUN_ID PROFIL TEST_SHA TABAN_SHA
+    python3 kos.py --istek      # the same four, from the message of the checked out commit
 
 Runs only on a remote Linux machine. Builds both commits with the same toolchain, measures them
 in turn on the same synthetic input, and pushes only measurements to the `bulut-sonuclari`
@@ -136,12 +137,12 @@ class Olcum:
 
 
 class Kosu:
-    def __init__(self, run_id, profil, test, taban):
+    def __init__(self, run_id, profil, test, taban, betik):
         self.run_id, self.profil = run_id, profil
         self.surumler = {"taban": taban, "test": test}
         with open(os.path.join(BURASI, "profiller.json")) as dosya:
             self.plan = json.load(dosya)[profil]
-        self.betik_sha = git("rev-parse", "HEAD")
+        self.betik_sha = betik
         # The results commits carry the project's own author, not the machine's default identity
         ad, posta = git("log", "-1", "--format=%an%n%ae", self.betik_sha).split("\n")
         for rol in ("AUTHOR", "COMMITTER"):
@@ -162,7 +163,8 @@ class Kosu:
         return {
             "sema": 1, "run_id": self.run_id, "depo": DEPO, "profil": self.profil,
             "test_sha": self.surumler["test"], "taban_sha": self.surumler["taban"],
-            "betik_sha": self.betik_sha, "basladi": self.basladi, "durum": durum, **ek}
+            "betik_sha": self.betik_sha, "basladi": self.basladi, "durum": durum,
+            "kosu": os.environ.get("GITHUB_RUN_ID"), **ek}
 
     def derle(self):
         subprocess.run(["rustc", "-O", "--edition", "2024", f"{BURASI}/uretec.rs", "-o",
@@ -319,7 +321,9 @@ class Kosu:
                 eslesme = re.search(kalip, dosya.read(), re.M)
             return eslesme[1].strip() if eslesme else "bilinmiyor"
         return {
-            "uzak": os.environ.get("CLAUDE_CODE_REMOTE") == "true",
+            "yer": ("github-actions" if os.environ.get("GITHUB_ACTIONS") == "true" else
+                    "claude-cloud" if os.environ.get("CLAUDE_CODE_REMOTE") == "true" else
+                    "bilinmiyor"),
             "sistem": f"{platform.system()} {platform.machine()}",
             "dagitim": oku("/etc/os-release", r'^PRETTY_NAME="?([^"\n]*)'),
             "islemci": oku("/proc/cpuinfo", r"^model name\s*:\s*(.*)$"),
@@ -379,9 +383,18 @@ class Kosu:
 
 
 def main():
-    if len(sys.argv) != 5:
+    betik = git("rev-parse", "HEAD")
+    if sys.argv[1:] == ["--istek"]:
+        # The request is an empty commit on top of the commit that holds these scripts
+        degerler = git("log", "-1", "--format=%b").split()
+        if git("rev-parse", "HEAD^{tree}") != git("rev-parse", "HEAD^^{tree}"):
+            sys.exit("istek commit'i dosya değiştirmemeli")
+        betik = git("rev-parse", "HEAD^")
+    else:
+        degerler = sys.argv[1:]
+    if len(degerler) != 4:
         sys.exit(__doc__)
-    run_id, profil, test, taban = sys.argv[1:]
+    run_id, profil, test, taban = degerler
     if platform.system() != "Linux":
         sys.exit("Bu betik yalnızca uzak Linux makinesinde çalışır.")
     if not re.fullmatch(r"[a-z0-9-]{8,60}", run_id):
@@ -394,7 +407,7 @@ def main():
     os.makedirs(CALISMA)
     git("worktree", "prune")
     try:
-        basarili = Kosu(run_id, profil, test, taban).kos()
+        basarili = Kosu(run_id, profil, test, taban, betik).kos()
     finally:
         shutil.rmtree(CALISMA, ignore_errors=True)
         git("worktree", "prune")

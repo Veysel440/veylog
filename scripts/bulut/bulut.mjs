@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Bulut testlerinin yerel ucu: görev kaydı, takip, sonuç doğrulama (docs/CLOUD-TEST-MIMARISI.md).
 //
-//   node scripts/bulut/bulut.mjs yeni <profil> <test-ref> <taban-ref>
+//   node scripts/bulut/bulut.mjs yeni <profil> <test-ref> <taban-ref> [--claude]
 //   node scripts/bulut/bulut.mjs baglan <RUN_ID> <oturum-kimliği> [adres]
 //   node scripts/bulut/bulut.mjs izle <RUN_ID>... [--dakika N]
 //   node scripts/bulut/bulut.mjs degerlendir <RUN_ID>
@@ -21,8 +21,10 @@ const BURASI = dirname(fileURLToPath(import.meta.url));
 const SONLU = ["COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "INCONCLUSIVE"];
 const EN_COK_BAYT = 4_000_000;
 
-export const git = (...args) =>
-  execFileSync("git", args, { cwd: BURASI, encoding: "utf8", maxBuffer: EN_COK_BAYT * 2, stdio: ["ignore", "pipe", "pipe"] });
+const calistir = (program, args) =>
+  execFileSync(program, args, { cwd: BURASI, encoding: "utf8", maxBuffer: EN_COK_BAYT * 2, stdio: ["ignore", "pipe", "pipe"] });
+
+const git = (...args) => calistir("git", args);
 
 const bekle = (ms) => new Promise((tamam) => setTimeout(tamam, ms));
 const profiller = (sha) => JSON.parse(git("show", `${sha}:scripts/bulut/profiller.json`));
@@ -55,7 +57,7 @@ function guncelle(yol, id, alanlar) {
 const HACIM = { surum: "s", tur: "s", mb: "n", kaynak: "s", tekrar: "n", uretim_sn: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", bellek_egrisi: "e", bayt: "n", kayit: "n", mb_sn: "n", kayit_sn: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const DOGRULUK = { surum: "s", senaryo: "s", sel_kaydi: "n", kayit: "n", bozuk_satir: "n", nadir: "n", bicim: "s", korunan: "n", kaybolan: "n", precision: "n?", recall: "n", f1: "n", yanlis_pozitif_orani: "n", yanlis_negatif_orani: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
-const ORTAM = { sema: "n", run_id: "s", uzak: "b", sistem: "s", dagitim: "s", islemci: "s", cekirdek: "n", ram_mb: "n", rustc: "s", derleme_sn: "d", tohum: "n", mantiksal_butce_mb: "n" };
+const ORTAM = { sema: "n", run_id: "s", yer: "s", sistem: "s", dagitim: "s", islemci: "s", cekirdek: "n", ram_mb: "n", rustc: "s", derleme_sn: "d", tohum: "n", mantiksal_butce_mb: "n" };
 
 const sayi = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x < 1e15;
 const metin = (x) => typeof x === "string" && x.length <= 200 && !/[\u0000-\u001f]/.test(x);
@@ -94,6 +96,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   const sonuc = ayristir("results.json"), ortam = ayristir("environment.json");
   sema(ortam, ORTAM, "environment.json");
   iste(sonuc.run_id === gorev.run_id && ortam.run_id === gorev.run_id, "dosyaların run_id'si farklı");
+  iste(ortam.yer === gorev.yer, "beklenen uzak makinede çalışmadı");
   iste(ortam.sistem === "Linux x86_64" && ortam.cekirdek >= 2 && ortam.ram_mb >= 4000, "ortam uygun değil");
   for (const ad of ["hacim", "dogruluk", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
 
@@ -163,6 +166,12 @@ const getir = () => git("fetch", "-q", "origin", `+refs/heads/${DAL}:refs/remote
 function dosya(id, ad) {
   try { return git("show", `refs/remotes/origin/${DAL}:${id}/${ad}`); } catch { return undefined; }
 }
+/** GitHub'ın kendi kaydı: bu görevin işi. Sonuç dalından bağımsızdır. */
+function actionsKosusu(id) {
+  const { workflow_runs } = JSON.parse(calistir("gh", ["api", `repos/${DEPO}/actions/runs?branch=bulut-test/${id}&event=push&per_page=5`]));
+  const kosu = workflow_runs.find((k) => k.path.startsWith(".github/workflows/bulut-testi.yml") && k.head_branch === `bulut-test/${id}`);
+  return kosu && { no: String(kosu.id), sha: kosu.head_sha, bitti: kosu.status === "completed", sonuc: kosu.conclusion, adres: kosu.html_url };
+}
 function uzakDurum(id) {
   try {
     const { run_id, durum } = JSON.parse(dosya(id, "status.json"));
@@ -171,7 +180,7 @@ function uzakDurum(id) {
 }
 
 const komutlar = {
-  yeni(yol, [profil, testRef, tabanRef]) {
+  yeni(yol, [profil, testRef, tabanRef, secenek]) {
     const sha = (ref) => git("rev-parse", "--verify", `${ref}^{commit}`).trim();
     const uzakta = (s) => iste(git("branch", "-r", "--contains", s).trim(), `${s.slice(0, 8)} GitHub'da yok: önce gönder`);
     git("fetch", "-q", "origin");
@@ -182,9 +191,16 @@ const komutlar = {
     const zaman = new Date();
     const run_id = `${profil}-${zaman.toISOString().slice(0, 16).replace(/[-:T]/g, "")}-${randomBytes(3).toString("hex")}`;
     const gorevler = oku(yol);
-    gorevler[run_id] = { run_id, depo: DEPO, profil, test_sha, taban_sha, betik_sha, kayit_zamani: zaman.toISOString(), durum: "QUEUED", oturum: null, adres: null, sonuc_yeri: `${DAL}:${run_id}/`, hata: null, deneme: 0, degerlendirildi: null, sonuc_ozeti: null };
+    gorevler[run_id] = { run_id, depo: DEPO, profil, test_sha, taban_sha, betik_sha, kayit_zamani: zaman.toISOString(), yer: secenek === "--claude" ? "claude-cloud" : "github-actions", durum: "QUEUED", oturum: null, adres: null, sonuc_yeri: `${DAL}:${run_id}/`, hata: null, deneme: 0, degerlendirildi: null, sonuc_ozeti: null };
     yaz(yol, gorevler);
     console.log(`RUN_ID ${run_id}`);
+    if (secenek !== "--claude") {
+      // Boş bir istek commit'i, geçici bir dala: çalışma dalı ve dizini değişmez
+      const istek = git("commit-tree", `${betik_sha}^{tree}`, "-p", betik_sha, "-m", `Request ${run_id}`, "-m", `${run_id} ${profil} ${test_sha} ${taban_sha}`).trim();
+      git("push", "-q", "origin", `${istek}:refs/heads/bulut-test/${run_id}`);
+      guncelle(yol, run_id, { istek_sha: istek, deneme: 1 });
+      return;
+    }
     console.log(`git fetch -q origin ${betik_sha} && git checkout -q --detach ${betik_sha} && python3 scripts/bulut/kos.py ${run_id} ${profil} ${test_sha} ${taban_sha}`);
   },
   baglan(yol, [id, oturum, adres]) {
@@ -207,6 +223,8 @@ const komutlar = {
     const gorevler = oku(yol);
     for (const id of kalan) iste(gorevler[id], `kayıtlı görev yok: ${id}`);
     const son = Date.now() + dakika * 60_000;
+    // İşi bitmiş ama durum dosyası gelmemiş bir görev: bir tur daha beklenir, sonra hatadır
+    const bitmis = new Set();
     let gorulen = "", hata = 0;
     while (kalan.size && Date.now() < son) {
       try {
@@ -223,6 +241,17 @@ const komutlar = {
             console.log(`${id} ${durum}`);
             if (durum !== "RUNNING") kalan.delete(id);
           }
+        }
+        for (const id of [...kalan]) {
+          if (oku(yol)[id].yer !== "github-actions") continue;
+          const kosu = actionsKosusu(id);
+          if (!kosu) continue;
+          if (oku(yol)[id].oturum !== kosu.no) guncelle(yol, id, { oturum: kosu.no, adres: kosu.adres });
+          if (!kosu.bitti) continue;
+          if (!bitmis.has(id)) { bitmis.add(id); continue; }
+          guncelle(yol, id, { durum: kosu.sonuc === "cancelled" ? "CANCELLED" : "FAILED", hata: `iş bitti (${kosu.sonuc}), sonuç yok` });
+          console.log(`${id} ${oku(yol)[id].durum} iş bitti (${kosu.sonuc}), sonuç yok`);
+          kalan.delete(id);
         }
         hata = 0;
       } catch (e) {
@@ -242,10 +271,15 @@ const komutlar = {
     iste(gorev, `kayıtlı görev yok: ${id}`);
     if (gorev.degerlendirildi) { console.log(`${id} zaten değerlendirildi (${gorev.degerlendirildi}); yeniden işlenmedi`); process.exit(3); }
     getir();
+    let kosu;
+    if (gorev.yer === "github-actions") kosu = actionsKosusu(id);
     const adlar = ["status.json", "results.json", "environment.json", "summary.md"];
     try {
       const kabul = dogrula(gorev, Object.fromEntries(adlar.map((ad) => [ad, dosya(id, ad)])), profiller(gorev.betik_sha)[gorev.profil], gorevler);
+      if (gorev.yer === "github-actions")
+        iste(kosu && kosu.no === kabul.durum.kosu && kosu.sha === gorev.istek_sha && (!kosu.bitti || kosu.sonuc === "success"), "GitHub'ın iş kaydı sonucu doğrulamıyor");
       guncelle(yol, id, { durum: "COMPLETED", hata: null, basladi: kabul.durum.basladi, bitti: kabul.durum.bitti, degerlendirildi: new Date().toISOString(), sonuc_ozeti: kabul.ozet });
+      if (kosu) try { git("push", "-q", "origin", `:refs/heads/bulut-test/${id}`); } catch { /* dal zaten silinmiş */ }
       console.log(`${id} KABUL EDİLDİ`);
       for (const satir of karsilastir(kabul)) console.log(satir);
     } catch (e) {

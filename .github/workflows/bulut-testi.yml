@@ -1,0 +1,26 @@
+name: Bulut testi
+
+# Yalnızca `scripts/bulut/bulut.mjs yeni` komutunun gönderdiği geçici `bulut-test/<RUN_ID>` dalıyla
+# başlar; ne CI'da ne de PR'larda çalışır (docs/CLOUD-TEST-MIMARISI.md)
+on:
+  push:
+    branches: ["bulut-test/**"]
+
+# Yalnızca `bulut-sonuclari` dalına ölçüm yazmak için
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  olcum:
+    name: Ölçüm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - run: python3 scripts/bulut/kos.py --istek
