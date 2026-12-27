@@ -399,23 +399,39 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
 
 ### Sayfa
 
-- Sayfa bir kilim gibi dokunur ve her parçası bir sayıdır: kenardaki şeritler kayıtların seviyelere
-  dağılımı, `Zaman` sütunundaki iplik grubun ilk kaydından son kaydına kadar geçen süredir.
-  İplik aradaki dağılımı göstermez; `--karsilastir` anı bütün iplikleri kesen dik çizgidir.
-- Kırmızı alanda dosyadaki kayıt, filtreye uyan kayıt, ERROR ve üstü kayıt ve grup sayıları ile
-  seviye dağılımı durur. Arama ve filtre bu sayıları değiştirmez. Komut satırında filtre
-  verilmediyse ilk iki sayı aynıdır ve bir kez yazılır.
-- 1200 piksel ve üstünde seçili grubun ayrıntısı listenin solundaki alanda sabit durur. Daha dar
-  ekranda, baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca
-  listede görünen bir grubu gösterir; kuralların tamamı
-  [tasarım kataloğundadır](tasarim-katalogu.md).
+- Sayfa koyudur ve her seviyenin yumuşak bir rengi vardır. En üstte dosyadaki kayıt, filtreye uyan
+  kayıt, ERROR ve üstü kayıt ve grup sayıları durur. Arama ve filtre bu sayıları değiştirmez;
+  çizelgede filtrenin dışında kalan gruplar solar. Komut satırında filtre verilmediyse ilk iki sayı
+  aynıdır ve bir kez yazılır.
+- `Önce bunlara bakın` kartı, ERROR ve üstü kayıtların kaç grupta toplandığını ve raporun ilk üç
+  grubunu yazar. Sıra komut satırındaki sıradır; `--siralama adet` ile kartın adı `En sık görülenler`,
+  `--siralama yeni` ile `En yeniler` olur.
+- Zaman çizelgesinde her seviyenin bir şeridi vardır; kayıt sayısı ve bütün kayıtlardaki payı adının
+  yanında ve altındadır. Şeritteki her sayı, en yüksek seviyesi o olan bir grubun kayıt sayısıdır:
+  grubun ilk görüldüğü anda durur, çizgi son kayda uzanır ve aradaki dağılımı göstermez. Bir şeritte
+  en çok üç sıra olur; çizilmeyen grupların sayısı şeritte yazar, hepsi listededir. `--karsilastir`
+  anı bütün şeritleri kesen dik çizgidir.
+- Karttaki bir gruba ya da çizelgedeki bir sayıya basmak o grubu listede gösterir; grup arama ya da
+  bir filtre yüzünden gizliyse hepsi sıfırlanır.
+- `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar.
+- 1200 piksel ve üstünde seçili grubun ayrıntısı listenin sağında sabit durur. Daha dar ekranda,
+  baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca listede
+  görünen bir grubu gösterir; kuralların tamamı [tasarım kataloğundadır](tasarim-katalogu.md).
 - Grup tablosu yazıldığı sırayla gelir; `Adet`, `Seviye`, `İlk` ve `Son` başlıkları sıralar,
   ikinci basış yönü çevirir. Eşit satırlar raporun sırasını korur; zamanlar ekranda kısa
   yazılsa da tam tarihle sıralanır.
 - Arama kalıpta, istisnada, dosyada ve fonksiyonda düz metin arar. `I`, `ı`, `İ` ve `i` iki dilde
   de aynı harf sayılır; bir kelimenin hangi dilde olduğu bilinemez.
-- Sayfanın seviye filtresi birebir eşleşir: `ERROR`, en yüksek seviyesi ERROR olan gruplardır.
-  Komut satırındaki `--seviye error` ise ERROR ve üstündeki kayıtları seçer.
+- Seviye düğmeleri birebir eşleşir: `ERROR`, en yüksek seviyesi ERROR olan gruplardır. Komut
+  satırındaki `--seviye error` ise ERROR ve üstündeki kayıtları seçer. Birkaç seviye birlikte
+  seçilebilir. `--karsilastir` ile `Yeni`, `Artan` ve `Kaybolan` düğmeleri de gelir; seviyeyle
+  birlikte seçilince ikisine de uyan gruplar kalır. Düğmedeki sayı, dosyadaki grupların sayısıdır.
+- Çizelgenin üstündeki iki tutamak bir zaman seçer. İlk ve son kaydının arası bu zamana değen gruplar
+  kalır; arada kaydı olmayan bir grup da kalabilir, çünkü dosyada aradaki anlar yoktur. Ölçeğe
+  basmak yakın tutamağı oraya götürür. Tek ana ait raporda tutamak yoktur.
+- `Kopyala`, seçili grubun seviyesini, kalıbını ve ayrıntılarını düz metin olarak panoya alır.
+- Geniş ekranda filtreler listenin solunda durur; liste kayarken arama ve filtreler ekranda kalır. `Ctrl K` aramaya gider, `Esc` aramayı temizler, listede `↑` ve `↓` gruplar arasında gezer.
+- Sayfa koyu temayla açılır; `Açık` ve `Sistem` seçilebilir, seçim saklanmaz.
 - 500'den uzun tablo 500'er satır listelenir; arama ve sıralama yine bütün satırlarla yapılır.
 - `--ilk` dışarıda bırakırsa o satırlar dosyada hiç yoktur; sayfa kaçının olmadığını yazar.
 - JavaScript kapalıyken bütün satırlar ve ayrıntılar görünür, denetimler gizli kalır.

@@ -133,6 +133,7 @@ const rows = () =>
         count: row.cells[0].textContent,
         level: row.cells[1].textContent,
         pattern: row.querySelector("code").textContent,
+        first: row.querySelector("time").dateTime,
         last: row.querySelectorAll("time")[1].dateTime,
         place: row.querySelector(".place").textContent,
       })),
@@ -147,12 +148,18 @@ const search = async (text) => {
   else await press("Delete", 46);
   await sleep(250);
 };
-const level = (name) =>
-  inPage((name) => {
-    const select = document.getElementById("level");
-    select.value = [...select.options].find((option) => option.text === name).value;
-    select.dispatchEvent(new Event("change"));
-  }, name);
+// Presses the buttons until only the ones with these names are on
+const filters = (...names) =>
+  inPage((names) => {
+    for (const chip of document.querySelectorAll(".chips [aria-pressed]"))
+      if ((chip.ariaPressed === "true") !== names.some((name) => chip.textContent.startsWith(name))) chip.click();
+  }, names);
+const setTime = (id, value) =>
+  inPage((id, value) => {
+    const end = document.getElementById(id);
+    end.value = value;
+    end.dispatchEvent(new Event("input"));
+  }, id, value).then(() => sleep(120));
 const order = (key) => click(`#group-table th[data-key="${key}"] button`);
 const sorted = () =>
   inPage(() =>
@@ -160,7 +167,7 @@ const sorted = () =>
       (header) => `${header.dataset.key} ${header.getAttribute("aria-sort")}`,
     ),
   );
-const background = () => inPage(() => getComputedStyle(document.body).backgroundColor);
+const background = () => inPage(() => getComputedStyle(document.documentElement).backgroundColor);
 const overflow = () => inPage(() => document.documentElement.scrollWidth - innerWidth);
 
 // What the panel beside the list says, and which row is marked; null if there is no panel
@@ -174,7 +181,7 @@ const panel = () =>
     for (const name of panel.querySelectorAll("dt")) facts[name.textContent] = name.nextElementSibling.textContent;
     return {
       pattern: panel.querySelector("code")?.textContent ?? "",
-      level: panel.querySelector("#panel-body .level")?.textContent ?? "",
+      level: panel.querySelector("#panel-body > .level")?.textContent ?? "",
       empty: document.getElementById("panel-empty").checkVisibility(),
       facts,
       rows: marked.filter((row) => row.checkVisibility()).map((row) => row.querySelector("code").textContent),
@@ -205,8 +212,8 @@ const manyGroups = (count) =>
     return `[${time}] local.ERROR: Failed {"exception":"[object] (RuntimeException(code: 0): Failed at /var/www/shop/app/Service${at}.php:7)\n[stacktrace]\n${frame}\n"}\n`;
   }).join("");
 
-const LIGHT = "rgb(239, 238, 241)";
-const DARK = "rgb(26, 18, 22)";
+const LIGHT = "rgb(243, 244, 246)";
+const DARK = "rgb(18, 21, 27)";
 const SAMPLE = "ornekler/laravel.log";
 
 const tests = {
@@ -215,10 +222,11 @@ const tests = {
     await system("light");
     await open(report("deploy", ["--lang", "tr", "--all", "--compare", "15:00", SAMPLE]));
     assert.equal(await shown(), "Görünen 24 / 24 grup");
-    // The start of the table is on the first screen
-    assert.ok(await inPage(() => document.querySelector("#group-table tbody tr:nth-child(3)").getBoundingClientRect().bottom < innerHeight));
+    // Where to start, when it came and the first group of the list are on the first screen
+    for (const seen of [".first li:nth-child(3)", ".map", "#group-table tbody tr"])
+      assert.ok(await inPage((seen) => document.querySelector(seen).getBoundingClientRect().bottom < innerHeight, seen), seen);
     await shoot("deploy-light");
-    const fixed = await inPage(() => document.querySelector(".overview").textContent);
+    const fixed = await inPage(() => document.querySelector("header").textContent);
     const added = await inPage(() => {
       const row = [...document.querySelectorAll("#comparison tr")].find((row) => row.textContent.includes("kargo_ucreti"));
       return row.textContent;
@@ -239,7 +247,7 @@ const tests = {
     assert.match((await panelOf(category)).facts.Fonksiyon, /KategoriController->/);
     await shoot("search");
     // The totals are of the report, not of the search
-    assert.equal(await inPage(() => document.querySelector(".overview").textContent), fixed);
+    assert.equal(await inPage(() => document.querySelector("header").textContent), fixed);
 
     await click("#reset");
     assert.equal(await shown(), "Görünen 24 / 24 grup");
@@ -314,14 +322,14 @@ const tests = {
     assert.deepEqual(await names(), ["ten", "two", "also two", "hundred"]);
 
     // ERROR is only ERROR, not CRITICAL; together with the search
-    await level("ERROR");
+    await filters("ERROR");
     assert.deepEqual(await names(), ["two", "also two"]);
     await search("also");
     assert.equal(await shown(), "Showing 1 / 4 groups");
     await click("#reset");
     assert.deepEqual(await names(), start);
     assert.deepEqual(await sorted(), ["level descending"]);
-    assert.equal(await inPage(() => document.getElementById("search").value + document.getElementById("level").value), "");
+    assert.equal(await inPage(() => document.getElementById("search").value + document.querySelectorAll(".chips [aria-pressed=true]").length), "0");
     const other = await open(report("count", ["--sort", "count"], log));
     assert.deepEqual(await sorted(), ["count descending"], other);
   },
@@ -387,7 +395,7 @@ const tests = {
     now = await panel();
     assert.ok(now.empty && now.marked === 0 && now.pattern === "", JSON.stringify(now));
     assert.equal(await inPage(() => document.activeElement.id), "search");
-    await level("WARNING");
+    await filters("WARNING");
     await search("");
     assert.equal((await panel()).level, "WARNING");
     await click("#reset");
@@ -408,7 +416,7 @@ const tests = {
       await panelOf("/SepetHesaplayici.php:88");
       assert.ok((await overflow()) <= 0);
       // The table itself has no second scroll area beside the panel
-      assert.ok(await inPage(() => document.getElementById("group-table").offsetWidth <= document.querySelector("#split .scroll").clientWidth));
+      assert.ok(await inPage(() => document.getElementById("group-table").offsetWidth <= document.getElementById("group-table").parentElement.clientWidth));
     }
     // What is opened on the small screen is what the panel shows later
     await size(390, 844);
@@ -426,22 +434,69 @@ const tests = {
     await sleep(50);
     assert.equal(await inPage(() => document.querySelectorAll("#group-table details[open]").length), 0);
     await size(1440, 900);
+    await sleep(50);
 
     // It stays on the screen with the list, and beside the sections below it
     await inPage(() => document.querySelector("#group-table tbody tr:nth-child(18)").scrollIntoView({ block: "center" }));
     const seen = () =>
       inPage(() => {
         const box = document.querySelector("#panel code").getBoundingClientRect();
-        return box.top >= 0 && box.bottom <= innerHeight && box.right <= document.querySelector("main").getBoundingClientRect().left;
+        return box.top >= 0 && box.bottom <= innerHeight && box.left >= document.querySelector("#group-table").getBoundingClientRect().right;
       });
     assert.ok(await seen());
-    assert.ok(await inPage(() => document.querySelector("#group-table thead th").getBoundingClientRect().top === 0));
+    // The deck is at the top, the titles of the list right under it
+    const edges = () =>
+      inPage(() => [".deck", "#group-table thead th", "#comparison"].map((one) => document.querySelector(one).getBoundingClientRect()).flatMap(({ top, bottom }) => [top, bottom]));
+    const [deck, under, titles] = await edges();
+    assert.equal(deck, 0);
+    assert.ok(Math.abs(titles - under) < 1, `${titles} ${under}`);
+    // They belong to the list and leave with it
     await inPage(() => document.getElementById("comparison").scrollIntoView());
-    assert.ok(await seen());
+    const [, gone, , , comparison] = await edges();
+    assert.ok(gone <= comparison, `${gone} ${comparison}`);
     // On a low screen the field scrolls by itself: the last detail can be reached
     await size(1280, 600);
     await inPage(() => document.querySelector("#panel dl div:last-child").scrollIntoView());
     assert.ok(await inPage(() => document.querySelector("#panel dl div:last-child").getBoundingClientRect().bottom <= innerHeight));
+    await size(1440, 900);
+  },
+
+  async "a number of the chart and a group named at the top show it in the list, also when it is filtered out"() {
+    await size(1440, 900);
+    await system("light");
+    await open(report("chart", ["--lang", "tr", "--all", "--compare", "15:00", SAMPLE]));
+    // As the reader sees it: the number is where it can be pressed
+    const pressed = (group) => click(`.chart a[href="#g${group}"] text`);
+    await pressed(2);
+    await panelOf("/SepetHesaplayici.php:88");
+    assert.ok(await inPage(() => {
+      const box = document.activeElement.getBoundingClientRect();
+      return document.activeElement.matches(".selected summary") && box.top >= 0 && box.bottom <= innerHeight;
+    }));
+    // Filtered out: the filter gives way, or the number would do nothing
+    await search("null");
+    await pressed(0);
+    await panelOf("/HizSiniri.php:22");
+    assert.equal(await shown(), "Görünen 24 / 24 grup");
+    await search("null");
+    await click('.first a[href="#g1"]');
+    await panelOf("/OdemeServisi.php:64");
+    assert.equal(await shown(), "Görünen 24 / 24 grup");
+    // On a small screen the row opens
+    await size(390, 844);
+    await sleep(50);
+    await pressed(2);
+    assert.match(await inPage(() => document.activeElement.parentElement.textContent), /SepetHesaplayici\.php:88/);
+    assert.equal(await inPage(() => document.activeElement.parentElement.open), true);
+    // The numbers do not touch each other there
+    for (const width of [390, 360]) {
+      await size(width, 844);
+      const touching = await inPage(() => {
+        const boxes = [...document.querySelectorAll(".water rect")].map((one) => one.getBoundingClientRect());
+        return boxes.filter((a, at) => boxes.slice(at + 1).some((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length;
+      });
+      assert.equal(touching, 0, `${width}`);
+    }
     await size(1440, 900);
   },
 
@@ -463,6 +518,8 @@ const tests = {
         await panelOf("Service0.php:7");
         await order("first");
         assert.equal((await rows())[0].place, `app/${last}`);
+        // Only the listed rows are in the document: that is what makes sorting fast
+        assert.equal(await inPage(() => document.querySelectorAll("#group-table tbody tr").length), 500);
         await choose(last);
         await panelOf(last);
         await order("first");
@@ -492,22 +549,31 @@ const tests = {
       });
     const ring = () => inPage(() => getComputedStyle(document.activeElement).outlineStyle);
     const path = [];
-    for (let at = 0; at < 9; at += 1) {
+    for (let at = 0; at < 18; at += 1) {
       await tab();
       path.push(await focused());
       assert.equal(await ring(), "solid", path.at(-1));
     }
-    assert.deepEqual(path.slice(0, 8), [
+    assert.deepEqual(path.slice(0, 17), [
       "SELECT theme",
+      "A CRITI",
+      "A ERROR",
+      "A ERROR",
+      "INPUT from",
+      "INPUT to",
       "INPUT search",
-      "SELECT level",
-      "BUTTON reset",
+      "BUTTON CRITI",
+      "BUTTON ERROR",
+      "BUTTON WARNI",
+      "BUTTON NOTIC",
+      "BUTTON INFO ",
+      "BUTTON DEBUG",
       "BUTTON Count",
       "BUTTON Level",
       "BUTTON First",
       "BUTTON Last",
     ]);
-    assert.match(path[8], /^SUMMARY Redis/);
+    assert.match(path[17], /^SUMMARY Redis/);
     // Enter on a pattern fills the panel and the focus stays on the pattern
     await tab();
     await enter();
@@ -550,18 +616,23 @@ const tests = {
         select.value = value;
         select.dispatchEvent(new Event("change"));
       }, value);
-    for (const [scheme, own, other, otherColor] of [
-      ["light", LIGHT, "dark", DARK],
-      ["dark", DARK, "light", LIGHT],
-    ]) {
+    // Dark from the start, whatever the system has
+    for (const [scheme, own] of [["light", LIGHT], ["dark", DARK]]) {
       await system(scheme);
       await open(file);
-      assert.equal(await background(), own);
-      await shoot(`theme-${scheme}`);
-      await choose(other);
-      assert.equal(await background(), otherColor);
+      assert.equal(await background(), DARK);
       await choose("auto");
       assert.equal(await background(), own);
+      await choose("light");
+      assert.equal(await background(), LIGHT);
+    }
+    for (const scheme of ["dark", "light"]) {
+      await choose(scheme);
+      // A filter that is on has colors of its own; the borders change slowly
+      await filters("ERROR", "INFO", "New");
+      await filters("ERROR", "CRITICAL");
+      await sleep(250);
+      await shoot(`theme-${scheme}`);
       // Every text against what is behind it: at least 4.5 to 1
       const weak = await inPage(() => {
         const rgb = (text) => text.match(/[\d.]+/g).map(Number);
@@ -581,22 +652,32 @@ const tests = {
           const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
           if (ratio < 4.5) weak.push(`${element.tagName} ${element.className} ${ratio.toFixed(2)}`);
         }
-        // The borders of the controls, the mark of the selected row and the ring of the focus: 3 to 1
+        // The borders of the controls, the frame of the selected row and the ring of the focus: 3 to 1
         const against = (name, color, element) => {
           const [a, b] = [light(rgb(color).slice(0, 3)), light(behind(element).slice(0, 3))];
           const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
           if (ratio < 3) weak.push(`${name} ${ratio.toFixed(2)}`);
         };
-        for (const control of document.querySelectorAll("input, select, #reset"))
+        for (const control of document.querySelectorAll("#search, select, .chips [aria-pressed=true]"))
           against(`border of ${control.id}`, getComputedStyle(control).borderBottomColor, control.parentElement);
-        const marked = document.querySelector(".selected summary");
-        against("mark", getComputedStyle(marked, "::before").color, marked);
-        // The weave: the thread of every row, and the motif on its ground
-        for (const thread of document.querySelectorAll(".lane line:not([stroke])")) {
-          if (thread.checkVisibility()) against(`thread ${thread.getAttribute("class")}`, getComputedStyle(thread).stroke, thread.parentElement);
+        const marked = document.querySelector(".selected");
+        against("mark of the selected row", getComputedStyle(marked).boxShadow, marked.closest("tbody"));
+        // What is drawn: the numbers in their pills, the lines of the chart, which let a part of
+        // the card through, and the tracks of the rows
+        const card = behind(document.querySelector(".map"));
+        for (const pill of document.querySelectorAll(".water rect")) {
+          const [a, b] = [pill.nextElementSibling, pill].map((one) => light(rgb(getComputedStyle(one).fill)));
+          const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          if (ratio < 4.5) weak.push(`number ${getComputedStyle(pill).fill} ${ratio.toFixed(2)}`);
         }
-        for (const line of document.querySelectorAll("#t-err .ground, #t-crit .ground, #t-note .ground, #t-info .ground, #t-debug .ground"))
-          against(`ground ${line.getAttribute("class")}`, getComputedStyle(line).fill, document.body);
+        for (const line of document.querySelectorAll(".water .run")) {
+          const { stroke, strokeOpacity } = getComputedStyle(line);
+          const mixed = rgb(stroke).map((part, at) => part * strokeOpacity + card[at] * (1 - strokeOpacity));
+          against("line", `rgb(${mixed.join(", ")})`, line.closest(".map"));
+        }
+        for (const track of document.querySelectorAll(".track .run")) {
+          if (track.checkVisibility()) against("track", getComputedStyle(track).stroke, track.closest("td"));
+        }
         for (const element of document.querySelectorAll("#search, .selected summary, #more button")) {
           if (!element.checkVisibility()) continue;
           element.focus({ focusVisible: true });
@@ -609,6 +690,111 @@ const tests = {
     await system("light");
   },
 
+  async "filters: levels together, what the comparison found, a part of the time"() {
+    await size(1440, 900);
+    await open(report("filters", ["--lang", "en", "--all", "--compare", "15:00", SAMPLE]));
+    const reset = () => inPage(() => !document.getElementById("reset").disabled);
+    const dimmed = () => inPage(() => document.querySelectorAll(".water .off").length);
+    assert.deepEqual([await reset(), await dimmed()], [false, 0]);
+    // The numbers on the buttons are those of the list
+    const all = await rows();
+    const named = await inPage(() => [...document.querySelectorAll(".chips [aria-pressed]")].map((chip) => chip.textContent));
+    for (const name of ["CRITICAL", "ERROR", "WARNING", "NOTICE", "INFO", "DEBUG"])
+      assert.ok(named.includes(`${name} ${all.filter((row) => row.level === name).length}`), named.join());
+    assert.ok(named.includes("New 7") && named.includes("Gone 10"), named.join());
+    await click('.chips [data-level="5"]');
+    await click('.chips [data-level="4"]');
+    assert.deepEqual([...new Set((await rows()).map((row) => row.level))], ["CRITICAL", "ERROR"]);
+    assert.ok((await reset()) && (await dimmed()) > 0);
+    await click('.chips [data-change="0"]');
+    assert.equal(await shown(), "Showing 3 / 24 groups");
+    await panelOf("/HizSiniri.php:22");
+    await shoot("filters");
+    await click("#reset");
+    assert.equal(await shown(), "Showing 24 / 24 groups");
+    assert.deepEqual([await reset(), await dimmed()], [false, 0]);
+    assert.equal(await inPage(() => document.activeElement.id), "search");
+    // The time: exactly the groups whose first and last record touch it
+    await setTime("from", 100);
+    await setTime("to", 150);
+    const [from, to] = await inPage(() => document.querySelector("#chosen-time b").textContent.split(" – "));
+    assert.ok(from > "13:40:00" && from < "13:50:00" && to > "16:00:00" && to < "16:15:00", `${from} ${to}`);
+    const touching = all.filter((row) => row.first.slice(11) <= to && row.last.slice(11) >= from).length;
+    assert.ok(touching > 0 && touching < 24);
+    assert.equal((await rows()).length, touching);
+    // The handles stand at the drawn times and cannot pass each other
+    await setTime("from", 180);
+    assert.equal(await inPage(() => document.getElementById("from").value), "150");
+    await shoot("time");
+    await click("#reset");
+    assert.equal(await inPage(() => document.getElementById("chosen-time").checkVisibility()), false);
+    // Without dragging: a press on the scale, and the keyboard
+    const [x, y] = await inPage(() => {
+      document.querySelector(".range").scrollIntoView({ block: "center" });
+      const box = document.querySelector(".range").getBoundingClientRect();
+      return [box.x + box.width * 0.25, box.y + box.height / 2];
+    });
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    assert.ok(Math.abs((await inPage(() => document.getElementById("from").value)) - 47) <= 1);
+    await inPage(() => document.getElementById("to").focus());
+    await press("ArrowLeft", 37);
+    assert.equal(await inPage(() => document.getElementById("to").value), "199");
+    assert.match(await inPage(() => document.getElementById("to").getAttribute("aria-valuetext")), /^18:2\d:\d\d$/);
+    await click("#reset");
+  },
+  async "from group to group with the keyboard, and one group as text"() {
+    await size(1440, 900);
+    await open(report("copy", ["--lang", "en", "--all", SAMPLE]));
+    await press("k", 75, undefined, 2);
+    assert.equal(await inPage(() => document.activeElement.id), "search");
+    await send("Input.insertText", { text: "null" });
+    await sleep(250);
+    await press("ArrowDown", 40);
+    await panelOf("/KategoriController.php:54");
+    await press("ArrowDown", 40);
+    await panelOf("/UrunController.php:72");
+    await press("ArrowDown", 40);
+    await panelOf("/UrunController.php:72");
+    await press("ArrowUp", 38);
+    await panelOf("/KategoriController.php:54");
+    await press("k", 75, undefined, 2);
+    await press("Escape", 27);
+    assert.equal(await shown(), "Showing 24 / 24 groups");
+    await click("#next");
+    await panelOf("not found in application code");
+    await click("#previous");
+    await panelOf("/KategoriController.php:54");
+    await click("#previous");
+    await click("#previous");
+    const copied = async (selector) => {
+      await inPage(() => {
+        window.copied = null;
+        navigator.clipboard.writeText = async (text) => void (window.copied = text);
+      });
+      await click(selector);
+      await sleep(50);
+      assert.equal(await inPage((selector) => document.querySelector(selector).innerText.trim(), selector), "Copied");
+      return inPage(() => window.copied);
+    };
+    const expected = [
+      '[ERROR] Undefined array key "kargo_ucreti"',
+      "Count: 4",
+      "Exception: ErrorException",
+      "File: app/Services/SepetHesaplayici.php:88",
+      "Function: App\\Services\\SepetHesaplayici->toplam",
+      "First: 2026-10-24 15:02:11",
+      "Last: 2026-10-24 16:58:12",
+    ].join("\n");
+    await choose("kargo_ucreti");
+    assert.equal(await copied("#panel .copy"), expected);
+    // On a small screen the button is in the opened row, ready also right after the other one was used
+    await size(390, 844);
+    await sleep(100);
+    assert.equal(await inPage(() => document.querySelector("details[open] .copy").innerText.trim()), "Copy");
+    assert.equal(await copied("details[open] .copy"), expected);
+    await size(1440, 900);
+  },
   async "narrow and wide screens, long text, no location"() {
     const long = "select `a` from `" + "very_long_table_name_".repeat(30) + "` where x = 👩‍💻 " + "word ".repeat(80);
     const log =
@@ -628,7 +814,7 @@ const tests = {
         assert.ok((await overflow()) <= 0, `${file} ${width}`);
         await inPage(() => document.querySelectorAll("details").forEach((details) => (details.open = true)));
         assert.ok((await overflow()) <= 0, `${file} ${width}, open`);
-        await shoot(`${file.split("/").pop().replace(".html", "")}-${width}`);
+        await shoot(`${file.split(/[\\/]/).pop().replace(".html", "")}-${width}`);
       }
     }
     // On a phone the pattern is read without moving the table
@@ -656,7 +842,7 @@ const tests = {
     assert.equal(await inPage(() => document.querySelectorAll("img, code b, script:not(:last-child)").length), 0);
     assert.equal((await rows())[0].pattern, nasty);
     assert.equal((await panel()).pattern, nasty);
-    assert.equal(await inPage(() => document.querySelectorAll("#panel :not(h2, p, code, dl, dt, dd, div, wbr)").length), 0);
+    assert.equal(await inPage(() => document.querySelectorAll("#panel-body :not(p, span, code, i, dl, dt, dd, div, wbr)").length), 0);
     // Even markup that got in could not run: the policy allows one script
     await inPage(() => {
       const script = document.createElement("script");
@@ -694,7 +880,7 @@ const tests = {
     assert.equal(await panel(), null);
     assert.match(await inPage(() => document.querySelector("#group-table details[open]").textContent), /UrunController\.php:72/);
     assert.equal(await background(), "rgb(255, 255, 255)");
-    const controls = await inPage(() => [...document.querySelectorAll("input, select, .tools")].filter((one) => one.checkVisibility()).length);
+    const controls = await inPage(() => [...document.querySelectorAll("input, select, .rail")].filter((one) => one.checkVisibility()).length);
     assert.equal(controls, 0);
     assert.ok(await inPage(() => document.querySelector('[role="status"]').checkVisibility()));
     assert.equal(await shown(), "Showing 2 / 24 groups");

@@ -6,8 +6,8 @@
 //! are words, and the panel the keys act on has its name in brackets under a heavy line. Faint
 //! text is used for lines only. The terminal's own background and palette are kept.
 //!
-//! As in the HTML report the screen is a kilim (`docs/tasarim-katalogu.md`): the woven edge on the
-//! left is the records by level, and every row has a thread from its first record to its last.
+//! As in the HTML report (`docs/tasarim-katalogu.md`) every row has an edge in the color of its
+//! level and a track from its first record to its last, under the times of the scale.
 
 use std::rc::Rc;
 
@@ -36,10 +36,10 @@ const STACKED_DETAIL: u16 = 9;
 /// The unmasked sample is below everything else in the details: while it is shown they take all
 /// but this much of the space, the titles of the columns and a few rows.
 const STACKED_LIST: u16 = 5;
-/// With less room than this for the pattern and the thread there is no thread. It takes a quarter.
-const THREAD_ROOM: usize = 42;
-/// Width of the woven edge with the space after it.
-const EDGE: u16 = 3;
+/// With less room than this for the pattern and the track there is no track. It takes a quarter.
+const TRACK_ROOM: usize = 42;
+/// Width of the edge of a row with the space after it.
+const EDGE: u16 = 2;
 /// The pattern column gives up the time column rather than getting narrower than this.
 const MIN_PATTERN: usize = 20;
 
@@ -115,14 +115,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Mode::Help { from_detail } => help(frame, area, app, from_detail),
         Mode::Detail if !app.docked => detail(frame, area, app, true),
         _ if wide => {
-            let mut list_area = Rect {
+            let list_area = Rect {
                 width: list_width,
                 ..area
             };
-            if rules {
-                edge(frame, &mut list_area, app);
-            }
-            let selected = list(frame, list_area, app);
+            let selected = list(frame, list_area, app, rules);
             let border = Rect {
                 x: area.x + list_width,
                 width: 1,
@@ -132,7 +129,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             let bar = Line::styled(bar, border_style(in_detail));
             let bar = vec![bar; usize::from(border.height)];
             frame.render_widget(Paragraph::new(bar), border);
-            // The selected row reaches the details: one piece of cloth
+            // The selected row reaches the details
             if let Some(y) = selected {
                 // Not `▶`: some terminals draw that one as a picture two cells wide
                 let join = Span::styled("►", SELECTED.remove_modifier(Modifier::DIM));
@@ -153,14 +150,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 STACKED_DETAIL
             };
             let below = cut_bottom(&mut area, height);
-            if !app.sample_shown {
-                edge(frame, &mut area, app);
-            }
-            list(frame, area, app);
+            list(frame, area, app, !app.sample_shown);
             detail(frame, below, app, true);
         }
         _ => {
-            list(frame, area, app);
+            list(frame, area, app, false);
         }
     }
 }
@@ -303,6 +297,14 @@ fn counts(frame: &mut Frame, area: Rect, app: &App) {
             },
         ));
     }
+    // The first to be left out: the other numbers are not on the screen in another form
+    let levels = summary.seviyeler.iter().filter(|(_, count)| *count > 0);
+    let levels: Vec<String> = levels
+        .map(|(level, count)| format!("{} {count}", level.ad()))
+        .collect();
+    if !levels.is_empty() {
+        parts.push((7, levels.join(" · ")));
+    }
     let line = format!(" {}", fit(parts, usize::from(area.width).saturating_sub(1)));
     frame.render_widget(Paragraph::new(line), area);
 }
@@ -384,89 +386,53 @@ fn footer(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(line), area);
 }
 
-/// Takes the woven edge from the left of the area: a stripe for each level, as high as its share
-/// of the records. A level with few records still has a row; if there is no room even for that,
-/// there is no edge.
-fn edge(frame: &mut Frame, area: &mut Rect, app: &App) {
-    let levels = app.summary.seviyeler.iter();
-    let levels: Vec<_> = levels.filter(|(_, count)| *count > 0).collect();
-    let height = usize::from(area.height);
-    if levels.is_empty() || levels.len() > height {
-        return;
-    }
-    let total: usize = levels.iter().map(|(_, count)| count).sum();
-    let free = height - levels.len();
-    let mut lines = Vec::with_capacity(height);
-    let mut records = 0;
-    for (at, &&(level, count)) in levels.iter().enumerate() {
-        records += count;
-        // Every stripe starts with the same row of its motif, also one that has only one row
-        let first = lines.len();
-        while lines.len() < at + 1 + free * records / total {
-            let (even, odd) = motif(level);
-            let stitches = if (lines.len() - first) % 2 == 0 {
-                even
-            } else {
-                odd
-            };
-            lines.push(Line::styled(stitches, cloth_style(level)));
-        }
-    }
-    let width = EDGE.min(area.width);
-    frame.render_widget(Paragraph::new(lines), Rect { width, ..*area });
-    area.x += width;
-    area.width -= width;
-}
-
-/// Two rows of two cells that repeat down the edge.
-fn motif(level: Seviye) -> (&'static str, &'static str) {
-    match level {
-        Seviye::Emergency | Seviye::Alert | Seviye::Critical => ("▛▜", "▙▟"),
-        Seviye::Error => ("▚▞", "▞▚"),
-        Seviye::Warning => ("▟▙", "▀▀"),
-        Seviye::Notice => ("╋╋", "╋╋"),
-        Seviye::Info => ("▘▗", "▗▘"),
-        Seviye::Debug => ("━━", "  "),
-    }
-}
-
-fn cloth_style(level: Seviye) -> Style {
-    match level {
-        Seviye::Notice => Style::new().fg(Color::Cyan),
-        Seviye::Info => Style::new().fg(Color::Blue),
-        _ => level_style(level),
-    }
-}
-
-/// The thread of a row: what is before it, the thread, what is after it. `share`: where its first
-/// and last records are between the first and the last record of all, from 0 to 1.
-fn thread(level: Seviye, share: [f64; 2], width: usize) -> [String; 3] {
-    let [start, end] = share.map(|share| (share * (width - 1) as f64).round() as usize);
-    let stitches = match level {
-        Seviye::Emergency | Seviye::Alert | Seviye::Critical => ['█', '█'],
-        Seviye::Error => ['▚', '▞'],
-        Seviye::Warning => ['▄', '▀'],
-        Seviye::Notice => ['╋', '━'],
-        Seviye::Info => ['━', '━'],
-        Seviye::Debug => ['╍', '╍'],
-    };
-    // A moment is a knot, not a piece of the pattern
-    let body = if start == end {
-        "◆".to_owned()
+/// Only warnings and what is severe stand out at the edge; the word of the level is always next to it.
+fn edge_style(level: Seviye) -> Style {
+    if level >= Seviye::Warning {
+        level_style(level)
     } else {
-        (start..=end).map(|at| stitches[at % 2]).collect()
+        DIM
+    }
+}
+
+/// The track of a row: what is before it, the track, what is after it. `share`: where its first
+/// and last records are between the first and the last record of all, from 0 to 1.
+fn track(share: [f64; 2], width: usize) -> [String; 3] {
+    let [start, end] = share.map(|share| (share * (width - 1) as f64).round() as usize);
+    let body = match end - start {
+        0 => "●".to_owned(),
+        length => format!("●{}●", "━".repeat(length - 1)),
     };
     ["·".repeat(start), body, "·".repeat(width - 1 - end)]
 }
 
-/// Draws the rows; returns the line the selected one is on.
-fn list(frame: &mut Frame, mut area: Rect, app: &mut App) -> Option<u16> {
+/// The title of the tracks: the hours at both ends of the scale. Only if all of it is one day and
+/// there is room for both.
+fn scale_title(range: Option<(DateTime, DateTime)>, width: usize) -> String {
+    match range {
+        Some((first, last)) if width >= 12 && first.same_day(last) => {
+            let [first, last] = [first, last].map(|time| time.to_string()[11..16].to_owned());
+            format!("{first}{last:>rest$}", rest = width - 5)
+        }
+        _ => lang::pick("İlk → son", "First → last").to_owned(),
+    }
+}
+
+/// Draws the rows, with an edge in the colors of their levels if there is room (`edged`);
+/// returns the line the selected one is on.
+fn list(frame: &mut Frame, mut area: Rect, app: &mut App, edged: bool) -> Option<u16> {
     if app.visible.is_empty() {
         message(frame, area, &empty_text(app));
         return None;
     }
     let summary = Rc::clone(&app.summary);
     let rows = &summary.analiz.satirlar;
+    let mut edge = Rect {
+        width: if edged { EDGE.min(area.width) } else { 0 },
+        ..area
+    };
+    area.x += edge.width;
+    area.width -= edge.width;
     let width = usize::from(area.width);
     // As wide as the largest count of the report: the columns do not move while scrolling
     let largest = rows.iter().map(|row| row.adet).max().unwrap_or(0);
@@ -481,7 +447,7 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) -> Option<u16> {
     let fixed = 2 + count + 2 + level + 2;
     let time = (fixed + display.genislik() + 2 + MIN_PATTERN <= width).then(|| display.genislik());
     let room = width.saturating_sub(fixed + display.genislik() + 2);
-    let lane = (room >= THREAD_ROOM).then(|| (room / 4).min(24));
+    let lane = (room >= TRACK_ROOM).then(|| (room / 4).min(24));
     let range = summary.zaman_araligi;
     let (start, end) = range.map_or((0, 0), |(first, last)| {
         (first.epoch_seconds(), last.epoch_seconds())
@@ -500,16 +466,23 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) -> Option<u16> {
             header += &format!("{:<time$}  ", lang::pick("Son", "Last"));
         }
         if let Some(lane) = lane {
-            header += &format!("{:<lane$}  ", lang::pick("İlk → son", "First → last"));
+            header += &format!("{:<lane$}  ", scale_title(range, lane));
         }
         header += lang::pick("Kalıp", "Pattern");
         frame.render_widget(
             Paragraph::new(Line::styled(header, BOLD)),
             cut_top(&mut area, 1),
         );
+        cut_top(&mut edge, 1);
     }
     let height = usize::from(area.height);
     app.fit_list(height);
+    // The highlight of the selected row does not cover them
+    let on_screen = app.visible.iter().skip(app.list_top).take(height);
+    let levels = on_screen.map(|&index| rows[index].seviye);
+    let edges = levels.map(|level| Line::styled("▌", edge_style(level)));
+    let edges: Vec<Line> = edges.collect();
+    frame.render_widget(Paragraph::new(edges), edge);
     let lines: Vec<Line> = app
         .visible
         .iter()
@@ -538,12 +511,11 @@ fn list(frame: &mut Frame, mut area: Rect, app: &mut App) -> Option<u16> {
                 used += time + 2;
             }
             if let Some(lane) = lane {
-                let [before, body, after] =
-                    thread(row.seviye, [share(row.ilk), share(row.son)], lane);
+                let [before, body, after] = track([share(row.ilk), share(row.son)], lane);
                 let (line, body_style) = if selected {
                     (Style::new(), Style::new())
                 } else {
-                    (DIM, cloth_style(row.seviye))
+                    (DIM, Style::new())
                 };
                 spans.push(Span::styled(before, line));
                 spans.push(Span::styled(body, body_style));

@@ -6,6 +6,28 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- New design for the HTML report and `--tui`, made for reading: a quiet desk in three columns instead
+  of a kilim (`docs/tasarim-katalogu.md`). Every level has a soft color, a word and a shape. The
+  report opens with the totals, the first three groups to look at with the number of severe records,
+  and a timeline: a lane for every level with its share of the records, and every group as a number
+  where it was first seen. Pressing a group or a number goes to its row. In the list the message
+  comes first, in a larger type and up to three lines, with its placeholders set apart; with
+  `--compare` the groups that are new, increased or gone are marked. On a phone every group is a
+  small page instead of a row that has to be moved sideways. The details of the selected group are
+  to the right of the list. The page is dark unless the reader chooses the light theme or the
+  system's. In `--tui` every row starts with an edge, in a color from WARNING on,
+  instead of a strip with the shares of all levels, the numbers of the levels are above the list
+  where there is room, and the title of the tracks has the hours at both ends of the range. The keys
+  and the other formats do not change.
+- The HTML report does more: buttons for the levels, of which several can be on, and with `--compare`
+  for the new, increased and gone groups; two handles on the timeline that choose a time; `Copy` for
+  the selected group as text; the search and the filters stay beside the list on a wide screen;
+  `Ctrl K` for the search and `↑` `↓` from group to group.
+- Sorting the page of a report with 20,000 groups takes about 0.01 seconds instead of 0.4: only the
+  listed rows stay in the document.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added
