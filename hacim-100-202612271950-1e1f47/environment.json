@@ -1,0 +1,17 @@
+{
+ "cekirdek": 4,
+ "dagitim": "Ubuntu 24.04.5 LTS",
+ "derleme_sn": {
+  "taban": 43.7,
+  "test": 42.7
+ },
+ "islemci": "AMD EPYC 9V74 80-Core Processor",
+ "mantiksal_butce_mb": 536.87,
+ "ram_mb": 16760,
+ "run_id": "hacim-100-202612271950-1e1f47",
+ "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+ "sema": 1,
+ "sistem": "Linux x86_64",
+ "tohum": 20261227,
+ "yer": "github-actions"
+}
