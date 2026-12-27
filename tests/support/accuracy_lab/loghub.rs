@@ -170,7 +170,7 @@ pub fn measure(data: &Labeled, settings: &Settings) -> Scores {
     let messages: Vec<&str> = data.messages.iter().map(String::as_str).collect();
     let run = adapter::run(&messages, settings);
     let patterns: Vec<String> = run
-        .patterns
+        .shown
         .iter()
         .map(|pattern| corrected(&NAMES.replace_all(pattern, "<*>")))
         .collect();

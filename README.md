@@ -577,9 +577,9 @@ Patterns: 11 distinct messages → 11 after masking → 6 Drain patterns (thresh
       2  WARNING    09:02:40  09:05:40  Sipariş <NUM> durumu <*> olarak kaldı
                                         sample: Sipariş 1051 durumu ORDER_PENDING olarak kaldı
                                         values: ORDER_PENDING ×1, ORDER_FAILED ×1
-      2  WARNING    09:06:18  09:06:19  Undefined array key <*>
+      2  WARNING    09:06:18  09:06:19  Undefined array key "<*>"
                                         sample: Undefined array key "kargo_ucreti"
-                                        values: "kargo_ucreti" ×1, "indirim" ×1
+                                        values: kargo_ucreti ×1, indirim ×1
       4  INFO       09:00:03  09:01:12  İş tamamlandı: <*>
                                         sample: İş tamamlandı: App\Jobs\FaturaGonder
                                         values: App\Jobs\FaturaGonder ×2, App\Jobs\EpostaGonder ×1,
@@ -711,8 +711,9 @@ laravel.log
    `<*>`. The similarity threshold relaxes in three cases: differences with digits on both
    sides (`120ms`, `95ms`), two code-like values of the same shape (`ORDER_CREATED`,
    `ORDER_FAILED`), and a position that takes more than 100 different ordinary words in the
-   same leaf (such as user names). The most frequent values of every `<*>` position are
-   counted for the report.
+   same leaf (such as user names). Messages with nothing but a masked value in common, or with
+   different HTTP methods, never merge. A key or punctuation that every value has stays in the
+   pattern (`user=<*>,`), and the most frequent values of every `<*>` are counted for the report.
 4. **Fingerprinting.** The exception class, the first frame in application code and the
    function enclosing it are extracted from the stack trace, a simplified version of what
    error trackers such as [Sentry](https://docs.sentry.io/concepts/data-management/event-grouping/)

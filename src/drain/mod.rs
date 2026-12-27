@@ -29,8 +29,9 @@
 //!
 //! 1. The message is split into tokens at whitespace.
 //! 2. The number of tokens chooses the branch in the first layer of the tree.
-//! 3. The tree is descended by the first `prefix_depth` tokens. Tokens with a digit in them, and
-//!    new tokens arriving at a node that is full, go to the shared `<*>` branch.
+//! 3. The tree is descended by the first `prefix_depth` tokens. Tokens with a digit or a masked
+//!    value in them, and new tokens arriving at a node that is full, go to the shared `<*>`
+//!    branch.
 //! 4. The most similar cluster in the leaf reached is found. If the similarity passes the
 //!    threshold, the message joins that cluster; otherwise a new cluster is opened.
 //! 5. The positions where the joining message and the pattern differ become `<*>`.
@@ -66,9 +67,15 @@
 //! The relaxed threshold has two limits. Variable positions are not looked for in single-token
 //! messages: there the position is the message itself, and all one-word messages
 //! (`Unauthenticated.`, `payment.failed`) sit in the same leaf; more than a hundred different
-//! event names do not make them variable. And a merge that keeps none of the tokens only happens
-//! if every difference has a digit on both sides: two messages whose only foothold is a variable
-//! position do not merge.
+//! event names do not make them variable. And a merge needs a foothold: an equal token that is a
+//! word. A masked value or punctuation is not one, `onExtend <NUM>` and `onStandUp <NUM>` are
+//! different events. Without a common word, messages merge only if every difference has a digit on
+//! both sides, or if every difference has one or is at a variable position and at least one token
+//! is equal (`alice <NUM>` and `bob <NUM>`, after a hundred names).
+//!
+//! **HTTP methods.** Two messages with different methods at the same position never merge
+//! (`shape::http_method`): in an access log eight of ten tokens are equal, and `GET` and `DELETE`
+//! are still not the same event.
 //!
 //! The thresholds of the clusters can thus differ. A message joins the most similar of the
 //! clusters that pass their threshold: even if the most similar cluster does not pass, another one
@@ -78,7 +85,8 @@
 //! **Wildcard.** The wildcard in patterns is an internal marker that contains spaces. Tokens are
 //! split at whitespace, so it is never mistaken for a token: a `<*>` written in a message is an
 //! ordinary word, and identical messages merge. When a pattern is shown, the wildcard is written
-//! as `<*>`.
+//! as `<*>`, inside the text all its tokens share: `user=<*>,` (`Cluster::shown`). Clustering knows
+//! nothing of that text; for it a wildcard is a whole token.
 //!
 //! **Order and cache.** Drain depends on order: the same message can join one cluster at the start
 //! of the log and another cluster at the end (if a more similar cluster was opened in between).
@@ -104,12 +112,12 @@ mod similarity;
 mod tests;
 mod tree;
 
-pub use cluster::Cluster;
-pub use shape::token_core;
+pub use cluster::{Cluster, Wildcard};
+pub use shape::has_word;
 
 use cluster::{TokenCodes, token_bounds};
 use shape::has_digit;
-use similarity::{Candidate, Probe, Shapes, compare, digit_bits, passes_threshold};
+use similarity::{Probe, Shapes, compare, digit_bits, passes_threshold};
 use tree::{
     LeafPath, Marks, Node, PROBE_FROM, PROBE_TOKENS, Position, branch_key, hash_token,
     pattern_marks,
@@ -681,24 +689,25 @@ impl Drain {
         let mut best: Option<(usize, (usize, usize))> = None;
         let mut shapes = Shapes::new(tokens, self.settings.structured_context);
         let digits = digit_bits(tokens);
-        let rows: Vec<Candidate> = if marks.is_empty() {
-            (0..candidates.len())
-                .map(|row| Candidate {
-                    row,
-                    most_equal: tokens.len(),
-                    most_wildcards: tokens.len(),
-                })
-                .collect()
-        } else {
+        // Without marks, all of them in order
+        let mut in_order = 0..candidates.len();
+        let mut promising = (!marks.is_empty()).then(|| {
             Probe::new(tokens, positions, &mut shapes, digits).candidates(&self.settings, marks)
-        };
-        for candidate in rows {
-            let row = candidate.row;
-            let most = (candidate.most_equal, candidate.most_wildcards);
-            // The most promising come first: neither this one nor those after it can win
-            if best.is_some_and(|(best_row, key)| (most, best_row) < (key, row)) {
-                break;
-            }
+        });
+        while let Some(row) = match &mut promising {
+            None => in_order.next(),
+            Some(promising) => promising
+                .pop()
+                .map(|candidate| {
+                    let most = (candidate.most_equal(), candidate.most_wildcards());
+                    (candidate.row(), most)
+                })
+                // The most promising come first: neither this one nor those after it can win
+                .filter(|&(row, most)| {
+                    best.is_none_or(|(best_row, key)| (most, best_row) >= (key, row))
+                })
+                .map(|(row, _)| row),
+        } {
             let id = candidates[row];
             if self.settings.detect().any() && !self.compatible(id, tokens, codes) {
                 continue;

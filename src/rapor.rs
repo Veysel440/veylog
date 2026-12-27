@@ -25,7 +25,7 @@ use std::sync::Arc;
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_duration_full};
 use crate::depo::{AltGrup, Depo, DilimSayilari};
-use crate::drain::{Settings, token_core};
+use crate::drain::{Settings, Wildcard};
 use crate::filtre::Filtre;
 use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{
@@ -199,10 +199,12 @@ pub struct KalipSatiri {
 /// farklı değerin daha görüldüğü.
 ///
 /// Değerler depodaki maskeli mesajlardan rapor zamanında sayılır: her farklı maskeli mesaj zaten
-/// bir alt gruptur, ek bellek gerekmez. Belirtecin cümleden gelen ayraç ve noktalaması
-/// (`drain::token_core`) değere katılmaz: `(Ayşe,` değeri `Ayşe`dir. Kategorik bir konumun (`drain` modülündeki "aynı
-/// biçimdeki kodsal değerler") değerleri hangi işlerin, olayların ya da durumların görüldüğünü
-/// söyler; rakamlı bir konumda (`Yanıt süresi <*>`) en sık değerler görünür.
+/// bir alt gruptur, ek bellek gerekmez. Bütün mesajlarda aynı olan anahtar ve cümleden gelen
+/// ayraç ve noktalama değere katılmaz (`drain::Wildcard::value`): kalıpta `kullanıcı=<*>,`
+/// yazan yerde `kullanıcı=Ayşe,` belirtecinin değeri `Ayşe`dir. Kategorik bir konumun
+/// (`drain` modülündeki "aynı biçimdeki kodsal değerler") değerleri hangi işlerin, olayların ya
+/// da durumların görüldüğünü söyler; rakamlı bir konumda (`Yanıt süresi <*>`) en sık değerler
+/// görünür.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DegiskenKonum {
     /// Konumun kalıptaki sırası, 1'den: `Kullanıcı <SAYI> <*> yaptı` kalıbında 3.
@@ -216,39 +218,55 @@ pub struct DegiskenKonum {
 /// Bir `<*>` konumunun değerlerini sayar.
 #[derive(Debug, Default)]
 struct DegerSayaci<'d> {
-    /// Değerler ilk görüldükleri sırayla.
-    sira: Vec<&'d str>,
-    adetler: HashMap<&'d str, usize>,
+    /// Değerler ve kayıt adetleri, ilk görüldükleri sırayla.
+    adetler: Vec<(&'d str, usize)>,
+    /// Değerin `adetler`deki yeri. Yalnızca `ARANAN_DEGER`den çok değer varsa doldurulur:
+    /// konumların çoğu birkaç değer alır, onlarda listeye bakmak tablo kurmaktan ucuzdur.
+    yerler: HashMap<&'d str, usize>,
 }
+
+/// Bu kadar değere kadar aranan değer listede tek tek aranır (`DegerSayaci`).
+const ARANAN_DEGER: usize = 16;
 
 impl<'d> DegerSayaci<'d> {
     fn say(&mut self, deger: &'d str, adet: usize) {
-        match self.adetler.get_mut(deger) {
-            Some(toplam) => *toplam += adet,
-            None => {
-                self.sira.push(deger);
-                self.adetler.insert(deger, adet);
-            }
+        let yer = if self.yerler.is_empty() {
+            self.adetler.iter().position(|&(bu, _)| bu == deger)
+        } else {
+            self.yerler.get(deger).copied()
+        };
+        if let Some(yer) = yer {
+            self.adetler[yer].1 += adet;
+            return;
+        }
+        self.adetler.push((deger, adet));
+        if !self.yerler.is_empty() {
+            self.yerler.insert(deger, self.adetler.len() - 1);
+        } else if self.adetler.len() > ARANAN_DEGER {
+            let degerler = self.adetler.iter().enumerate();
+            self.yerler = degerler.map(|(yer, &(deger, _))| (deger, yer)).collect();
         }
     }
 
     /// En çok görülen değerler. `konum`: konumun kalıptaki sırası, 1'den.
     fn ozetle(&self, konum: usize) -> DegiskenKonum {
-        let mut sirali: Vec<(&str, usize)> = self
-            .sira
-            .iter()
-            .map(|&deger| (deger, self.adetler[deger]))
-            .collect();
-        // Kararlı sıralama: aynı adetteki değerler ilk görülme sırasını korur
-        sirali.sort_by_key(|&(_, adet)| Reverse(adet));
-        let gosterilen = sirali.len().min(EN_COK_DEGER);
+        // Birkaçı gösterilir: hepsini sıralamak yerine şimdiye kadarkilerin en çok görülenleri
+        // sıralı tutulur. Aynı adetteki değerler ilk görülme sırasını korur.
+        let mut en_cok: Vec<(&str, usize)> = Vec::with_capacity(EN_COK_DEGER + 1);
+        for &(deger, adet) in &self.adetler {
+            let yer = en_cok.partition_point(|&(_, onceki)| onceki >= adet);
+            if yer < EN_COK_DEGER {
+                en_cok.insert(yer, (deger, adet));
+                en_cok.truncate(EN_COK_DEGER);
+            }
+        }
         DegiskenKonum {
             konum,
-            degerler: sirali[..gosterilen]
-                .iter()
-                .map(|&(deger, adet)| (deger.to_owned(), adet))
+            baska: self.adetler.len() - en_cok.len(),
+            degerler: en_cok
+                .into_iter()
+                .map(|(deger, adet)| (deger.to_owned(), adet))
                 .collect(),
-            baska: sirali.len() - gosterilen,
         }
     }
 }
@@ -334,13 +352,13 @@ impl<'d> Grup<'d> {
     /// Gruptakilerin hepsi aynı hatanındır; satırları farklı olabilir (konum fonksiyonla
     /// belirlenir). Gösterilen satır en yeni kaydınki olsun: kod değiştiyse güncel satır. Aynı
     /// andaki kayıtlardan logda sonra gelen daha yenidir. `maskeli`: alt grubun maskeli mesajı;
-    /// `jokerler`: kalıptaki `<*>` konumları, artan sırada.
+    /// `jokerler`: kalıptaki `<*>`lar, artan sırada.
     fn ekle(
         &mut self,
         alt_grup: &'d AltGrup,
         parmak_izi: Option<&'d ParmakIzi>,
         maskeli: &'d str,
-        jokerler: &[usize],
+        jokerler: &[Wildcard],
     ) {
         if (alt_grup.son(), alt_grup.son_kayit()) >= (self.son, self.son_kayit) {
             self.parmak_izi = parmak_izi;
@@ -357,12 +375,8 @@ impl<'d> Grup<'d> {
         // bir kümeye koyar); belirteçler sırayla gezilir, joker konumlarındakiler sayılır
         let mut jokerler = jokerler.iter().zip(&mut self.degerler).peekable();
         for (sira, belirtec) in maskeli.split_whitespace().enumerate() {
-            if let Some(&(&konum, _)) = jokerler.peek()
-                && konum == sira
-                && let Some((_, sayac)) = jokerler.next()
-            {
-                // Değer cümleden gelen ayraç ve noktalama olmadan sayılır: "(Ayşe," → "Ayşe"
-                sayac.say(token_core(belirtec), alt_grup.adet());
+            if let Some((joker, sayac)) = jokerler.next_if(|(joker, _)| joker.index == sira) {
+                sayac.say(joker.value(belirtec), alt_grup.adet());
             }
         }
     }
@@ -377,10 +391,10 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
     // bulunabilir
     let parmak_izleri = depo.parmak_izleri();
 
-    // Her kümenin kalıbındaki `<*>` konumları; kalıplar son hallerinde
-    let jokerler: Vec<Vec<usize>> = kumeler
+    // Her kümenin kalıbındaki `<*>`lar; kalıplar son hallerinde
+    let jokerler: Vec<Vec<Wildcard>> = kumeler
         .iter()
-        .map(|kume| kume.wildcard_positions().collect())
+        .map(|kume| kume.wildcards().collect())
         .collect();
 
     let mut gruplar: Vec<Grup<'_>> = Vec::new();
@@ -408,7 +422,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
     let satirlar: Vec<KalipSatiri> = gruplar
         .iter()
         .map(|grup| KalipSatiri {
-            kalip: kumeler[grup.kume].text(),
+            kalip: kumeler[grup.kume].shown(),
             adet: grup.adet,
             seviye: grup.seviye,
             ilk: grup.ilk,
@@ -419,7 +433,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                 .degerler
                 .iter()
                 .zip(&jokerler[grup.kume])
-                .map(|(sayac, &konum)| sayac.ozetle(konum + 1))
+                .map(|(sayac, joker)| sayac.ozetle(joker.index + 1))
                 .collect(),
         })
         .collect();
@@ -1607,6 +1621,32 @@ mod testler {
 [2026-10-24 10:00:02] local.WARNING: Gizli\u{8}\u{8}\u{8}\u{8}\u{8}Acik ve \u{9b}31m C1
 [2026-10-24 10:00:03] local.ERROR: Bozuk yol bulundu {\"exception\":\"[object] (RuntimeException(code: 0): Bozuk yol bulundu at /var/www/app/K\u{1b}]0;baslik\u{7}otu.php:5)\"}
 ";
+
+    #[test]
+    fn degerler_tabloyla_da_listeyle_de_ayni_sayilir() {
+        // Az değerde liste, çok değerde tablo kullanılır; sonuç hepsini sıralamakla aynı olmalı
+        for farkli in [1, 4, 5, 6, ARANAN_DEGER, ARANAN_DEGER + 1, 200] {
+            let degerler: Vec<String> = (0..farkli).map(|no| format!("d{no}")).collect();
+            let mut sayac = DegerSayaci::default();
+            let mut beklenen: Vec<(String, usize)> =
+                degerler.iter().map(|deger| (deger.clone(), 0)).collect();
+            for tur in 0..3 {
+                for (no, deger) in degerler.iter().enumerate() {
+                    // Adetlerin çoğu eşittir: eşitlikte önce görülen önce gelir
+                    let adet = 1 + (no * 7 + tur) % 4;
+                    sayac.say(deger, adet);
+                    beklenen[no].1 += adet;
+                }
+            }
+            beklenen.sort_by_key(|&(_, adet)| std::cmp::Reverse(adet));
+            beklenen.truncate(EN_COK_DEGER);
+
+            let ozet = sayac.ozetle(3);
+            assert_eq!(ozet.konum, 3);
+            assert_eq!(ozet.baska, farkli - beklenen.len(), "{farkli} değer");
+            assert_eq!(ozet.degerler, beklenen, "{farkli} değer");
+        }
+    }
 
     #[test]
     fn kisa_metin_oldugu_gibi_kalir() {
@@ -3592,7 +3632,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
             "kayıt eklendi: Ayşe, 3) tamam",
         ]);
         let satir = ilk_satir(&log);
-        assert_eq!(satir.kalip, "kayıt eklendi: <*> <NUM>) tamam");
+        assert_eq!(satir.kalip, "kayıt eklendi: <*>, <NUM>) tamam");
         assert_eq!(
             satir.degiskenler[0].degerler,
             [("Ayşe".to_owned(), 2), ("Mehmet".to_owned(), 1)]

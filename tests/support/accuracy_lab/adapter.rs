@@ -35,6 +35,8 @@ pub struct EngineRun {
     pub first_pass_assignment: Vec<usize>,
     /// Final pattern of each cluster, by cluster index.
     pub patterns: Vec<String>,
+    /// Final pattern of each cluster as the report shows it (`Cluster::shown`).
+    pub shown: Vec<String>,
     /// Number of clusters after the first pass.
     pub first_pass_clusters: usize,
     /// Masked message ID of each input position.
@@ -81,6 +83,7 @@ pub fn run(messages: &[&str], settings: &Settings) -> EngineRun {
         assignment,
         first_pass_assignment,
         patterns: clusterer.clusters().iter().map(|c| c.text()).collect(),
+        shown: clusterer.clusters().iter().map(|c| c.shown()).collect(),
         first_pass_clusters,
         masked_ids,
         masked_texts: texts.iter().map(|t| t.to_string()).collect(),

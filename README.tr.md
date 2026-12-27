@@ -536,9 +536,9 @@ Kalıplar: 11 farklı mesaj → maskeleyince 11 → Drain ile 6 kalıp (eşik 0,
      2  WARNING    09:02:40  09:05:40  Sipariş <SAYI> durumu <*> olarak kaldı
                                        örnek: Sipariş 1051 durumu ORDER_PENDING olarak kaldı
                                        değerler: ORDER_PENDING ×1, ORDER_FAILED ×1
-     2  WARNING    09:06:18  09:06:19  Undefined array key <*>
+     2  WARNING    09:06:18  09:06:19  Undefined array key "<*>"
                                        örnek: Undefined array key "kargo_ucreti"
-                                       değerler: "kargo_ucreti" ×1, "indirim" ×1
+                                       değerler: kargo_ucreti ×1, indirim ×1
      4  INFO       09:00:03  09:01:12  İş tamamlandı: <*>
                                        örnek: İş tamamlandı: App\Jobs\FaturaGonder
                                        değerler: App\Jobs\FaturaGonder ×2, App\Jobs\EpostaGonder ×1,
@@ -641,8 +641,10 @@ laravel.log
 3. **Drain.** Maskelenmiş mesajlar sabit derinlikli bir ağaçta kümelenir; değişen konumlar
    `<*>` olur. Eşik üç durumda gevşer: iki tarafında da rakam olan farklılıklarda (`120ms`,
    `95ms`), aynı biçimdeki iki kodsal değerde (`ORDER_CREATED`, `ORDER_FAILED`) ve bir
-   konumun 100'den fazla farklı sıradan kelime aldığı yaprakta (kullanıcı adları gibi). Her
-   `<*>` konumunun en sık değerleri raporda sayılır.
+   konumun 100'den fazla farklı sıradan kelime aldığı yaprakta (kullanıcı adları gibi). Tek
+   ortak yanı maskelenmiş bir değer olan ya da HTTP yöntemi farklı mesajlar birleşmez. Bütün
+   değerlerde aynı olan anahtar ve noktalama kalıpta kalır (`kullanıcı=<*>,`); her `<*>`
+   konumunun en sık değerleri raporda sayılır.
 4. **Parmak izi.** Stack trace'ten istisna sınıfı, uygulama kodundaki ilk satır ve o satırın
    içinde bulunduğu fonksiyon çıkarılır
    ([Sentry](https://docs.sentry.io/concepts/data-management/event-grouping/) gibi hata

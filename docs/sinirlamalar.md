@@ -28,7 +28,7 @@ bir iştir.
 - Aynı kodsal biçimdeki iki değer başka bir fark olsa da birleştirebilir: `syntax error,
   unexpected identifier "x", expecting "function"` ile `syntax error, unexpected token "}",
   expecting ";"` iki tırnaklı değerde ayrıldığı için eşik gevşer ve `identifier` ile `token`
-  farkına rağmen `syntax error, unexpected <*> <*> expecting <*>` olur. Kayıtlar bir istisnadan
+  farkına rağmen `syntax error, unexpected <*> "<*>", expecting "<*>"` olur. Kayıtlar bir istisnadan
   geliyorsa parmak izi onları yine ayırır.
 - SQL'in ters tırnaklı adları (`` `urunler` ``) kodsal sayılmaz; `'...'` ile tırnaklı değerler
   sayılır. Bir mesajda tırnak içinde yazılan sabit bir kelime (`durum 'hazır' oldu`) başka bir
@@ -38,7 +38,8 @@ bir iştir.
   satır olur.
 - Boşluk içeren bir değer (ör. `Ali Veli`) belirteç sayısını değiştirdiği için aynı kalıptan
   gelen mesajlar farklı kümelere düşebilir. Parmak izi kalıpları birleştirmediği için bu
-  kayıtlar aynı yerden gelseler de ayrı satırlarda kalır.
+  kayıtlar aynı yerden gelseler de ayrı satırlarda kalır. `0 bayt gönderildi` ile
+  `13155 bayt (12,8 KB) gönderildi` de bu yüzden iki kalıptır.
 - Linux ve macOS'ta `/` ile başlayan bir yol ancak bir dosya uzantısıyla bitiyorsa maskelenir;
   `/var/www/magaza/storage` gibi uzantısız yollar maskelenmez. View hatalarının ekindeki yol
   dışında, boşluk içeren bir yolun (`C:\Program Files\...`) yalnızca ilk parçası maskelenir.
@@ -47,7 +48,10 @@ bir iştir.
 - ANSI renk kodları (`␛[31m`) rakam içerdiği için Drain onları değişken sayar; renk kodlu
   kısa mesajlar aynı uzunluktaki başka renk kodlu mesajlarla birleşebilir.
 - Kelime sınırları ASCII'dir: ASCII olmayan bir harfe yapışık rakam (`Sipariş5`, `4üncü`)
-  maskelenir, ASCII bir harfe yapışık olan (`oauth2`) maskelenmez.
+  maskelenir, ASCII bir harfe yapışık olan (`oauth2`) maskelenmez. Alt çizgiden sonraki numara
+  en az altı rakamsa maskelenir (`is_1537864556`), kısaysa kalır (`siparis_42`).
+- Bir listedeki IP adresleri tek bir `<IP>` olur; kalıptan kaç adres olduğu görülmez, örnek
+  mesajda görülür.
 - Mesajın kendisi ` {"` ile başlayan ve ardından kelime gelmeyen bir JSON içeriyorsa
   (`Yanıt: {"durum":"ok"}`) o JSON bağlam sayılır ve kalıba girmez.
 - Bir Drain yaprağında 1 000 küme olunca ([değişken konumlar](nasil-calisir.md#değişken-konumlar))

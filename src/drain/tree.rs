@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::WILDCARD;
 use super::cluster::{Cluster, WILDCARD_SPAN};
-use super::shape::{has_digit, token_shape};
+use super::shape::{has_digit, has_placeholder, has_word, token_shape};
 
 /// A node of the tree.
 #[derive(Debug, Default)]
@@ -56,6 +56,8 @@ pub(super) const PROBE_FROM: usize = 8;
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Marks {
     columns: Vec<Vec<u16>>,
+    /// The number of wildcards in each pattern.
+    wildcards: Vec<u16>,
 }
 
 impl Marks {
@@ -73,23 +75,28 @@ impl Marks {
     }
 
     /// The number of wildcards in the pattern of this row.
-    pub(super) fn wildcards(&self, row: usize) -> usize {
-        self.columns
-            .iter()
-            .filter(|column| column[row] == WILDCARD_MARK)
-            .count()
+    pub(super) fn wildcards(&self, row: usize) -> u16 {
+        self.wildcards[row]
+    }
+
+    fn count_wildcards(marks: &[u16]) -> u16 {
+        // At most `PROBE_TOKENS` of them
+        marks.iter().filter(|&&mark| mark == WILDCARD_MARK).count() as u16
     }
 
     /// Adds the marks of the next pattern.
     pub(super) fn push(&mut self, cluster: &Cluster) {
-        self.columns.resize_with(cluster.spans().len(), Vec::new);
-        for (column, mark) in self.columns.iter_mut().zip(pattern_marks(cluster)) {
+        let marks: Vec<u16> = pattern_marks(cluster).collect();
+        self.columns.resize_with(marks.len(), Vec::new);
+        self.wildcards.push(Marks::count_wildcards(&marks));
+        for (column, mark) in self.columns.iter_mut().zip(marks) {
             column.push(mark);
         }
     }
 
     /// The pattern of this row changed: its marks are now these.
     pub(super) fn set(&mut self, row: usize, marks: &[u16]) {
+        self.wildcards[row] = Marks::count_wildcards(marks);
         for (column, &mark) in self.columns.iter_mut().zip(marks) {
             column[row] = mark;
         }
@@ -152,9 +159,14 @@ pub(super) fn branch_key(
     if children.contains_key(token) {
         return token.to_string();
     }
-    // A token with a digit in it (e.g. "a1b2c3") or with a code-like shape (e.g. "ORDER_CREATED")
-    // is most likely a variable: no separate branch for it
-    if has_digit(token) || token_shape(token).is_code() {
+    // A token with a digit in it (e.g. "a1b2c3"), with a code-like shape (e.g. "ORDER_CREATED") or
+    // with a masked value inside (e.g. "db-1.internal:3306", now "db-<NUM>.internal:<NUM>") is
+    // most likely a variable: no separate branch for it. A token that is nothing but masked
+    // values is the same in every message and keeps its branch.
+    if has_digit(token)
+        || token_shape(token).is_code()
+        || (has_placeholder(token) && has_word(token))
+    {
         return WILDCARD.to_string();
     }
     // If the node is full, the new token goes to the wildcard branch. Room is always kept for the

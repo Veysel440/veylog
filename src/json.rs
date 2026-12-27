@@ -608,10 +608,10 @@ mod testler {
             kayit["exception"]["class"],
             r"Illuminate\Database\UniqueConstraintViolationException"
         );
-        // Terminal 80 karakterde keser; JSON'daki kalıp tam haliyle 251 karakter
+        // Terminal 80 karakterde keser; JSON'daki kalıp tam haliyle 253 karakter
         let kalip = kayit["pattern"].as_str().unwrap();
-        assert_eq!(kalip.chars().count(), 251);
-        assert!(kalip.ends_with("values <*> <EMAIL>, <TIME>, <TIME>))"));
+        assert_eq!(kalip.chars().count(), 253);
+        assert!(kalip.ends_with("values (<*>, <EMAIL>, <TIME>, <TIME>))"));
     }
 
     #[test]

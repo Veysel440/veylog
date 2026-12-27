@@ -1561,7 +1561,8 @@ fn kategorik_konumlar_raporda_degerleriyle_gorunur() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("değerler: \"kargo_ucreti\" ×1, \"indirim\" ×1\n"),
+        stdout.contains("  Undefined array key \"<*>\"\n")
+            && stdout.contains("değerler: kargo_ucreti ×1, indirim ×1\n"),
         "{stdout}"
     );
     // Sıradan kelimeler (kuyruk adları) birleşmez

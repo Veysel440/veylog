@@ -13,9 +13,10 @@
 //! **Kimlik.** Bir grup, raporun bir satırıdır: kalıbı ve (istisnaysa) parmak izi. Kalıp loga
 //! göre değişebilir: dünkü logda tek bir kuyruk adı geçtiyse kalıp `Kuyruk durdu: emails`,
 //! bugün yüzlercesi geçtiyse `Kuyruk durdu: <*>` olur. Bu yüzden iki kalıp, belirteç sayıları
-//! aynıysa ve her konumda ya aynıysalar ya da biri `<*>` ise aynı sayılır; istisnası olmayan
-//! gruplarda ayrıca en az bir ortak kelime aranır, yoksa `<*> <*>` her iki kelimelik mesajı
-//! bilinen sayardı. Parmak izinin fonksiyonu yalnızca bir tarafta biliniyorsa (JSON
+//! aynıysa ve her konumda ya aynıysalar ya da birinin `<*>`ı ötekini de anlatıyorsa aynı
+//! sayılır (`kullanıcı=<*>`, `kullanıcı=ayşe`yi anlatır, `kuyruk=ayşe`yi anlatmaz). İstisnası
+//! olmayan gruplarda ayrıca en az bir ortak kelime aranır, yoksa `<*> <*>` her iki kelimelik
+//! mesajı bilinen sayardı. Parmak izinin fonksiyonu yalnızca bir tarafta biliniyorsa (JSON
 //! satırlarının yığın izinde çağrılar yazmaz) dosyanın aynı olması yeter.
 //!
 //! **Dosya.** Düz bir JSON'dur; grupları kimliklerine göre dizilidir, böylece depoya konursa
@@ -31,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use crate::datetime::{DateTime, is_record_time};
-use crate::drain::WILDCARD_DISPLAY as WILDCARD;
+use crate::drain::{WILDCARD_DISPLAY as WILDCARD, has_word};
 use crate::json::Json;
 use crate::json_okuyucu::{Deger, oku};
 use crate::kayit::Seviye;
@@ -550,14 +551,43 @@ impl<'g> Dizin<'g> {
     }
 }
 
-/// Aynı uzunluktaki iki kalıp aynı mesajları anlatıyor olabilir mi? Her konumda ya aynıdırlar
-/// ya da biri `<*>`dır. `istisna`: kimliği istisna da belirliyorsa ortak kelime aranmaz.
+/// Belirteçteki `<*>`ın iki yanındaki sabit metin: `kullanıcı=<*>,` → `kullanıcı=` ve `,`.
+fn joker_yanlari(belirtec: &str) -> Option<(&str, &str)> {
+    belirtec.split_once(WILDCARD)
+}
+
+/// İki belirteç aynı konumun iki hali olabilir mi? Aynıdırlar ya da birinin `<*>`ı ötekini de
+/// anlatır. İkisinde de `<*>` varsa sabit yanları çelişmemelidir: `a=<*>` ile `<*>` olabilir,
+/// `a=<*>` ile `b=<*>` olamaz.
+fn ayni_konum(a: &str, b: &str) -> bool {
+    a == b
+        || match (joker_yanlari(a), joker_yanlari(b)) {
+            (Some((a_bas, a_son)), Some((b_bas, b_son))) => {
+                (a_bas.starts_with(b_bas) || b_bas.starts_with(a_bas))
+                    && (a_son.ends_with(b_son) || b_son.ends_with(a_son))
+            }
+            _ => belirteci_kapsar(a, b) || belirteci_kapsar(b, a),
+        }
+}
+
+/// `genis` belirtecinin `<*>`ı `dar`ı da anlatıyor mu?
+fn belirteci_kapsar(genis: &str, dar: &str) -> bool {
+    genis == dar
+        || joker_yanlari(genis).is_some_and(|(bas, son)| {
+            dar.strip_prefix(bas)
+                .is_some_and(|kalan| kalan.ends_with(son))
+        })
+}
+
+/// Aynı uzunluktaki iki kalıp aynı mesajları anlatıyor olabilir mi? Her konumda aynı şeyi
+/// anlatabilirler (`ayni_konum`). `istisna`: kimliği istisna da belirliyorsa ortak kelime
+/// aranmaz.
 fn ayni_kalip(a: &[&str], b: &[&str], istisna: bool) -> bool {
     let mut ortak_kelime = false;
     for (a, b) in a.iter().zip(b) {
         if a == b {
-            ortak_kelime |= !(a.starts_with('<') && a.ends_with('>'));
-        } else if *a != WILDCARD && *b != WILDCARD {
+            ortak_kelime |= has_word(a);
+        } else if !ayni_konum(a, b) {
             return false;
         }
     }
@@ -569,7 +599,7 @@ fn kapsar(genis: &str, dar: &str) -> bool {
     genis
         .split_whitespace()
         .zip(dar.split_whitespace())
-        .all(|(genis, dar)| genis == dar || genis == WILDCARD)
+        .all(|(genis, dar)| belirteci_kapsar(genis, dar))
 }
 
 /// Hafıza dosyasının metni.
@@ -954,6 +984,24 @@ mod testler {
         assert!(!ayni_kalip(&["Disk", "boş"], &["Disk", "dolu"], false));
         // İstisnanın sınıfı ve yeri kimliği zaten belirler
         assert!(ayni_kalip(&["<*>", "<*>"], &["Disk", "dolu"], true));
+    }
+
+    #[test]
+    fn jokerin_yanindaki_sabit_metin_kimligin_parcasidir() {
+        let ayni = |a: &str, b: &str| ayni_kalip(&["Giriş", a], &["Giriş", b], false);
+        // Dün tek kullanıcı, bugün çok; başka bir gün anahtarsız bir değer de geldi
+        assert!(ayni("kullanıcı=<*>,", "kullanıcı=ayşe,"));
+        assert!(ayni("kullanıcı=<*>,", "<*>"));
+        assert!(ayni("kullanıcı=<*>,", "kullanıcı=<*>"));
+        // Anahtarı ya da noktalaması başka olan başka bir konumdur
+        assert!(!ayni("kullanıcı=<*>", "kuyruk=ayşe"));
+        assert!(!ayni("kullanıcı=<*>", "kuyruk=<*>"));
+        assert!(!ayni("kullanıcı=<*>,", "kullanıcı=ayşe"));
+        assert!(kapsar("Giriş <*>", "Giriş kullanıcı=<*>"));
+        assert!(kapsar("Giriş kullanıcı=<*>", "Giriş kullanıcı=ayşe"));
+        assert!(!kapsar("Giriş kullanıcı=<*>", "Giriş <*>"));
+        // Ortak olan yalnızca noktalama: hiçbir şey bildirmez
+        assert!(!ayni_kalip(&["'<*>'", "<*>"], &["'<*>'", "dolu"], false));
     }
 
     #[test]

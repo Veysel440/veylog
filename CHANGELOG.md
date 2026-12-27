@@ -18,14 +18,22 @@ All notable changes to this project are documented in this file. The format is b
 - `--mask <NAME=REGEX>` (`--maskele`): your own masking rules, for values only your application
   has: `--mask 'ORDER=SP-[0-9]+'`. JSON has `patterns.masks` only then.
 - Accuracy Lab: `loghub_scores` measures GA, FGA, PA and FTA on Loghub data that you download
-  yourself. On the 14 sets of 2,000 records the averages are 0.796, 0.789, 0.583 and 0.582
+  yourself. On the 14 sets of 2,000 records the averages are 0.857, 0.830, 0.716 and 0.662
   (`docs/accuracy-lab.md`, with what goes wrong).
 
 ### Changed
 
-- Logs with very many different messages are summarized about a third faster: 400,000 records 7.3 s →
-  4.6 s, a million 23.8 s → 16.0 s of processor time. The report is the same, and other logs take
-  as long as before (`docs/benchmarks.md`).
+- A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of
+  `Login <*> ok`, `Undefined array key "<*>"` instead of `Undefined array key <*>`. The listed
+  values are without it: `price` instead of `"price"`. This changes `pattern` and `variables` in JSON
+  too; a script that looks for a pattern by its text may need the new one.
+- Grouping makes fewer mistakes, found by measuring on Loghub: requests with different HTTP methods
+  are different events, two messages are not merged because of a masked value alone, and a first
+  word with a masked value in it (`db-1.eu:3306`) no longer keeps the same message apart.
+- Masking knows the sign of a number (`delta=-5`), hexadecimal numbers (`0x7ffd4a`), the long number
+  at the end of an identifier (`job_1537864556`) and a list of IP addresses (one `<IP>`).
+- Logs with very many different messages are summarized about twice as fast: 400,000 records 7.3 s →
+  3.6 s of processor time. Other logs take as long as before or up to 5% longer (`docs/benchmarks.md`).
 
 - New design for the HTML report and `--tui`, made for reading: a quiet desk in three columns instead
   of a kilim (`docs/tasarim-katalogu.md`). Every level has a soft color, a word and a shape. The

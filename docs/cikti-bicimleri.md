@@ -128,8 +128,9 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 - `variables`: kalıptaki her `<*>` konumu için bir nesne, kalıptaki sırayla; `<*>` yoksa boş
   dizi. `position` konumun kalıptaki belirteç sırasıdır (1'den), `values` en sık beş değer
   (`value`) adetleriyle (`count`; adede göre azalan, eşitlikte logda önce görülen önce),
-  `others` listelenmeyen farklı değer sayısı. Değerler belirtecin cümleden gelen ayraç ve
-  noktalaması olmadan yazılır ([kategorik konumlar](nasil-calisir.md#kategorik-konumlar)).
+  `others` listelenmeyen farklı değer sayısı. `<*>` bir belirtecin ortasında olabilir
+  (`kullanıcı=<*>,`): bütün mesajlarda aynı olan kısım kalıpta kalır ve değere katılmaz
+  ([kalıbın metni](nasil-calisir.md#drain)).
 
 Örnek logdaki `Kullanıcı <NUM> <*> yaptı` kalıbının `variables` dizisi:
 

@@ -66,7 +66,11 @@ struct Rule {
 ///
 /// The domain of an email address ends with a part that starts with a letter (`.test`,
 /// `.com.tr`): `laravel/framework@11.9.2` is a package version.
-static RULES: [Rule; 8] = [
+///
+/// Addresses written as a list (`X-Forwarded-For: 10.0.0.1, 10.0.0.2`) become one `<IP>`: how
+/// many proxies a request went through is part of the variable, not of the event. This rule
+/// works on what the rule above it left, so it has the same sign.
+static RULES: [Rule; 9] = [
     Rule {
         sign: URL,
         pattern: LazyLock::new(|| compile(r#"https?://[^\s)"'<>`]+"#)),
@@ -120,6 +124,12 @@ static RULES: [Rule; 8] = [
     Rule {
         sign: IP,
         pattern: LazyLock::new(|| compile(r"(?-u:\b)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?-u:\b)")),
+        placeholder: "<IP>",
+        not_followed_by: None,
+    },
+    Rule {
+        sign: IP,
+        pattern: LazyLock::new(|| compile(r"<IP>(?:, ?<IP>)+")),
         placeholder: "<IP>",
         not_followed_by: None,
     },
@@ -198,6 +208,13 @@ fn signs(message: &str) -> u16 {
 
 /// The single numbers in a text, from left to right: `(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)`.
 /// `381`, `2.4.0`; not the digits in `oauth2` and `3d`, and of `1.2.3a` only `1.2`.
+///
+/// Two kinds of digits next to a letter or an underscore are numbers as well:
+///
+/// - A hexadecimal number, `0x7ffd4a`: `(?-u:\b)0[xX][0-9a-fA-F]+(?-u:\b)`.
+/// - The long number an identifier ends with, `blk_4029139044660806713`: after an underscore,
+///   `ID_DIGITS` digits or more. A shorter one can be part of a name (`utf8mb4_0900`,
+///   `2026_10_24_create_orders`).
 struct Numbers<'a> {
     bytes: &'a [u8],
     /// Where to go on looking.
@@ -239,7 +256,24 @@ impl Iterator for Numbers<'_> {
                     .position(|byte| byte.is_ascii_digit())?;
             let mut end = self.digits_end(start);
             self.from = end;
-            if (start > 0 && self.is_word(start - 1)) || self.is_word(end) {
+            let before = start.checked_sub(1);
+            if self.bytes[start..end] == *b"0"
+                && matches!(self.bytes.get(end), Some(b'x' | b'X'))
+                && before.is_none_or(|before| !self.is_word(before))
+            {
+                let digits = self.bytes[end + 1..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_hexdigit())
+                    .count();
+                if digits > 0 && !self.is_word(end + 1 + digits) {
+                    self.from = end + 1 + digits;
+                    return Some(start..self.from);
+                }
+            }
+            let inside_a_word = before.is_some_and(|before| {
+                self.is_word(before) && !(self.bytes[before] == b'_' && end - start >= ID_DIGITS)
+            });
+            if inside_a_word || self.is_word(end) {
                 continue;
             }
             // `.4` and `.0` of `2.4.0`, as long as a word does not start right after
@@ -253,6 +287,43 @@ impl Iterator for Numbers<'_> {
             self.from = end;
             return Some(start..end);
         }
+    }
+}
+
+/// An identifier's number has at least this many digits (`Numbers`).
+const ID_DIGITS: usize = 6;
+
+/// Where the number that starts at `start` begins with its minus sign. A `-` is a sign at the
+/// start of the text and after a character that a value can follow: `-5`, `delta=-5`,
+/// `blk_-5`. After anything else it joins two things: `2026-10-24`, `node-7`, `3-5`.
+fn with_sign(text: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    let Some(sign) = start.checked_sub(1).filter(|&sign| bytes[sign] == b'-') else {
+        return start;
+    };
+    let value_follows = |byte: u8| {
+        matches!(
+            byte,
+            b'\t'
+                ..=b'\r'
+                    | b' '
+                    | b'='
+                    | b'('
+                    | b'['
+                    | b'{'
+                    | b':'
+                    | b','
+                    | b';'
+                    | b'"'
+                    | b'\''
+                    | b'|'
+                    | b'_'
+        )
+    };
+    if sign == 0 || value_follows(bytes[sign - 1]) {
+        sign
+    } else {
+        start
     }
 }
 
@@ -333,14 +404,14 @@ fn mask_all<'t>(message: &'t str, detect: semantic::Detect, custom: &[CustomMask
     let mut codes = codes.iter().peekable();
     let mut last = 0;
     for number in numbers {
-        replaced.push_str(&text[last..number.start]);
         while codes
             .next_if(|code| code.span.end <= number.start)
             .is_some()
         {}
         if codes.peek().is_some_and(|code| code.span == number) {
-            replaced.push_str(&text[number.clone()]);
+            replaced.push_str(&text[last..number.end]);
         } else {
+            replaced.push_str(&text[last..with_sign(text, number.start)]);
             replaced.push_str(NUMBER_PLACEHOLDER);
         }
         last = number.end;
@@ -594,11 +665,17 @@ mod tests {
     /// Masking without its two shortcuts: every rule runs on every message, and the numbers are
     /// found with the regular expression `Numbers` stands for.
     fn mask_slowly(message: &str) -> String {
-        static NUMBERS: LazyLock<Regex> =
-            LazyLock::new(|| compile(r"(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)"));
+        static NUMBERS: LazyLock<Regex> = LazyLock::new(|| {
+            compile(
+                r#"(?x-u)
+                    (?P<before> ^|[\t-\r\ =(\[{:,;"'|_]) - [0-9]+ (?:\.[0-9]+)* \b
+                    | (?P<id> _) [0-9]{6,} (?:\.[0-9]+)* \b
+                    | \b (?: 0[xX][0-9a-fA-F]+ | [0-9]+ (?:\.[0-9]+)* ) \b"#,
+            )
+        });
         let result = apply(Cow::Borrowed(message), u16::MAX);
         NUMBERS
-            .replace_all(&result, NUMBER_PLACEHOLDER)
+            .replace_all(&result, "${before}${id}<NUM>")
             .into_owned()
     }
 
@@ -694,6 +771,46 @@ mod tests {
             mask("Application version 2.4.0 deployed"),
             "Application version <NUM> deployed"
         );
+    }
+
+    #[test]
+    fn the_sign_is_part_of_the_number() {
+        assert_eq!(
+            mask("-5 delta=-5 (-5, -7)"),
+            "<NUM> delta=<NUM> (<NUM>, <NUM>)"
+        );
+        assert_eq!(mask("balance: -12.50 TL"), "balance: <NUM> TL");
+        // Two values of one variable: they must not become two texts
+        assert_eq!(mask("Received blk_-1608"), mask("Received blk_1608999136"));
+        // Here the character joins two things
+        assert_eq!(mask("node-7"), "node-<NUM>");
+        assert_eq!(mask("2026-10-24"), "<NUM>-<NUM>-<NUM>");
+        assert_eq!(mask("page 3-5"), "page <NUM>-<NUM>");
+        assert_eq!(mask("a--5"), "a--<NUM>");
+    }
+
+    #[test]
+    fn hexadecimal_numbers_and_long_ids_are_masked() {
+        assert_eq!(
+            mask("Segfault at 0x7ffd4a, code 0X1F"),
+            "Segfault at <NUM>, code <NUM>"
+        );
+        // Not a number: no digit after the x, a letter that is not hexadecimal, inside a word
+        assert_eq!(mask("0x 0xyz a0x12"), "0x 0xyz a0x12");
+        assert_eq!(mask("Import job_1537864556 done"), "Import job_<NUM> done");
+        // Short numbers can be part of a name
+        assert_eq!(mask("user_42 utf8mb4_0900"), "user_42 utf8mb4_0900");
+        assert_eq!(
+            mask("2026_10_24_000000_create_orders_table"),
+            "2026_10_24_000000_create_orders_table"
+        );
+    }
+
+    #[test]
+    fn a_list_of_addresses_is_one_variable() {
+        assert_eq!(mask("For: 10.0.0.1, 10.0.0.2,10.0.0.3 ok"), "For: <IP> ok");
+        assert_eq!(mask("10.0.0.1 10.0.0.2"), "<IP> <IP>");
+        assert_eq!(mask("10.0.0.1:80,10.0.0.2:80"), "<IP>:<NUM>,<IP>:<NUM>");
     }
 
     #[test]
