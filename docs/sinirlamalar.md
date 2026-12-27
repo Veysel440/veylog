@@ -42,8 +42,10 @@ bir iştir.
 - Linux ve macOS'ta `/` ile başlayan bir yol ancak bir dosya uzantısıyla bitiyorsa maskelenir;
   `/var/www/magaza/storage` gibi uzantısız yollar maskelenmez. View hatalarının ekindeki yol
   dışında, boşluk içeren bir yolun (`C:\Program Files\...`) yalnızca ilk parçası maskelenir.
-- IPv6 adresleri tanınmaz: yalnızca tek başına duran rakam grupları maskelenir (`fe80::1` →
-  `fe80::<SAYI>`).
+- PHP'nin `::` işaretiyle karışmasın diye, içinde hiç rakam olmayan bir IPv6 adresi
+  (`dead::beef`) maskelenmez. Tersine, adres biçiminde yazılmış başka bir değer de `<IP>` olur:
+  sekiz ikili onaltılık grup (`00:11:22:33:44:55:66:77`) ya da adı yalnızca a–f harfleri ve
+  rakamlardan oluşan, parantezsiz yazılmış bir sınıf üyesi (`A1::b2`).
 - ANSI renk kodları (`␛[31m`) rakam içerdiği için Drain onları değişken sayar; renk kodlu
   kısa mesajlar aynı uzunluktaki başka renk kodlu mesajlarla birleşebilir.
 - Kelime sınırları ASCII'dir: ASCII olmayan bir harfe yapışık rakam (`Sipariş5`, `4üncü`)
