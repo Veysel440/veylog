@@ -262,6 +262,10 @@ fn counts(frame: &mut Frame, area: Rect, app: &App) {
         };
         parts.push((3, format!("{} {text}", lang::pick("Filtre:", "Filter:"))));
     }
+    if summary.analiz.eksikler.is_some() {
+        let text = lang::pick("Bellek sınırına ulaşıldı", "Memory limit reached");
+        parts.push((2, text.to_owned()));
+    }
     let total = summary.analiz.satirlar.len();
     parts.push((
         0,

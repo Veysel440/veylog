@@ -301,7 +301,10 @@ fn mesajlari_bul(
         .collect();
     let okunacaklar: Vec<OrnekIstegi<'_>> = kayitlar
         .iter()
-        .filter(|(kayit, _)| !depodakiler.contains_key(kayit))
+        .filter(|(kayit, alt_grup)| {
+            // Eksik alt grubun bildiği mesaj kaydınki değildir: kayıt onunla aranamaz
+            !depodakiler.contains_key(kayit) && !depo.alt_gruplar()[*alt_grup as usize].eksik()
+        })
         .map(|&(sira, alt_grup)| {
             let alt_grup = &depo.alt_gruplar()[alt_grup as usize];
             OrnekIstegi {

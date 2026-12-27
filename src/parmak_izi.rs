@@ -337,6 +337,15 @@ pub struct ParmakIzi {
 }
 
 impl ParmakIzi {
+    /// Metinlerinin boyu, bayt olarak (`butce`).
+    pub fn boy(&self) -> usize {
+        let yer = self.konum.as_ref().map_or(0, |yer| {
+            let metot = yer.metot.0.as_ref().map_or(0, String::len);
+            yer.dosya.len() + yer.uye.as_ref().map_or(0, String::len) + metot
+        });
+        self.sinif.len() + yer
+    }
+
     /// Ad alanı olmadan sınıf adı: `Illuminate\Database\QueryException` → `QueryException`
     pub fn kisa_sinif(&self) -> &str {
         kisa_ad(&self.sinif)
@@ -691,6 +700,14 @@ struct TaslakAdayi {
 }
 
 impl IstisnaTaslagi {
+    /// Belleğinin yaklaşık boyu, bayt olarak (`butce`).
+    pub fn boy(&self) -> usize {
+        let adaylar = self.adaylar.iter().map(|aday| {
+            size_of::<TaslakAdayi>() + aday.dosya.len() + aday.metot.as_ref().map_or(0, String::len)
+        });
+        self.sinif.len() + self.sablon.as_ref().map_or(0, String::len) + adaylar.sum::<usize>()
+    }
+
     /// Taslağın istisnası, taslaktan ödünç alarak.
     pub fn istisna(&self) -> Istisna<'_> {
         Istisna {
@@ -727,6 +744,8 @@ pub struct MetotHaritasi {
     /// Dosya, parmak izindeki gibi köke göre ve ayracı `/` → satır → fonksiyonun tam adı;
     /// satır belirsizse None.
     dosyalar: HashMap<Box<str>, HashMap<u32, Option<Box<str>>>>,
+    /// Belleğinin yaklaşık boyu, bayt olarak (`butce`).
+    boy: usize,
 }
 
 impl MetotHaritasi {
@@ -746,14 +765,18 @@ impl MetotHaritasi {
             let dosya = ayraci_duzelt(dosya);
             // Dosya çoğu zaman bilinir: tek arama
             match self.dosyalar.get_mut(&*dosya) {
-                Some(satirlar) => satira_yaz(satirlar, satir, metot),
+                Some(satirlar) => self.boy += satira_yaz(satirlar, satir, metot),
                 None => {
                     let mut satirlar = HashMap::new();
-                    satira_yaz(&mut satirlar, satir, metot);
+                    self.boy += 300 + dosya.len() + satira_yaz(&mut satirlar, satir, metot);
                     self.dosyalar.insert(Box::from(&*dosya), satirlar);
                 }
             }
         }
+    }
+
+    pub fn boy(&self) -> usize {
+        self.boy
     }
 
     /// Satırın içinde bulunduğu fonksiyon; bilinmiyorsa ya da belirsizse None.
@@ -779,11 +802,12 @@ impl MetotHaritasi {
 
 /// Satırın fonksiyonunu dosyanın satırlarına yazar. Satır başka bir fonksiyonda görülmüşse
 /// belirsizdir: None. Fonksiyonlar kimlikleriyle karşılaştırılır: trait'teki bir satır onu
-/// kullanan her sınıfın adıyla görülür, yine de aynı fonksiyondadır.
-fn satira_yaz(satirlar: &mut HashMap<u32, Option<Box<str>>>, satir: u32, metot: &str) {
+/// kullanan her sınıfın adıyla görülür, yine de aynı fonksiyondadır. Dönen: eklenenin boyu.
+fn satira_yaz(satirlar: &mut HashMap<u32, Option<Box<str>>>, satir: u32, metot: &str) -> usize {
     match satirlar.entry(satir) {
         Entry::Vacant(bos) => {
             bos.insert(Some(Box::from(metot)));
+            64 + metot.len()
         }
         Entry::Occupied(mut dolu) => {
             if dolu
@@ -793,6 +817,7 @@ fn satira_yaz(satirlar: &mut HashMap<u32, Option<Box<str>>>, satir: u32, metot: 
             {
                 dolu.insert(None);
             }
+            0
         }
     }
 }

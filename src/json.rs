@@ -195,6 +195,20 @@ fn ozet_json(ozet: &Ozet) -> Json {
         ("omitted", Json::Sayi(ozet.gosterilmeyen())),
         ("rows", Json::Dizi(satirlar)),
     ];
+    // Yalnızca bellek sınırına ulaşıldıysa
+    if let Some(eksikler) = &analiz.eksikler {
+        kaliplar.push((
+            "memory_limit",
+            Json::Nesne(vec![
+                ("values_not_listed", Json::Sayi(eksikler.degersiz)),
+                ("other", Json::Sayi(eksikler.diger)),
+                (
+                    "masked_messages_estimated",
+                    Json::Mantiksal(analiz.maskeli_mesaj_yaklasik),
+                ),
+            ]),
+        ));
+    }
     // Yalnızca kural verildiyse; normal raporun biçimi değişmez
     if !ozet.ayarlar.maskeler.is_empty() {
         let kurallar = ozet.ayarlar.maskeler.iter();

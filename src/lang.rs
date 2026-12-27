@@ -180,12 +180,13 @@ pub fn list<S: AsRef<str>>(items: &[S]) -> String {
 /// The placeholders of masking: their English names (in storage, in the English interface and in
 /// JSON) and their Turkish names (in the Turkish interface). `<URL>`, `<UUID>` and `<IP>` are the
 /// same in both languages.
-const PLACEHOLDERS: [(&str, &str); 5] = [
+const PLACEHOLDERS: [(&str, &str); 6] = [
     ("<NUM>", "<SAYI>"),
     ("<PATH>", "<YOL>"),
     ("<EMAIL>", "<EPOSTA>"),
     ("<TIME>", "<ZAMAN>"),
     ("<SECRET>", "<GIZLI>"),
+    ("<OTHER>", "<DIGER>"),
 ];
 
 /// Shows the placeholders of a pattern in the selected language: in Turkish `<NUM>` → `<SAYI>`.

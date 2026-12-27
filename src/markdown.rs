@@ -18,8 +18,9 @@ use crate::karsilastirma::Karsilastirma;
 use crate::lang::{self, Lang};
 use crate::rapor::{
     Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
-    degerler_metni, dilim_araligi, gorunur, guvenli_aciklamasi, karsilastirma_basligi,
-    karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa, zaman_goster,
+    bellek_aciklamasi, degerler_metni, dilim_araligi, gorunur, guvenli_aciklamasi,
+    karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa,
+    zaman_goster,
 };
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
@@ -41,6 +42,17 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             "- **{}:** {}",
             lang::pick("Güvenli", "Safe"),
             guvenli_aciklamasi().replace("<*>", "`<*>`")
+        )?;
+    }
+    if let Some(eksikler) = &ozet.analiz.eksikler {
+        let aciklama = bellek_aciklamasi(eksikler);
+        writeln!(
+            cikti,
+            "- **{}:** {}",
+            lang::pick("Bellek sınırı", "Memory limit"),
+            aciklama
+                .replace("<OTHER>", "`<OTHER>`")
+                .replace("<DIGER>", "`<DIGER>`")
         )?;
     }
     if let Some(filtre) = &ozet.filtre {

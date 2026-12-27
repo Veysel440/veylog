@@ -299,6 +299,39 @@ impl Clusterer {
         cluster
     }
 
+    /// The cluster `add` would put this message in, if it would not open one. Nothing changes: the
+    /// message joins with `join`.
+    pub fn find(&mut self, message: &str) -> Option<usize> {
+        let bounds = token_bounds(message);
+        let tokens: Vec<&str> = (bounds.iter())
+            .map(|&(start, end)| &message[start..end])
+            .collect();
+        let codes = self.drain.token_codes(message, &bounds);
+        match self.drain.search(&tokens, &codes) {
+            Search::Found(id) => Some(id),
+            Search::NotFound => None,
+            Search::Full => self.drain.overflow(&tokens, &codes),
+        }
+    }
+
+    /// The message joins the cluster `find` gave, without an ID: nothing is kept of it but what it
+    /// changes in the pattern.
+    pub fn join(&mut self, cluster: usize, message: &str) {
+        let tokens: Vec<&str> = message.split_whitespace().collect();
+        self.drain.join(cluster, &tokens);
+    }
+
+    /// Makes the pattern of `cluster` cover what the pattern of `other`, a cluster of an earlier pass,
+    /// covers (`Cluster::widen`). `message`: a message of `other` that was just added to `cluster`; it
+    /// stands for the messages of `other` that were joined without an ID and cannot be added again.
+    pub fn widen(&mut self, cluster: usize, other: &Cluster, message: &str) {
+        if self.drain.clusters[cluster].widen(other) {
+            let tokens: Vec<&str> = message.split_whitespace().collect();
+            self.drain.changed(tokens.len());
+            self.drain.refresh_marks(cluster, &tokens);
+        }
+    }
+
     /// The message's codes by token (`Drain::token_codes`), found once for each message ID.
     fn token_codes(&mut self, id: usize, message: &str, bounds: &[(usize, usize)]) -> TokenCodes {
         if !self.drain.settings.detect().any() {
@@ -502,37 +535,32 @@ impl Drain {
             // The leaf is full: to the overflow cluster (with semantic codes, to the overflow
             // cluster with the same codes)
             Search::Full => {
-                let next_id = self.clusters.len();
-                let leaf = self.leaf_mut(tokens).expect("a full leaf is in the tree");
-                let overflow = *leaf.overflow.get_or_insert(next_id);
-                let target = if overflow == next_id || self.compatible(overflow, tokens, &codes) {
-                    overflow
-                } else {
-                    let found = self.guarded_overflows.get(&overflow).and_then(|more| {
-                        more.iter()
-                            .copied()
-                            .find(|&id| self.compatible(id, tokens, &codes))
-                    });
-                    match found {
-                        Some(id) => id,
-                        None => {
-                            self.guarded_overflows
-                                .entry(overflow)
-                                .or_default()
-                                .push(next_id);
-                            next_id
-                        }
-                    }
-                };
-                if target == next_id {
-                    self.open(message, bounds, codes);
-                    self.changed(tokens.len());
-                    target
-                } else {
-                    self.join(target, tokens)
+                if let Some(id) = self.overflow(tokens, &codes) {
+                    return self.join(id, tokens);
                 }
+                let id = self.open(message, bounds, codes);
+                let leaf = self.leaf_mut(tokens).expect("a full leaf is in the tree");
+                let first = *leaf.overflow.get_or_insert(id);
+                if first != id {
+                    self.guarded_overflows.entry(first).or_default().push(id);
+                }
+                self.changed(tokens.len());
+                id
             }
         }
+    }
+
+    /// The overflow cluster of the message's full leaf, if one the message can join is open.
+    fn overflow(
+        &mut self,
+        tokens: &[&str],
+        codes: &[(u32, crate::semantic::CodeKind)],
+    ) -> Option<usize> {
+        let first = self.leaf_mut(tokens)?.overflow?;
+        let more = self.guarded_overflows.get(&first);
+        std::iter::once(first)
+            .chain(more.into_iter().flatten().copied())
+            .find(|&id| self.compatible(id, tokens, codes))
     }
 
     /// Adds the message to the cluster and updates its pattern.

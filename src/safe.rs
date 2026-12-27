@@ -51,8 +51,8 @@ use std::sync::LazyLock;
 const HIDDEN: &str = "<*>";
 
 /// The placeholders of masking; `<*>` is one as well.
-const PLACEHOLDERS: [&str; 9] = [
-    "*", "NUM", "PATH", "EMAIL", "TIME", "URL", "UUID", "IP", "SECRET",
+const PLACEHOLDERS: [&str; 10] = [
+    "*", "NUM", "PATH", "EMAIL", "TIME", "URL", "UUID", "IP", "SECRET", "OTHER",
 ];
 
 /// The most punctuation in a row in a token that stays, `...` aside: `'),` is ordinary, a password

@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use crate::datetime::{DateTime, is_record_time};
+use crate::depo::DIGER;
 use crate::drain::{WILDCARD_DISPLAY as WILDCARD, has_word};
 use crate::json::Json;
 use crate::json_okuyucu::{Deger, oku};
@@ -378,6 +379,11 @@ impl Hafiza {
         let mut gorulen = HashSet::new();
         let mut ilk_kez = Vec::new();
         for (sira, satir) in satirlar(analiz).enumerate() {
+            // Belleğe sığmayanlar: aralarında bilinmeyen bir hata olabilir
+            if sigmayan(analiz, &satir) {
+                ilk_kez.push(sira);
+                continue;
+            }
             let eslesen = dizin.bul(&satir);
             if eslesen.is_empty() {
                 ilk_kez.push(sira);
@@ -434,6 +440,12 @@ fn satirlar(analiz: &KalipAnalizi) -> impl Iterator<Item = Grup> {
     })
 }
 
+/// Belleğe sığmayan kayıtların satırı mı? Bir hatanın değil, bilinmeyen birçok hatanın satırıdır:
+/// hatırlanmaz. Logda `<OTHER>` diye yazılmış bir mesaj, sınıra ulaşılmadıysa olağan bir mesajdır.
+fn sigmayan(analiz: &KalipAnalizi, satir: &Grup) -> bool {
+    satir.kalip == DIGER && analiz.eksikler.is_some_and(|eksikler| eksikler.diger > 0)
+}
+
 /// Raporun satırlarını eski gruplara katar.
 ///
 /// Yeni bir kalıp hiçbir zaman uydurulmaz: hafızada yalnızca bir raporda görülmüş kalıplar
@@ -446,7 +458,7 @@ fn katistir(eski: &[Grup], analiz: &KalipAnalizi) -> Vec<Grup> {
     let mut guncellenen = HashSet::new();
     let mut kapsanan = HashSet::new();
     let mut eklenen: HashMap<(Option<Istisna>, String, Vec<usize>), Grup> = HashMap::new();
-    for mut satir in satirlar(analiz) {
+    for mut satir in satirlar(analiz).filter(|satir| !sigmayan(analiz, satir)) {
         // Birebir aynı grup varsa ötekilere bakılmaz
         let ayni = dizin.ayni(&satir);
         let eslesen = match ayni {
@@ -1168,6 +1180,28 @@ mod testler {
         format!(
             "[2026-10-24 10:00:00] local.ERROR: Sepet boş {{\"exception\":\"[object] (App\\\\Hatalar\\\\SepetHatasi(code: 0): Sepet boş at /var/www/app/Services/Sepet.php:{no})\n[stacktrace]\n#0 /var/www/vendor/laravel/framework/src/a.php(5): App\\\\Services\\\\Sepet->{fonksiyon}()\n#1 {{main}}\n\"}}\n"
         )
+    }
+
+    #[test]
+    fn bellege_sigmayanlar_hatirlanmaz_ve_hep_ilk_kez_sayilir() {
+        let (mesaj, diger) = (satir(1, "ERROR", "Disk doldu"), satir(2, "ERROR", DIGER));
+        let ozet_al = |log: &str, bellek_siniri| {
+            let ayarlar = RaporAyarlari {
+                bellek_siniri,
+                ..RaporAyarlari::default()
+            };
+            Ozet::metinden("ornek.log", log, &ayarlar).unwrap()
+        };
+        // Sınır 0: bütün kayıtlar sığmaz
+        let ozet = ozet_al(&mesaj, Some(0));
+        assert_eq!(ozet.analiz.satirlar[0].kalip, DIGER);
+        assert!(katistir(&[], &ozet.analiz).is_empty());
+        let sonuc = hafiza(Some(&doldur(&[&mesaj]))).karsilastir(&ozet.analiz);
+        assert_eq!((sonuc.ilk_kez, sonuc.gorulen), (vec![0], 0));
+        // Logda böyle yazılmış bir mesaj olağan bir mesajdır
+        let ozet = ozet_al(&diger, None);
+        assert_eq!(katistir(&[], &ozet.analiz).len(), 1);
+        assert!(ilk_kez(&[&diger], &diger).is_empty());
     }
 
     #[test]
