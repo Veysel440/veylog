@@ -8,8 +8,10 @@
 //!    o kalıpta sayılır. Tek kalıbın milyonlarca hali (`Bilinmeyen kullanıcı: …`) böylece yer
 //!    kaplamaz.
 //! 2. **Yedek.** Sınırın `1/YEDEK`i, hiçbir kalıba uymayan mesajlara ve yeni istisnalara kalır:
-//!    sel başladıktan sonra çıkan yeni bir hata yine kendi satırını açar. Yedek de bitince (`sigar`)
-//!    kayıt, seviyesiyle birlikte `<OTHER>` satırında sayılır.
+//!    sel başladıktan sonra çıkan yeni bir hata yine kendi satırını açar. Yedek seviyeye göre
+//!    kademeli açılır (`yedek_payi`): düşük seviyeli bir sel, daha önemli hataların payına
+//!    dokunamaz. Kaydın payı da bitince (`sigar`) kayıt, seviyesiyle birlikte `<OTHER>` satırında
+//!    sayılır.
 //!
 //! Harcanan hiçbir zaman sınır + yedek + tek bir kaydın payını aşmaz: `sigar` denmeden bir şey
 //! saklanmaz; kaydın kendi payı da mesajın (64 KB) ve yığın izinin sınırlarıyla bellidir.
@@ -21,11 +23,26 @@
 //! Kayıt sütunları bütçede değildir: kayıt başına birkaç bayttır ve atılırlarsa sayılar yanlış
 //! olurdu.
 
+use crate::kayit::Seviye;
+
 /// Verilmezse sınır, bayt olarak.
 pub const BELLEK_SINIRI: usize = 512 * 1024 * 1024;
 
 /// Yedek, sınırın bu kadarda biridir.
 const YEDEK: usize = 8;
+
+/// Bu seviyedeki kayıtlar yedeğin ne kadarını doldurabilir, dörtte bir olarak? Harcanan tek bir
+/// sayıdır: bir seviye kendi eşiğine gelince durur, üstündekiler kalan yeri kullanmayı sürdürür.
+/// ERROR seli CRITICAL ve üstüne en az dörtte biri, INFO seli ERROR'a en az yarısı kadar yer
+/// bırakır.
+fn yedek_payi(seviye: Seviye) -> usize {
+    match seviye {
+        Seviye::Debug | Seviye::Info => 1,
+        Seviye::Notice | Seviye::Warning => 2,
+        Seviye::Error => 3,
+        Seviye::Critical | Seviye::Alert | Seviye::Emergency => 4,
+    }
+}
 
 /// Farklı bir maskeli mesaj: metni, sözlükteki ve listedeki yeri, Drain'in önbelleği.
 pub fn mesaj_payi(metin: &str) -> usize {
@@ -43,9 +60,11 @@ pub fn istisna_payi(boy: usize) -> usize {
 }
 
 /// Bir alt grup. `ornek`: kendi örneğinin boyu; maskeli mesajla paylaşıyorsa 0. `istisna`:
-/// istisnası varsa boyu; o zaman kendi satırını açabilir, kalıp ve örnek o satıra kopyalanır.
-pub fn alt_grup_payi(ornek: usize, istisna: Option<usize>, maskeli: usize) -> usize {
-    400 + ornek + istisna.map_or(0, |boy| 400 + 2 * boy + maskeli + ornek.max(maskeli))
+/// istisnası varsa boyu; o zaman kendi satırını açabilir, kalıp ve örnek o satıra kopyalanır,
+/// kalıptaki `joker` konumun her biri için de bir değer listesi tutulur.
+pub fn alt_grup_payi(ornek: usize, istisna: Option<usize>, maskeli: usize, joker: usize) -> usize {
+    let satir = |boy| 400 + 2 * boy + maskeli + ornek.max(maskeli) + 300 * joker;
+    400 + ornek + istisna.map_or(0, satir)
 }
 
 /// Harcanan bellek ve sınırı.
@@ -65,9 +84,10 @@ impl Butce {
         self.harcanan >= self.sinir
     }
 
-    /// Bu kadarı yedekle birlikte sığar mı?
-    pub fn sigar(&self, pay: usize) -> bool {
-        self.harcanan.saturating_add(pay) <= self.sinir.saturating_add(self.sinir / YEDEK)
+    /// Bu seviyedeki bir kaydın bu kadarlık payı, yedekten seviyesine açılanla birlikte sığar mı?
+    pub fn sigar(&self, pay: usize, seviye: Seviye) -> bool {
+        let yedek = self.sinir / YEDEK / 4 * yedek_payi(seviye);
+        self.harcanan.saturating_add(pay) <= self.sinir.saturating_add(yedek)
     }
 
     pub fn harca(&mut self, pay: usize) {
@@ -77,5 +97,38 @@ impl Butce {
     #[cfg(test)]
     pub fn harcanan(&self) -> usize {
         self.harcanan
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    #[test]
+    fn yedek_seviyeye_gore_acilir() {
+        // Her seviye tek başına bütçeyi doldurur: ne kadarında durur?
+        let sinir = 32_000;
+        let doldur = |mut butce: Butce, seviye| {
+            while butce.sigar(10, seviye) {
+                butce.harca(10);
+            }
+            butce
+        };
+        for (seviye, beklenen) in Seviye::HEPSI.into_iter().zip([1, 1, 2, 2, 3, 4, 4, 4]) {
+            let butce = doldur(Butce::new(sinir), seviye);
+            assert!(butce.dolu());
+            assert_eq!(butce.harcanan(), sinir + 1_000 * beklenen, "{seviye:?}");
+            // Daha önemli kademeye hâlâ yer var, daha önemsize yok
+            for diger in Seviye::HEPSI {
+                let yer = yedek_payi(diger) > yedek_payi(seviye);
+                assert_eq!(butce.sigar(10, diger), yer, "{seviye:?} sonrası {diger:?}");
+            }
+        }
+        // Sınır 0 ise yedek de yoktur: hiçbir seviye sığmaz
+        assert!(
+            Seviye::HEPSI
+                .iter()
+                .all(|&seviye| !Butce::new(0).sigar(1, seviye))
+        );
     }
 }

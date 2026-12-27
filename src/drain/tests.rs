@@ -1260,7 +1260,7 @@ fn in_a_full_leaf_dissimilar_messages_go_to_the_overflow_cluster() {
         );
         let leaf = drain.leaf_mut(&["event", "x", "y"]).unwrap();
         assert_eq!(leaf.cluster_ids.len(), limit);
-        assert_eq!(leaf.overflow, Some(limit));
+        assert_eq!(leaf.overflow, [Some(limit), None, None, None]);
         // A message that resembles a cluster in the leaf still joins it
         assert_eq!(drain.add(&messages[3]), 3);
         // Clustering with the cache gives the same result
@@ -1289,6 +1289,79 @@ fn in_a_full_leaf_dissimilar_messages_go_to_the_overflow_cluster() {
         let (clusters, _) = cluster(&settings, &words);
         assert_eq!(clusters.len(), words.len());
     }
+}
+
+#[test]
+fn a_flood_does_not_take_the_place_of_a_more_severe_share() {
+    // Nothing in common but the head: no two messages merge, and the leaf fills up
+    let settings = Settings {
+        max_children: 4,
+        flexible_threshold: false,
+        ..Settings::default()
+    };
+    let limit = LEAF_FACTOR * settings.max_children;
+    let message = |i: usize| format!("event {} {}", name(i), name(i + 7_000));
+    let mut clusterer = Clusterer::new(settings.clone());
+    let mut id = 0;
+    let mut add = |clusterer: &mut Clusterer, i: usize, share: Share| {
+        id += 1;
+        clusterer.add_as(id, &Rc::from(message(i)), share)
+    };
+    for i in 0..limit + 50 {
+        add(&mut clusterer, i, Share::Low);
+    }
+    assert_eq!(clusterer.clusters().len(), limit + 1);
+    // Each of the others opens its guaranteed clusters, then one overflow cluster of its own
+    let mut expected = limit + 1;
+    for (at, share, guaranteed) in [
+        (1_000, Share::Warning, limit / 4),
+        (2_000, Share::Error, limit / 2),
+        (3_000, Share::Critical, limit),
+    ] {
+        for i in at..at + guaranteed {
+            let cluster = add(&mut clusterer, i, share);
+            assert_eq!(clusterer.clusters()[cluster].text(), message(i));
+        }
+        let overflow: HashSet<usize> = (at + guaranteed..at + guaranteed + 10)
+            .map(|i| add(&mut clusterer, i, share))
+            .collect();
+        assert_eq!(overflow.len(), 1, "{share:?}");
+        expected += guaranteed + 1;
+        assert_eq!(clusterer.clusters().len(), expected, "{share:?}");
+    }
+    // The limit of the leaf still holds, whatever comes
+    assert_eq!(expected, limit * 11 / 4 + Share::COUNT);
+    for i in 4_000..4_200 {
+        for share in [Share::Low, Share::Warning, Share::Error, Share::Critical] {
+            add(&mut clusterer, i, share);
+        }
+    }
+    assert_eq!(clusterer.clusters().len(), expected);
+}
+
+#[test]
+fn the_cache_does_not_carry_an_overflow_to_another_share() {
+    let settings = Settings {
+        max_children: 4,
+        flexible_threshold: false,
+        ..Settings::default()
+    };
+    let limit = LEAF_FACTOR * settings.max_children;
+    let text = |i: usize| Rc::from(format!("event {} {}", name(i), name(i + 7_000)));
+    let mut clusterer = Clusterer::new(settings);
+    for i in 0..=limit {
+        clusterer.add_as(i, &text(i), Share::Low);
+    }
+    // The pattern of the overflow cluster no longer changes: the result comes from the cache
+    let message: Rc<str> = text(limit + 1);
+    let overflow = clusterer.add_as(limit + 1, &message, Share::Low);
+    assert_eq!(overflow, limit);
+    assert_eq!(clusterer.add_as(limit + 1, &message, Share::Low), overflow);
+    let own = clusterer.add_as(limit + 1, &message, Share::Critical);
+    assert_ne!(own, overflow);
+    assert_eq!(clusterer.clusters()[own].text(), &*message);
+    // Now it has a cluster of its own, for every level
+    assert_eq!(clusterer.add_as(limit + 1, &message, Share::Low), own);
 }
 
 #[test]
@@ -1348,7 +1421,7 @@ fn single_token_shortcut_matches_a_full_scan() {
                 )
             });
             assert_eq!(
-                drain.search(&tokens, &[]),
+                drain.search(&tokens, &[], Share::Low),
                 full_scan.map_or(Search::NotFound, Search::Found),
                 "{message}"
             );
@@ -2228,7 +2301,7 @@ fn a_widened_pattern_covers_the_other_one() {
         let mut clusterer = Clusterer::new(Settings::default());
         let id = clusterer.add(0, &std::rc::Rc::from(messages[0]));
         for message in &messages[1..] {
-            assert_eq!(clusterer.find(message), Some(id));
+            assert_eq!(clusterer.find(message, Share::Low), Some(id));
             clusterer.join(id, message);
         }
         assert_eq!(clusterer.clusters().len(), 1);

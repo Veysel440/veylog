@@ -53,7 +53,7 @@ use crate::butce::{self, BELLEK_SINIRI, Butce};
 use crate::columns::{ColumnsIter, RecordColumns};
 use crate::datetime::{DateTime, RecordZone, TimeZone, ZoneConverter};
 use crate::distinct::DistinctCounter;
-use crate::drain::{self, Cluster, Clusterer};
+use crate::drain::{self, Cluster, Clusterer, Share};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::mask::{CustomMask, Masker};
@@ -582,7 +582,11 @@ impl Depo {
         for (sira, (_, no)) in self.columns.iter().enumerate() {
             let anahtar = &self.alt_gruplar[no as usize].anahtar;
             let metin = &self.maskeliler[anahtar.maskeli as usize];
-            let kume = numara(kumeleyici.add(anahtar.maskeli as usize, metin));
+            let kume = numara(kumeleyici.add_as(
+                anahtar.maskeli as usize,
+                metin,
+                yaprak_payi(anahtar.seviye),
+            ));
             if anahtar.eksik && kumeler[no as usize] != Some(kume) {
                 let eski = &self.kumeleyici.clusters()[anahtar.kume as usize];
                 kumeleyici.widen(kume as usize, eski, metin);
@@ -649,7 +653,8 @@ impl Depo {
                 Ordering::Equal => kaldigi.kume,
                 Ordering::Greater => {
                     let metin = &self.maskeliler[maskeli as usize];
-                    let kume = kumeleyici.add(maskeli as usize, metin);
+                    let pay = yaprak_payi(eski.anahtar.seviye);
+                    let kume = kumeleyici.add_as(maskeli as usize, metin, pay);
                     if eski.anahtar.eksik {
                         let onceki = &self.kumeleyici.clusters()[eski.anahtar.kume as usize];
                         kumeleyici.widen(kume, onceki, metin);
@@ -934,7 +939,7 @@ impl Depo {
         zaman: DateTime,
     ) -> Option<u32> {
         let (istisna, satir) = self.istisna_no(kayit)?;
-        let (maskeli_no, kume, eksik) = self.yerlestir(maskeli)?;
+        let (maskeli_no, kume, eksik) = self.yerlestir(maskeli, kayit.seviye())?;
         let anahtar = AltGrupAnahtari {
             maskeli: maskeli_no,
             kume,
@@ -958,8 +963,11 @@ impl Depo {
                     IstisnaNo::Taslak(no) => Some(self.taslaklar[no as usize].boy()),
                 };
                 let ornek_boyu = if kendi_ornegi { ornek.len() } else { 0 };
-                let pay = butce::alt_grup_payi(ornek_boyu, istisna_boyu, maskeli.len());
-                if !self.butce.sigar(pay) {
+                let joker = self.kumeleyici.clusters()[kume as usize]
+                    .wildcards()
+                    .count();
+                let pay = butce::alt_grup_payi(ornek_boyu, istisna_boyu, maskeli.len(), joker);
+                if !self.butce.sigar(pay, kayit.seviye()) {
                     return None;
                 }
                 self.butce.harca(pay);
@@ -984,7 +992,7 @@ impl Depo {
         };
         let anahtar = AltGrupAnahtari {
             maskeli,
-            kume: self.kumele(maskeli),
+            kume: self.kumele(maskeli, kayit.seviye()),
             istisna: IstisnaNo::Yok,
             satir: None,
             seviye: kayit.seviye(),
@@ -1043,9 +1051,9 @@ impl Depo {
     /// Maskeli mesajın numarası, Drain kümesi ve kendisinin saklanmadığı (`eksik`). İlk kez
     /// görülen bir mesaj saklanır; bellek sınırından sonra yalnızca hiçbir kümeye benzemiyorsa.
     /// O da sığmıyorsa None.
-    fn yerlestir(&mut self, maskeli: &str) -> Option<(u32, u32, bool)> {
+    fn yerlestir(&mut self, maskeli: &str, seviye: Seviye) -> Option<(u32, u32, bool)> {
         if let Some(&no) = self.maskeli_sirasi.get(maskeli) {
-            return Some((no, self.kumele(no), false));
+            return Some((no, self.kumele(no, seviye), false));
         }
         if self.butce.dolu() || self.maskeli_sayaci.is_some() {
             self.maskeli_say(maskeli);
@@ -1062,19 +1070,22 @@ impl Depo {
                 }
                 uyeler
             });
-            if let Some(kume) = self.kumeleyici.find(maskeli).map(numara)
+            if let Some(kume) = self
+                .kumeleyici
+                .find(maskeli, yaprak_payi(seviye))
+                .map(numara)
                 && let Some(&uye) = uyeler.get(&kume)
             {
                 return Some((uye, kume, true));
             }
         }
         let pay = butce::mesaj_payi(maskeli) + butce::kume_payi(maskeli);
-        if !self.butce.sigar(pay) {
+        if !self.butce.sigar(pay, seviye) {
             return None;
         }
         self.butce.harca(butce::mesaj_payi(maskeli));
         let no = self.maskeli_ekle(maskeli);
-        Some((no, self.kumele(no), false))
+        Some((no, self.kumele(no, seviye), false))
     }
 
     /// Saklanmayabilecek bir maskeli mesajı farklı mesajların sayısına katar.
@@ -1098,11 +1109,12 @@ impl Depo {
         no
     }
 
-    /// Saklanan mesajı Drain'e verir; dönen kümesi.
-    fn kumele(&mut self, maskeli: u32) -> u32 {
+    /// Saklanan mesajı Drain'e verir; dönen kümesi. `seviye`: bu kaydınki.
+    fn kumele(&mut self, maskeli: u32, seviye: Seviye) -> u32 {
         let metin = &self.maskeliler[maskeli as usize];
         let onceki = self.kumeleyici.clusters().len();
-        let kume = self.kumeleyici.add(maskeli as usize, metin);
+        let pay = yaprak_payi(seviye);
+        let kume = self.kumeleyici.add_as(maskeli as usize, metin, pay);
         if self.kumeleyici.clusters().len() > onceki {
             self.butce.harca(butce::kume_payi(metin));
         }
@@ -1122,11 +1134,11 @@ impl Depo {
         match istisna.kok() {
             Some(kok) => {
                 // Bunlar yalnızca başka kayıtların konumlarını iyileştirir: sığmazsa öğrenilmez
-                if !self.kokler.contains(kok) && self.butce.sigar(kok.len()) {
+                if !self.kokler.contains(kok) && self.butce.sigar(kok.len(), kayit.seviye()) {
                     self.butce.harca(100 + kok.len());
                     self.kokler.insert(kok.to_owned());
                 }
-                if self.konum_turu == KonumTuru::Metot && self.butce.sigar(0) {
+                if self.konum_turu == KonumTuru::Metot && self.butce.sigar(0, kayit.seviye()) {
                     let onceki = self.metot_haritasi.boy();
                     self.metot_haritasi.ogren(&istisna, Some(kok));
                     // Rapor çıkarılırken bir kopyası olur
@@ -1141,6 +1153,7 @@ impl Depo {
                     &mut self.butce,
                     iz,
                     boy,
+                    kayit.seviye(),
                 )?;
                 Some((IstisnaNo::Iz(no), satir))
             }
@@ -1153,10 +1166,21 @@ impl Depo {
                     &mut self.butce,
                     taslak,
                     boy,
+                    kayit.seviye(),
                 )?;
                 Some((IstisnaNo::Taslak(no), None))
             }
         }
+    }
+}
+
+/// Bu seviyedeki bir kaydın dolu bir Drain yaprağındaki payı.
+fn yaprak_payi(seviye: Seviye) -> Share {
+    match seviye {
+        Seviye::Debug | Seviye::Info | Seviye::Notice => Share::Low,
+        Seviye::Warning => Share::Warning,
+        Seviye::Error => Share::Error,
+        Seviye::Critical | Seviye::Alert | Seviye::Emergency => Share::Critical,
     }
 }
 
@@ -1167,12 +1191,13 @@ fn numaralandir<T: Hash + Eq + Clone>(
     butce: &mut Butce,
     deger: T,
     boy: usize,
+    seviye: Seviye,
 ) -> Option<u32> {
     if let Some(&no) = sira.get(&deger) {
         return Some(no);
     }
     let pay = butce::istisna_payi(boy);
-    if !butce.sigar(pay) {
+    if !butce.sigar(pay, seviye) {
         return None;
     }
     butce.harca(pay);
@@ -2094,6 +2119,136 @@ mod testler {
                         }
                     }
                 })
+    }
+
+    /// Hiçbiri birbirine benzemeyen mesajlardan bir sel, içinde ikişer kez görülen nadir hatalar.
+    /// Mesajlar `boy` kelimedir; nadirler `nadir` ile başlar.
+    fn nadir_hatali_sel(
+        sel: usize,
+        seviye: &str,
+        nadir: usize,
+        nadir_seviye: &str,
+        boy: usize,
+    ) -> String {
+        let kelime = |sayi: usize| {
+            // 26⁵ ile ortak böleni olmayan bir çarpan: farklı sayılar farklı kelimeler
+            let mut kalan = (sayi * 7_654_321 + 11) % 26usize.pow(5);
+            let mut kelime = String::new();
+            for _ in 0..5 {
+                kelime.push(char::from(b'a' + (kalan % 26) as u8));
+                kalan /= 26;
+            }
+            kelime
+        };
+        let mut metin = String::new();
+        let mut sayac = 0;
+        let mut satir = |seviye: &str, bas: &str, ilk: usize| {
+            metin += &format!(
+                "[2026-10-24 10:{:02}:00] local.{seviye}: {bas}",
+                sayac / 60 % 60
+            );
+            sayac += 1;
+            for i in 0..boy {
+                metin += &format!(" {}", kelime(ilk + i));
+            }
+            metin.push('\n');
+        };
+        for i in 0..sel {
+            satir(seviye, &kelime(i), 1_000_000 + i * boy);
+            if i % (sel / nadir) == sel / nadir / 2 {
+                let no = i / (sel / nadir);
+                let bas = format!("nadir{}", kelime(no));
+                satir(nadir_seviye, &bas, 5_000_000 + no * boy);
+                satir(nadir_seviye, &bas, 5_000_000 + no * boy);
+            }
+        }
+        metin
+    }
+
+    /// Kaç nadir hata, bütün kayıtlarıyla kendi satırında?
+    fn korunan_nadirler(depo: &Depo) -> usize {
+        // İstisnasız kayıtlarda her küme bir satırdır
+        (depo.kumeler().iter())
+            .filter(|kume| kume.shown().starts_with("nadir") && kume.count == 2)
+            .count()
+    }
+
+    #[test]
+    fn dolu_yaprakta_nadir_hatalar_kendi_satirinda_kalir() {
+        // Sel yaprağı doldurur (1000 küme); nadir hataların çoğu ondan sonra gelir
+        for (sel, nadir_seviye) in [
+            ("INFO", "CRITICAL"),
+            ("INFO", "ERROR"),
+            ("ERROR", "CRITICAL"),
+            ("INFO", "WARNING"),
+        ] {
+            let metin = nadir_hatali_sel(3_000, sel, 200, nadir_seviye, 6);
+            let depo = metinden(&metin);
+            assert_eq!(depo.kayit_sayisi(), 3_400);
+            assert_eq!(korunan_nadirler(&depo), 200, "{sel} içinde {nadir_seviye}");
+        }
+        // Aynı seviyedeki bir selden ayırt edilemezler: yalnızca yaprak dolmadan gelenler kalır
+        let metin = nadir_hatali_sel(3_000, "CRITICAL", 200, "CRITICAL", 6);
+        assert!(korunan_nadirler(&metinden(&metin)) < 100);
+    }
+
+    #[test]
+    fn yedek_bellek_daha_onemli_seviyelere_kalir() {
+        // Sel hem sınırı hem kendi payını bitirir; nadir hatalar ondan sonra da sığar. Bir hata
+        // yaklaşık 2 KB'tır: 15'i, ERROR selinden CRITICAL'a kalan 44 KB'a (yedeğin dörtte biri) sığar
+        for (sel, nadir_seviye) in [
+            ("INFO", "CRITICAL"),
+            ("ERROR", "CRITICAL"),
+            ("INFO", "ERROR"),
+        ] {
+            let metin = nadir_hatali_sel(900, sel, 15, nadir_seviye, 40);
+            let depo = sinirli(&metin, 1_400_000, false);
+            let eksik = depo.eksikler().expect("sınıra ulaşıldı");
+            assert!(eksik.diger > 100, "{eksik:?}");
+            assert_eq!(korunan_nadirler(&depo), 15, "{sel} içinde {nadir_seviye}");
+            // <OTHER> satırında yalnızca selin kayıtları var
+            for alt in depo.alt_gruplar() {
+                if &*depo.maskeliler[alt.anahtar.maskeli as usize] == DIGER {
+                    assert_eq!(alt.anahtar.seviye.ad(), sel);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn istisna_satirlarinin_deger_listeleri_butceye_girer() {
+        // Her kayıt başka bir istisnadır ve kendi satırını açar; satırların kalıbı ortaktır. Her
+        // satır, kalıptaki yedi jokerin her biri için bir değer listesi tutar
+        let kelime = |sayi: usize| -> String {
+            (0..5)
+                .map(|i| char::from(b'a' + (sayi / 26usize.pow(i) % 26) as u8))
+                .collect()
+        };
+        let mut metin = String::new();
+        for i in 0..3_000 {
+            metin += "[2026-10-24 10:00:00] local.INFO: olay";
+            for j in 0..7 {
+                metin += &format!(" {}", kelime(i * 7 + j));
+            }
+            metin += &format!(
+                " {{\"exception\":\"[object] (App\\\\Hata{}(code: 0): x at /var/www/app/A.php:12)\n\
+                 [stacktrace]\n#0 {{main}}\n\"}} \n",
+                kelime(i)
+            );
+        }
+        let sinir = 4_000_000;
+        let depo = sinirli(&metin, sinir, false);
+        assert!(depo.eksikler().is_some_and(|eksik| eksik.diger > 0));
+        let jokerler: Vec<usize> = (depo.kumeler().iter())
+            .map(|kume| kume.wildcards().count())
+            .collect();
+        assert_eq!(jokerler[0], 7);
+        let listeler: usize = (depo.alt_gruplar().iter())
+            .map(|alt| jokerler[alt.anahtar.kume as usize])
+            .sum();
+        // Listeler dışında bir satır en az 1000 bayttır
+        let boy = depo.alt_gruplar().len() * 1_000 + listeler * 300;
+        assert!(boy < sinir + sinir / 8, "{boy} bayt");
     }
 
     #[test]

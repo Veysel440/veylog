@@ -187,9 +187,42 @@ impl Default for Settings {
 /// (`<name> <action> <object>`), make no position variable: each of them opens a separate cluster,
 /// every new message is compared with all of them, and the time would grow with the square of
 /// the number of messages. Once the leaf is full, the messages that resemble no cluster collect
-/// in the leaf's overflow cluster; this way a message is compared with at most this many
-/// clusters. In real logs, leaves stay far below this.
+/// in the leaf's overflow cluster; this way the number of clusters a message is compared with has
+/// a limit. In real logs, leaves stay far below this. What is still kept apart in a full leaf:
+/// `Share`.
 const LEAF_FACTOR: usize = 10;
+
+/// Whose clusters a leaf keeps room for. A flood of messages of one kind fills its leaves
+/// (`LEAF_FACTOR`); a message of another share that comes later still opens its own clusters
+/// there, up to `guaranteed`, and has its own overflow cluster. A flood of INFO records this way
+/// cannot take the place of a critical error, however long it lasts.
+///
+/// Leaves that are not full know nothing of shares: there the clusters are the same as without
+/// them. A full leaf holds at most `LEAF_FACTOR × max_children` clusters plus the guaranteed ones
+/// of the other shares, 2.75 times as many.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Share {
+    /// DEBUG, INFO and NOTICE; also the messages whose level is not known.
+    Low,
+    Warning,
+    Error,
+    /// CRITICAL and above.
+    Critical,
+}
+
+impl Share {
+    const COUNT: usize = 4;
+
+    /// How many clusters of this share a leaf takes even when it is full.
+    fn guaranteed(self, max_children: usize) -> usize {
+        let quarters = match self {
+            Share::Low | Share::Warning => 1,
+            Share::Error => 2,
+            Share::Critical => 4,
+        };
+        LEAF_FACTOR * max_children * quarters / 4
+    }
+}
 
 /// Searching the tree for a cluster that resembles a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,8 +231,8 @@ enum Search {
     Found(usize),
     /// No cluster resembles it: a new cluster is opened.
     NotFound,
-    /// No cluster resembles it and the leaf is full: the message goes to the leaf's overflow
-    /// cluster.
+    /// No cluster resembles it, the leaf is full and so is the message's share of it: the message
+    /// goes to the overflow cluster of its share.
     Full,
 }
 
@@ -261,6 +294,9 @@ struct CachedResult {
     /// The version of that part of the tree right after clustering.
     version: u64,
     cluster: usize,
+    /// If the cluster is an overflow cluster, whose: the same message with another share may
+    /// belong elsewhere. Any other result is the same for every share.
+    overflow_of: Option<Share>,
 }
 
 impl Clusterer {
@@ -272,11 +308,19 @@ impl Clusterer {
         }
     }
 
-    /// Clusters the message; returns the cluster's index. `id`: the message's ID. If the message
-    /// opens a cluster, the pattern shares the message's text.
+    /// `add_as` for messages whose level is not known (tests and benchmarks).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn add(&mut self, id: usize, message: &Rc<str>) -> usize {
+        self.add_as(id, message, Share::Low)
+    }
+
+    /// Clusters the message; returns the cluster's index. `id`: the message's ID. If the message
+    /// opens a cluster, the pattern shares the message's text. `share`: whose place in a full leaf
+    /// it takes.
+    pub fn add_as(&mut self, id: usize, message: &Rc<str>, share: Share) -> usize {
         if let Some(Some(previous)) = self.cache.get(id)
             && self.drain.version(previous.len) == previous.version
+            && previous.overflow_of.is_none_or(|own| own == share)
         {
             self.drain.clusters[previous.cluster].count += 1;
             return previous.cluster;
@@ -287,7 +331,9 @@ impl Clusterer {
             .map(|&(start, end)| &message[start..end])
             .collect();
         let codes = self.token_codes(id, message, &bounds);
-        let cluster = self.drain.add_tokens(message, &bounds, &tokens, codes);
+        let (cluster, overflow) = self
+            .drain
+            .add_tokens(message, &bounds, &tokens, codes, share);
         if self.cache.len() <= id {
             self.cache.resize(id + 1, None);
         }
@@ -295,22 +341,23 @@ impl Clusterer {
             len: tokens.len(),
             version: self.drain.version(tokens.len()),
             cluster,
+            overflow_of: overflow.then_some(share),
         });
         cluster
     }
 
-    /// The cluster `add` would put this message in, if it would not open one. Nothing changes: the
+    /// The cluster `add_as` would put this message in, if it would not open one. Nothing changes: the
     /// message joins with `join`.
-    pub fn find(&mut self, message: &str) -> Option<usize> {
+    pub fn find(&mut self, message: &str, share: Share) -> Option<usize> {
         let bounds = token_bounds(message);
         let tokens: Vec<&str> = (bounds.iter())
             .map(|&(start, end)| &message[start..end])
             .collect();
         let codes = self.drain.token_codes(message, &bounds);
-        match self.drain.search(&tokens, &codes) {
+        match self.drain.search(&tokens, &codes, share) {
             Search::Found(id) => Some(id),
             Search::NotFound => None,
-            Search::Full => self.drain.overflow(&tokens, &codes),
+            Search::Full => self.drain.overflow(&tokens, &codes, share),
         }
     }
 
@@ -491,7 +538,8 @@ impl Drain {
             .map(|&(start, end)| &message[start..end])
             .collect();
         let codes = self.token_codes(message, &bounds);
-        self.add_tokens(message, &bounds, &tokens, codes)
+        self.add_tokens(message, &bounds, &tokens, codes, Share::Low)
+            .0
     }
 
     /// The semantic codes of the message, by token (`TokenCodes`); empty when semantic codes are
@@ -513,50 +561,53 @@ impl Drain {
     }
 
     /// Adds a message already split into tokens (`add`). `bounds`: the places of the tokens in the
-    /// message.
+    /// message. Returns the cluster's index and whether it is an overflow cluster.
     fn add_tokens(
         &mut self,
         message: &Rc<str>,
         bounds: &[(usize, usize)],
         tokens: &[&str],
         codes: TokenCodes,
-    ) -> usize {
+        share: Share,
+    ) -> (usize, bool) {
         // 2–4. Search the tree for the most similar cluster
-        match self.search(tokens, &codes) {
+        match self.search(tokens, &codes, share) {
             // 5. Join the cluster found and update its pattern
-            Search::Found(id) => self.join(id, tokens),
+            Search::Found(id) => (self.join(id, tokens), false),
             // No cluster is similar enough: open a new cluster and place it in the tree
             Search::NotFound => {
                 let id = self.open(message, bounds, codes);
-                self.add_to_tree(tokens, id);
+                self.add_to_tree(tokens, id, share);
                 self.changed(tokens.len());
-                id
+                (id, false)
             }
             // The leaf is full: to the overflow cluster (with semantic codes, to the overflow
             // cluster with the same codes)
             Search::Full => {
-                if let Some(id) = self.overflow(tokens, &codes) {
-                    return self.join(id, tokens);
+                if let Some(id) = self.overflow(tokens, &codes, share) {
+                    return (self.join(id, tokens), true);
                 }
                 let id = self.open(message, bounds, codes);
                 let leaf = self.leaf_mut(tokens).expect("a full leaf is in the tree");
-                let first = *leaf.overflow.get_or_insert(id);
+                let first = *leaf.overflow[share as usize].get_or_insert(id);
                 if first != id {
                     self.guarded_overflows.entry(first).or_default().push(id);
                 }
                 self.changed(tokens.len());
-                id
+                (id, true)
             }
         }
     }
 
-    /// The overflow cluster of the message's full leaf, if one the message can join is open.
+    /// The share's overflow cluster of the message's full leaf, if one the message can join is
+    /// open.
     fn overflow(
         &mut self,
         tokens: &[&str],
         codes: &[(u32, crate::semantic::CodeKind)],
+        share: Share,
     ) -> Option<usize> {
-        let first = self.leaf_mut(tokens)?.overflow?;
+        let first = self.leaf_mut(tokens)?.overflow[share as usize]?;
         let more = self.guarded_overflows.get(&first);
         std::iter::once(first)
             .chain(more.into_iter().flatten().copied())
@@ -620,7 +671,12 @@ impl Drain {
     }
 
     /// Finds the best cluster that resembles the message enough. Does not change the tree.
-    fn search(&self, tokens: &[&str], codes: &[(u32, crate::semantic::CodeKind)]) -> Search {
+    fn search(
+        &self,
+        tokens: &[&str],
+        codes: &[(u32, crate::semantic::CodeKind)],
+        share: Share,
+    ) -> Search {
         // 2. The first layer: the number of tokens
         let Some(mut node) = self.by_length.get(&tokens.len()) else {
             return Search::NotFound;
@@ -668,7 +724,8 @@ impl Drain {
         match found {
             Some(id) => Search::Found(id),
             None if tokens.len() >= 2
-                && node.cluster_ids.len() >= LEAF_FACTOR * self.settings.max_children =>
+                && node.cluster_ids.len() >= LEAF_FACTOR * self.settings.max_children
+                && node.opened[share as usize] >= share.guaranteed(self.settings.max_children) =>
             {
                 Search::Full
             }
@@ -764,7 +821,7 @@ impl Drain {
 
     /// Places the new cluster in the tree; creates the missing nodes on the way. With the flexible
     /// threshold, it also updates the positions of the leaf.
-    fn add_to_tree(&mut self, tokens: &[&str], id: usize) {
+    fn add_to_tree(&mut self, tokens: &[&str], id: usize, share: Share) {
         let routing = self.routing_token_count(tokens.len());
         let max_children = self.settings.max_children;
 
@@ -783,6 +840,7 @@ impl Drain {
             node = node.children.entry(key).or_default();
         }
         node.cluster_ids.push(id);
+        node.opened[share as usize] += 1;
         if (2..=PROBE_TOKENS).contains(&tokens.len()) && node.cluster_ids.len() > PROBE_FROM {
             // The first time, the patterns that came before too
             let missing = if node.marks.is_empty() {
