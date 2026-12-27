@@ -12,6 +12,7 @@
 //! veylog --zaman-bicimi 'd.m.Y H:i:s' storage/logs/laravel.log
 //! veylog --konum satir storage/logs/laravel.log
 //! veylog --izle --son 1sa storage/logs/laravel.log
+//! veylog --hafiza veylog-hafiza.json --hata-ver ilk-kez storage/logs/laravel.log
 //! veylog --lang en --last 2h storage/logs/laravel.log
 //! zcat laravel-2026-10-24.log.gz | veylog -
 //! ```
@@ -36,9 +37,11 @@ use crate::ani_artis::{EN_DUSUK_SEVIYE, EN_UZUN_DILIM};
 use crate::datetime::{TimePoint, TimeZone};
 use crate::filtre::{milisaniye_ayristir, sure_ayristir};
 use crate::gate::{self, Condition};
+use crate::hafiza::HafizaSecenegi;
 use crate::izle::{EN_KISA_ARALIK, EN_UZUN_ARALIK, VARSAYILAN_ARALIK, aralik_yaz};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, OPTION_NAMES};
+use crate::mask::{CustomMask, MaskError};
 use crate::parmak_izi::KonumTuru;
 use crate::rapor::{RaporAyarlari, Siralama, VARSAYILAN_ILK, ondalik};
 use crate::satir_bicimi::SatirBicimi;
@@ -51,8 +54,8 @@ pub const DIL_DEGISKENLERI: [&str; 2] = ["VEYLOG_LANG", "VEYLOG_DIL"];
 /// Kısa kullanım satırı; hata mesajlarının altında da gösterilir.
 pub fn kullanim() -> &'static str {
     lang::pick(
-        "Kullanım: veylog [SEÇENEKLER] <log-dosyası>",
-        "Usage: veylog [OPTIONS] <log-file>",
+        "Kullanım: veylog [SEÇENEKLER] <log-dosyası>...",
+        "Usage: veylog [OPTIONS] <log-file>...",
     )
 }
 
@@ -138,7 +141,10 @@ pub enum Komut {
 /// Özet için gereken her şey: hangi dosya, hangi ayarlarla, hangi biçimde.
 #[derive(Debug)]
 pub struct Secenekler {
+    /// Log dosyası; birden çok verildiyse ilki. `-` standart girdidir.
     pub dosya: PathBuf,
+    /// Verilen öteki log dosyaları.
+    pub ek_dosyalar: Vec<PathBuf>,
     pub rapor: RaporAyarlari,
     pub bicim: Bicim,
     /// `--izle` verildiyse canlı izlemenin ayarları.
@@ -149,6 +155,8 @@ pub struct Secenekler {
     /// `--hata-ver`: rapor yazıldıktan sonra bunlardan biri tutarsa `gate::EXIT_CODE` ile
     /// çıkılır. Boşsa seçenek verilmemiştir.
     pub hata_ver: Vec<Condition>,
+    /// `--hafiza`: önceki raporların görülen hataları; verilmediyse None.
+    pub hafiza: Option<HafizaSecenegi>,
 }
 
 /// Canlı izlemenin ayarları (`--izle`).
@@ -187,8 +195,8 @@ pub enum SecenekHatasi {
     },
     /// Log dosyası verilmemiş.
     DosyaYok,
-    /// İkinci bir dosya adı verilmiş; yalnızca bir log dosyası okunur.
-    FazlaDosya(String),
+    /// `--izle` birden çok dosyayla verilmiş (`main` denetler: bir desen birçok dosyaya uyabilir).
+    IzlemeTekDosyaIzler,
     /// Dosya adı boş: `veylog "$LOG"` ve LOG tanımsız.
     BosDosyaAdi,
     /// Birlikte kullanılamayan iki seçenek (Türkçe adlarıyla): `--son` ile `--baslangic`.
@@ -255,14 +263,10 @@ impl fmt::Display for SecenekHatasi {
             SecenekHatasi::DosyaYok => {
                 f.write_str(lang::pick("log dosyası verilmedi", "no log file given"))
             }
-            SecenekHatasi::FazlaDosya(fazla) if ingilizce => write!(
-                f,
-                "unexpected argument: {fazla} (only one log file can be given)"
-            ),
-            SecenekHatasi::FazlaDosya(fazla) => write!(
-                f,
-                "fazladan argüman: {fazla} (yalnızca bir log dosyası verilebilir)"
-            ),
+            SecenekHatasi::IzlemeTekDosyaIzler => f.write_str(lang::pick(
+                "--izle yalnızca bir dosyayı izler; birden çok dosyanın raporu için --izle olmadan çalıştırın",
+                "--watch follows only one file; for a report on several files run without --watch",
+            )),
             SecenekHatasi::BosDosyaAdi => f.write_str(lang::pick(
                 "dosya adı boş olamaz",
                 "the file name cannot be empty",
@@ -363,7 +367,7 @@ where
 {
     let mut rapor = RaporAyarlari::default();
     let mut bicim = Bicim::Metin;
-    let mut dosya: Option<PathBuf> = None;
+    let mut dosyalar: Vec<PathBuf> = Vec::new();
     // Desen zaman biçimine bağlıdır (Monolog'un dizgesinde `%datetime%`): ikisi de okununca
     // derlenir. Seçeneğin yazıldığı ad hata mesajı için saklanır.
     let mut desen: Option<(String, String)> = None;
@@ -378,6 +382,9 @@ where
     let mut hata_ver: Option<(String, Vec<(String, Condition)>)> = None;
     // `--bicim`in yazıldığı hali: `--izle` ile çelişirse hata mesajında
     let mut bicim_yazimi: Option<String> = None;
+    let mut maskeler: Vec<CustomMask> = Vec::new();
+    let mut hafiza: Option<PathBuf> = None;
+    let mut hafiza_salt_okunur = false;
     let mut secenekler_bitti = false;
     let mut argumanlar = argumanlar.into_iter();
 
@@ -393,17 +400,11 @@ where
                 metin.to_owned()
             }
             _ => {
-                // Boş bir ad hiçbir dosyayı göstermez; okunamadı hatası (ya da fazladan
-                // argüman hatası) adsız kalırdı
+                // Boş bir ad hiçbir dosyayı göstermez; okunamadı hatası adsız kalırdı
                 if arguman.is_empty() {
                     return Err(SecenekHatasi::BosDosyaAdi);
                 }
-                if dosya.is_some() {
-                    return Err(SecenekHatasi::FazlaDosya(
-                        arguman.to_string_lossy().into_owned(),
-                    ));
-                }
-                dosya = Some(PathBuf::from(arguman));
+                dosyalar.push(PathBuf::from(arguman));
                 continue;
             }
         };
@@ -425,6 +426,9 @@ where
                 arayuz: &mut arayuz,
                 ilk_verildi: &mut ilk_verildi,
                 hata_ver: &mut hata_ver,
+                maskeler: &mut maskeler,
+                hafiza: &mut hafiza,
+                hafiza_salt_okunur: &mut hafiza_salt_okunur,
             },
         );
         match sonuc {
@@ -447,6 +451,7 @@ where
         }
     }
 
+    rapor.maskeler = maskeler.into();
     // `--son` aralığın başını kendisi belirler: başka bir sınırla çelişir
     if rapor.filtre.son.is_some() {
         if rapor.filtre.baslangic.is_some() {
@@ -478,11 +483,13 @@ where
                     "the interface does not check conditions; run without --tui for an exit code",
                 ],
             ))
-        } else if rapor.karsilastir.is_some() || rapor.ani_artis.is_some() {
+        } else if rapor.karsilastir.is_some() || rapor.ani_artis.is_some() || hafiza.is_some() {
             let ad = if rapor.karsilastir.is_some() {
                 "--karsilastir"
-            } else {
+            } else if rapor.ani_artis.is_some() {
                 "--ani-artis"
+            } else {
+                "--hafiza"
             };
             Some((
                 lang::option_name(ad).to_owned(),
@@ -531,6 +538,15 @@ where
                 ],
             });
         }
+        if hafiza.is_some() {
+            return Err(SecenekHatasi::IzlemeyleKullanilamaz {
+                secenek: lang::option_name("--hafiza").to_owned(),
+                neden: [
+                    "hafıza rapor bitince güncellenir, izleme ise bitmez; --izle olmadan çalıştırın",
+                    "the memory is updated when the report is done, and watching does not end; run without --watch",
+                ],
+            });
+        }
         Some(Izleme {
             aralik: aralik.unwrap_or(VARSAYILAN_ARALIK),
         })
@@ -540,13 +556,20 @@ where
         }
         None
     };
-    // `yeni` ve `artan` karşılaştırmanın, `ani-artis` ani artışların satırlarıdır: o bölüm
-    // yoksa koşul hiç tutmaz, seçenek sessizce işe yaramazdı
+    if hafiza_salt_okunur && hafiza.is_none() {
+        return Err(SecenekHatasi::Gerektirir(
+            "--hafiza-salt-okunur",
+            "--hafiza",
+        ));
+    }
+    // `yeni` ve `artan` karşılaştırmanın, `ani-artis` ani artışların, `ilk-kez` hafızanın
+    // satırlarıdır: o bölüm yoksa koşul hiç tutmaz, seçenek sessizce işe yaramazdı
     let hata_ver = match hata_ver {
         Some((ad, kosullar)) => {
             for (yazilis, kosul) in &kosullar {
                 let verildi = match kosul.needs() {
                     Some("--karsilastir") => rapor.karsilastir.is_some(),
+                    Some("--hafiza") => hafiza.is_some(),
                     Some(_) => rapor.ani_artis.is_some(),
                     None => true,
                 };
@@ -563,17 +586,26 @@ where
         }
         None => Vec::new(),
     };
-    let dosya = dosya.ok_or(SecenekHatasi::DosyaYok)?;
+    if dosyalar.is_empty() {
+        return Err(SecenekHatasi::DosyaYok);
+    }
+    let ek_dosyalar = dosyalar.split_off(1);
+    let dosya = dosyalar.remove(0);
     if arayuz && dosya.as_os_str() == "-" {
         return Err(SecenekHatasi::ArayuzStandartGirdi);
     }
     Ok(Komut::Ozet(Box::new(Secenekler {
         dosya,
+        ek_dosyalar,
         rapor,
         bicim,
         izleme,
         arayuz,
         hata_ver,
+        hafiza: hafiza.map(|dosya| HafizaSecenegi {
+            dosya,
+            salt_okunur: hafiza_salt_okunur,
+        }),
     })))
 }
 
@@ -591,6 +623,9 @@ struct Durum<'a> {
     /// `--ilk` yazıldı mı (`--hepsi` sınırı zaten kaldırır)
     ilk_verildi: &'a mut bool,
     hata_ver: &'a mut Option<(String, Vec<(String, Condition)>)>,
+    maskeler: &'a mut Vec<CustomMask>,
+    hafiza: &'a mut Option<PathBuf>,
+    hafiza_salt_okunur: &'a mut bool,
 }
 
 /// Bir seçeneği işler: `ad` seçeneğin adı, `bitisik` bitişik yazılmış değeri, `secenek`
@@ -610,6 +645,12 @@ fn secenek_isle(
         "--konum" | "--location" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
             durum.rapor.konum_turu = konum_ayristir(ad, &deger)?;
+        }
+        "--maskele" | "--mask" => {
+            let deger = deger_al(ad, bitisik, argumanlar)?;
+            let kural = CustomMask::parse(&deger)
+                .map_err(|hata| gecersiz(ad, &deger, maske_hatasi(&hata)))?;
+            durum.maskeler.push(kural);
         }
         "-n" | "--ilk" | "--top" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
@@ -683,6 +724,13 @@ fn secenek_isle(
         "--hata-ver" | "--fail-on" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
             *durum.hata_ver = Some((ad.to_owned(), hata_ver_ayristir(ad, &deger)?));
+        }
+        "--hafiza" | "--memory" => {
+            *durum.hafiza = Some(yol_al(ad, bitisik, argumanlar)?);
+        }
+        "--hafiza-salt-okunur" | "--memory-read-only" => {
+            deger_almaz(ad, bitisik)?;
+            *durum.hafiza_salt_okunur = true;
         }
         // Dil, ayrıştırmadan önce seçilir (`dil_bul`); burada yalnızca denetlenir
         "--dil" | "--lang" => {
@@ -810,6 +858,11 @@ Options:
       --timezone <zone>   Show times in this time zone: +03:00, -05:30, Z (UTC). Records
                           with a time zone are converted to it, records without one are
                           counted in it. Default: the zone of the first record that has one.
+      --mask <NAME=REGEX> Also replace what this regular expression matches with <NAME>, so
+                          that messages differing only there form one pattern; e.g.
+                          ORDER=SP-[0-9]+. With a group only the group is replaced:
+                          REF=ref=(\\w+). Can be repeated. Runs after URLs, paths, emails,
+                          IPs, UUIDs and times are masked, and before numbers are.
 
 Log format (default: Laravel's; Monolog's JSON lines are always read):
       --pattern <pattern> Format of a line that starts a record: a Monolog format string
@@ -834,10 +887,18 @@ Filters (the report uses only matching records; line and record counts are the f
 Exit code for CI (the report is written as usual):
       --fail-on <cond>    Exit with code {cikis} if any of these comma-separated conditions
                           holds: a level ({seviye}: any record at that level or above),
-                          or {kosullar} (these need --compare or
-                          --spikes). The conditions that held are written to standard error.
+                          or {kosullar} (these need
+                          --compare, --spikes or --memory). The conditions that held are
+                          written to standard error.
 
-Live watching (text format only; cannot be used with --compare or --fail-on):
+Memory (errors seen in earlier reports; a file you keep between runs):
+      --memory <file>     Compare the report with the errors saved in this file, list the
+                          groups seen for the first time, then add this report to the file.
+                          The first run creates it. The file holds patterns, exception
+                          classes and places, levels and times; no sample messages.
+      --memory-read-only  Compare with the file but do not change it. The file must exist.
+
+Live watching (text format only; cannot be used with --compare, --memory or --fail-on):
       --watch             Read the log to its end, write the report, then keep reading new
                           records and redraw the report as they arrive. Time filters
                           (--last 1h) are applied at each redraw relative to the newest
@@ -850,7 +911,7 @@ Live watching (text format only; cannot be used with --compare or --fail-on):
                           [default: {aralik}]
 
 Interactive interface (needs a terminal; text format only; cannot be used with -, --fail-on,
---compare or --spikes):
+--compare, --spikes or --memory):
       --tui               Read the log once and browse its patterns with the keyboard:
                           search patterns, exceptions, files and functions, change the
                           order, open the details of an error. Shows every pattern unless
@@ -863,6 +924,10 @@ Interactive interface (needs a terminal; text format only; cannot be used with -
   -h, --help              Show this help.
   -V, --version           Show the version.
 
+Several files make one report: veylog laravel-2026-10-23.log laravel-2026-10-24.log. File
+names can have * and ? in them (\"laravel-*.log\"). The files are read in the order of their
+first records, whatever order they are written in; --watch follows one file.
+
 With - instead of a file the log is read from standard input. Options can come before or
 after the file name. A value follows a space or \"=\" (--threshold 0.8, --threshold=0.8);
 short options also take it attached (-n20); the decimal separator can be a dot or a comma.
@@ -871,9 +936,9 @@ every format and section; for all rows in JSON use --all. --sort orders the patt
 and the comparison; spikes are ordered by score. Times of --compare, --since and --until are
 in the report's time zone. JSON output is the same in every language.
 
-Exit codes: 0 success, 1 the file could not be read or the output could not be written,
-2 usage error (including a comparison point outside the log and an empty filter range),
-{cikis} a --fail-on condition held.
+Exit codes: 0 success, 1 the log or the memory could not be read or the output or the memory
+could not be written, 2 usage error (including a comparison point outside the log and an
+empty filter range), {cikis} a --fail-on condition held.
 
 Examples:
   veylog storage/logs/laravel.log
@@ -885,6 +950,7 @@ Examples:
   veylog --compare 15:00 storage/logs/laravel.log
   veylog --compare 15:00 --fail-on new,increased storage/logs/laravel.log
   veylog --spikes 1 storage/logs/laravel.log
+  veylog --memory veylog-memory.json --fail-on first-seen storage/logs/laravel.log
   veylog --level error --last 2h storage/logs/laravel.log
   veylog --timezone +03:00 storage/logs/laravel.log
   veylog --pattern '%datetime% [%level_name%] %message% %context%' storage/logs/app.log
@@ -925,6 +991,12 @@ Seçenekler:
                           Zamanları bu saat diliminde göster: +03:00, -05:30, Z (UTC).
                           Saat dilimi yazılı kayıtlar bu dilime çevrilir, yazılmamışlar bu
                           dilimde sayılır. Verilmezse logda saat dilimi yazılı ilk kaydınki.
+      --maskele <AD=DESEN>
+                          Bu düzenli ifadeye uyan parçalar da <AD> olsun: yalnızca orada
+                          ayrılan mesajlar tek kalıp olur; ör. SIPARIS=SP-[0-9]+. Desende
+                          grup varsa yalnızca grup değişir: REF=ref=(\\w+). Yinelenebilir.
+                          URL, yol, e-posta, IP, UUID ve zamanlar maskelendikten sonra,
+                          sayılardan önce uygulanır.
 
 Log biçimi (verilmezse Laravel'inki; Monolog'un JSON satırları her zaman okunur):
       --desen <desen>     Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi
@@ -949,10 +1021,20 @@ Filtreler (raporu yalnızca uyan kayıtlarla çıkarır; satır ve kayıt sayıl
 CI için çıkış kodu (rapor her zamanki gibi yazılır):
       --hata-ver <koşul>  Virgülle ayrılmış bu koşullardan biri tutarsa {cikis} koduyla çık:
                           bir seviye ({seviye}: o seviyede ya da üstünde bir kayıt),
-                          {kosullar} (bunlar için --karsilastir ya da
-                          --ani-artis gerekir). Tutan koşullar standart hataya yazılır.
+                          {kosullar} (bunlar için --karsilastir,
+                          --ani-artis ya da --hafiza gerekir). Tutan koşullar standart
+                          hataya yazılır.
 
-Canlı izleme (yalnızca metin biçiminde; --karsilastir ve --hata-ver ile kullanılamaz):
+Hafıza (önceki raporlarda görülen hatalar; çalıştırmalar arasında sakladığınız bir dosya):
+      --hafiza <dosya>    Raporu bu dosyadaki hatalarla karşılaştır, ilk kez görülen
+                          grupları listele, sonra bu raporu dosyaya ekle. İlk çalıştırma
+                          dosyayı oluşturur. Dosyada kalıplar, istisna sınıfları ve yerleri,
+                          seviyeler ve zamanlar durur; örnek mesaj yoktur.
+      --hafiza-salt-okunur
+                          Dosyayla karşılaştır ama dosyayı değiştirme. Dosya var olmalı.
+
+Canlı izleme (yalnızca metin biçiminde; --karsilastir, --hafiza ve --hata-ver ile
+kullanılamaz):
       --izle              Logu sonuna kadar oku, raporu yaz, sonra eklenen kayıtları
                           okumaya devam et; yeni kayıt geldikçe raporu yeniden çiz. Zaman
                           filtreleri (--son 1sa) her çizimde o ana kadarki en yeni kayda
@@ -965,7 +1047,7 @@ Canlı izleme (yalnızca metin biçiminde; --karsilastir ve --hata-ver ile kulla
                           [varsayılan: {aralik}]
 
 Etkileşimli arayüz (terminal gerektirir; yalnızca metin biçiminde; -, --hata-ver,
---karsilastir ve --ani-artis ile kullanılamaz):
+--karsilastir, --ani-artis ve --hafiza ile kullanılamaz):
       --arayuz            Logu bir kez oku, kalıplarında klavyeyle gezin: kalıp, istisna,
                           dosya ve fonksiyonda ara, sırayı değiştir, bir hatanın ayrıntısını
                           aç. --ilk verilmezse bütün kalıplar gösterilir. İngilizce adı
@@ -978,6 +1060,10 @@ Etkileşimli arayüz (terminal gerektirir; yalnızca metin biçiminde; -, --hata
   -h, --yardim            Bu yardımı göster.
   -V, --surum             Sürümü göster.
 
+Birden çok dosya tek rapor olur: veylog laravel-2026-10-23.log laravel-2026-10-24.log. Dosya
+adında * ve ? kullanılabilir (\"laravel-*.log\"). Dosyalar yazıldıkları sırayla değil, ilk
+kayıtlarının zamanına göre okunur; --izle tek dosya izler.
+
 Dosya yerine - verilirse log standart girdiden okunur. Seçenekler dosya adından önce ya da
 sonra yazılabilir. Değer boşlukla ya da \"=\" ile verilir (--esik 0,8 ya da --esik=0,8), kısa
 seçeneklerde bitişik de yazılabilir (-n20); ondalık ayracı virgül de olabilir, nokta da.
@@ -988,9 +1074,9 @@ satırlar için --hepsi. --siralama kalıp tablosunun ve karşılaştırmanın s
 ani artışlar puanı en yüksek olan başta olacak şekilde dizilir. --karsilastir, --baslangic
 ve --bitis zamanları raporun saat dilimindedir. JSON çıktısı her dilde aynıdır.
 
-Çıkış kodları: 0 başarılı, 1 dosya okunamadı ya da çıktı yazılamadı, 2 kullanım hatası
-(karşılaştırma noktasının logun dışında kalması ve boş bir filtre aralığı da), {cikis} bir
---hata-ver koşulu tuttu.
+Çıkış kodları: 0 başarılı, 1 log ya da hafıza okunamadı, çıktı ya da hafıza yazılamadı,
+2 kullanım hatası (karşılaştırma noktasının logun dışında kalması ve boş bir filtre aralığı
+da), {cikis} bir --hata-ver koşulu tuttu.
 
 Örnekler:
   veylog --dil tr storage/logs/laravel.log
@@ -1002,6 +1088,7 @@ ve --bitis zamanları raporun saat dilimindedir. JSON çıktısı her dilde ayn�
   veylog --karsilastir 15:00 storage/logs/laravel.log
   veylog --karsilastir 15:00 --hata-ver yeni,artan storage/logs/laravel.log
   veylog --ani-artis 1 storage/logs/laravel.log
+  veylog --hafiza veylog-hafiza.json --hata-ver ilk-kez storage/logs/laravel.log
   veylog --seviye error --son 2sa storage/logs/laravel.log
   veylog --saat-dilimi +03:00 storage/logs/laravel.log
   veylog --desen '%datetime% [%level_name%] %message% %context%' storage/logs/app.log
@@ -1055,6 +1142,57 @@ fn deger_al(
         Some(deger) => Ok(deger.to_string_lossy().into_owned()),
         None => Err(SecenekHatasi::DegerEksik(ad.to_owned())),
     }
+}
+
+/// Geçersiz bir `--maskele` kuralında neyin beklendiği.
+fn maske_hatasi(hata: &MaskError) -> String {
+    let sinir = CustomMask::NAME_LIMIT;
+    match (hata, lang::current()) {
+        (MaskError::Form, Lang::Tr) => "AD=DESEN olmalı (ör. SIPARIS=SP-[0-9]+)".to_owned(),
+        (MaskError::Form, Lang::En) => "must be NAME=REGEX (e.g. ORDER=SP-[0-9]+)".to_owned(),
+        (MaskError::Name, Lang::Tr) => format!(
+            "adı en fazla {sinir} karakter olmalı, bir harfle başlamalı; a-z, 0-9 ve _ kullanılabilir (ör. SIPARIS=SP-[0-9]+)"
+        ),
+        (MaskError::Name, Lang::En) => format!(
+            "the name must be at most {sinir} characters, start with a letter and have only a-z, 0-9 and _ (e.g. ORDER=SP-[0-9]+)"
+        ),
+        (MaskError::Pattern(neden), Lang::Tr) => format!("desen geçersiz: {neden}"),
+        (MaskError::Pattern(neden), Lang::En) => {
+            format!("the regular expression is not valid: {neden}")
+        }
+        (MaskError::Empty, Lang::Tr) => "desen boş metne uymamalı, her yere uyardı".to_owned(),
+        (MaskError::Empty, Lang::En) => {
+            "the regular expression must not match an empty text, it would match everywhere"
+                .to_owned()
+        }
+    }
+}
+
+/// Değeri bir dosya yolu olan seçenek: `deger_al` gibi, ama geçerli UTF-8 olmayan bir ad da
+/// olduğu gibi alınır (Linux'ta dosya adları herhangi bir bayt dizisi olabilir). Boş ad ve
+/// standart girdiyi gösteren `-` bir dosya değildir.
+fn yol_al(
+    ad: &str,
+    bitisik: Option<&str>,
+    argumanlar: &mut impl Iterator<Item = OsString>,
+) -> Result<PathBuf, SecenekHatasi> {
+    let deger = match bitisik {
+        Some(deger) => OsString::from(deger),
+        None => argumanlar
+            .next()
+            .ok_or_else(|| SecenekHatasi::DegerEksik(ad.to_owned()))?,
+    };
+    if deger.is_empty() || deger == "-" {
+        return Err(gecersiz(
+            ad,
+            &deger.to_string_lossy(),
+            lang::pick(
+                "bir dosya yolu olmalı (ör. veylog-hafiza.json)",
+                "must be a file path (e.g. veylog-memory.json)",
+            ),
+        ));
+    }
+    Ok(deger.into())
 }
 
 /// Değer almayan bir seçeneğe (`--hepsi=evet`, `-hV`) değer verilmişse hata.
@@ -1408,6 +1546,92 @@ mod testler {
     }
 
     #[test]
+    fn maskeleme_kurallari_okunur() {
+        assert!(ozet(&["a.log"]).rapor.maskeler.is_empty());
+        let maskeler = ozet(&["--maskele", "sp=SP-\\d+", "--mask=REF=ref=(x)", "a.log"])
+            .rapor
+            .maskeler;
+        let yazilar: Vec<&str> = maskeler.iter().map(CustomMask::text).collect();
+        assert_eq!(yazilar, ["SP=SP-\\d+", "REF=ref=(x)"]);
+        for (kural, tr, en) in [
+            ("SP-[0-9]+", "AD=DESEN olmalı", "must be NAME=REGEX"),
+            (
+                "SİPARİŞ=x",
+                "adı en fazla 32 karakter",
+                "the name must be at most 32",
+            ),
+            (
+                "A=(x",
+                "desen geçersiz: unclosed group",
+                "is not valid: unclosed group",
+            ),
+            (
+                "A=x*",
+                "desen boş metne uymamalı",
+                "must not match an empty text",
+            ),
+        ] {
+            let mesaj = hata(&["--maskele", kural, "a.log"]).to_string();
+            let bas = format!("--maskele için geçersiz değer \"{kural}\": ");
+            assert!(mesaj.starts_with(&bas) && mesaj.contains(tr), "{mesaj}");
+            let _ingilizce = lang::scoped(Lang::En);
+            let mesaj = ayir(&["--mask", kural, "a.log"]).unwrap_err().to_string();
+            assert!(mesaj.contains(en), "{mesaj}");
+        }
+    }
+
+    #[test]
+    fn hafiza_secenekleri_okunur() {
+        assert_eq!(ozet(&["a.log"]).hafiza, None);
+        for (argumanlar, salt_okunur) in [
+            (&["--hafiza", "h.json", "a.log"][..], false),
+            (&["--memory=h.json", "a.log"], false),
+            (&["--hafıza", "h.json", "a.log"], false),
+            (
+                &["--hafiza-salt-okunur", "a.log", "--hafiza", "h.json"],
+                true,
+            ),
+            (&["--memory", "h.json", "--memory-read-only", "a.log"], true),
+        ] {
+            let beklenen = HafizaSecenegi {
+                dosya: PathBuf::from("h.json"),
+                salt_okunur,
+            };
+            assert_eq!(ozet(argumanlar).hafiza, Some(beklenen), "{argumanlar:?}");
+        }
+        assert_eq!(
+            hata(&["--hafiza-salt-okunur", "a.log"]),
+            SecenekHatasi::Gerektirir("--hafiza-salt-okunur", "--hafiza")
+        );
+        assert_eq!(
+            hata(&["--hafiza"]),
+            SecenekHatasi::DegerEksik("--hafiza".to_owned())
+        );
+        for bos in ["", "-"] {
+            assert_eq!(
+                hata(&["--hafiza", bos, "a.log"]).to_string(),
+                format!(
+                    "--hafiza için geçersiz değer \"{bos}\": bir dosya yolu olmalı (ör. veylog-hafiza.json)"
+                )
+            );
+        }
+        // İzleme bitmediği için hafıza hiç güncellenmezdi
+        assert!(matches!(
+            hata(&["--izle", "--hafiza", "h.json", "a.log"]),
+            SecenekHatasi::IzlemeyleKullanilamaz { .. }
+        ));
+        // `ilk-kez` hafıza ister; hafıza sonra da yazılabilir
+        assert_eq!(
+            hata(&["--hata-ver", "ilk-kez", "a.log"]).to_string(),
+            "--hata-ver için geçersiz değer \"ilk-kez\": --hafiza ile birlikte verilmeli"
+        );
+        assert_eq!(
+            ozet(&["--fail-on", "first-seen", "--memory", "h.json", "a.log"]).hata_ver,
+            [Condition::FirstSeen]
+        );
+    }
+
+    #[test]
     fn arayuz_secenegi_okunur() {
         assert!(!ozet(&["a.log"]).arayuz);
         for argumanlar in [
@@ -1481,6 +1705,7 @@ mod testler {
             (&["--fail-on", "error"], "--fail-on", "--fail-on"),
             (&["--compare", "15:00"], "--karsilastir", "--compare"),
             (&["--spikes", "5"], "--ani-artis", "--spikes"),
+            (&["--memory", "h.json"], "--hafiza", "--memory"),
         ] {
             let once = [&["--tui"], secenekler, &["a.log"]].concat();
             let sonra = [&["a.log"], secenekler, &["--tui"]].concat();
@@ -1909,11 +2134,11 @@ mod testler {
         assert_eq!(ozet(&["--", "--esik"]).dosya, PathBuf::from("--esik"));
         // Tek başına "-" de dosya adı olarak geçer; `main` onu standart girdi sayar
         assert_eq!(ozet(&["-"]).dosya, PathBuf::from("-"));
-        // "--"dan sonra seçenek de olsa dosya adıdır; ikinci dosya adı hatadır
-        assert_eq!(
-            hata(&["--", "a.log", "-n"]),
-            SecenekHatasi::FazlaDosya("-n".to_owned())
-        );
+        // "--"dan sonra seçenek de olsa dosya adıdır
+        let secenekler = ozet(&["--", "a.log", "-n"]);
+        assert_eq!(secenekler.dosya, PathBuf::from("a.log"));
+        assert_eq!(secenekler.ek_dosyalar, [PathBuf::from("-n")]);
+        assert_eq!(hata(&["--"]), SecenekHatasi::DosyaYok);
     }
 
     #[test]
@@ -1979,12 +2204,12 @@ mod testler {
         assert_eq!(hata(&[]), SecenekHatasi::DosyaYok);
         assert_eq!(hata(&[""]), SecenekHatasi::BosDosyaAdi);
         assert_eq!(hata(&["", "a.log"]), SecenekHatasi::BosDosyaAdi);
-        // Boş ad ikinci sıradaysa da: "fazladan argüman: " diye adsız bir hata olmaz
+        // Boş ad ikinci sıradaysa da
         assert_eq!(hata(&["a.log", ""]), SecenekHatasi::BosDosyaAdi);
         assert_eq!(hata(&[""]).to_string(), "dosya adı boş olamaz");
         assert_eq!(
-            hata(&["a.log", "b.log"]),
-            SecenekHatasi::FazlaDosya("b.log".to_owned())
+            ozet(&["a.log", "--hepsi", "b.log", "-"]).ek_dosyalar,
+            ["b.log", "-"].map(PathBuf::from)
         );
         assert_eq!(
             hata(&["a.log", "--esik"]),
@@ -2099,6 +2324,7 @@ mod testler {
         assert!(metin.contains("-a, --ani-artis <dakika>"));
         assert!(metin.contains("WARNING ve üstündeki kayıtlarının"));
         assert!(metin.contains("Dilim 1 ile 1440 dakika arası"));
+        assert!(metin.contains("Birden çok dosya tek rapor olur:"));
         // Kısa seçeneğin bitişik değeri ve standart girdi de anlatılır
         assert!(metin.contains("(-n20)"));
         assert!(metin.contains("Dosya yerine - verilirse log standart girdiden okunur."));
@@ -2375,10 +2601,6 @@ mod testler {
                 "invalid value \"de\" for --lang: must be one of: tr, en",
             ),
             (&[], "no log file given"),
-            (
-                &["a.log", "b.log"],
-                "unexpected argument: b.log (only one log file can be given)",
-            ),
             (&[""], "the file name cannot be empty"),
             // Türkçe adla yazılan seçenekler de İngilizce adlarıyla anılır
             (
@@ -2412,7 +2634,7 @@ mod testler {
         ] {
             assert_eq!(hata(argumanlar).to_string(), beklenen, "{argumanlar:?}");
         }
-        assert_eq!(kullanim(), "Usage: veylog [OPTIONS] <log-file>");
+        assert_eq!(kullanim(), "Usage: veylog [OPTIONS] <log-file>...");
         // Eşit yakınlıkta seçili dildeki ad önerilir: "--sor" hem --son hem --sort'a bir harf
         assert_eq!(oneri_bul("--sor"), Some("--sort"));
         let _turkce = lang::scoped(Lang::Tr);
@@ -2424,7 +2646,7 @@ mod testler {
         let _dil = lang::scoped(Lang::En);
         let metin = yardim_metni();
         assert!(metin.starts_with("veylog "), "{metin}");
-        assert!(metin.contains("Usage: veylog [OPTIONS] <log-file>"));
+        assert!(metin.contains("Usage: veylog [OPTIONS] <log-file>..."));
         // Her seçeneğin İngilizce adı yazılır; Türkçe harf yoktur
         for &(_, ingilizce) in &OPTION_NAMES {
             assert!(metin.contains(&format!("{ingilizce} ")), "{ingilizce}");
@@ -2460,7 +2682,8 @@ mod testler {
         drop(_dil);
         let metin = yardim_metni();
         for &(turkce, _) in &OPTION_NAMES {
-            assert!(metin.contains(&format!("{turkce} ")), "{turkce}");
+            let sonra = [' ', '\n'].map(|ayrac| format!("{turkce}{ayrac}"));
+            assert!(sonra.iter().any(|ad| metin.contains(ad)), "{turkce}");
         }
         assert!(metin.contains("English: veylog --lang en --help (or VEYLOG_LANG=en)\n"));
         assert!(metin.contains("[varsayılan: en]"));

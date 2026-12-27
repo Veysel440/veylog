@@ -161,8 +161,11 @@ bir iştir.
   256 MB'tan ve bir milyon satırdan sonrası saklanmaz
   ([akışlı okuma](nasil-calisir.md#akışlı-okuma-ve-bellek)). İlk 64 KB'ı aynı olan iki dev
   mesaj aynı mesaj sayılır. Gerçek loglarda satırlar bunun çok altındadır.
-- Tek seferde bir log okunur. Birden çok dosya standart girdiden birleştirilebilir:
-  `cat storage/logs/laravel-*.log | veylog -`.
+- Birden çok dosyada (`veylog "laravel-*.log"`) desen yalnızca dosya adında olabilir, klasör adında
+  olamaz; sıkıştırılmış dosyalar açılmaz (`zcat ... | veylog -`). Dosyalar bütün olarak
+  sıralanır: iki sunucunun aynı saatlerdeki logları kayıt kayıt iç içe geçirilmez.
+- Kullanıcının maskeleri (`--maskele`) mesajlara uygulanır; bir yer tutucunun içine uygulanmaz.
+  Çok geniş bir desen farklı hataları tek kalıpta birleştirir.
 - `--son` ve yalnızca saat verilmiş filtre sınırları için log iki kez okunur: önce en yeni
   kaydı bulmak için taranır. Borudan gelen standart girdi bu yüzden geçici bir dosyaya
   kopyalanır; girdi kadar disk yeri gerekir, yer yoksa rapor çıkmaz.
@@ -220,8 +223,13 @@ bir iştir.
   sıfırlamaz; çok kalıplı bir logda arada bir tesadüfi bir "artan" görülebilir.
 - Karşılaştırmadaki test, kayıtların zamana rastgele serpildiğini varsayar. Zamanlanmış
   görevler gibi düzenli olaylar ve tek bir anda yığılan patlamalar bu varsayıma uymaz.
-- Log tek bir noktada ikiye bölünür; iki ayrı dosya ya da iki keyfi aralık
-  karşılaştırılamaz.
+- Log tek bir noktada ikiye bölünür; iki keyfi aralık karşılaştırılamaz. Ayrı günlerin logları
+  birlikte okunup aralarından bölünebilir; önceki çalıştırmalarla fark için `--hafiza` vardır.
+- Hafıza yalnızca "görüldü mü" sorusuna cevap verir; sayı tutmaz, artışı ölçmez. Eşik, konum ya da
+  maskeler değişirse kalıplar da değişebilir ve bilinen bir hata ilk kez görülmüş sayılabilir;
+  veylog bunu uyarıyla söyler. En fazla 50 000 grup saklanır, aşılırsa en uzun süredir
+  görülmeyenler atılır.
+- Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.
 - Ani artışlarda olağan seviye bütün log için tektir; günlük döngü hesaba katılmaz. Gündüz
   sıklaşan bir kalıbın yoğun saatleri, özellikle uzun dilimlerde, artış gibi görünebilir. Bu
   yüzden yalnızca WARNING ve üstündeki kayıtlara bakılır; INFO ve DEBUG'daki artışlar

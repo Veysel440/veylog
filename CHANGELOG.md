@@ -6,7 +6,26 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `--memory <file>` (`--hafiza`): remembers the error groups of earlier reports in a file and lists
+  the ones seen for the first time, in every format. `--fail-on first-seen` (`--hata-ver ilk-kez`)
+  exits with 3 when there is one, `--memory-read-only` leaves the file as it is. The file has
+  patterns, exception classes and places, levels and times, no sample messages.
+- Several files in one report: `veylog "laravel-*.log"`. veylog expands `*` and `?` in file names
+  itself, reads the files in the order of their first records and never joins a line or a record
+  across two files. JSON has `files` only then; a report of one file does not change.
+- `--mask <NAME=REGEX>` (`--maskele`): your own masking rules, for values only your application
+  has: `--mask 'ORDER=SP-[0-9]+'`. JSON has `patterns.masks` only then.
+- Accuracy Lab: `loghub_scores` measures GA, FGA, PA and FTA on Loghub data that you download
+  yourself. On the 14 sets of 2,000 records the averages are 0.796, 0.789, 0.583 and 0.582
+  (`docs/accuracy-lab.md`, with what goes wrong).
+
 ### Changed
+
+- Logs with very many different messages are summarized about a third faster: 400,000 records 7.3 s →
+  4.6 s, a million 23.8 s → 16.0 s of processor time. The report is the same, and other logs take
+  as long as before (`docs/benchmarks.md`).
 
 - New design for the HTML report and `--tui`, made for reading: a quiet desk in three columns instead
   of a kilim (`docs/tasarim-katalogu.md`). Every level has a soft color, a word and a shape. The

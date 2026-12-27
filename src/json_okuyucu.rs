@@ -91,7 +91,6 @@ impl std::error::Error for OkumaHatasi {}
 
 /// Metnin tamamını tek bir JSON değeri olarak okur. Değerden önce ve sonra yalnızca boşluk
 /// (boşluk, sekme, satır sonu) olabilir.
-#[cfg(test)]
 pub fn oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
     tamamini_oku(metin, Secim::Hepsi).map(|deger| deger.expect("her şey seçildi"))
 }

@@ -12,6 +12,7 @@ use std::io::{self, Write};
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_AZ_MAD, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::DateTime;
+use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere};
 use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmez_bicim_mi};
 
@@ -153,9 +154,46 @@ fn ozet_json(ozet: &Ozet) -> Json {
         ("continuation_lines", Json::Sayi(ozet.devam_satiri_sayisi)),
         ("orphan_lines", Json::Sayi(ozet.yetim_satir_sayisi)),
     ];
+    // Yalnızca birden çok dosya okunduysa. Hepsi yazılır: `--ilk` kalıpları sınırlar
+    if !ozet.dosyalar.is_empty() {
+        let dosyalar = ozet.dosyalar.iter().map(|dosya| {
+            Json::Nesne(vec![
+                ("file", metin(&dosya.ad)),
+                ("lines", Json::Sayi(dosya.sayilar.satir)),
+                ("records", Json::Sayi(dosya.sayilar.kayit)),
+                ("continuation_lines", Json::Sayi(dosya.sayilar.devam)),
+                ("orphan_lines", Json::Sayi(dosya.sayilar.yetim)),
+            ])
+        });
+        alanlar.push(("files", Json::Dizi(dosyalar.collect())));
+    }
     // Filtre yalnızca verildiyse yazılır; normal raporun biçimi değişmez
     if let Some(filtre) = &ozet.filtre {
         alanlar.push(("filter", filtre_json(filtre)));
+    }
+    let mut kaliplar = vec![
+        ("distinct_messages", Json::Sayi(analiz.ham_mesaj_sayisi)),
+        (
+            "distinct_messages_estimated",
+            Json::Mantiksal(analiz.ham_mesaj_yaklasik),
+        ),
+        ("masked_messages", Json::Sayi(analiz.maskeli_mesaj_sayisi)),
+        ("drain_patterns", Json::Sayi(analiz.kalip_sayisi)),
+        ("groups", Json::Sayi(analiz.satirlar.len())),
+        (
+            "threshold",
+            Json::Ondalik(ozet.ayarlar.drain.similarity_threshold),
+        ),
+        ("location", metin(ozet.ayarlar.konum_turu.ingilizce_ad())),
+        ("sort", metin(ozet.ayarlar.siralama.ingilizce_ad())),
+        ("omitted", Json::Sayi(ozet.gosterilmeyen())),
+        ("rows", Json::Dizi(satirlar)),
+    ];
+    // Yalnızca kural verildiyse; normal raporun biçimi değişmez
+    if !ozet.ayarlar.maskeler.is_empty() {
+        let kurallar = ozet.ayarlar.maskeler.iter();
+        let kurallar = kurallar.map(|kural| metin(kural.text())).collect();
+        kaliplar.push(("masks", Json::Dizi(kurallar)));
     }
     alanlar.extend([
         ("time_range", zaman_araligi),
@@ -166,27 +204,7 @@ fn ozet_json(ozet: &Ozet) -> Json {
                 .map_or(Json::Yok, saat_dilimi_json),
         ),
         ("levels", Json::Nesne(seviyeler)),
-        (
-            "patterns",
-            Json::Nesne(vec![
-                ("distinct_messages", Json::Sayi(analiz.ham_mesaj_sayisi)),
-                (
-                    "distinct_messages_estimated",
-                    Json::Mantiksal(analiz.ham_mesaj_yaklasik),
-                ),
-                ("masked_messages", Json::Sayi(analiz.maskeli_mesaj_sayisi)),
-                ("drain_patterns", Json::Sayi(analiz.kalip_sayisi)),
-                ("groups", Json::Sayi(analiz.satirlar.len())),
-                (
-                    "threshold",
-                    Json::Ondalik(ozet.ayarlar.drain.similarity_threshold),
-                ),
-                ("location", metin(ozet.ayarlar.konum_turu.ingilizce_ad())),
-                ("sort", metin(ozet.ayarlar.siralama.ingilizce_ad())),
-                ("omitted", Json::Sayi(ozet.gosterilmeyen())),
-                ("rows", Json::Dizi(satirlar)),
-            ]),
-        ),
+        ("patterns", Json::Nesne(kaliplar)),
     ]);
     // Karşılaştırma ve ani artışlar yalnızca istendiyse yazılır; normal raporun biçimi değişmez
     if let Some(karsilastirma) = &ozet.karsilastirma {
@@ -195,7 +213,35 @@ fn ozet_json(ozet: &Ozet) -> Json {
     if let Some(ani_artislar) = &ozet.ani_artislar {
         alanlar.push(("spikes", ani_artis_json(ozet, ani_artislar)));
     }
+    if let Some(hafiza) = &ozet.hafiza {
+        alanlar.push(("memory", hafiza_json(ozet, hafiza)));
+    }
     Json::Nesne(alanlar)
+}
+
+/// Hafızanın JSON'u: "seen_groups" ve "unseen_groups" hafızadaki grupların bu raporda
+/// görülenleri ve görülmeyenleridir. Dosya bu çalıştırmada oluşturulduysa "new_file" true'dur
+/// ve "first_seen" boştur: karşılaştırılacak bir şey yoktur.
+fn hafiza_json(ozet: &Ozet, hafiza: &HafizaOzeti) -> Json {
+    let satirlar = ozet
+        .sinirla(&hafiza.ilk_kez)
+        .iter()
+        .map(|&sira| satir_json(&ozet.analiz.satirlar[sira]))
+        .collect();
+    Json::Nesne(vec![
+        ("file", metin(&hafiza.dosya)),
+        ("new_file", Json::Mantiksal(hafiza.yeni_dosya)),
+        ("seen_groups", Json::Sayi(hafiza.gorulen)),
+        ("unseen_groups", Json::Sayi(hafiza.gorulmeyen)),
+        (
+            "first_seen",
+            Json::Nesne(vec![
+                ("count", Json::Sayi(hafiza.ilk_kez.len())),
+                ("omitted", Json::Sayi(ozet.disarida_kalan(&hafiza.ilk_kez))),
+                ("rows", Json::Dizi(satirlar)),
+            ]),
+        ),
+    ])
 }
 
 /// Filtrenin JSON'u: verilmeyen sınırlar null'dır. `records` filtreye uyan kayıtlardır;

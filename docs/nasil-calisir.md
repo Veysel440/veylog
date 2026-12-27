@@ -291,6 +291,22 @@ ile başlayan bir yol ancak bir dosya uzantısıyla bitiyorsa maskelenir
 (`/var/www/magaza/app/X.php`): böylece `GET /api/urunler/15` gibi URL yolları kalıpta kalır.
 Uzantıdan sonra yol sürmemelidir: `GET /api/v1.2/urunler` de bir URL yoludur.
 
+### Kendi kurallarınız
+
+Uygulamaya özgü değerleri (`SP-1042` gibi bir sipariş numarası, `TR-KDK-8841` gibi bir kod) veylog
+bilemez. `--maskele AD=DESEN` ile verilen düzenli ifadeye uyan parça `<AD>` olur:
+
+```text
+veylog --maskele 'SIPARIS=SP-[0-9]+' --maskele 'REF=ref=(\w+)' laravel.log
+```
+
+Desende grup varsa yalnızca eşleşen ilk grup değişir: `ref=a1b2` → `ref=<REF>`. Kurallar URL, yol,
+e-posta, UUID, zaman ve IP'den sonra, sayıdan önce çalışır; sayılar önce maskelense `SP-1042`
+çoktan `SP-<SAYI>` olurdu. Verildikleri sırayla uygulanırlar ve bir yer tutucunun içini
+değiştirmezler. Boş metne uyan bir desen reddedilir.
+
+### Hız
+
 Kuralların hepsi her mesajda denenmez. Önce mesajın baytlarına bir kez bakılır ve hangi kuralın
 bir işareti olduğu bulunur (`://`, `@`, bir rakam...); işareti olmayan kural çalışmaz. En sık
 kural olan sayı düzenli ifadesiz, elle aranır. Sonuç bütün kuralları denemekle aynıdır; bunu
@@ -879,6 +895,17 @@ filtreli bir rapor daha hızlı çıkar. 500 MB'lık sentetik bir logda:
 | filtresiz | 3,8 sn | 16 MB |
 | `--seviye error` | 1,8 sn | 6 MB |
 | `--son 2sa` (tarama dahil) | 1,8 sn | 8 MB |
+
+## Birden çok dosya
+
+Birden çok dosya (`veylog "laravel-*.log"`) tek bir log gibi raporlanır. `*` ve `?` dosya adında
+genişletilir; Windows'un kabukları bunu yapmaz. Aynı dosya iki kez verilirse bir kez okunur.
+
+Dosyalar ilk kayıtlarının zamanına göre sıralanır: Drain kayıtların sırasına bağlıdır, rapor
+dosyaların yazılış sırasıyla değişmemelidir. Her dosya kendi başına okunur: bir dosyanın sonundaki
+yarım satır sonrakinin ilk satırıyla birleşmez, bir dosyanın başındaki sahipsiz satırlar öncekinin
+son kaydına eklenmez. `cat a.log b.log | veylog -` ile fark budur. Filtreler, karşılaştırma ve ani
+artışlar bütün dosyaların kayıtlarına birlikte uygulanır.
 
 ## Kalıp raporu
 

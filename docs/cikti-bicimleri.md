@@ -102,7 +102,9 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   haliyledir: `Illuminate\Database\UniqueConstraintViolationException`.
 - Bütün zamanlar raporun saat diliminde ve tek biçimdedir: `2026-10-24 17:05:13` (yıl, ay,
   gün, saat, dakika, saniye; kesir ve dilim yazılmaz). Dilim `time_zone` alanındadır.
-- `file` logun yoludur; standart girdiden okunduysa `<standard input>`.
+- `file` logun yoludur; standart girdiden okunduysa `<standard input>`. Birden çok dosya
+  okunduysa kaç dosya olduğudur (`2 files`, desenle verildiyse `laravel-*.log (2 files)`); o zaman
+  `files` dizisi de gelir ([birden çok dosya](#birden-çok-dosya)).
 - `exception`, kayıtlar bir istisnadan gelmiyorsa `null`'dır. `method` konumun içinde
   bulunduğu fonksiyonun tam adıdır: `App\Http\Middleware\HizSiniri->handle`, closure'larda
   `App\Services\SiparisServisi->{closure:olustur()}`. O zaman `line` o hatanın en yeni
@@ -144,6 +146,42 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   }
 ]
 ```
+
+### Birden çok dosya
+
+Yalnızca birden çok dosya okunduysa vardır; dosyalar okundukları sıradadır. Üstteki `lines`,
+`records`, `continuation_lines` ve `orphan_lines` hepsinin toplamıdır.
+
+```json
+"files": [
+  { "file": "laravel-2026-10-23.log", "lines": 205, "records": 59, "continuation_lines": 143, "orphan_lines": 3 },
+  { "file": "laravel-2026-10-24.log", "lines": 40, "records": 40, "continuation_lines": 0, "orphan_lines": 0 }
+]
+```
+
+### Maskeler
+
+`--maskele` verildiyse `patterns.masks`, kuralları yazıldıkları gibi taşır:
+`"masks": ["ORDER=SP-[0-9]+"]`. Verilmediyse alan yoktur.
+
+### Hafıza
+
+Yalnızca `--hafiza` ile vardır.
+
+```json
+"memory": {
+  "file": "veylog-hafiza.json",
+  "new_file": false,
+  "seen_groups": 24,
+  "unseen_groups": 0,
+  "first_seen": { "count": 4, "omitted": 3, "rows": [ ... ] }
+}
+```
+
+- `new_file`: dosya bu çalıştırmadan önce yok muydu? O zaman hiçbir grup ilk kez sayılmaz.
+- `seen_groups` ve `unseen_groups`: önceden bilinen gruplardan bu raporda görülenler ve
+  görülmeyenler. İlk kez görülenler ikisinde de yoktur.
+- `first_seen.rows` tablo satırlarıyla aynı alanları taşır; `--ilk` onlara da uygulanır.
 
 ### Saat dilimi
 
@@ -413,7 +451,9 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
   anı bütün şeritleri kesen dik çizgidir.
 - Karttaki bir gruba ya da çizelgedeki bir sayıya basmak o grubu listede gösterir; grup arama ya da
   bir filtre yüzünden gizliyse hepsi sıfırlanır.
-- `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar.
+- `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar;
+  `--hafiza` ile ilk kez görülen gruplar da işaretlenir ve kendi düğmeleri olur.
+- Birden çok dosya okunduysa dosyalar satır ve kayıt sayılarıyla bir tabloda durur.
 - 1200 piksel ve üstünde seçili grubun ayrıntısı listenin sağında sabit durur. Daha dar ekranda,
   baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca listede
   görünen bir grubu gösterir; kuralların tamamı [tasarım kataloğundadır](tasarim-katalogu.md).

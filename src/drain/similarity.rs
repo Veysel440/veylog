@@ -1,9 +1,11 @@
 //! Comparing a message with a cluster's pattern position by position.
 
+use std::cmp::Reverse;
+
 use super::Settings;
 use super::cluster::{Cluster, WILDCARD_SPAN};
 use super::shape::{Shape, has_digit, shape_of};
-use super::tree::{Position, token_mark};
+use super::tree::{Marks, Position, token_mark};
 
 /// The result of comparing a pattern and a message position by position.
 #[derive(Debug, Clone, Copy)]
@@ -170,13 +172,24 @@ pub(super) fn may_pass(
     best_similarity + MARGIN >= relaxed
 }
 
+/// A cluster of a leaf worth comparing with the message (`Probe::candidates`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Candidate {
+    /// Its place in `Node::cluster_ids`.
+    pub(super) row: usize,
+    /// At most this many positions are equal.
+    pub(super) most_equal: usize,
+    /// At most this many positions of the pattern are wildcards.
+    pub(super) most_wildcards: usize,
+}
+
 /// A message prepared to be told apart from many clusters quickly: for each token its mark
 /// (`token_mark`), and whether a difference at that position would count as variable.
 pub(super) struct Probe {
-    marks: Vec<u32>,
-    /// 1 if the token has a digit or a code-like shape, or the position is variable in the leaf:
-    /// whatever the pattern has there, no other difference is a variable one (`compare`).
-    variable: Vec<u32>,
+    marks: Vec<u16>,
+    /// Has the token a digit or a code-like shape, or is the position variable in the leaf?
+    /// Whatever the pattern has there, no other difference is a variable one (`compare`).
+    variable: Vec<bool>,
 }
 
 impl Probe {
@@ -192,47 +205,87 @@ impl Probe {
                 .iter()
                 .enumerate()
                 .map(|(i, token)| {
-                    u32::from(
-                        has_digit_at(message_digits, i, token)
-                            || positions.get(i).is_some_and(Position::is_variable)
-                            || shapes.shape(i).is_code(),
-                    )
+                    has_digit_at(message_digits, i, token)
+                        || positions.get(i).is_some_and(Position::is_variable)
+                        || shapes.shape(i).is_code()
                 })
                 .collect(),
         }
     }
 
-    /// Could the message join the cluster with these marks? `false` only when it certainly
-    /// cannot: `compare` and `passes_threshold` would reject it, or it has fewer equal positions
-    /// than the best cluster so far (`best_equal`). Looks only at the marks, so a full leaf is
-    /// searched several times faster.
+    /// The clusters of the leaf the message could join, the most promising first: by the most
+    /// equal positions, then by the most wildcards, then in the order they were opened. That is
+    /// how the best one is chosen (`Drain::most_similar`), so usually the first one is it, and the
+    /// text of the others is never read: in a big log every such look is a wait for the memory.
+    ///
+    /// A cluster is left out only when the message certainly cannot join it: `compare` and
+    /// `passes_threshold` would reject it. Looks only at the marks.
     ///
     /// Let E be the positions with equal marks and W the variable positions among the others; e
     /// and v are what `compare` would count. Equal tokens have equal marks, so e ≤ E; and each of
     /// the E − e positions whose marks are equal by chance adds at most one to v, so
     /// v ≤ W + (E − e). Passing needs e ≥ t·(n − v), hence E ≥ t·(n − W) + (1 − t)·(E − e), and
     /// with t ≤ 1 at least t·(n − W): what `may_pass` checks with nothing left to look at.
-    pub(super) fn could_join(
-        &self,
-        settings: &Settings,
-        cluster_marks: &[u32],
-        best_equal: Option<usize>,
-    ) -> bool {
-        let (mut equal, mut variable_diffs) = (0u32, 0u32);
-        for ((&mark, &own), &variable) in cluster_marks.iter().zip(&self.marks).zip(&self.variable)
+    pub(super) fn candidates(&self, settings: &Settings, marks: &Marks) -> Vec<Candidate> {
+        // For each row, the positions with equal marks, and the variable ones among them
+        let mut equal = vec![0_u16; marks.rows()];
+        let mut equal_variable = vec![0_u16; marks.rows()];
+        for ((column, &own), &variable) in
+            marks.columns().iter().zip(&self.marks).zip(&self.variable)
         {
-            let same = u32::from(mark == own);
-            equal += same;
-            variable_diffs += variable & (same ^ 1);
+            // Simple loops over whole columns: the compiler turns them into vector instructions
+            for (count, &mark) in equal.iter_mut().zip(column) {
+                *count += u16::from(mark == own);
+            }
+            if variable {
+                for (count, &mark) in equal_variable.iter_mut().zip(column) {
+                    *count += u16::from(mark == own);
+                }
+            }
         }
-        best_equal.is_none_or(|best| equal as usize >= best)
-            && may_pass(
-                settings,
-                equal as usize,
-                variable_diffs as usize,
-                0,
-                self.marks.len(),
+        let needed = self.needed(settings);
+        let variable = needed.len() - 1;
+        // With every variable position different, the fewest are needed
+        let fewest = needed[variable];
+        let mut found: Vec<Candidate> = equal
+            .iter()
+            .zip(&equal_variable)
+            .enumerate()
+            .filter(|&(_, (&equal, &equal_variable))| {
+                u32::from(equal) >= fewest
+                    && u32::from(equal) >= needed[variable - usize::from(equal_variable)]
+            })
+            .map(|(row, (&equal, _))| Candidate {
+                row,
+                most_equal: usize::from(equal),
+                most_wildcards: marks.wildcards(row),
+            })
+            .collect();
+        found.sort_unstable_by_key(|candidate| {
+            (
+                Reverse(candidate.most_equal),
+                Reverse(candidate.most_wildcards),
+                candidate.row,
             )
+        });
+        found
+    }
+
+    /// For each number of variable differences, from none to all the variable positions, the
+    /// fewest equal marks with which `may_pass` holds; one more than the positions if none do.
+    fn needed(&self, settings: &Settings) -> Vec<u32> {
+        let len = self.marks.len();
+        let variable = self.variable.iter().filter(|&&variable| variable).count();
+        let mut fewest = len + 1;
+        (0..=variable)
+            .map(|variable_diffs| {
+                // More variable differences never need more equal marks
+                while fewest > 0 && may_pass(settings, fewest - 1, variable_diffs, 0, len) {
+                    fewest -= 1;
+                }
+                fewest as u32
+            })
+            .collect()
     }
 }
 

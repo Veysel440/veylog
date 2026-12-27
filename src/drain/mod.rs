@@ -109,15 +109,18 @@ pub use shape::token_core;
 
 use cluster::{TokenCodes, token_bounds};
 use shape::has_digit;
-use similarity::{Probe, Shapes, compare, digit_bits, passes_threshold};
-use tree::{LeafPath, Node, PROBE_FROM, Position, branch_key, hash_token, pattern_marks};
+use similarity::{Candidate, Probe, Shapes, compare, digit_bits, passes_threshold};
+use tree::{
+    LeafPath, Marks, Node, PROBE_FROM, PROBE_TOKENS, Position, branch_key, hash_token,
+    pattern_marks,
+};
 
 /// The internal marker of a variable position in a pattern. It contains spaces, so it is never
 /// mistaken for a token of a message. How it is shown: `WILDCARD_DISPLAY`.
 const WILDCARD: &str = "< * >";
 
 /// How the wildcard is written when a pattern is shown: `Scheduled task started: <*>`
-const WILDCARD_DISPLAY: &str = "<*>";
+pub const WILDCARD_DISPLAY: &str = "<*>";
 
 /// Drain's settings.
 #[derive(Debug, Clone)]
@@ -357,11 +360,6 @@ impl Clusterer {
     pub fn clusters(&self) -> &[Cluster] {
         &self.drain.clusters
     }
-
-    /// The settings the clusterer was made with.
-    pub fn settings(&self) -> &Settings {
-        &self.drain.settings
-    }
 }
 
 /// Clusters messages in order, without the cache. Returns the clusters (in the order they were
@@ -551,13 +549,13 @@ impl Drain {
     /// The pattern of cluster `id` changed when the message joined it: the leaf's marks follow
     /// (`Node::marks`).
     fn refresh_marks(&mut self, id: usize, tokens: &[&str]) {
-        let marks: Vec<u32> = pattern_marks(&self.clusters[id]).collect();
+        let marks: Vec<u16> = pattern_marks(&self.clusters[id]).collect();
         if let Some(leaf) = self.leaf_mut(tokens)
             && !leaf.marks.is_empty()
             // In the order they were opened; the overflow cluster is not among them
             && let Ok(row) = leaf.cluster_ids.binary_search(&id)
         {
-            leaf.marks[row * marks.len()..][..marks.len()].copy_from_slice(&marks);
+            leaf.marks.set(row, &marks);
         }
     }
 
@@ -615,7 +613,13 @@ impl Drain {
             && self.settings.similarity_threshold > 0.0
         {
             let candidates = self.single_token_candidates(token);
-            self.most_similar(&candidates, &[], tokens, codes, &node.positions)
+            self.most_similar(
+                &candidates,
+                &Marks::default(),
+                tokens,
+                codes,
+                &node.positions,
+            )
         } else {
             self.most_similar(
                 &node.cluster_ids,
@@ -668,23 +672,34 @@ impl Drain {
     fn most_similar(
         &self,
         candidates: &[usize],
-        marks: &[u32],
+        marks: &Marks,
         tokens: &[&str],
         codes: &[(u32, crate::semantic::CodeKind)],
         positions: &[Position],
     ) -> Option<usize> {
+        // The best so far: its row and what it is chosen by
         let mut best: Option<(usize, (usize, usize))> = None;
         let mut shapes = Shapes::new(tokens, self.settings.structured_context);
         let digits = digit_bits(tokens);
-        let probe = (!marks.is_empty()).then(|| Probe::new(tokens, positions, &mut shapes, digits));
-        for (row, &id) in candidates.iter().enumerate() {
-            let best_equal = best.map(|(_, (equal, _))| equal);
-            if let Some(probe) = &probe {
-                let marks = &marks[row * tokens.len()..][..tokens.len()];
-                if !probe.could_join(&self.settings, marks, best_equal) {
-                    continue;
-                }
+        let rows: Vec<Candidate> = if marks.is_empty() {
+            (0..candidates.len())
+                .map(|row| Candidate {
+                    row,
+                    most_equal: tokens.len(),
+                    most_wildcards: tokens.len(),
+                })
+                .collect()
+        } else {
+            Probe::new(tokens, positions, &mut shapes, digits).candidates(&self.settings, marks)
+        };
+        for candidate in rows {
+            let row = candidate.row;
+            let most = (candidate.most_equal, candidate.most_wildcards);
+            // The most promising come first: neither this one nor those after it can win
+            if best.is_some_and(|(best_row, key)| (most, best_row) < (key, row)) {
+                break;
             }
+            let id = candidates[row];
             if self.settings.detect().any() && !self.compatible(id, tokens, codes) {
                 continue;
             }
@@ -695,7 +710,7 @@ impl Drain {
                 positions,
                 &mut shapes,
                 digits,
-                best_equal,
+                best.map(|(_, (equal, _))| equal),
             ) else {
                 continue;
             };
@@ -703,11 +718,11 @@ impl Drain {
                 continue;
             }
             let key = (result.equal, result.wildcards);
-            if best.is_none_or(|(_, best_key)| key > best_key) {
-                best = Some((id, key));
+            if best.is_none_or(|(best_row, best_key)| (key, best_row) > (best_key, row)) {
+                best = Some((row, key));
             }
         }
-        best.map(|(id, _)| id)
+        best.map(|(row, _)| candidates[row])
     }
 
     /// Places the new cluster in the tree; creates the missing nodes on the way. With the flexible
@@ -731,7 +746,7 @@ impl Drain {
             node = node.children.entry(key).or_default();
         }
         node.cluster_ids.push(id);
-        if tokens.len() >= 2 && node.cluster_ids.len() > PROBE_FROM {
+        if (2..=PROBE_TOKENS).contains(&tokens.len()) && node.cluster_ids.len() > PROBE_FROM {
             // The first time, the patterns that came before too
             let missing = if node.marks.is_empty() {
                 &node.cluster_ids[..]
@@ -739,7 +754,7 @@ impl Drain {
                 &[id]
             };
             for &id in missing {
-                node.marks.extend(pattern_marks(&self.clusters[id]));
+                node.marks.push(&self.clusters[id]);
             }
         }
         // Variable positions are not looked for in single-token messages: there the position is

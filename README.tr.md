@@ -209,7 +209,7 @@ cargo build --release
 ## Kullanım
 
 ```text
-veylog [SEÇENEKLER] <log-dosyası>
+veylog [SEÇENEKLER] <log-dosyası>...
 ```
 
 | Seçenek | Açıklama | Varsayılan |
@@ -228,11 +228,14 @@ veylog [SEÇENEKLER] <log-dosyası>
 | `--son <süre>` | Yalnızca logun son kısmı: en yeni kayıttan bu kadar öncesinden bu yana. Süre: `30dk`, `2sa`, `1g`, `1sa30dk`. | |
 | `--saat-dilimi <dilim>` | Zamanları bu saat diliminde göster: `+03:00`, `-05:30`, `Z` (UTC). Saat dilimi yazılı kayıtlar bu dilime çevrilir. | logda yazılı ilk dilim |
 | `--desen <desen>` | Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi (`"%datetime% [%level_name%] %message% %context%"`) ya da adlandırılmış gruplu bir düzenli ifade. | Laravel'in biçimi |
+| `--maskele <AD=DESEN>` | Bu düzenli ifadeye uyan parçalar da `<AD>` olsun: yalnızca orada ayrılan mesajlar tek kalıp olur. Desende grup varsa yalnızca grup değişir. Yinelenebilir. | |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
-| `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir) ya da `ani-artis` (`--ani-artis` gerekir). `--izle` ile kullanılamaz. | |
+| `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir), `ani-artis` (`--ani-artis` gerekir) ya da `ilk-kez` (`--hafiza` gerekir). `--izle` ile kullanılamaz. | |
+| `--hafiza <dosya>` | Raporu bu dosyadaki hatalarla karşılaştır, ilk kez görülen grupları listele, sonra bu raporu dosyaya ekle. İlk çalıştırma dosyayı oluşturur. `--izle` ve `--arayuz` ile kullanılamaz. | |
+| `--hafiza-salt-okunur` | `--hafiza` ile: dosyayla karşılaştır ama dosyayı değiştirme. | |
 | `--aralik <süre>` | İzlemede girdiye bu sıklıkla bak; raporu en sık bu kadarda bir çiz. Süre `--son` gibi, `ms` de olur (`500ms`); 100 ms ile 1 sa arası. | `2sn` |
-| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json`, `markdown` ya da `html`, `--hata-ver`, `--karsilastir` ve `--ani-artis` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
+| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json`, `markdown` ya da `html`, `--hata-ver`, `--karsilastir`, `--ani-artis` ve `--hafiza` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
 | `--dil <dil>` | Arayüzün dili: `en` ya da `tr`. `VEYLOG_LANG` (ya da `VEYLOG_DIL`) ortam değişkeniyle de seçilir. | `en` |
 | `-h`, `--yardim` | Yardımı göster (`--help` da olur). | |
 | `-V`, `--surum` | Sürümü göster (`--version` da olur). | |
@@ -262,6 +265,15 @@ veylog --saat-dilimi +03:00 storage/logs/laravel.log
 
 # Biçimi config/logging.php'de değiştirilmiş bir log: Monolog'un biçim ve tarih dizgeleri
 veylog --desen '%datetime% [%level_name%] %message% %context%' --zaman-bicimi 'd.m.Y H:i:s' storage/logs/laravel.log
+
+# Ekim ayının günlük logları tek raporda; tırnak, deseni veylog'un kendisinin açması içindir
+veylog "storage/logs/laravel-2026-10-*.log"
+
+# SP-1042 gibi sipariş numaraları bu uygulamaya özgü: onlar da yer tutucu olsun
+veylog --maskele 'SIPARIS=SP-[0-9]+' storage/logs/laravel.log
+
+# Hangi hatalar daha önce hiç görülmedi? Dosya onları çalıştırmalar arasında hatırlar
+veylog --hafiza veylog-hafiza.json storage/logs/laravel.log
 
 # Sıkıştırılmış bir günlük log ya da sunucudaki bir log: dosya yerine - standart girdidir
 zcat laravel-2026-10-24.log.gz | veylog -
@@ -299,14 +311,16 @@ seçili dildeki adları gösterir:
 | `--karsilastir` | `--compare` | `--izle` | `--watch` |
 | `--ani-artis` | `--spikes` | `--aralik` | `--interval` |
 | `--seviye` | `--level` | `--dil` | `--lang` |
-| `--hata-ver yeni`, `artan`, `ani-artis` | `--fail-on new`, `increased`, `spike` | `--arayuz` | `--tui` |
+| `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez` | `--fail-on new`, `increased`, `spike`, `first-seen` | `--arayuz` | `--tui` |
+| `--hafiza` | `--memory` | `--hafiza-salt-okunur` | `--memory-read-only` |
+| `--maskele` | `--mask` | | |
 
 Yazım hatalarında en yakın seçenek önerilir:
 
 ```text
 $ veylog --esk 0,8 laravel.log
 veylog: bilinmeyen seçenek: --esk (bunu mu demek istediniz: --esik)
-Kullanım: veylog [SEÇENEKLER] <log-dosyası>
+Kullanım: veylog [SEÇENEKLER] <log-dosyası>...
 Ayrıntılar için: veylog --dil tr --yardim
 ```
 
@@ -556,6 +570,9 @@ veylog --hata-ver critical laravel.log
 veylog --son 1sa --ani-artis 5 --hata-ver ani-artis laravel.log
 veylog --karsilastir "2026-10-24 15:00" --hata-ver yeni,artan laravel.log
 
+# CI adımı: önceki çalıştırmaların görmediği bir hata varsa başarısız ol; dosyayı saklayın
+veylog --seviye error --hafiza veylog-hafiza.json --hata-ver ilk-kez laravel.log
+
 # --hata-ver'in kapsamadığı koşullar için jq ile
 veylog --bicim json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 ```
@@ -729,7 +746,7 @@ cargo test
 - Saat dilimi yazılmamış kayıtlar (Laravel'in varsayılan biçimi) raporun diliminde yazılmış
   sayılır; `--saat-dilimi` onların zamanını değiştiremez.
 - Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır.
-- Tek seferde bir dosya okunur; birden çok dosya için `cat laravel-*.log | veylog -`.
+- `--izle` tek dosya izler; öteki raporlar birden çok dosya okuyabilir (`veylog "laravel-*.log"`).
 
 Tam liste: [sınırlamalar](docs/sinirlamalar.md).
 
@@ -740,6 +757,7 @@ src/
 ├── main.rs          girişi açar (dosya ya da standart girdi), özeti istenen biçimde yazar
 ├── komut_satiri.rs  seçenekler, yardım metni, hata mesajları, yazım hatasına öneri
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
+├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
 ├── okuyucu.rs       girdiyi satır satır okur; bir kaydı yeniden okumak için seyrek dizin
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
 ├── tui/             --arayuz: etkileşimli arayüz
@@ -751,6 +769,7 @@ src/
 │   └── tests.rs     durumun ve çizilen ekranların testleri
 ├── filtre.rs        --seviye, --baslangic, --bitis, --son: sınırların logun sonuna göre çözülmesi
 ├── gate.rs          --hata-ver: rapordan sonra denetlenen koşullar, 3 çıkış kodu
+├── hafiza.rs        --hafiza: önceki raporların grupları bir dosyada; ilk kez görülenler
 ├── kayit.rs         satırları kayıtlara toplar: başlık ya da JSON satırı, seviye, mesaj
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
 ├── time_format.rs   --zaman-bicimi: PHP'nin date() dizgesiyle yazılmış zamanları okur

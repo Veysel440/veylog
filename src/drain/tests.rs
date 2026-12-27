@@ -2,7 +2,7 @@ use super::shape::{Shape, has_digit, token_shape};
 use super::similarity::{
     Comparison, Probe, Shapes, compare, digit_bits, may_pass, passes_threshold,
 };
-use super::tree::{PROBE_FROM, Position, pattern_marks};
+use super::tree::{Marks, PROBE_FROM, Position, token_mark};
 use super::*;
 use crate::kayit::deneme::topla;
 use crate::mask::mask;
@@ -1081,7 +1081,13 @@ fn single_token_shortcut_matches_a_full_scan() {
             };
             let tokens = [message.as_str()];
             let full_scan = drain.by_length.get(&1).and_then(|leaf| {
-                drain.most_similar(&leaf.cluster_ids, &[], &tokens, &[], &leaf.positions)
+                drain.most_similar(
+                    &leaf.cluster_ids,
+                    &Marks::default(),
+                    &tokens,
+                    &[],
+                    &leaf.positions,
+                )
             });
             assert_eq!(
                 drain.search(&tokens, &[]),
@@ -1231,11 +1237,40 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
                     };
                     let passes = passes_threshold(&settings, &reference, tokens.len());
                     let mut shapes = Shapes::new(tokens, false);
-                    // The look at the marks before the comparison: nor may it drop the cluster
-                    // because of a best one that this cluster equals
+                    // The look at the marks before the comparison: nor may it count fewer equal
+                    // positions than there are, which would drop the cluster because of a best one
                     let probe = Probe::new(tokens, &positions, &mut shapes, digit_bits(tokens));
-                    let marks: Vec<u32> = pattern_marks(cluster).collect();
-                    let could_join = probe.could_join(&settings, &marks, Some(equal));
+                    let mut marks = Marks::default();
+                    marks.push(cluster);
+                    let rows = probe.candidates(&settings, &marks);
+                    assert!(rows.iter().all(|candidate| {
+                        candidate.row == 0
+                            && candidate.most_equal >= equal
+                            && candidate.most_wildcards == wildcards
+                    }));
+                    let could_join = !rows.is_empty();
+                    // The same as asking `may_pass` about the marks
+                    let own: Vec<u16> = tokens.iter().map(|token| token_mark(token)).collect();
+                    let same: Vec<bool> = marks
+                        .columns()
+                        .iter()
+                        .zip(&own)
+                        .map(|(column, own)| column[0] == *own)
+                        .collect();
+                    let variable = (0..tokens.len())
+                        .filter(|&i| {
+                            !same[i]
+                                && (has_digit(tokens[i])
+                                    || positions.get(i).is_some_and(Position::is_variable)
+                                    || shapes.shape(i).is_code())
+                        })
+                        .count();
+                    let same = same.iter().filter(|&&same| same).count();
+                    assert_eq!(
+                        could_join,
+                        may_pass(&settings, same, variable, 0, tokens.len()),
+                        "t={t} flexible={flexible} {tokens:?}"
+                    );
                     assert!(
                         could_join || !passes,
                         "ruled out but passes: t={t} flexible={flexible} {tokens:?}"
@@ -1291,21 +1326,26 @@ fn marks_follow_the_patterns_and_do_not_change_the_choice() {
             assert!(node.marks.is_empty());
             return;
         }
-        let expected: Vec<u32> = node
-            .cluster_ids
-            .iter()
-            .flat_map(|&id| pattern_marks(&drain.clusters[id]))
-            .collect();
+        let mut expected = Marks::default();
+        for &id in &node.cluster_ids {
+            expected.push(&drain.clusters[id]);
+        }
         assert_eq!(node.marks, expected);
+        assert_eq!(expected.rows(), node.cluster_ids.len());
         seen.0 += 1;
-        seen.1 += expected.iter().filter(|&&mark| mark == 0).count();
+        seen.1 += expected
+            .columns()
+            .iter()
+            .flatten()
+            .filter(|&&mark| mark == 0)
+            .count();
         for &id in &node.cluster_ids {
             let cluster = &drain.clusters[id];
             let tokens: Vec<&str> = cluster.origin.split_whitespace().collect();
-            let choose = |marks: &[u32]| {
+            let choose = |marks: &Marks| {
                 drain.most_similar(&node.cluster_ids, marks, &tokens, &[], &node.positions)
             };
-            assert_eq!(choose(&node.marks), choose(&[]), "{tokens:?}");
+            assert_eq!(choose(&node.marks), choose(&Marks::default()), "{tokens:?}");
         }
     }
     let words = [

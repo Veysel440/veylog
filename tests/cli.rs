@@ -406,9 +406,14 @@ fn hata_mesajlarindaki_argumanlar_temizlenir() {
     for (argumanlar, beklenen, cikis_kodu) in [
         (&["yok\u{1b}[2J.log"][..], "yok␛[2J.log okunamadı", 1),
         (
-            &["a.log", "b\u{1b}[31m.log"],
-            "fazladan argüman: b␛[31m.log",
-            2,
+            &["ornekler/laravel.log", "b\u{1b}[31m.log"],
+            "b␛[31m.log okunamadı",
+            1,
+        ),
+        (
+            &["b\u{1b}[31m*.log"],
+            "b␛[31m*.log desenine uyan dosya yok",
+            1,
         ),
     ] {
         let cikti = veylog(argumanlar);
@@ -2376,7 +2381,7 @@ fn ingilizce_arayuz() {
     assert_eq!(cikti.status.code(), Some(2));
     assert_eq!(
         metin(&cikti.stderr),
-        "veylog: invalid value \"2\" for --esik: must be a number between 0 and 1 (e.g. 0.7)\nUsage: veylog [OPTIONS] <log-file>\nFor details: veylog --help\n"
+        "veylog: invalid value \"2\" for --esik: must be a number between 0 and 1 (e.g. 0.7)\nUsage: veylog [OPTIONS] <log-file>...\nFor details: veylog --help\n"
     );
     let cikti = veylog(&["--lang", "en", "missing.log"]);
     assert_eq!(cikti.status.code(), Some(1));
@@ -2393,7 +2398,7 @@ fn ingilizce_arayuz() {
     // Yardım
     let cikti = veylog(&["--lang", "en", "--help"]);
     assert!(cikti.status.success());
-    assert!(metin(&cikti.stdout).contains("\nUsage: veylog [OPTIONS] <log-file>\n"));
+    assert!(metin(&cikti.stdout).contains("\nUsage: veylog [OPTIONS] <log-file>...\n"));
 }
 
 #[test]
@@ -2516,6 +2521,270 @@ fn hata_ver_kosul_tutunca_3_koduyla_cikar() {
     serde_json::from_slice::<serde_json::Value>(&cikti.stdout).expect("geçerli JSON");
 }
 
+/// `--maskele`: projeye özgü kodlarda ayrılan mesajlar tek kalıp olur; yeniden okunan örnekler
+/// de aynı maskelemeyle tanınır.
+#[test]
+fn kendi_maskeleme_kurali() {
+    let kodlar = ["AXQ", "KLM", "ZZT", "BBC"];
+    let log: String = (0..40)
+        .map(|no| {
+            let kod = kodlar[no % 4];
+            // Son dakikada bir sıçrama: ani artışın örneği dosyadan yeniden okunur
+            let zaman = if no < 4 { no } else { 30 };
+            format!("[2026-10-24 10:{zaman:02}:00] local.ERROR: {kod}-iade reddedildi: {no}\n")
+        })
+        .collect();
+    let yol = gecici_dosya("maskele.log", log.as_bytes());
+    let yol = yol.to_str().unwrap();
+    let kaliplar = |secenekler: &[&str]| -> serde_json::Value {
+        let cikti = veylog(&[&["-b", "json", "--ani-artis", "1"], secenekler, &[yol]].concat());
+        assert!(cikti.status.success() && cikti.stderr.is_empty());
+        serde_json::from_slice(&cikti.stdout).unwrap()
+    };
+    let rapor = kaliplar(&[]);
+    assert_eq!(rapor["patterns"]["rows"].as_array().unwrap().len(), 4);
+    assert_eq!(rapor["patterns"].get("masks"), None);
+    let rapor = kaliplar(&["--maskele", "kod=([A-Z]{3})-"]);
+    let satirlar = rapor["patterns"]["rows"].as_array().unwrap();
+    assert_eq!(satirlar.len(), 1);
+    assert_eq!(satirlar[0]["pattern"], "<KOD>-iade reddedildi: <NUM>");
+    assert_eq!(rapor["patterns"]["masks"][0], "KOD=([A-Z]{3})-");
+    assert_eq!(
+        rapor["spikes"]["rows"][0]["spike"]["sample"],
+        "AXQ-iade reddedildi: 4"
+    );
+    fs::remove_file(yol).unwrap();
+}
+
+/// Hafıza ilk çalıştırmada oluşur; sonrakiler yalnızca daha önce görülmeyenleri bildirir.
+#[test]
+fn hafiza_ilk_kez_gorulenleri_bildirir() {
+    let ornek = "ornekler/laravel.log";
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-hafiza.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let yol = hafiza.to_str().unwrap();
+    let calistir = |secenekler: &[&str], log: &str| {
+        veylog(
+            &[
+                &["--hafiza", yol, "--hata-ver", "ilk-kez"],
+                secenekler,
+                &[log],
+            ]
+            .concat(),
+        )
+    };
+
+    // Salt okunurda dosya var olmalı: olmayan bir hafızayla "yeni hata yok" denmez
+    let cikti = calistir(&["--hafiza-salt-okunur"], ornek);
+    assert_eq!(cikti.status.code(), Some(1));
+    assert!(cikti.stdout.is_empty());
+    assert!(metin(&cikti.stderr).contains("veylog-") && !hafiza.exists());
+
+    // İlk çalıştırma: karşılaştırılacak bir şey yok, koşul tutmaz
+    let cikti = calistir(&[], ornek);
+    assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+    assert!(
+        metin(&cikti.stdout)
+            .contains("): dosya yeni, karşılaştırılacak eski rapor yok; 24 grup kaydediliyor\n"),
+        "{}",
+        metin(&cikti.stdout)
+    );
+    // Koşul denetlenemediği için sessiz kalınmaz: CI'da dosya kaybolmuş olabilir
+    assert!(
+        metin(&cikti.stderr)
+            .contains("dosyası yoktu, yeni oluşturuluyor; bu çalıştırmada ilk-kez koşulu tutmaz"),
+        "{}",
+        metin(&cikti.stderr)
+    );
+    let ilk = fs::read(&hafiza).unwrap();
+
+    // Aynı log yeniden: hepsi biliniyor, dosya değişmez
+    let cikti = calistir(&["--ilk", "1"], ornek);
+    assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+    assert!(
+        metin(&cikti.stdout).ends_with(
+            "): önceden bilinen 24 grup; bu raporda görülen 24, görülmeyen 0\n\nİlk kez görülenler: yok\n"
+        ),
+        "{}",
+        metin(&cikti.stdout)
+    );
+    assert_eq!(fs::read(&hafiza).unwrap(), ilk);
+
+    // Yeni bir hata. Rapor yazılır, sonra 3 koduyla çıkılır
+    let yeni = gecici_dosya(
+        "hafiza-yeni.log",
+        "[2026-10-25 09:00:00] local.ERROR: Kargo servisi kapalı\n[2026-10-25 09:00:01] local.INFO: Kullanıcı 9 giriş yaptı\n".as_bytes(),
+    );
+    let yeni = yeni.to_str().unwrap();
+    let cikti = calistir(&["--hafiza-salt-okunur"], yeni);
+    assert_eq!(cikti.status.code(), Some(3));
+    assert_eq!(
+        metin(&cikti.stderr),
+        "veylog: --hata-ver: 1 ilk kez görülen grup\n"
+    );
+    assert!(
+        metin(&cikti.stdout).ends_with(
+            "bu raporda görülen 1, görülmeyen 23\n\nİlk kez görülenler: 1\n  adet  seviye     ilk       son       kalıp\n     1  ERROR      09:00:00  09:00:00  Kargo servisi kapalı\n"
+        ),
+        "{}",
+        metin(&cikti.stdout)
+    );
+    assert_eq!(fs::read(&hafiza).unwrap(), ilk);
+
+    // JSON'da da; dosya bu kez güncellenir, 3 koduyla çıkılsa da
+    let cikti = calistir(&["-b", "json"], yeni);
+    assert_eq!(cikti.status.code(), Some(3));
+    let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    let bolum = &json["memory"];
+    assert_eq!(bolum["file"], yol);
+    assert_eq!(bolum["new_file"], false);
+    assert_eq!(
+        (&bolum["seen_groups"], &bolum["unseen_groups"]),
+        (&1.into(), &23.into())
+    );
+    assert_eq!(bolum["first_seen"]["count"], 1);
+    assert_eq!(
+        bolum["first_seen"]["rows"][0]["pattern"],
+        "Kargo servisi kapalı"
+    );
+    // Artık biliniyor
+    assert!(calistir(&["-b", "markdown"], yeni).status.success());
+
+    // Bozuk bir dosyanın üzerine yazılmaz
+    fs::write(&hafiza, "{\"format\": \"baska\"}").unwrap();
+    let cikti = calistir(&[], ornek);
+    assert_eq!(cikti.status.code(), Some(1));
+    assert!(cikti.stdout.is_empty());
+    assert!(
+        metin(&cikti.stderr).contains("geçerli bir veylog hafızası değil"),
+        "{}",
+        metin(&cikti.stderr)
+    );
+    assert_eq!(fs::read(&hafiza).unwrap(), b"{\"format\": \"baska\"}");
+    fs::remove_file(&hafiza).unwrap();
+    fs::remove_file(yeni).unwrap();
+}
+
+/// Günlük loglar: birkaç dosya tek bir log gibi özetlenir. Sonuç, kayıtların hepsi tek dosyada
+/// olduğunda çıkanla aynıdır.
+#[test]
+fn birden_cok_dosya_tek_log_gibi_ozetlenir() {
+    let klasor = std::env::temp_dir().join(format!("veylog-{}-gunluk", process::id()));
+    let _ = fs::remove_dir_all(&klasor);
+    fs::create_dir_all(&klasor).unwrap();
+    // 1440'ar kayıt: seyrek dizinin bir bloğundan fazla. Kayıtların bir kısmı yalnızca bir günde
+    let gun = |gun: u32| -> String {
+        (0..1440)
+            .map(|no| {
+                let zaman = format!("2026-10-{gun} {:02}:{:02}:00", no / 60, no % 60);
+                match no % 5 {
+                    0 => format!("[{zaman}] local.ERROR: Sipariş {no} kaydedilemedi\n#0 yığın\n"),
+                    1 => format!("[{zaman}] local.WARNING: Yavaş sorgu: {no}.{gun} ms\n"),
+                    2 if gun == 23 && no > 1400 => {
+                        format!("[{zaman}] local.CRITICAL: Disk dolu, bölüm {no}\n")
+                    }
+                    _ => format!("[{zaman}] local.INFO: Kullanıcı {no} giriş yaptı\n"),
+                }
+            })
+            .collect()
+    };
+    let gunler = [22, 23, 24].map(gun);
+    for (no, metin) in [22, 23, 24].iter().zip(&gunler) {
+        fs::write(klasor.join(format!("laravel-2026-10-{no}.log")), metin).unwrap();
+    }
+    fs::write(klasor.join("laravel-hepsi.txt"), gunler.concat()).unwrap();
+    let yol = |ad: &str| klasor.join(ad).to_str().unwrap().to_owned();
+    let desen = yol("laravel-*.log");
+    let ozet = |argumanlar: &[&str]| -> serde_json::Value {
+        let cikti = veylog(&[&["-b", "json", "--hepsi"], argumanlar].concat());
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        assert!(cikti.stderr.is_empty(), "{}", metin(&cikti.stderr));
+        serde_json::from_slice(&cikti.stdout).unwrap()
+    };
+
+    // Desen, tek tek adlar (ters sırada) ve tek dosya aynı raporu verir; filtreyle ve yeniden
+    // okunan örneklerle de
+    let uc_dosya = [24, 22, 23].map(|gun| yol(&format!("laravel-2026-10-{gun}.log")));
+    for secenekler in [
+        &[][..],
+        &["--ani-artis", "30", "--son", "30sa"],
+        &["--karsilastir", "2026-10-23", "--seviye", "warning"],
+    ] {
+        let mut tek = ozet(&[secenekler, &[&yol("laravel-hepsi.txt")]].concat());
+        let mut desenle = ozet(&[secenekler, &[&desen]].concat());
+        let adlarla: Vec<&str> = uc_dosya.iter().map(String::as_str).collect();
+        let mut adlarla = ozet(&[secenekler, &adlarla].concat());
+        assert_eq!(desenle["file"], format!("{desen} (3 files)"));
+        assert_eq!(adlarla["file"], "3 files");
+        let dosyalar = desenle["files"].clone();
+        assert_eq!(adlarla["files"], dosyalar);
+        assert_eq!(dosyalar[1]["file"], yol("laravel-2026-10-23.log"));
+        assert_eq!(dosyalar[1]["records"], 1440);
+        assert_eq!(dosyalar[1]["continuation_lines"], 288);
+        for rapor in [&mut tek, &mut desenle, &mut adlarla] {
+            let rapor = rapor.as_object_mut().unwrap();
+            rapor.remove("file");
+            rapor.remove("files");
+        }
+        assert_eq!(desenle, tek, "{secenekler:?}");
+        assert_eq!(adlarla, tek, "{secenekler:?}");
+    }
+
+    // Metin raporunda dosyaların payları; `--ilk` listeyi de sınırlar
+    let cikti = veylog(&["--ilk", "2", &desen]);
+    let rapor = metin(&cikti.stdout);
+    assert!(rapor.contains(" (3 dosya): 5184 satır\n"), "{rapor}");
+    assert!(
+        rapor.contains("\nDosyalar:\n  satır  kayıt  dosya\n   1728   1440  "),
+        "{rapor}"
+    );
+    assert!(
+        rapor.contains("  … 1 satır daha; tümünü görmek için --hepsi\n\nSeviyeler"),
+        "{rapor}"
+    );
+    // Desen tek bir dosyaya uyuyorsa tek ad yazılmış gibidir
+    let tek = veylog(&[&yol("laravel-*-22.log")]);
+    assert_eq!(tek.stdout, veylog(&[&yol("laravel-2026-10-22.log")]).stdout);
+
+    // Standart girdi de dosyalardan biri olabilir
+    let mut komut = komut()
+        .args(["-b", "json", "-", &uc_dosya[0], &uc_dosya[1]])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    komut
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(gunler[1].as_bytes())
+        .unwrap();
+    let cikti = komut.wait_with_output().unwrap();
+    let rapor: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    assert_eq!(rapor["files"][1]["file"], "<standard input>");
+    assert_eq!(rapor["records"], 4320);
+
+    // Uyarılar ve hatalar dosyanın kendi adıyla
+    fs::write(klasor.join("laravel-bos.log"), "düz metin\n").unwrap();
+    let cikti = veylog(&[&desen]);
+    assert!(cikti.status.success());
+    let hatalar = metin(&cikti.stderr);
+    assert!(
+        hatalar.contains("laravel-bos.log içinde Laravel'in biçiminde kayıt yok")
+            && hatalar.lines().count() == 1,
+        "{hatalar}"
+    );
+    let cikti = veylog(&[&uc_dosya[0], &yol("yok.log")]);
+    assert_eq!(cikti.status.code(), Some(1));
+    assert!(cikti.stdout.is_empty());
+    assert!(metin(&cikti.stderr).contains("yok.log okunamadı"));
+    // İzleme tek dosya ister
+    let cikti = veylog(&["--izle", &desen]);
+    assert_eq!(cikti.status.code(), Some(2));
+    assert!(metin(&cikti.stderr).contains("--izle yalnızca bir dosyayı izler"));
+    fs::remove_dir_all(&klasor).unwrap();
+}
+
 #[test]
 fn hata_ver_kullanim_hatalari() {
     // Karşılaştırma olmadan "yeni" hiç tutmazdı: kullanım hatası
@@ -2546,7 +2815,7 @@ fn hata_ver_kullanim_hatalari() {
     assert_eq!(cikti.status.code(), Some(2));
     assert!(
         metin(&cikti.stderr).contains(
-            "invalid value \"error,gone\" for --fail-on: must be one of: debug, info, notice, warning, error, critical, alert, emergency, new, increased, spike"
+            "invalid value \"error,gone\" for --fail-on: must be one of: debug, info, notice, warning, error, critical, alert, emergency, new, increased, spike, first-seen"
         ),
         "{}",
         metin(&cikti.stderr)

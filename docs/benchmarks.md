@@ -308,10 +308,44 @@ machine than the baseline above (WSL 2), so the times are not comparable with th
 One run each: high_cardinality 100k 4.5 s → 1.0 s, 1M 188 s → 27 s (before and after in
 different sessions).
 
+### The most promising cluster first, and one second pass instead of two
+
+Profiled with timers on 400,000 records of almost only different messages (about 214,000
+clusters). Two costs stood out: reading the text of 4.6 million candidate clusters, each a wait for
+the memory, and a second pass that started again from the first record when a group split.
+
+- `src/drain`: the marks give an upper bound of the equal positions of every cluster. The ones
+  left are compared from the highest bound down and the search stops when none after can win, so
+  mostly one cluster is read instead of a dozen. The marks are stored by position, two bytes each
+  instead of four.
+- `src/depo.rs`: when a group splits in the second pass, the pass goes on from that record; the
+  clusters of the records before it are known already.
+
+Processor time, best of 3 runs (1M: one run), same machine (Windows 11), JSON report:
+
+| Workload | Before | After | Change |
+|---|---:|---:|---:|
+| different messages, 100k | 0.81 s | 0.78 s | within noise |
+| different messages, 400k | 7.34 s | 4.61 s | −37% |
+| different messages, 1M (`--all`) | 23.8 s | 16.0 s | −33% |
+| same few patterns, 1M | 0.77 s | 0.78 s | within noise |
+| `workload_dump` files (20k different, long, malformed, realistic, repeated, stack traces) | 0.06–0.20 s | 0.06–0.19 s | within noise |
+
+Peak memory at 1M: 1,007 → 1,003 MB. The report was the same, byte for byte, in all of these and
+in 353 more runs (80 random logs at four settings, the `workload_dump` files in three formats); `src/drain/tests.rs` checks that the choice is
+the same without the marks.
+
 ## Evaluated and rejected
 
 Optimizations that were implemented, measured on the baseline above and dropped because the
 measurements showed no gain. Kept here so that they are not tried again without new evidence.
+
+### An index from marks to clusters
+
+Idea: for every position and mark, a chain of the clusters that have it, so that only clusters
+sharing enough marks with a message are looked at. On 400,000 different messages it cut the rows
+looked at from 126 to 29 million, but following the chains cost as much as it saved: 8.2 s → 8.9 s.
+Going through the marks was not the cost; reading the texts of the clusters left was.
 
 ### Pattern-side token shape cache (after the module split)
 

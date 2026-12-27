@@ -10,6 +10,7 @@ use std::io::{self, Write};
 
 use crate::ani_artis::AniArtislar;
 use crate::datetime::format_duration;
+use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::Karsilastirma;
 use crate::lang::{self, Lang};
 use crate::rapor::{
@@ -53,6 +54,33 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             lang::pick("Saat dilimi", "Time zone"),
             dilim.aciklama()
         )?;
+    }
+    if !ozet.dosyalar.is_empty() {
+        // Alt liste: her dosyanın satır ve kayıt sayısı
+        writeln!(cikti, "- **{}:**", lang::pick("Dosyalar", "Files"))?;
+        for dosya in ozet.sinirla(&ozet.dosyalar) {
+            writeln!(
+                cikti,
+                "  - {} · {} · {}",
+                kod(&gorunur(&dosya.ad)),
+                lang::counted(dosya.sayilar.satir, "satır", "line", "lines"),
+                lang::counted(dosya.sayilar.kayit, "kayıt", "record", "records")
+            )?;
+        }
+        let kalan = ozet.disarida_kalan(&ozet.dosyalar);
+        if kalan > 0 {
+            writeln!(
+                cikti,
+                "  - {}",
+                match lang::current() {
+                    Lang::Tr => format!("… {kalan} dosya daha; tümünü görmek için `--hepsi`"),
+                    Lang::En => format!(
+                        "… {}; use `--all` to see them all",
+                        lang::counted(kalan, "", "more file", "more files")
+                    ),
+                }
+            )?;
+        }
     }
     let seviyeler: Vec<String> = ozet
         .seviyeler
@@ -102,7 +130,45 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     if let Some(ani_artislar) = &ozet.ani_artislar {
         ani_artis_yaz(cikti, ozet, ani_artislar, gosterim)?;
     }
+    if let Some(hafiza) = &ozet.hafiza {
+        hafiza_yaz(cikti, ozet, hafiza, gosterim)?;
+    }
     Ok(())
+}
+
+/// Hafıza bölümü: başlık ve ilk kez görülen grupların tablosu.
+fn hafiza_yaz(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    hafiza: &HafizaOzeti,
+    gosterim: ZamanGosterimi,
+) -> io::Result<()> {
+    let dosya = kod(&gorunur(&hafiza.dosya));
+    writeln!(cikti)?;
+    writeln!(
+        cikti,
+        "### {}",
+        hafiza.basligi(&dosya, ozet.analiz.satirlar.len())
+    )?;
+    if hafiza.yeni_dosya {
+        return Ok(());
+    }
+    writeln!(cikti)?;
+    let baslik = HafizaOzeti::liste_basligi();
+    if hafiza.ilk_kez.is_empty() {
+        return writeln!(cikti, "#### {baslik}: {}", lang::pick("yok", "none"));
+    }
+    writeln!(cikti, "#### {baslik}: {}", hafiza.ilk_kez.len())?;
+    writeln!(cikti)?;
+    let adet = lang::pick("Adet", "Count");
+    writeln!(cikti, "| {adet} | {} |", kalip_basliklari())?;
+    writeln!(cikti, "|---:|---|---|---|---|---|---|---|")?;
+    for &sira in ozet.sinirla(&hafiza.ilk_kez) {
+        let satir = &ozet.analiz.satirlar[sira];
+        let sayilar = [satir.adet.to_string()];
+        satir_yaz(cikti, &sayilar, satir, &Hucreler::satirdan(satir), gosterim)?;
+    }
+    gizlenen_yaz(cikti, ozet.disarida_kalan(&hafiza.ilk_kez))
 }
 
 /// Kalıp tablolarının sayılardan sonraki sütun başlıkları: Seviye, İlk, Son, Kalıp, Örnek,

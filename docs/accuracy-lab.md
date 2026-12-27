@@ -27,6 +27,7 @@ cargo test --test accuracy_lab second_pass_experiments -- --nocapture
 cargo test --test accuracy_lab second_pass_full_profile -- --ignored --exact --nocapture
 cargo test --test accuracy_lab second_pass_baseline_candidate -- --ignored --exact --nocapture
 cargo test --test accuracy_lab gate_scenarios      # the gate against broken baselines
+VEYLOG_LOGHUB_DIR=/path/to/loghub cargo test --release --test accuracy_lab loghub_scores -- --ignored --exact --nocapture
 ```
 
 The smoke profile runs with every `cargo test` (and so in CI on every platform and on the
@@ -62,6 +63,7 @@ tests/support/accuracy_lab/
   provenance.rs  what every baseline records: commit, tree, digest, review
   json_keys.rs   std-only JSON scanner that rejects a key written twice (Faz 01.1)
   sha256.rs      SHA-256 (no new dependency)
+  loghub.rs      GA, FGA, PA and FTA on the Loghub data, which is not in the repository
 src/accuracy_parity.rs                 #[cfg(test)]: adapter vs. the real store and report
 src/accuracy_source_formats.rs         #[cfg(test)]: parser and clustering on raw log formats
 tests/data/accuracy_lab/v1/            the dataset (see its README for the labeling policy)
@@ -367,6 +369,69 @@ write `<target>/tmp/accuracy-lab/context-02b/` and `semantic-context-02ab/`.
 `raw_parsed_messages` (a unit test in `src/accuracy_source_formats.rs`) checks the source-format
 fixture's messages as the parser gives them, before masking, next to the masked check of the
 source-format profile; its totals are asserted in the test, apart from the tracked baseline.
+
+## Loghub: the measures of other log parsers
+
+`loghub_scores` scores veylog with the four measures log parsers are compared by
+([Loghub-2.0](https://github.com/logpai/loghub-2.0)): grouping accuracy by record (GA) and by
+template (FGA), and the accuracy of the template text by record (PA) and by template (FTA). It
+prints a table and is not a gate.
+
+The data is not in this repository and no test downloads it: its licence allows research and
+academic use and asks for its notice in every copy. Download it yourself and point
+`VEYLOG_LOGHUB_DIR` at it; every `*.log_structured_corrected.csv` below that directory is read, or
+`*.log_structured.csv` where there is no corrected one.
+
+Before the texts are compared, veylog's named placeholders (`<NUM>`, `<IP>`) become `<*>`, the only
+name the labels know, and both sides go through the correction rules of the benchmark. This
+affects PA and FTA. The scores say how veylog does on those logs, mostly of servers and
+distributed systems, not of Laravel applications.
+
+Measured on 2026-12-27 with the default settings, the same for every set, on the 14 sets of
+`2k_dataset` (corrected templates, 2,000 records each):
+
+| Data set | Records | Labeled | Found | GA | FGA | PA | FTA |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Apache_2k | 2000 | 6 | 6 | 1.000 | 1.000 | 0.978 | 0.667 |
+| BGL_2k | 2000 | 120 | 112 | 0.983 | 0.914 | 0.861 | 0.638 |
+| HDFS_2k | 2000 | 14 | 19 | 0.808 | 0.667 | 0.912 | 0.727 |
+| HPC_2k | 2000 | 46 | 45 | 0.903 | 0.791 | 0.902 | 0.703 |
+| Hadoop_2k | 2000 | 114 | 109 | 0.982 | 0.888 | 0.402 | 0.538 |
+| HealthApp_2k | 2000 | 75 | 69 | 0.760 | 0.875 | 0.633 | 0.778 |
+| Linux_2k | 2000 | 118 | 112 | 0.692 | 0.930 | 0.223 | 0.730 |
+| Mac_2k | 2000 | 341 | 304 | 0.840 | 0.837 | 0.420 | 0.459 |
+| OpenSSH_2k | 2000 | 26 | 24 | 0.926 | 0.880 | 0.676 | 0.600 |
+| OpenStack_2k | 2000 | 43 | 36 | 0.372 | 0.759 | 0.335 | 0.582 |
+| Proxifier_2k | 2000 | 8 | 50 | 0.018 | 0.103 | 0.000 | 0.000 |
+| Spark_2k | 2000 | 36 | 29 | 0.920 | 0.769 | 0.678 | 0.554 |
+| Thunderbird_2k | 2000 | 149 | 163 | 0.960 | 0.859 | 0.182 | 0.538 |
+| Zookeeper_2k | 2000 | 50 | 48 | 0.985 | 0.776 | 0.961 | 0.633 |
+| **Average** | | | | 0.796 | 0.789 | 0.583 | 0.582 |
+
+The largest differences, looked at one by one, are in the patterns and not in the scoring:
+
+- **Proxifier, 8 events in 50 patterns.** `host:port` with a host name is not masked and most
+  records name the same proxy, so its name stays in the pattern; and `13155 bytes (12.8 KB) sent`
+  has more tokens than `0 bytes sent`, and Drain never joins messages of different lengths.
+- **OpenStack, GA 0.37.** `GET`, `POST` and `DELETE` requests share a pattern: only the
+  method and the path differ, so eight of ten tokens are equal, above the threshold. Two addresses joined by a comma are a pattern of their own.
+- **Linux, GA 0.69.** The labels keep a failed login of `user=guest` and of `user=test` as events of
+  their own; veylog has one pattern for all users. One such merge costs the whole group of 351
+  records in GA.
+- **PA below GA.** The groups are right but the text is not the label's: when a whole token becomes
+  `<*>`, its comma or bracket goes with it (Thunderbird: `synchronized to <*>, stratum <*>` in the
+  label, `synchronized to <*> stratum <*>` here), and a host name that never changes stays as it is (Hadoop).
+
+For orientation, the
+[results in the benchmark's repository](https://github.com/logpai/loghub-2.0/blob/main/RQs_experiments/RQ2/effectiveness_results.csv)
+give Drain an average of 0.85 GA, 0.74 FGA, 0.32 PA and 0.28 FTA on its 2k sets. This is not a race
+run here: those numbers were not reproduced, the file does not say which version of the labels
+they are for, and the settings differ. The sets are small and old; the defaults were not tuned on
+them and should not be.
+
+The data: J. Zhu et al., "Loghub: A Large Collection of System Log Datasets for AI-driven Log
+Analytics", ISSRE 2023; Z. Jiang et al., "A Large-Scale Evaluation for Log Parsing Techniques: How
+Far Are We?", ISSTA 2024.
 
 ## Changing the dataset
 

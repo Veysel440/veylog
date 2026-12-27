@@ -20,17 +20,20 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write};
+use std::sync::Arc;
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_duration_full};
 use crate::depo::{AltGrup, Depo, DilimSayilari};
 use crate::drain::{Settings, token_core};
 use crate::filtre::Filtre;
+use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, Karsilastirma, KarsilastirmaHatasi, Pencere,
 };
-use crate::kayit::Seviye;
+use crate::kayit::{SatirSayilari, Seviye};
 use crate::lang::{self, Lang};
+use crate::mask::CustomMask;
 use crate::okuyucu::OrnekKaynagi;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
@@ -151,6 +154,8 @@ pub struct RaporAyarlari {
     pub satir_bicimi: SatirBicimi,
     /// Parmak izlerinin konumu neyle belirlenir (`--konum`).
     pub konum_turu: KonumTuru,
+    /// Kullanıcının maskeleme kuralları (`--maskele`), verildikleri sırada.
+    pub maskeler: Arc<[CustomMask]>,
 }
 
 impl Default for RaporAyarlari {
@@ -165,6 +170,7 @@ impl Default for RaporAyarlari {
             saat_dilimi: None,
             satir_bicimi: SatirBicimi::default(),
             konum_turu: KonumTuru::default(),
+            maskeler: Arc::default(),
         }
     }
 }
@@ -609,6 +615,8 @@ fn liste_yaz(ogeler: &[String], sinir: usize) -> String {
 pub struct Ozet {
     /// Dosyanın yolu, ekranda gösterileceği haliyle.
     pub dosya: String,
+    /// Birden çok dosya okunduysa hepsi, okundukları sırada; tek dosyada boş.
+    pub dosyalar: Vec<DosyaOzeti>,
     /// Dosyanın satır ve kayıt sayıları; filtre verilse de dosyanın tamamınındır.
     pub satir_sayisi: usize,
     pub kayit_sayisi: usize,
@@ -627,7 +635,17 @@ pub struct Ozet {
     pub karsilastirma: Option<Karsilastirma>,
     /// `--ani-artis` verildiyse kalıpların ani artışları.
     pub ani_artislar: Option<AniArtislar>,
+    /// `--hafiza` verildiyse önceki raporlarla karşılaştırma; özet çıkarıldıktan sonra konur.
+    pub hafiza: Option<HafizaOzeti>,
     pub ayarlar: RaporAyarlari,
+}
+
+/// Birden çok dosya okunduysa her birinin payı.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DosyaOzeti {
+    /// Dosyanın yolu, ekranda gösterileceği haliyle.
+    pub ad: String,
+    pub sayilar: SatirSayilari,
 }
 
 impl Ozet {
@@ -663,6 +681,7 @@ impl Ozet {
         let sayilar = depo.sayilar();
         Ok(Ozet {
             dosya,
+            dosyalar: Vec::new(),
             satir_sayisi: sayilar.satir,
             kayit_sayisi: sayilar.kayit,
             devam_satiri_sayisi: sayilar.devam,
@@ -685,6 +704,7 @@ impl Ozet {
             analiz,
             karsilastirma,
             ani_artislar,
+            hafiza: None,
             ayarlar: ayarlar.clone(),
         })
     }
@@ -799,6 +819,9 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             dilim.aciklama()
         )?;
     }
+    if !ozet.dosyalar.is_empty() {
+        dosyalari_yaz(cikti, ozet)?;
+    }
 
     writeln!(cikti)?;
     writeln!(cikti, "{}", lang::pick("Seviyeler:", "Levels:"))?;
@@ -848,7 +871,68 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     if let Some(ani_artislar) = &ozet.ani_artislar {
         ani_artis_yaz(cikti, ozet, ani_artislar, gosterim)?;
     }
+    if let Some(hafiza) = &ozet.hafiza {
+        hafiza_yaz(cikti, ozet, hafiza, gosterim)?;
+    }
     Ok(())
+}
+
+/// Okunan dosyaların tablosu: satır ve kayıt sayıları, adları.
+fn dosyalari_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
+    writeln!(cikti)?;
+    writeln!(cikti, "{}", lang::pick("Dosyalar:", "Files:"))?;
+    let dosyalar = ozet.sinirla(&ozet.dosyalar);
+    let hucreler: Vec<[String; 2]> = dosyalar
+        .iter()
+        .map(|dosya| [dosya.sayilar.satir, dosya.sayilar.kayit].map(|sayi| sayi.to_string()))
+        .collect();
+    let basliklar = lang::pick(["satır", "kayıt"], ["lines", "records"]);
+    let (baslik, sayilar) = sayi_sutunlari(basliklar, &hucreler);
+    writeln!(cikti, "  {baslik}  {}", lang::pick("dosya", "file"))?;
+    for (dosya, sayilar) in dosyalar.iter().zip(&sayilar) {
+        writeln!(cikti, "  {sayilar}  {}", gorunur(&dosya.ad))?;
+    }
+    gizlenen_yaz(cikti, ozet.disarida_kalan(&ozet.dosyalar))
+}
+
+/// Hafıza bölümü: kaç grup biliniyordu ve hangileri ilk kez görüldü.
+fn hafiza_yaz(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    hafiza: &HafizaOzeti,
+    gosterim: ZamanGosterimi,
+) -> io::Result<()> {
+    writeln!(cikti)?;
+    writeln!(
+        cikti,
+        "{}",
+        hafiza.basligi(&gorunur(&hafiza.dosya), ozet.analiz.satirlar.len())
+    )?;
+    if hafiza.yeni_dosya {
+        return Ok(());
+    }
+    writeln!(cikti)?;
+    let baslik = HafizaOzeti::liste_basligi();
+    if hafiza.ilk_kez.is_empty() {
+        return writeln!(cikti, "{baslik}: {}", lang::pick("yok", "none"));
+    }
+    writeln!(cikti, "{baslik}: {}", hafiza.ilk_kez.len())?;
+    let satirlar: Vec<&KalipSatiri> = ozet
+        .sinirla(&hafiza.ilk_kez)
+        .iter()
+        .map(|&sira| &ozet.analiz.satirlar[sira])
+        .collect();
+    let hucreler: Vec<[String; 1]> = satirlar
+        .iter()
+        .map(|satir| [satir.adet.to_string()])
+        .collect();
+    let (baslik, sayilar) = sayi_sutunlari([lang::pick("adet", "count")], &hucreler);
+    baslik_yaz(cikti, &baslik, gosterim)?;
+    for (satir, sayilar) in satirlar.into_iter().zip(&sayilar) {
+        let hucreler = Hucreler::satirdan(satir);
+        satir_yaz(cikti, sayilar, satir, &hucreler, None, gosterim)?;
+    }
+    gizlenen_yaz(cikti, ozet.disarida_kalan(&hafiza.ilk_kez))
 }
 
 /// Karşılaştırma bölümü: iki yarının özeti, sonra yeni çıkan, kaybolan ve artan kalıplar.
@@ -3189,6 +3273,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
                 saat_dilimi: ayarlar.saat_dilimi,
                 satir_bicimi: ayarlar.satir_bicimi.clone(),
                 konum_turu: ayarlar.konum_turu,
+                maskeler: ayarlar.maskeler.clone(),
             };
             let mut depo = Depo::doldur(depo_ayarlari, log_metni.as_bytes()).unwrap();
             let mut kaynak = YenidenOkuyucu::new(
