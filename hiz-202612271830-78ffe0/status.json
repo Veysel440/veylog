@@ -1,8 +1,15 @@
 {
  "basladi": "2026-12-27T18:30:54Z",
  "betik_sha": "1a74d4a5e52b96832fbf5dcff2e2b69d1e36cc10",
+ "bitti": "2026-12-27T18:37:04Z",
  "depo": "Veysel440/veylog",
- "durum": "RUNNING",
+ "dosyalar": {
+  "environment.json": "3d437a36316efff159e85aec2f4ff42d4d0d0104de43aaab7a183a2b56cccbfa",
+  "results.json": "f24dd4104f0bf4491a25023b655605a5d98472d16005f40459bf3658393dcd85",
+  "summary.md": "15b338085279f18f6dc9ae33a3b44760d24fed50900401690c05504f746d3a80"
+ },
+ "durum": "FAILED",
+ "hata": "CalledProcessError: Command '['sudo', 'apt-get', 'install', '-y', '-qq', 'valgrind']' returned non-zero exit status 100.",
  "kosu": "52152772259",
  "profil": "hiz",
  "run_id": "hiz-202612271830-78ffe0",
