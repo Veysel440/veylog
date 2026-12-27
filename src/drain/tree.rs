@@ -4,9 +4,9 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::WILDCARD;
 use super::cluster::{Cluster, WILDCARD_SPAN};
 use super::shape::{has_digit, has_placeholder, has_word, token_shape};
+use super::{Share, WILDCARD};
 
 /// A node of the tree.
 #[derive(Debug, Default)]
@@ -18,9 +18,11 @@ pub(super) struct Node {
     /// Filled only in leaves with more than `PROBE_FROM` clusters: the marks (`token_mark`) of the
     /// clusters' patterns, a row for each cluster, in the order of `cluster_ids`.
     pub(super) marks: Marks,
-    /// Only in full leaves: the cluster of the messages that resemble no cluster (`LEAF_FACTOR`).
-    /// It is not in `cluster_ids`.
-    pub(super) overflow: Option<usize>,
+    /// Only in full leaves: the cluster of the messages that resemble no cluster (`LEAF_FACTOR`),
+    /// one for each share (`Share`). They are not in `cluster_ids`.
+    pub(super) overflow: [Option<usize>; Share::COUNT],
+    /// How many of the clusters in `cluster_ids` each share opened.
+    pub(super) opened: [usize; Share::COUNT],
     /// Filled only in leaves, with the flexible threshold: every position in the patterns of the
     /// clusters. It is filled once the leaf has more than `max_children` clusters (or if a
     /// variable position was learned in the previous pass); until then it is empty.

@@ -31,6 +31,15 @@ All notable changes to this project are documented in this file. The format is b
   yourself. On the 14 sets of 2,000 records the averages are 0.857, 0.830, 0.716 and 0.662
   (`docs/accuracy-lab.md`, with what goes wrong).
 
+### Changed
+
+- Rare severe errors keep their own rows inside a flood of other messages. In a full Drain leaf
+  each level now has a guaranteed share and an overflow cluster of its own, and the memory reserve
+  opens in steps: INFO can fill a quarter of it, WARNING half, ERROR three quarters, CRITICAL and
+  above all of it. Before, 200,000 different INFO and ERROR messages of one length left 6 of 200
+  rare CRITICAL patterns in the report. An error in a flood of its own level still cannot be told
+  apart. Logs that fill no leaf and do not reach the memory limit give the same report as before.
+
 ### Security
 
 - Secrets of known shapes become `<SECRET>` in patterns, values and samples, in every format and

@@ -536,8 +536,15 @@ Her konumu 100'den az değer alan ama değerlerinin birleşimleri sayısız olan
 konumda yüzer ad: `<ad> <eylem> <nesne>`) hiçbir konumu değişken yapmaz; yaprak yine büyür.
 Bir yaprakta 1 000 küme olunca (en fazla çocuk × 10) hiçbir kümeye benzemeyen yeni mesajlar
 yaprağın tek bir taşma kümesinde toplanır; kalıbında yalnızca onlarda ortak olan belirteçler
-kalır. Bir mesaj böylece en fazla 1 000 kümeyle karşılaştırılır: 40 bin böyle mesaj 33 yerine
-1,7 saniyede kümelenir. Gerçek loglarda yapraklar bunun çok altındadır.
+kalır. Böylece bir mesajın karşılaştırıldığı kümelerin sayısı sınırlı olur: 40 bin böyle mesaj 33
+yerine 1,7 saniyede kümelenir. Gerçek loglarda yapraklar bunun çok altındadır.
+
+Yaprağı bir INFO seli doldurduğunda ondan sonra gelen nadir bir kritik hata taşma kümesinde
+kaybolmamalıdır. Bu yüzden dolu bir yaprakta da her seviyenin kendi payı ve kendi taşma kümesi
+vardır: DEBUG, INFO ve NOTICE birlikte 250, WARNING 250, ERROR 500, CRITICAL ve üstü 1 000 küme
+(`drain::Share`). Bir seviyenin seli ötekinin payını kullanamaz. Bir yaprakta en çok 2 750 küme olur.
+Dolmamış yapraklarda pay yoktur; kümeler paysız olacaklarıyla aynıdır. Nadir hata selle aynı
+seviyedeyse ayırt edilemez, pay onu korumaz.
 
 8'den fazla kümesi olan bir yaprakta kalıpların belirteçlerinin 4 baytlık özetleri de yan yana
 tutulur. Mesaj önce bu özetlerle karşılaştırılır; seçilmesi artık mümkün olmayan kümelerin metni
@@ -1171,8 +1178,11 @@ Sınırdan sonra hiçbir kayıt atılmaz, yalnızca daha az şey saklanır:
 2. **Bilinen bir kalıba uyan yeni bir mesaj** o kalıpta sayılır, kendisi saklanmaz: değerleri
    listelenmez. Tek bir kalıbın milyonlarca hali böylece yer kaplamaz.
 3. **Hiçbir kalıba uymayan bir mesaj ya da yeni bir istisna** sınırın sekizde biri kadar (64 MB) bir
-   yedekten yer alır: sel başladıktan sonra çıkan yeni bir hata yine kendi satırını açar.
-4. Yedek de bitince kayıt, seviyesiyle, `<DIGER>` (`<OTHER>`) satırında sayılır.
+   yedekten yer alır: sel başladıktan sonra çıkan yeni bir hata yine kendi satırını açar. Yedek
+   seviyeye göre kademeli açılır: DEBUG ve INFO ilk dörtte birini, NOTICE ve WARNING yarısını,
+   ERROR dörtte üçünü, CRITICAL ve üstü tamamını doldurabilir. Bir INFO ya da ERROR seli, kritik
+   hatalara kalan son 16 MB'a dokunamaz.
+4. Seviyesine açılan yer de bitince kayıt, seviyesiyle, `<DIGER>` (`<OTHER>`) satırında sayılır.
 
 Kayıt sayıları, seviyeler ve ilk–son zamanlar her durumda tamdır; rapor sınıra ulaşıldığını ve kaç
 kaydın eksik saklandığını bütün biçimlerde söyler. Maskeli mesajların hepsi saklanmadığı için
