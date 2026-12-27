@@ -93,6 +93,8 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
 
 - İki sürüm aynı makinede, aynı Rust sürümü ve `Cargo.lock` ile, aynı tohumdan üretilen logla ölçülür.
 - Sürümler sırayla çalışır, her tekrarda sıra tersine döner. Derleme süresi ölçüme girmez.
+- `hiz` profili çalışan talimatları da sayar (`callgrind`): süre makineye göre oynar, talimat sayısı
+  oynamaz.
 - Tepe bellek çekirdeğin `VmHWM` değeridir. 512 MB'lık bellek sınırı ise programın kendi hesabıdır; ikisi
   ayrı şeylerdir.
 - `akis` ölçümünde log üreteçten boruyla gelir ve üreteç aynı anda çalışır; `disk` ölçümünde dosyadan

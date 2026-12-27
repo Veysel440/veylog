@@ -28,6 +28,7 @@ DEPO = "Veysel440/veylog"
 TOHUM = 20261227
 MB = 1_000_000
 CALISMA = "/tmp/veylog-bulut"
+EGRI = 4000
 
 
 class SureDoldu(Exception):
@@ -93,6 +94,7 @@ class Olcum:
         # The peak is the kernel's own (VmHWM), so a jump between two readings is not lost;
         # only what happens in the last 20 ms can be
         yol = f"/proc/{self.surec.pid}/status"
+        sayac, adim = 0, 1
         while not self.bitti.wait(0.02):
             try:
                 with open(yol) as dosya:
@@ -103,9 +105,12 @@ class Olcum:
             rss = re.search(r"VmRSS:\s+(\d+)", metin)
             if hwm and rss:
                 self.hwm_kb = max(self.hwm_kb, int(hwm[1]))
-                self.egri.append((time.monotonic() - self.bas, int(rss[1])))
-                if len(self.egri) > 4000:
-                    self.egri = self.egri[::2]
+                if sayac % adim == 0:
+                    self.egri.append((time.monotonic() - self.bas, int(rss[1])))
+                    if len(self.egri) > EGRI:
+                        # Half as many points, half as often from now on: evenly spaced
+                        self.egri, adim, sayac = self.egri[::2], adim * 2, 0
+                sayac += 1
 
     def bekle(self, sinir_sn):
         """The figures once the process ends; `SureDoldu` if it takes longer than this."""

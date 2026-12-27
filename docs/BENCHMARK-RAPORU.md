@@ -1,0 +1,161 @@
+# Benchmark raporu: nadir hata koruması
+
+27 Aralık 2026. Ölçümler GitHub Actions'ın uzak makinelerinde yapıldı
+([nasıl](CLOUD-TEST-MIMARISI.md)); buradaki her sayı doğrulanmış bir sonuç dosyasından gelir. Ölçüm
+olmayan yerler ayrıca belirtilir.
+
+## Sonuç
+
+- **Nadir ve önemli hatalar selin içinde kaybolmuyor.** 200.000 kayıtlık bir INFO selindeki 200 kritik
+  hatadan eskiden 1'i kendi satırında kalıyordu, şimdi 200'ü kalıyor.
+- **Bedeli küçük.** Yeni sürüm %0,1–0,2 fazla talimat çalıştırıyor. Süre farkı işlemciye göre çoğunlukla
+  %1–4, tek bir makinede diskten okurken %7. Olağan logda tepe bellek aynı.
+- **Testler bir bellek hatası buldu, düzeltildi.** Her kaydı başka bir istisna olan log, 512 MB'lık
+  sınırı fark etmeden 1.070 MB kullanıyordu; şimdi 675 MB.
+- **Aynı seviyedeki sel hâlâ ayırt edilemiyor.** Kritik bir selin içindeki kritik hata korunmaz.
+
+## Ne karşılaştırıldı
+
+| | Commit | İçerik |
+|---|---|---|
+| Eski | `d48a2f5` (`feat/bellek-siniri`) | Bellek sınırı var, seviye payı yok |
+| Yeni 1 | `6fc0ef7` | Dolu yaprakta seviye payı, kademeli yedek bellek |
+| Yeni 2 | `097e362` | Yeni 1 ve istisna satırlarının bellek hesabı |
+
+| Görev | Yeni sürüm | İşlemci |
+|---|---|---|
+| `duman-202612271804-62f52f` (otomasyonun denemesi) | Yeni 1 | Xeon 6973P-C |
+| `hacim-kucuk-202612271807-4c08ad` | Yeni 1 | Xeon 8573C |
+| `dogruluk-202612271807-16f2ed` | Yeni 1 | Xeon 6975P-C |
+| `hacim-10-202612271816-84e94c` | Yeni 1 | Xeon 8573C |
+| `hiz-202612271839-a6aa12` | Yeni 2 | Xeon 6975P-C |
+| `dogruluk-202612271848-5928bc` | Yeni 2 | EPYC 9V74 |
+| `hacim-100-202612271844-aafe4a` | Yeni 2 | EPYC 9V45 |
+
+Bütün makineler 4 çekirdekli, 16 GB bellekli, Ubuntu 24.04 ve rustc 1.101.0'dı. Süreler yalnızca aynı
+satırın içinde karşılaştırılabilir: görevler farklı işlemcilere düştü.
+
+## Hız ve bellek
+
+Süre medyandır, köşeli parantez en küçük ve en büyük değerdir. "Olağan": 120 kalıp, istisnalar, sayılar.
+"Sel": bunların onda biri her seferinde başka bir kelime taşır.
+
+| Log | Kaynak | Tekrar | Eski (sn) | Yeni (sn) | Fark | Tepe bellek, eski → yeni |
+|---|---|---:|---|---|---:|---|
+| Olağan 100 MB | akış | 3 | 1,14 [1,12–1,24] | 1,15 [1,13–1,22] | +%0,9 | 12,3 → 12,6 MB |
+| Olağan 100 MB | disk | 3 | 0,84 [0,84–0,85] | 0,89 [0,89–0,90] | +%6,0 | 12,6 → 12,6 MB |
+| Sel 100 MB | akış | 3 | 1,31 [1,30–1,32] | 1,36 [1,34–1,40] | +%3,8 | 52,4 → 52,7 MB |
+| Olağan 500 MB | disk | 9 | 3,13 [3,13–3,15] | 3,22 [3,21–3,24] | +%2,8 | 19,2 → 19,3 MB |
+| Olağan 500 MB | akış | 9 | 4,08 [4,07–4,32] | 4,13 [4,09–4,27] | +%1,2 | 19,2 → 19,3 MB |
+| Sel 500 MB | disk | 5 | 3,71 [3,70–3,74] | 3,81 [3,79–3,82] | +%2,7 | 226 → 231 MB |
+| Olağan 1 GB | akış | 3 | 11,42 [11,26–11,45] | 11,48 [11,34–11,50] | +%0,5 | 27,9 → 27,9 MB |
+| Olağan 1 GB | disk | 3 | 8,06 [8,02–8,13] | 8,60 [8,52–8,64] | +%6,7 | 27,9 → 28,0 MB |
+| Sel 1 GB | akış | 3 | 12,79 [12,66–13,11] | 13,18 [13,03–13,26] | +%3,1 | 397 → 401 MB |
+| Olağan 10 GB | akış | 3 | 113,6 [113,3–113,7] | 115,0 [114,5–115,0] | +%1,2 | 189 → 189 MB |
+| Sel 10 GB | akış | 3 | 123,7 [123,3–124,1] | 126,3 [125,9–126,8] | +%2,1 | 590 → 590 MB |
+| Olağan 100 GB | akış | 1 | 724,2 | 706,5 | −%2,4 | 1.845 → 1.846 MB |
+
+- 10 GB'lık olağan log 87 milyon kayıttır: saniyede yaklaşık 760 bin kayıt, 87–88 MB. Diskten okurken
+  saniyede 105–160 MB; akışta üreteç aynı anda çalışır ve boru beklemesi süreye girer.
+- 100 GB'lık log 870 milyon kayıttır: saniyede 1,2 milyon kayıt, 138–142 MB (daha hızlı bir işlemci). Tepe
+  bellek 1,85 GB'tır, kayıt başına yaklaşık 2 bayt. Kalıp ve satır sayısı iki sürümde aynıdır.
+- Üretecin tek başına süresi 1 GB için 2,4, 10 GB için 24, 100 GB için 155 saniyedir (işlemciler farklı).
+- 10 GB'lık selde bellek sınırına ulaşıldı. Sayılar tam kaldı, 8 milyon kaydın yalnızca değerleri
+  listelenmedi; `<OTHER>` satırına düşen kayıt olmadı.
+- 512 MB programın kendi hesabıdır (537 milyon bayt); tablodaki bellek ise işletim sisteminin ölçtüğü en
+  yüksek değerdir. Kayıt sütunları (kayıt başına 2–3 bayt) hesaba girmez, bu yüzden bellek olağan logda da
+  kayıt sayısıyla yavaşça büyür.
+
+### Yavaşlama nereden geliyor
+
+Süre tek başına yanıltıcı olduğu için çalışan talimatlar da sayıldı (`callgrind`, 20 MB):
+
+| Log | Eski | Yeni | Fark |
+|---|---:|---:|---:|
+| Olağan | 1.826.545.429 | 1.828.800.804 | +%0,1 |
+| Sel | 2.017.182.783 | 2.020.824.851 | +%0,2 |
+
+Program neredeyse aynı işi yapıyor. *Yorum, ölçüm değil:* kalan fark büyük olasılıkla derlenen kodun
+bellekte başka adreslere düşmesindendir; işlemciye göre %1 ile %7 arasında değişmesi bununla uyuşuyor.
+Kod bu yüzden değiştirilmedi.
+
+## Nadir hatalar
+
+200.000 kayıtlık bir sel (uzun satırlarda 20.000, bellek sınırında 100.000), içinde her biri iki kez görülen
+nadir hatalar. "Korunan": raporda kendi satırında ve doğru sayıyla duran hata. "Dar": bütün nadir hatalar
+selle aynı uzunluktadır, en zor durum. "Geniş": 3–19 kelime arasında dağılırlar.
+
+| Sel → nadir hata | Biçim | Nadir | Eski | Yeni | F1, eski → yeni |
+|---|---|---:|---:|---:|---|
+| INFO → CRITICAL | dar | 200 | 1 | **200** | 0,010 → 1,000 |
+| | dar | 1.000 | 5 | **999** | 0,010 → 1,000 |
+| | dar | 10.000 | 52 | **1.003** | 0,010 → 0,182 |
+| | geniş | 10.000 | 9.415 | **10.000** | 0,970 → 1,000 |
+| INFO → ERROR | dar | 200 | 1 | **200** | 0,010 → 1,000 |
+| | dar | 1.000 | 5 | **499** | 0,010 → 0,666 |
+| | geniş | 10.000 | 9.415 | **9.912** | 0,970 → 0,996 |
+| ERROR → CRITICAL | dar | 1.000 | 5 | **999** | 0,010 → 1,000 |
+| ERROR → ERROR | dar | 200 | 1 | 1 | değişmedi |
+| CRITICAL → CRITICAL | dar | 200 | 1 | 1 | değişmedi |
+| Sürekli değişen kalıp, bütün seviyeler | dar | 200 | 18 | **45** | 0,165 → 0,367 |
+| Tek kalıbın 200.000 hali | dar | 1.000 | 1.000 | 1.000 | değişmedi |
+| Bozuk satırlar | dar | 200 | 1 | **199** | 0,010 → 0,997 |
+| Çok satırlı istisnalar | dar | 200 | 1 | **200** | 0,010 → 1,000 |
+| Uzun satırlar | dar | 1.000 | 1.000 | 1.000 | değişmedi |
+| Bellek sınırı aşılmış | dar | 200 | 50 | **200** | 0,400 → 1,000 |
+| | dar | 1.000 | 249 | **1.000** | 0,399 → 1,000 |
+
+- 61 senaryonun hiçbirinde gerileme yok. Toplamda 215.200 nadir hatadan korunan 93.735'ten 109.198'e çıktı;
+  bu toplam, kapasiteyi bilerek aşan 10.000'lik senaryoların ağırlığını taşır.
+- Korunan satırların hepsi doğru: kesinlik (precision) her senaryoda 1, yanlış pozitif oranı 0. Kaybolan
+  hatalar sayılır ama kendi satırları olmaz.
+- İki doğruluk koşusu iki farklı işlemcideydi. Bellek hesabının değiştirdiği 6 ölçüm dışında satır, kalıp ve
+  korunan hata sayılarının hepsi aynı çıktı.
+- Uzaktaki testler: 819 birim, doğruluk ve CLI testi, 199 laboratuvar testi, 16 koşuluk `full` profili. Kalan
+  yok.
+
+### Hatalar neden kayboluyor
+
+1. **Kapasite.** Aynı uzunluktaki farklı hatalar için bir yaprakta CRITICAL ve üstüne 1.000, ERROR'a 500,
+   ötekilere 250 yer ayrılır. Fazlası taşma satırına gider.
+2. **Aynı seviye.** Selle aynı seviyedeki nadir hatayı seviye ayırt edemez. "Sürekli değişen kalıp"
+   senaryosunda da selin sekizde üçü zaten CRITICAL ve üstüdür.
+
+Bunun ücreti sel senaryolarındadır: dolu bir yaprakta karşılaştırılan küme arttığı için süre bir ölçümde 1,50
+saniyeden 2,20 saniyeye çıktı (`degisen-kalip`). Bir yaprakta en çok 2.750 küme olabildiği için artış sınırlıdır.
+
+## Bellek hatası ve düzeltmesi
+
+| Her kaydı başka bir istisna olan 200.000 kayıt | Eski | Yeni 1 | Yeni 2 |
+|---|---:|---:|---:|
+| Tepe bellek | 1.020 MB | 1.019 MB | 673 MB |
+| Bellek sınırı fark edildi mi | hayır | hayır | evet |
+| Korunan nadir kritik hata (200) | 1 | 200 | 200 |
+| `<OTHER>` satırındaki kayıt | 0 | 0 | 59.376 |
+
+Her istisna kendi satırını açar, satır da kalıptaki her `<*>` için bir değer listesi tutar. Bütçe bu listeleri
+saymıyordu. Düzeltmeden sonra yerelde hesaplanan 166,8 MB, ölçülen 167 MB'tır (40.000 kayıt). Bedeli: sınıra
+ulaşınca selin fazlası kendi satırı yerine `<OTHER>` satırında sayılır.
+
+Hata `feat/bellek-siniri` dalında, yani PR 20'de de var. Düzeltme `feat/nadir-hata-koruma` dalındadır.
+
+## Yapılmayan ve tamamlanmayan testler
+
+- `hiz-202612271830-78ffe0`: uzak makinede valgrind kurulamadığı için başarısız oldu. Sonucu kabul edilmedi,
+  kurulum düzeltilip yinelendi.
+- `duman-202612271805-f2c2cf`: Claude Cloud oturumu sonucunu gönderemedi (GitHub 403), ölçüm yok.
+- 100 GB tek tekrarla ölçüldü: değişkenliği bilinmiyor, −%2,4 bir hızlanma sayılmamalı.
+- 100 GB koşusunun bellek eğrisi baş kısımda seyrektir (ölçüm aracındaki kusur sonradan düzeltildi); tepe
+  değer çekirdekten geldiği için bundan etkilenmez.
+- 100 GB diskten okuma: makinenin diski yetmez, yalnızca akışla ölçüldü.
+- Saatlerce süren sabit yük testi yapılmadı; en uzun kesintisiz koşu 100 GB'lık akıştır.
+- Gerçek log kullanılmadı. Bütün oranlar sentetik veriye aittir.
+
+## Bundan sonrası için öneriler
+
+Bunlar hedef ya da fikirdir, ölçülmedi:
+
+- **Aynı seviyedeki nadir hata.** Seviye yetmediğinde istisna sınıfı ya da ilk kez görülme zamanı ayırt edici
+  olabilir. Ayrı bir tasarım ister.
+- **Kayıt sütunlarının parçalı saklanması** (araştırma raporundaki üçüncü öneri): 100 GB'ta belleğin
+  neredeyse tamamı bu sütunlardır, tepe değeri düşürebilir. Uygulanmadı; bu rapordaki sürümlerde yoktur.
