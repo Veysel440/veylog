@@ -53,6 +53,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Less memory for logs with very many records. The time and the group that are kept for each
+  record take one byte instead of two when the record is in the same second as the one before it,
+  which is most records of a large log. They are kept in chunks of 1 MB, so growing no longer
+  copies them. No report changes.
 - Rare severe errors keep their own rows inside a flood of other messages. In a full Drain leaf
   each level now has a guaranteed share and an overflow cluster of its own, and the memory reserve
   opens in steps: INFO can fill a quarter of it, WARNING half, ERROR three quarters, CRITICAL and
