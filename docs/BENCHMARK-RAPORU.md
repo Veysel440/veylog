@@ -137,7 +137,7 @@ Her istisna kendi satırını açar, satır da kalıptaki her `<*>` için bir de
 saymıyordu. Düzeltmeden sonra yerelde hesaplanan 166,8 MB, ölçülen 167 MB'tır (40.000 kayıt). Bedeli: sınıra
 ulaşınca selin fazlası kendi satırı yerine `<OTHER>` satırında sayılır.
 
-Hata `feat/bellek-siniri` dalında, yani PR 20'de de var. Düzeltme `feat/nadir-hata-koruma` dalındadır.
+Hata PR 20 ile geldi, düzeltmesi PR 21 ile birleşti.
 
 ## Yapılmayan ve tamamlanmayan testler
 
