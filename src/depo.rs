@@ -737,6 +737,12 @@ impl Depo {
         self.kumeleyici.clusters()
     }
 
+    /// Küme, yaprağı dolduğu için kendi kümesi açılamayan mesajların toplandığı küme mi
+    /// (`Clusterer::is_overflow`)?
+    pub fn tasma_kumesi(&self, kume: usize) -> bool {
+        self.kumeleyici.is_overflow(kume)
+    }
+
     /// Satır sayıları (okuma bitince).
     pub fn sayilar(&self) -> SatirSayilari {
         self.sayilar

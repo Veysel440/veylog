@@ -19,8 +19,8 @@ use crate::lang::{self, Lang};
 use crate::rapor::{
     Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
     bellek_aciklamasi, degerler_metni, dilim_araligi, gorunur, guvenli_aciklamasi,
-    karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa,
-    zaman_goster,
+    karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
+    karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa, zaman_goster,
 };
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
@@ -53,6 +53,14 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             aciklama
                 .replace("<OTHER>", "`<OTHER>`")
                 .replace("<DIGER>", "`<DIGER>`")
+        )?;
+    }
+    if let Some(karisiklar) = ozet.analiz.karisiklar() {
+        writeln!(
+            cikti,
+            "- **{}:** {}",
+            lang::pick("Karışık", "Mixed"),
+            karisik_aciklamasi(karisiklar)
         )?;
     }
     if let Some(filtre) = &ozet.filtre {
@@ -365,13 +373,20 @@ fn ornek(ornek: &str, kalip: &str) -> String {
 /// Değerler hücresi: `<*>` konumlarının en sık değerleri, her değer kod olarak:
 /// `` `giriş` ×6, `çıkış` ×3, +2 başka ``. Birden çok `<*>` varsa konum sırasıyla:
 /// `` 2: `ahmet` ×4; 4: `giriş` ×5 ``. Kalıpta `<*>` yoksa boş.
+///
+/// Karışık bir satırda değerlerden önce bunun açıklaması yazar.
 fn degerler(satir: &KalipSatiri) -> String {
-    degerler_metni(&satir.degiskenler, |deger| {
+    let degerler = degerler_metni(&satir.degiskenler, |deger| {
         kod(&kisalt(
             &lang::placeholders(&gorunur(deger)),
             KALIP_GENISLIGI,
         ))
-    })
+    });
+    if satir.karisik {
+        format!("*{}:* {}. {degerler}", karisik_etiketi(), karisik_notu())
+    } else {
+        degerler
+    }
 }
 
 /// Konum hücresi, yer ve kısa sınıf adı ayrı birer kod olarak:

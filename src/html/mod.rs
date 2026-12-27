@@ -29,8 +29,9 @@ use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi, ani_artis_basligi,
-    artis_yaz, bellek_aciklamasi, guvenli_aciklamasi, karsilastirma_basligi,
-    karsilastirma_bolumleri, ondalik, ondalik_kisa, zaman_goster,
+    artis_yaz, bellek_aciklamasi, guvenli_aciklamasi, karisik_aciklamasi, karisik_etiketi,
+    karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, ondalik, ondalik_kisa,
+    zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -168,6 +169,9 @@ fn write_facts(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             pick("Bellek sınırı", "Memory limit"),
             bellek_aciklamasi(missing),
         )?;
+    }
+    if let Some(mixed) = ozet.analiz.karisiklar() {
+        write_fact(cikti, pick("Karışık", "Mixed"), karisik_aciklamasi(mixed))?;
     }
     Ok(())
 }
@@ -922,6 +926,10 @@ fn write_cells(
     write!(cikti, "<div class=\"about\">")?;
     if !change.is_empty() {
         write!(cikti, "<p class=\"change\">{}</p>", text(change))?;
+    }
+    if row.karisik {
+        let note = format!("{}: {}", karisik_etiketi(), karisik_notu());
+        write!(cikti, "<p class=\"change\">{}</p>", text(&note))?;
     }
     match &file {
         Some(file) => write!(cikti, "<p class=\"place\">{}</p>", breakable(file))?,

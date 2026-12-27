@@ -128,6 +128,9 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   `values_not_listed` bilinen bir kalıpta sayılan ama değerleri listelenmeyen, `other` ise
   `<OTHER>` satırında toplanan kayıtların sayısıdır; `masked_messages_estimated`
   `masked_messages`ın bir tahmin olup olmadığını söyler. Kayıt sayıları tam kalır.
+- `mixed` yalnızca [karışık satırlar](nasil-calisir.md#karışık-satırlar) varsa vardır: `rows` kaç
+  satır, `records` onlardaki kayıt sayısıdır. O satırların kendisinde de `"mixed": true` yazar;
+  öteki satırlarda bu alan yoktur.
 - `rows` en fazla `--ilk` kadar satırdır; `omitted` dışarıda kalanların sayısıdır. Bütün
   satırlar için `--hepsi`.
 - `variables`: kalıptaki her `<*>` konumu için bir nesne, kalıptaki sırayla; `<*>` yoksa boş

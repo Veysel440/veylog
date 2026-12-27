@@ -203,6 +203,16 @@ pub struct KalipSatiri {
     /// Kalıptaki her `<*>` konumunun satırdaki kayıtlarda aldığı değerler, kalıptaki sırayla.
     /// Kalıpta `<*>` yoksa boş.
     pub degiskenler: Vec<DegiskenKonum>,
+    /// Satırda birbirine benzemeyen mesajlar var: çok fazla farklı mesaj geldiği için kendi
+    /// kalıpları açılamadı (`Depo::tasma_kumesi`).
+    pub karisik: bool,
+}
+
+/// Karışık satırlar (`KalipSatiri::karisik`) ve kayıtları.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Karisiklar {
+    pub satir: usize,
+    pub kayit: usize,
 }
 
 /// Kalıptaki bir `<*>` konumunun aldığı değerler: en çok görülen `EN_COK_DEGER` değer ve kaç
@@ -305,6 +315,18 @@ pub struct KalipAnalizi {
 }
 
 impl KalipAnalizi {
+    /// Karışık satırlar; yoksa None.
+    pub fn karisiklar(&self) -> Option<Karisiklar> {
+        let karisik = self.satirlar.iter().filter(|satir| satir.karisik);
+        let toplam = karisik.fold(Karisiklar { satir: 0, kayit: 0 }, |toplam, satir| {
+            Karisiklar {
+                satir: toplam.satir + 1,
+                kayit: toplam.kayit + satir.adet,
+            }
+        });
+        (toplam.satir > 0).then_some(toplam)
+    }
+
     /// Satırların başka bir sıralamadaki sırası: `satirlar` içindeki sıra numaraları. Rapor o
     /// sıralamayla çıkarılsaydı satırlar bu sırada olurdu: eşit satırlar `satirlar`daki değil,
     /// logda ilk görüldükleri sırada kalır. O sırayı alt grupların sırası verir.
@@ -336,6 +358,10 @@ struct Grup<'d> {
     ornek: &'d str,
     /// Kalıptaki her `<*>` konumunun değerleri, `jokerler` ile aynı sırada.
     degerler: Vec<DegerSayaci<'d>>,
+    /// İlk alt grubun maskeli mesajının numarası.
+    maskeli: usize,
+    /// Grupta başka bir maskeli mesaj da var mı?
+    cok_mesajli: bool,
 }
 
 impl<'d> Grup<'d> {
@@ -358,6 +384,8 @@ impl<'d> Grup<'d> {
             son_kayit: ilk_alt_grup.son_kayit(),
             ornek: ilk_alt_grup.ornek(),
             degerler: (0..joker_sayisi).map(|_| DegerSayaci::default()).collect(),
+            maskeli: ilk_alt_grup.maskeli(),
+            cok_mesajli: false,
         }
     }
 
@@ -382,7 +410,9 @@ impl<'d> Grup<'d> {
         self.seviye = self.seviye.max(alt_grup.seviye());
         self.ilk = self.ilk.min(alt_grup.ilk());
         self.son = self.son.max(alt_grup.son());
-        // Eksik alt grubun kendi değerleri saklanmadı
+        // Eksik alt grubun mesajları saklanmadı: birbirlerinden farklı olabilirler
+        self.cok_mesajli |= alt_grup.maskeli() != self.maskeli || alt_grup.eksik();
+        // Kendi değerleri de saklanmadı
         if jokerler.is_empty() || alt_grup.eksik() {
             return;
         }
@@ -455,6 +485,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                     .filter(|(sayac, _)| !sayac.adetler.is_empty())
                     .map(|(sayac, joker)| sayac.ozetle(joker.index + 1))
                     .collect(),
+                karisik: grup.cok_mesajli && depo.tasma_kumesi(grup.kume),
             }
         })
         .collect();
@@ -824,6 +855,34 @@ pub fn guvenli_aciklamasi() -> &'static str {
     )
 }
 
+/// Karışık satırlar varsa raporun başındaki açıklama.
+pub fn karisik_aciklamasi(karisiklar: Karisiklar) -> String {
+    let Karisiklar { satir, kayit } = karisiklar;
+    match lang::current() {
+        Lang::Tr => format!(
+            "{satir} satırda {kayit} kayıt; çok fazla farklı mesaj olduğu için toplandılar, aynı hata olmayabilirler"
+        ),
+        Lang::En => format!(
+            "{} in {}; put together because there were too many different messages, they may not be the same error",
+            lang::counted(kayit, "", "record", "records"),
+            lang::counted(satir, "", "row", "rows")
+        ),
+    }
+}
+
+/// Karışık bir satırın kendi açıklaması.
+pub fn karisik_notu() -> &'static str {
+    lang::pick(
+        "birbirinden farklı mesajlar, tek bir hata olmayabilir",
+        "different messages, may not be one error",
+    )
+}
+
+/// Karışık satır açıklamasının etiketi: `karışık: birbirinden...`.
+pub fn karisik_etiketi() -> &'static str {
+    lang::pick("karışık", "mixed")
+}
+
 /// Bellek sınırına ulaşıldığında raporun başındaki açıklama.
 pub fn bellek_aciklamasi(eksikler: &EksikKayitlar) -> String {
     let EksikKayitlar { degersiz, diger } = *eksikler;
@@ -897,6 +956,14 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             "{}{}",
             etiket("Bellek sınırı", "Memory limit"),
             bellek_aciklamasi(eksikler)
+        )?;
+    }
+    if let Some(karisiklar) = ozet.analiz.karisiklar() {
+        writeln!(
+            cikti,
+            "{}{}",
+            etiket("Karışık", "Mixed"),
+            karisik_aciklamasi(karisiklar)
         )?;
     }
     if let Some((en_eski, en_yeni)) = &ozet.zaman_araligi {
@@ -1418,6 +1485,9 @@ fn satir_yaz(
     )?;
     if let Some(aciklama) = aciklama {
         writeln!(cikti, "{girinti}{aciklama}")?;
+    }
+    if satir.karisik {
+        writeln!(cikti, "{girinti}{}: {}", karisik_etiketi(), karisik_notu())?;
     }
     // Kalıp maskelenmiş ya da <*> içeriyorsa arkasındaki gerçek değerleri göster
     if hucreler.ornek != satir.kalip {
@@ -3589,6 +3659,92 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
         assert_eq!(ozet.analiz.eksikler, None);
         assert!(!yazilan(&|cikti| metin_yaz(cikti, &ozet)).contains("Bellek sınırı"));
         assert!(!yazilan(&|cikti| crate::json::yaz(cikti, &ozet)).contains("memory_limit"));
+    }
+
+    #[test]
+    fn karisik_satirlar_her_bicimde_aciklanir() {
+        // Hiçbiri ötekine benzemeyen mesajlar: ilk 99'u kendi yaprağını alır (ilk kelimesi), ötekilerin
+        // ortak yaprağı 1000 kümede dolar, kalan 101'i toplanır
+        let kelime = |sayi: usize| -> String {
+            let mut kalan = (sayi * 7_654_321 + 11) % 26usize.pow(5);
+            (0..5)
+                .map(|_| {
+                    let harf = char::from(b'a' + (kalan % 26) as u8);
+                    kalan /= 26;
+                    harf
+                })
+                .collect()
+        };
+        let sel = |adet: usize| -> String {
+            (0..adet)
+                .map(|sira| {
+                    let kelimeler: Vec<String> = (0..6).map(|i| kelime(sira * 6 + i)).collect();
+                    let dakika = sira / 60;
+                    format!(
+                        "[2026-10-24 {:02}:{:02}:{:02}] local.INFO: {}\n",
+                        10 + dakika / 60,
+                        dakika % 60,
+                        sira % 60,
+                        kelimeler.join(" ")
+                    )
+                })
+                .collect()
+        };
+        let ayarlar = RaporAyarlari {
+            ilk: None,
+            ..RaporAyarlari::default()
+        };
+        let ozet = Ozet::metinden("ornek.log", &sel(1_200), &ayarlar).unwrap();
+        let toplanan = Karisiklar {
+            satir: 1,
+            kayit: 101,
+        };
+        assert_eq!(ozet.analiz.karisiklar(), Some(toplanan));
+        assert_eq!(ozet.analiz.satirlar.len(), 1_100);
+
+        let yazilan = |ozet: &Ozet, yaz: fn(&mut Vec<u8>, &Ozet) -> io::Result<()>| {
+            let mut cikti = Vec::new();
+            yaz(&mut cikti, ozet).unwrap();
+            String::from_utf8(cikti).unwrap()
+        };
+        let aciklama = karisik_aciklamasi(toplanan);
+        assert_eq!(
+            aciklama,
+            "1 satırda 101 kayıt; çok fazla farklı mesaj olduğu için toplandılar, \
+             aynı hata olmayabilirler"
+        );
+        let not = karisik_notu();
+        let duz = yazilan(&ozet, |cikti, ozet| metin_yaz(cikti, ozet));
+        assert!(duz.contains(&format!("  Karışık       : {aciklama}\n")));
+        assert_eq!(duz.matches(&format!(" karışık: {not}\n")).count(), 1);
+        let markdown = yazilan(&ozet, |cikti, ozet| crate::markdown::yaz(cikti, ozet));
+        assert!(markdown.contains(&format!("- **Karışık:** {aciklama}\n")));
+        assert_eq!(markdown.matches(&format!("*karışık:* {not}. ")).count(), 1);
+        let html = yazilan(&ozet, |cikti, ozet| crate::html::yaz(cikti, ozet));
+        assert!(html.contains(&aciklama));
+        assert_eq!(html.matches(&format!("karışık: {not}<")).count(), 1);
+        let json = yazilan(&ozet, |cikti, ozet| crate::json::yaz(cikti, ozet));
+        let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let kaliplar = &json["patterns"];
+        assert_eq!(kaliplar["mixed"]["rows"], 1);
+        assert_eq!(kaliplar["mixed"]["records"], 101);
+        let satirlar = kaliplar["rows"].as_array().unwrap();
+        let karisik: Vec<_> = (satirlar.iter())
+            .filter(|satir| satir.get("mixed").is_some())
+            .collect();
+        assert_eq!(karisik.len(), 1);
+        assert_eq!(karisik[0]["mixed"], true);
+        assert_eq!(karisik[0]["count"], 101);
+
+        // Yaprak dolmadıysa ya da toplama kümesinde tek bir mesaj varsa hiçbiri yazmaz
+        for adet in [1_099, 1_100] {
+            let ozet = Ozet::metinden("ornek.log", &sel(adet), &ayarlar).unwrap();
+            assert_eq!(ozet.analiz.karisiklar(), None, "{adet}");
+            let duz = yazilan(&ozet, |cikti, ozet| metin_yaz(cikti, ozet));
+            assert!(!duz.to_lowercase().contains("karışık"));
+            let json = yazilan(&ozet, |cikti, ozet| crate::json::yaz(cikti, ozet));
+            assert!(!json.contains("\"mixed\""));
+        }
     }
 
     #[test]

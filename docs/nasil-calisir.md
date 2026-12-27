@@ -566,6 +566,13 @@ Esnek eşik kapalıyken bilinen farklar, gerçek loglarda görülmeyen girdilerd
 rakamı Unicode'a göre tanır (`²`, `٣`), belirteçleri Python'un `split()`'iyle böler (`\x1c`
 gibi ayırıcılar da boşluk sayılır) ve mesajda yazılı bir `<*>`'ı joker sayar.
 
+#### Karışık satırlar
+
+Taşma kümesindeki mesajların ortak yanı neredeyse yalnızca uzunluklarıdır. Tek bir satır gibi
+görünürler ama aynı hata olmayabilirler. Rapor bunu gizlemez: başında kaç kaydın kaç satırda
+toplandığını, satırın kendisinde de karışık olduğunu yazar. Kümede tek bir mesaj varsa satır karışık
+sayılmaz. Hangi mesajların toplandığı logda aranabilir; örnek ve en sık değerler satırda durur.
+
 ### Kategorik konumlar
 
 Yüz farklı değer sınırı sıradan kelimeler içindir. Oysa kısa mesajlardaki değişkenlerin

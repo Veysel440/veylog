@@ -263,6 +263,8 @@ struct Drain {
     /// Only with semantic codes: the overflow cluster of a full leaf → more overflow clusters,
     /// one for each other set of codes (`add_tokens`). Not in the leaf's `cluster_ids`.
     guarded_overflows: HashMap<usize, Vec<usize>>,
+    /// Every overflow cluster of every leaf (`Clusterer::is_overflow`).
+    overflows: HashSet<usize>,
 }
 
 /// Clusters messages one at a time, in the order they come; gives the current cluster index of
@@ -436,11 +438,18 @@ impl Clusterer {
         Clusterer {
             drain: Drain {
                 clusters: self.drain.clusters.clone(),
+                overflows: self.drain.overflows.clone(),
                 ..Drain::new(self.drain.settings.clone())
             },
             cache: Vec::new(),
             codes: Vec::new(),
         }
+    }
+
+    /// Is this cluster where a full leaf puts the messages that resemble none of its clusters? Its
+    /// messages have only their length in common, and their first tokens.
+    pub fn is_overflow(&self, cluster: usize) -> bool {
+        self.drain.overflows.contains(&cluster)
     }
 
     /// The clusters, in the order they were opened. Their patterns change as new messages arrive;
@@ -493,6 +502,7 @@ impl Drain {
             versions: HashMap::new(),
             codes: HashMap::new(),
             guarded_overflows: HashMap::new(),
+            overflows: HashSet::new(),
         }
     }
 
@@ -588,6 +598,7 @@ impl Drain {
                     return (self.join(id, tokens), true);
                 }
                 let id = self.open(message, bounds, codes);
+                self.overflows.insert(id);
                 let leaf = self.leaf_mut(tokens).expect("a full leaf is in the tree");
                 let first = *leaf.overflow[share as usize].get_or_insert(id);
                 if first != id {

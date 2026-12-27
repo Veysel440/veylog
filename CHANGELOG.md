@@ -30,6 +30,9 @@ All notable changes to this project are documented in this file. The format is b
 - Accuracy Lab: `loghub_scores` measures GA, FGA, PA and FTA on Loghub data that you download
   yourself. On the 14 sets of 2,000 records the averages are 0.857, 0.830, 0.716 and 0.662
   (`docs/accuracy-lab.md`, with what goes wrong).
+- Rows that hold messages which may be unrelated say so. When there are too many different messages,
+  the ones that no longer get a pattern of their own are put together in one row; until now that row
+  looked like a single error. JSON has `patterns.mixed` and `"mixed": true` on the row only then.
 
 ### Security
 
