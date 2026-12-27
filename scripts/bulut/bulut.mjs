@@ -191,12 +191,23 @@ function uzakDurum(id) {
   } catch { return undefined; }
 }
 
+// Dal adı GitHub'daki dala çözülür: yerel `main` haftalarca eski kalabilir ve o zaman yanlış sürüm
+// ölçülürdü. Gönderilmemiş commit'i olan yerel bir dal reddedilir.
+export function surumBul(ref, g = git) {
+  const coz = (ad) => { try { return g("rev-parse", "--verify", "-q", `${ad}^{commit}`).trim(); } catch { return null; } };
+  const [uzak, yerel] = [coz(`refs/remotes/origin/${ref}`), coz(`refs/heads/${ref}`)];
+  if (uzak && yerel)
+    iste(g("rev-list", "--count", `${uzak}..${yerel}`).trim() === "0", `${ref}: gönderilmemiş commit var, önce gönder`);
+  const sha = uzak ?? coz(ref);
+  iste(sha, `bilinmeyen sürüm: ${ref}`);
+  return sha;
+}
+
 const komutlar = {
   yeni(yol, [profil, testRef, tabanRef, secenek]) {
-    const sha = (ref) => git("rev-parse", "--verify", `${ref}^{commit}`).trim();
     const uzakta = (s) => iste(git("branch", "-r", "--contains", s).trim(), `${s.slice(0, 8)} GitHub'da yok: önce gönder`);
     git("fetch", "-q", "origin");
-    const [test_sha, taban_sha, betik_sha] = [sha(testRef), sha(tabanRef), sha("HEAD")];
+    const [test_sha, taban_sha, betik_sha] = [surumBul(testRef), surumBul(tabanRef), surumBul("HEAD")];
     [test_sha, taban_sha, betik_sha].forEach(uzakta);
     iste(!git("status", "--porcelain", "--", ".").trim(), "scripts/bulut içinde commit edilmemiş değişiklik var");
     iste(profiller(betik_sha)[profil], `bilinmeyen profil: ${profil}`);
@@ -206,6 +217,7 @@ const komutlar = {
     gorevler[run_id] = { run_id, depo: DEPO, profil, test_sha, taban_sha, betik_sha, kayit_zamani: zaman.toISOString(), yer: secenek === "--claude" ? "claude-cloud" : "github-actions", durum: "QUEUED", oturum: null, adres: null, sonuc_yeri: `${DAL}:${run_id}/`, hata: null, deneme: 0, degerlendirildi: null, sonuc_ozeti: null };
     yaz(yol, gorevler);
     console.log(`RUN_ID ${run_id}`);
+    for (const [ad, s] of [["test", test_sha], ["taban", taban_sha]]) console.log(`${ad}: ${git("log", "-1", "--format=%h %cs %s", s).trim()}`);
     if (secenek !== "--claude") {
       // Boş bir istek commit'i, geçici bir dala: çalışma dalı ve dizini değişmez
       const istek = git("commit-tree", `${betik_sha}^{tree}`, "-p", betik_sha, "-m", `Request ${run_id}`, "-m", `${run_id} ${profil} ${test_sha} ${taban_sha}`).trim();
