@@ -1,0 +1,92 @@
+// node --test scripts/bulut/bulut.test.mjs
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { dogrula, karsilastir } from "./bulut.mjs";
+
+const plan = JSON.parse(readFileSync(new URL("./profiller.json", import.meta.url), "utf8")).duman;
+const gorev = { run_id: "duman-202612271200-abcdef", depo: "Veysel440/veylog", profil: "duman", test_sha: "a".repeat(40), taban_sha: "b".repeat(40), betik_sha: "c".repeat(40), kayit_zamani: "2026-12-27T12:00:00Z", yer: "github-actions" };
+const ortak = { cpu_sn: 0.1, tepe_rss_mb: 12, satir: 5, drain_kalibi: 5, joker_satiri: 0, joker_kaydi: 0, sinira_ulasti: false, diger_kaydi: 0, degersiz_kayit: 0 };
+
+function gecerli() {
+  const hacim = [], dogruluk = [];
+  for (const surum of ["taban", "test"]) {
+    for (const kaynak of ["akis", "disk"]) for (const tekrar of [1, 2])
+      hacim.push({ surum, tur: "olagan", mb: 20, kaynak, tekrar, uretim_sn: 0.1, sure_sn: 0.2, bellek_egrisi: [[0.1, 12]], bayt: 20_000_050, kayit: 100_000, mb_sn: 100, kayit_sn: 500_000, ...ortak });
+    dogruluk.push({ surum, senaryo: "info-seli", sel_kaydi: 20_000, kayit: 20_400, bozuk_satir: 0, nadir: 200, bicim: "dar", korunan: 100, kaybolan: 100, precision: 1, recall: 0.5, f1: 0.66667, yanlis_pozitif_orani: 0, yanlis_negatif_orani: 0.5, sure_sn: 0.2, ...ortak });
+  }
+  return {
+    durum: { sema: 1, run_id: gorev.run_id, depo: gorev.depo, profil: "duman", test_sha: gorev.test_sha, taban_sha: gorev.taban_sha, betik_sha: gorev.betik_sha, basladi: "2026-12-27T12:05:00Z", bitti: "2026-12-27T12:10:00Z", durum: "COMPLETED", hata: null },
+    sonuc: { sema: 1, run_id: gorev.run_id, hacim, dogruluk, testler: [] },
+    ortam: { sema: 1, run_id: gorev.run_id, yer: "github-actions", sistem: "Linux x86_64", dagitim: "Ubuntu 24.04", islemci: "x", cekirdek: 4, ram_mb: 16000, rustc: "rustc 1.101.0", derleme_sn: { taban: 60, test: 60 }, tohum: 1, mantiksal_butce_mb: 536.87 },
+  };
+}
+function dosyala({ durum, sonuc, ortam }) {
+  const dosyalar = { "results.json": JSON.stringify(sonuc), "environment.json": JSON.stringify(ortam), "summary.md": "özet" };
+  const ozet = Object.fromEntries(Object.entries(dosyalar).map(([ad, m]) => [ad, createHash("sha256").update(m).digest("hex")]));
+  return { ...dosyalar, "status.json": JSON.stringify({ ...durum, dosyalar: ozet }) };
+}
+const ret = (boz, neden) => {
+  const g = gecerli();
+  boz(g);
+  assert.throws(() => dogrula(gorev, dosyala(g), plan), neden);
+};
+
+test("eksiksiz sonuç kabul edilir ve karşılaştırılır", () => {
+  const kabul = dogrula(gorev, dosyala(gecerli()), plan);
+  assert.equal(karsilastir(kabul).length, 4);
+});
+
+test("başka görevin, sürümün, profilin ya da deponun sonucu reddedilir", () => {
+  for (const ad of ["run_id", "depo", "profil", "test_sha", "taban_sha", "betik_sha"])
+    ret((g) => { g.durum[ad] = "baska"; }, new RegExp(ad));
+});
+
+test("bitmemiş, başarısız ve eski sonuç reddedilir", () => {
+  for (const durum of ["RUNNING", "FAILED", "TIMED_OUT"]) ret((g) => { g.durum.durum = durum; }, /tamamlanmadı/);
+  ret((g) => { g.durum.basladi = "2026-12-20T12:00:00Z"; }, /eski/);
+  ret((g) => { delete g.durum.bitti; }, /zamanlar/);
+});
+
+test("eksik, yinelenen ve fazla ölçüm reddedilir", () => {
+  ret((g) => g.sonuc.hacim.pop(), /eksik ya da fazla/);
+  ret((g) => { g.sonuc.hacim[1] = { ...g.sonuc.hacim[0] }; }, /iki kez/);
+  ret((g) => { g.sonuc.dogruluk[0].senaryo = "baska"; }, /eksik ya da fazla/);
+});
+
+test("yanlış birim, tutmayan sayı ve beklenmeyen alan reddedilir", () => {
+  ret((g) => { g.sonuc.hacim[0].tepe_rss_mb = 12_000_000; }, /birimi/);
+  ret((g) => { g.sonuc.hacim[0].sure_sn = 200; }, /hız/);
+  ret((g) => { g.sonuc.hacim[0].cpu_sn = "0.1"; }, /cpu_sn/);
+  ret((g) => { g.sonuc.dogruluk[0].korunan = 200; }, /tutmuyor/);
+  ret((g) => { g.sonuc.dogruluk[0].komut = "rm -rf /"; }, /beklenmeyen/);
+  ret((g) => { g.ortam.cekirdek = 1; }, /ortam/);
+  ret((g) => { g.ortam.yer = "bilinmiyor"; }, /uzak makinede/);
+});
+
+test("eksik, bozuk ya da sonradan değişmiş dosya reddedilir", () => {
+  for (const ad of ["status.json", "results.json", "environment.json", "summary.md"]) {
+    const dosyalar = dosyala(gecerli());
+    delete dosyalar[ad];
+    assert.throws(() => dogrula(gorev, dosyalar, plan), /yok/);
+  }
+  const dosyalar = dosyala(gecerli());
+  dosyalar["results.json"] = dosyalar["results.json"].replace("0.66667", "0.99999");
+  assert.throws(() => dogrula(gorev, dosyalar, plan), /özeti/);
+  assert.throws(() => dogrula(gorev, { ...dosyalar, "status.json": "{" }, plan), /JSON/);
+});
+
+test("başka bir görevin kopyalanmış sonucu reddedilir", () => {
+  const ilk = dogrula(gorev, dosyala(gecerli()), plan);
+  assert.throws(() => dogrula(gorev, dosyala(gecerli()), plan, { eski: { sonuc_ozeti: ilk.ozet } }), /kopyası/);
+});
+
+test("talimat sayımı profilde varsa istenir ve denetlenir", () => {
+  const sayimli = { ...plan, talimat: [{ tur: "olagan", mb: 20 }] };
+  const dene = (talimat) => { const g = gecerli(); g.sonuc.talimat = talimat; return dogrula(gorev, dosyala(g), sayimli); };
+  const [taban, test_] = [4e9, 4.1e9].map((sayi, i) => ({ surum: ["taban", "test"][i], tur: "olagan", mb: 20, sayi }));
+  assert.ok(karsilastir(dene([taban, test_])).some((s) => s.includes("+2.5%")));
+  assert.throws(() => dene([taban]), /eksik ya da fazla/);
+  assert.throws(() => dene([taban, { ...test_, sayi: 5 }]), /talimat/);
+});

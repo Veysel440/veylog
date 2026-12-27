@@ -1,0 +1,57 @@
+{
+  "duman": {
+    "sure_dk": 25,
+    "hacim": [{ "tur": "olagan", "mb": 20, "tekrar": 2, "kaynak": ["akis", "disk"] }],
+    "dogruluk": [{ "senaryo": ["info-seli"], "sel": 20000, "nadir": [200], "bicim": ["dar"] }],
+    "testler": []
+  },
+  "hacim-kucuk": {
+    "sure_dk": 75,
+    "hacim": [
+      { "tur": "olagan", "mb": 100, "tekrar": 3, "kaynak": ["akis", "disk"] },
+      { "tur": "sel", "mb": 100, "tekrar": 3, "kaynak": ["akis"] },
+      { "tur": "olagan", "mb": 1000, "tekrar": 3, "kaynak": ["akis", "disk"] },
+      { "tur": "sel", "mb": 1000, "tekrar": 3, "kaynak": ["akis"] }
+    ],
+    "dogruluk": [],
+    "testler": []
+  },
+  "hacim-10": {
+    "sure_dk": 110,
+    "hacim": [
+      { "tur": "olagan", "mb": 10000, "tekrar": 3, "kaynak": ["akis"] },
+      { "tur": "sel", "mb": 10000, "tekrar": 3, "kaynak": ["akis"] }
+    ],
+    "dogruluk": [],
+    "testler": []
+  },
+  "hacim-100": {
+    "sure_dk": 115,
+    "hacim": [{ "tur": "olagan", "mb": 100000, "tekrar": 1, "kaynak": ["akis"] }],
+    "dogruluk": [],
+    "testler": []
+  },
+  "hiz": {
+    "sure_dk": 60,
+    "hacim": [
+      { "tur": "olagan", "mb": 500, "tekrar": 9, "kaynak": ["disk", "akis"] },
+      { "tur": "sel", "mb": 500, "tekrar": 5, "kaynak": ["disk"] }
+    ],
+    "talimat": [{ "tur": "olagan", "mb": 20 }, { "tur": "sel", "mb": 20 }],
+    "dogruluk": [],
+    "testler": []
+  },
+  "dogruluk": {
+    "sure_dk": 110,
+    "hacim": [],
+    "dogruluk": [
+      {
+        "senaryo": ["info-seli", "info-seli-error", "error-seli-error", "error-seli-kritik", "kritik-sel", "degisen-kalip", "yuksek-tekil", "bozuk-satir", "cok-satirli"],
+        "sel": 200000, "nadir": [200, 1000, 10000], "bicim": ["dar", "genis"]
+      },
+      { "senaryo": ["uzun-satir"], "sel": 20000, "nadir": [200, 1000], "bicim": ["dar", "genis"] },
+      { "senaryo": ["bellek-siniri"], "sel": 100000, "nadir": [200, 1000, 10000], "bicim": ["dar"] }
+    ],
+    "testler": ["birim", "laboratuvar", "tam-dogruluk"]
+  }
+}
