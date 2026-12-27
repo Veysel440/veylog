@@ -277,6 +277,19 @@ maskelenir. Unicode kelime sınırı daha doğru olurdu ama düzenli ifade küt�
 motoru onu ASCII olmayan her baytta çok daha yavaş bir motora devreder: Türkçe mesajlı 400 bin
 kayıtlık bir log 0,7 yerine 1,7 saniyede okunurdu.
 
+Sayının üç biçimi daha tanınır:
+
+- **Eksi işareti sayıya dahildir:** `fark=-5` ve `fark=7` ikisi de `fark=<SAYI>` olur; yoksa
+  aynı değişkenin iki değeri iki ayrı metin olurdu. İşaret mesajın başında ya da boşluk, `=`,
+  `:`, `_`, ayraç gibi ardından değer gelebilen bir karakterden sonra sayılır; `2026-10-24`,
+  `sunucu-7` ve `3-5` içindeki çizgi olduğu gibi kalır.
+- **Onaltılık sayı:** `0x7ffd4a`.
+- **Bir kimliğin sonundaki uzun numara:** alt çizgiden sonra en az altı rakam, `is_1537864556` →
+  `is_<SAYI>`. Daha kısası bir adın parçası olabilir (`utf8mb4_0900`, `user_42`).
+
+Virgülle ayrılmış IP adresleri tek bir `<IP>` olur: isteğin kaç vekil sunucudan geçtiği
+(`X-Forwarded-For`) olayı değiştirmez.
+
 Dosya yolları `<YOL>` olur. Laravel bir Blade hatasının mesajının sonuna şablonun tam yolunu
 ekler:
 
@@ -295,6 +308,22 @@ ile başlayan bir yol ancak bir dosya uzantısıyla bitiyorsa maskelenir
 (`/var/www/magaza/app/X.php`): böylece `GET /api/urunler/15` gibi URL yolları kalıpta kalır.
 Uzantıdan sonra yol sürmemelidir: `GET /api/v1.2/urunler` de bir URL yoludur.
 
+### Kendi kurallarınız
+
+Uygulamaya özgü değerleri (`SP-1042` gibi bir sipariş numarası, `TR-KDK-8841` gibi bir kod) veylog
+bilemez. `--maskele AD=DESEN` ile verilen düzenli ifadeye uyan parça `<AD>` olur:
+
+```text
+veylog --maskele 'SIPARIS=SP-[0-9]+' --maskele 'REF=ref=(\w+)' laravel.log
+```
+
+Desende grup varsa yalnızca eşleşen ilk grup değişir: `ref=a1b2` → `ref=<REF>`. Kurallar URL, yol,
+e-posta, UUID, zaman ve IP'den sonra, sayıdan önce çalışır; sayılar önce maskelense `SP-1042`
+çoktan `SP-<SAYI>` olurdu. Verildikleri sırayla uygulanırlar ve bir yer tutucunun içini
+değiştirmezler. Boş metne uyan bir desen reddedilir.
+
+### Hız
+
 Kuralların hepsi her mesajda denenmez. Önce mesajın baytlarına bir kez bakılır ve hangi kuralın
 bir işareti olduğu bulunur (`://`, `@`, bir rakam...); işareti olmayan kural çalışmaz. En sık
 kural olan sayı düzenli ifadesiz, elle aranır. Sonuç bütün kuralları denemekle aynıdır; bunu
@@ -308,8 +337,8 @@ Mesajlar teker teker işlenir:
 
 1. Mesaj boşluklardan belirteçlere bölünür.
 2. Sabit derinlikli bir ağaçta önce belirteç sayısına, sonra ilk belirtece göre dal seçilir.
-   İçinde rakam olan belirteçler ve dolmuş bir düğüme gelen yeni belirteçler ortak `<*>`
-   dalına gider. Böylece her mesaj bütün kalıplarla değil, yalnızca birkaç adayla
+   İçinde rakam ya da maskelenmiş bir değer olan belirteçler (`db-<SAYI>.ic:<SAYI>`) ve dolmuş
+   bir düğüme gelen yeni belirteçler ortak `<*>` dalına gider. Böylece her mesaj bütün kalıplarla değil, yalnızca birkaç adayla
    karşılaştırılır.
 3. Varılan yapraktaki her kalıp için benzerlik hesaplanır: aynı konumda aynı olan
    belirteçlerin oranı.
@@ -375,11 +404,17 @@ Kümelerin eşikleri böylece farklı olabilir. Mesaj, eşiği geçen kümelerin
 eşiği geçmese de bir başkası geçebilir. Esnek eşik kapalıyken eşik herkes için aynıdır ve bu
 kural klasik Drain'in kuralıyla aynı sonucu verir.
 
-Gevşemenin iki sınırı vardır:
+Birleşmenin üç sınırı vardır:
 
-- **Tutunacak yer.** Hiçbir belirteci tutmayan bir birleşme, ancak bütün farklılıkların iki
-  tarafında da rakam varsa olur (`a1b2 c3d4` ile `e5f6 g7h8`). Tek ortak yanı bir değişken
-  konum olan iki mesaj birleşmez.
+- **Tutunacak yer.** Ortak belirteçlerden en az biri bir kelime olmalıdır. Yalnızca
+  maskelenmiş bir değeri ya da noktalaması ortak olan iki mesaj birleşmez: `onExtend <SAYI>` ile
+  `onStandUp <SAYI>` ayrı olaylardır. Ortak kelimesi olmayan bir birleşme, ancak bütün
+  farklılıkların iki tarafında da rakam varsa (`a1b2 c3d4` ile `e5f6 g7h8`) ya da farklı
+  konumların hepsi yaprakta değişken, geri kalanı aynıysa (`ayşe <SAYI>`, 100'den çok adla) olur.
+  Tek ortak yanı bir değişken konum olan iki mesaj birleşmez.
+- **HTTP yöntemi.** Aynı konumunda farklı yöntemler (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`,
+  `DELETE`, `OPTIONS`) olan iki mesaj, geri kalanı ne kadar benzerse benzesin birleşmez: erişim
+  loglarında on belirtecin sekizi aynıdır ama `GET` ile `DELETE` aynı olay değildir.
 - **Tek kelimelik mesajlar.** Bütün tek belirteçli mesajlar (`Unauthenticated.`,
   `odeme.basarisiz`) aynı yapraktadır; orada değişken konum aranmaz. Rakamsız olanlar yalnızca
   birebir aynıysa birleşir, rakamlı olanlar (kimlikler, özetler) tek bir `<*>` kümesinde
@@ -390,6 +425,23 @@ Kalıptaki `<*>` içeride boşluk içeren bir işaretle tutulur; belirteçler bo
 bölündüğü için mesajdaki hiçbir kelimeyle karışmaz. Mesajda yazılı bir `<*>` bu yüzden
 sıradan bir kelimedir ve birebir aynı mesajlar birleşir. Karışsaydı her biri ayrı bir küme
 açar, 20 bin satırlık bir log yaklaşık 10 saniye sürerdi.
+
+**Kalıbın metni.** Kümeleme bütün belirteçleri karşılaştırır, ama raporda `<*>` belirtecin
+yalnızca değişen kısmının yerine yazılır: o konumdaki bütün belirteçlerde aynı olan anahtar,
+ayraç, tırnak ve noktalama kalır.
+
+```text
+Giriş kullanıcı=ayşe, tamam
+Giriş kullanıcı=ali, tamam     → Giriş kullanıcı=<*>, tamam     (Giriş <*> tamam değil)
+Undefined array key "ad"
+Undefined array key "fiyat"    → Undefined array key "<*>"
+```
+
+Baştan en çok son `=`, ayraç ya da tırnağa kadar, sondan yalnızca kapanan ayraç, tırnak ve
+noktalama tutulur; kelimeler harflerinden bölünmez (`SendInvoice` ile `SendEmail` `Send<*>`
+olmaz). Bir kapanan ayraç, açıldığı değere aittir: `run()` ile `handle()` `<*>)` değil `<*>`
+olur. Yeni bir mesaj ortak kısmı yalnızca daraltabilir; yazılan metin bu yüzden kümedeki her
+mesaj için doğrudur ve kümelemeyi etkilemez.
 
 ### Değişken konumlar
 
@@ -884,6 +936,17 @@ filtreli bir rapor daha hızlı çıkar. 500 MB'lık sentetik bir logda:
 | `--seviye error` | 1,8 sn | 6 MB |
 | `--son 2sa` (tarama dahil) | 1,8 sn | 8 MB |
 
+## Birden çok dosya
+
+Birden çok dosya (`veylog "laravel-*.log"`) tek bir log gibi raporlanır. `*` ve `?` dosya adında
+genişletilir; Windows'un kabukları bunu yapmaz. Aynı dosya iki kez verilirse bir kez okunur.
+
+Dosyalar ilk kayıtlarının zamanına göre sıralanır: Drain kayıtların sırasına bağlıdır, rapor
+dosyaların yazılış sırasıyla değişmemelidir. Her dosya kendi başına okunur: bir dosyanın sonundaki
+yarım satır sonrakinin ilk satırıyla birleşmez, bir dosyanın başındaki sahipsiz satırlar öncekinin
+son kaydına eklenmez. `cat a.log b.log | veylog -` ile fark budur. Filtreler, karşılaştırma ve ani
+artışlar bütün dosyaların kayıtlarına birlikte uygulanır.
+
 ## Kalıp raporu
 
 Drain yalnızca metinle ilgilenir; seviyeyi, zamanı ve stack trace'i bilmez. Rapor, Drain'in
@@ -903,7 +966,8 @@ Her satıra şu bilgiler eklenir:
   adetleriyle; kalanı `+N başka` (N: listelenmeyen farklı değer sayısı). Adetler alt
   grupların adetlerinin toplamıdır; eşit adette logda önce görülen önce. Birden çok `<*>`
   varsa her konum kalıptaki sırasıyla, 1'den sayılarak (`2: ahmet ×4; 4: giriş ×5`).
-  Belirtecin cümleden gelen ayraç ve noktalaması değere katılmaz: `(Ayşe,` değeri `Ayşe`dir.
+  Kalıpta `<*>`ın yanında yazılı olan anahtar ve cümleden gelen ayraç ve noktalama değere
+  katılmaz: `kullanıcı=<*>` kalıbında `kullanıcı=ayşe` belirtecinin değeri `ayşe`dir.
   Liste kalıp genişliğine sığmıyorsa değerler bölünmeden alt satırlara taşar. Kalıpta `<*>`
   yoksa gösterilmez.
 - **konum:** kayıtlar bir istisnadan geliyorsa uygulama kodundaki ilk satır, içinde

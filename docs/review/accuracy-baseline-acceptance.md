@@ -72,3 +72,14 @@ v1'in kabulü bu iki seti kabul edilmiş saymaz. Her setin kaydı ayrı tutulur.
 Bundan sonra kabul edilmiş baseline'a göre her CHANGED sonucu kapıyı durdurur. Algoritma
 değişiklikleri ayrı bir deney yolunda ölçülür ve yeni bir aday, ancak açık bir kabulle izlenen
 baseline'ın yerine geçer.
+
+## İkinci kabul (v1, 27 Aralık 2026)
+
+| Adım | Commit | Sonuç |
+|---|---|---|
+| Motor değişikliği (HTTP yöntemi, ortak kelime, maskeleme; `docs/accuracy-lab.md`, "What the first measurement changed") | `35020dd` | smoke ve full: CHANGED, gerileme yok |
+| Aday, temiz ağaçta (`dirty: false`) | `35020dd` üzerinde ölçüldü | Veri seti, etiketler ve manifest aynı. Tek gruplama farkı evaluation'daki `POST` isteklerinin `GET`'lerden ayrılması; şablon kaçırmalarının kalıp metinleri ve kategorileri buna göre değişti. Yeni payload SHA-256 `5951cebd…`; eski `c28bd02f…` git geçmişinde |
+| Baseline `REVIEWED` ve `review_record` | bu kaydı ekleyen commit | smoke ve full: overall **PASS** (comparison IDENTICAL) |
+
+Baseline `35020dd` commit'ini adıyla anar: dal `main`'e birleştirme commit'iyle alınmalıdır,
+squash ya da rebase ile değil.

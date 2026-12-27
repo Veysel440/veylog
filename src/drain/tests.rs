@@ -1,8 +1,8 @@
-use super::shape::{Shape, has_digit, token_shape};
+use super::shape::{Shape, has_digit, http_method, token_core, token_shape};
 use super::similarity::{
     Comparison, Probe, Shapes, compare, digit_bits, may_pass, passes_threshold,
 };
-use super::tree::{PROBE_FROM, Position, pattern_marks};
+use super::tree::{Marks, PROBE_FROM, Position, token_mark};
 use super::*;
 use crate::kayit::deneme::topla;
 use crate::mask::mask;
@@ -447,20 +447,162 @@ fn token_core_strips_the_sentence() {
     assert_eq!(token_core(r"[App\Jobs\X]"), r"App\Jobs\X");
     assert_eq!(token_core("\"price\":"), "\"price\"");
     assert_eq!(token_core("login"), "login");
+    assert_eq!(token_core("(X::handle()),"), "X::handle()");
+    assert_eq!(token_core("items[0]:"), "items[0]");
     assert_eq!(token_core(","), ",");
     assert_eq!(token_core("([{}])"), "([{}])");
     assert_eq!(token_core(""), "");
 }
 
 #[test]
-fn wildcard_positions_are_read_from_the_pattern() {
+fn wildcards_are_read_from_the_pattern() {
     let mut drain = Drain::new(Settings::default());
     drain.add("Template <*> missing: a1 x");
     drain.add("Template <*> missing: b2 y");
     let cluster = &drain.clusters[0];
     assert_eq!(cluster.text(), "Template <*> missing: <*> <*>");
     // The "<*>" written in the message (position 1) is not a wildcard
-    assert_eq!(cluster.wildcard_positions().collect::<Vec<_>>(), [3, 4]);
+    let positions: Vec<usize> = cluster.wildcards().map(|one| one.index).collect();
+    assert_eq!(positions, [3, 4]);
+}
+
+/// The pattern the messages share, as the report shows it, and the value of the last message at
+/// each wildcard. All the messages must be in one cluster.
+fn shown(messages: &[&str]) -> (String, Vec<String>) {
+    let mut drain = Drain::new(Settings {
+        similarity_threshold: 0.0,
+        ..Settings::default()
+    });
+    for message in messages {
+        drain.add(message);
+    }
+    let [cluster] = &drain.clusters[..] else {
+        panic!("{} clusters", drain.clusters.len());
+    };
+    let last: Vec<&str> = messages[messages.len() - 1].split_whitespace().collect();
+    let values = cluster
+        .wildcards()
+        .map(|one| one.value(last[one.index]).to_owned())
+        .collect();
+    (cluster.shown(), values)
+}
+
+#[test]
+fn a_wildcard_keeps_what_all_its_values_share() {
+    let expect = |messages: &[&str], pattern: &str, values: &[&str]| {
+        let (found, of_last) = shown(messages);
+        assert_eq!(found, pattern, "{messages:?}");
+        assert_eq!(of_last, values, "{messages:?}");
+        // What clustering sees does not change: the wildcard is the whole token
+        assert!(pattern.split(' ').count() == messages[0].split_whitespace().count());
+    };
+    // The key and the punctuation stay
+    expect(
+        &["Login user=root, ok", "Login user=guest, ok"],
+        "Login user=<*>, ok",
+        &["guest"],
+    );
+    expect(
+        &["Undefined key \"a\"", "Undefined key \"b\""],
+        "Undefined key \"<*>\"",
+        &["b"],
+    );
+    expect(
+        &["Job [f(a)]: x", "Job [f(b)]: x"],
+        "Job [f(<*>)]: x",
+        &["b"],
+    );
+    // Letters are never split off, nor is a placeholder
+    expect(
+        &["Run SendInvoice", "Run SendEmail"],
+        "Run <*>",
+        &["SendEmail"],
+    );
+    expect(&["Took <NUM>ms", "Took <NUM>us"], "Took <*>", &["<NUM>us"]);
+    // One message without it is enough: the text says only what is true for all
+    expect(
+        &["Login user=a, ok", "Login user=b, ok", "Login user=c ok"],
+        "Login user=<*> ok",
+        &["c"],
+    );
+    expect(
+        &["Login user=a ok", "Login user=b ok", "Login host=c ok"],
+        "Login <*> ok",
+        &["host=c"],
+    );
+    // The bracket belongs to the value that opened it
+    expect(&["Call run()", "Call handle()"], "Call <*>", &["handle()"]);
+    expect(
+        &["Call run(),", "Call handle(),"],
+        "Call <*>,",
+        &["handle()"],
+    );
+    // An empty value has nothing to show on its own
+    expect(
+        &["Login user=a", "Login user="],
+        "Login user=<*>",
+        &["user="],
+    );
+    // Letters outside of ASCII around the cut
+    expect(&["Ad: (Ayşe)", "Ad: (İrem)"], "Ad: (<*>)", &["İrem"]);
+    expect(&["Ad ışık,", "Ad ışıl,"], "Ad <*>,", &["ışıl"]);
+}
+
+#[test]
+fn a_shared_masked_value_is_not_enough_to_merge() {
+    // The only equal token is a masked number
+    let result = cluster_one_pass(
+        Settings::default(),
+        &["onExtend <NUM>", "onStandStepChanged <NUM>"],
+    );
+    assert_eq!(
+        result,
+        ["1 × onExtend <NUM>", "1 × onStandStepChanged <NUM>"]
+    );
+    // Digits on both sides still say that the difference is a variable
+    let result = cluster_one_pass(Settings::default(), &["a1 <NUM>", "b2 <NUM>"]);
+    assert_eq!(result, ["2 × <*> <NUM>"]);
+}
+
+#[test]
+fn different_http_methods_are_different_events() {
+    let messages = [
+        "<IP> \"GET /orders\" status: <NUM> len: <NUM>",
+        "<IP> \"POST /orders\" status: <NUM> len: <NUM>",
+        "<IP> \"GET /carts\" status: <NUM> len: <NUM>",
+    ];
+    let result = cluster_one_pass(Settings::default(), &messages);
+    assert_eq!(
+        result,
+        [
+            "2 × <IP> \"GET <*> status: <NUM> len: <NUM>",
+            "1 × <IP> \"POST /orders\" status: <NUM> len: <NUM>",
+        ]
+    );
+    // Classic Drain knows nothing of methods
+    let classic = Settings {
+        flexible_threshold: false,
+        ..Settings::default()
+    };
+    assert_eq!(cluster_one_pass(classic, &messages).len(), 1);
+    // Only the methods themselves
+    assert_eq!(http_method("[DELETE]"), Some("DELETE"));
+    assert_eq!(http_method("PUT:"), Some("PUT"));
+    for other in ["get", "GETTING", "TRACES", "D", "", "DATE", "İPTAL"] {
+        assert_eq!(http_method(other), None, "{other}");
+    }
+}
+
+#[test]
+fn a_first_token_with_a_masked_value_does_not_choose_the_branch() {
+    let result = cluster_one_pass(
+        Settings::default(),
+        &[
+            "db-<NUM>.eu:<NUM> closed the connection",
+            "cache.us:<NUM> closed the connection",
+        ],
+    );
+    assert_eq!(result.len(), 1, "{result:?}");
 }
 
 #[test]
@@ -957,10 +1099,13 @@ fn pattern_shares_the_text_of_the_opening_message() {
     let cluster = &clusterer.clusters()[0];
     assert!(Rc::ptr_eq(&cluster.origin, &message));
     assert_eq!(cluster.text(), "User <NUM> logged <*>");
-    assert_eq!(cluster.wildcard_positions().collect::<Vec<_>>(), [3]);
+    assert_eq!(
+        cluster.wildcards().map(|one| one.index).collect::<Vec<_>>(),
+        [3]
+    );
     // A `<*>` written in the message is not a wildcard
     clusterer.add_text(2, "Value: <*>");
-    assert_eq!(clusterer.clusters()[1].wildcard_positions().count(), 0);
+    assert_eq!(clusterer.clusters()[1].wildcards().count(), 0);
 }
 
 #[test]
@@ -1081,7 +1226,13 @@ fn single_token_shortcut_matches_a_full_scan() {
             };
             let tokens = [message.as_str()];
             let full_scan = drain.by_length.get(&1).and_then(|leaf| {
-                drain.most_similar(&leaf.cluster_ids, &[], &tokens, &[], &leaf.positions)
+                drain.most_similar(
+                    &leaf.cluster_ids,
+                    &Marks::default(),
+                    &tokens,
+                    &[],
+                    &leaf.positions,
+                )
             });
             assert_eq!(
                 drain.search(&tokens, &[]),
@@ -1097,18 +1248,16 @@ fn single_token_shortcut_matches_a_full_scan() {
 
 /// The comparison without early rejection, as it was before: the reference the early-rejecting
 /// `compare` is checked against.
-fn compare_to_the_end(
-    cluster: &Cluster,
-    tokens: &[&str],
-    positions: &[Position],
-) -> (usize, usize, usize, usize) {
+fn compare_to_the_end(cluster: &Cluster, tokens: &[&str], positions: &[Position]) -> Comparison {
     let (mut equal, mut wildcards, mut variable_diffs, mut digit_diffs) = (0, 0, 0, 0);
+    let (mut learned_diffs, mut word) = (0, false);
     for (i, (p, t)) in cluster.tokens().zip(tokens).enumerate() {
         let (digits, code) = if p == WILDCARD {
             wildcards += 1;
             (has_digit(t), token_shape(t).is_code())
         } else if p == *t {
             equal += 1;
+            word |= has_word(t);
             continue;
         } else {
             let shape_t = token_shape(t);
@@ -1117,14 +1266,19 @@ fn compare_to_the_end(
                 shape_t.is_code() && token_shape(p) == shape_t,
             )
         };
-        if digits {
-            digit_diffs += 1;
-        }
-        if digits || code || positions.get(i).is_some_and(Position::is_variable) {
-            variable_diffs += 1;
-        }
+        let learned = positions.get(i).is_some_and(Position::is_variable);
+        digit_diffs += usize::from(digits);
+        learned_diffs += usize::from(learned && !digits);
+        variable_diffs += usize::from(digits || code || learned);
     }
-    (equal, wildcards, variable_diffs, digit_diffs)
+    Comparison {
+        equal,
+        wildcards,
+        variable_diffs,
+        digit_diffs,
+        learned_diffs,
+        word,
+    }
 }
 
 /// A cluster opened by `pattern` whose positions `wildcards` are wildcards.
@@ -1221,21 +1375,43 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
                     if cluster.tokens().count() != tokens.len() {
                         continue;
                     }
-                    let (equal, wildcards, variable_diffs, digit_diffs) =
-                        compare_to_the_end(cluster, tokens, &positions);
-                    let reference = Comparison {
-                        equal,
-                        wildcards,
-                        variable_diffs,
-                        digit_diffs,
-                    };
+                    let reference = compare_to_the_end(cluster, tokens, &positions);
                     let passes = passes_threshold(&settings, &reference, tokens.len());
                     let mut shapes = Shapes::new(tokens, false);
-                    // The look at the marks before the comparison: nor may it drop the cluster
-                    // because of a best one that this cluster equals
+                    // The look at the marks before the comparison: nor may it count fewer equal
+                    // positions than there are, which would drop the cluster because of a best one
                     let probe = Probe::new(tokens, &positions, &mut shapes, digit_bits(tokens));
-                    let marks: Vec<u32> = pattern_marks(cluster).collect();
-                    let could_join = probe.could_join(&settings, &marks, Some(equal));
+                    let mut marks = Marks::default();
+                    marks.push(cluster);
+                    let rows = probe.candidates(&settings, &marks);
+                    assert!(rows.iter().all(|candidate| {
+                        candidate.row() == 0
+                            && candidate.most_equal() >= reference.equal
+                            && candidate.most_wildcards() == reference.wildcards
+                    }));
+                    let could_join = !rows.is_empty();
+                    // The same as asking `may_pass` about the marks
+                    let own: Vec<u16> = tokens.iter().map(|token| token_mark(token)).collect();
+                    let same: Vec<bool> = marks
+                        .columns()
+                        .iter()
+                        .zip(&own)
+                        .map(|(column, own)| column[0] == *own)
+                        .collect();
+                    let variable = (0..tokens.len())
+                        .filter(|&i| {
+                            !same[i]
+                                && (has_digit(tokens[i])
+                                    || positions.get(i).is_some_and(Position::is_variable)
+                                    || shapes.shape(i).is_code())
+                        })
+                        .count();
+                    let same = same.iter().filter(|&&same| same).count();
+                    assert_eq!(
+                        could_join,
+                        may_pass(&settings, same, variable, 0, tokens.len()),
+                        "t={t} flexible={flexible} {tokens:?}"
+                    );
                     assert!(
                         could_join || !passes,
                         "ruled out but passes: t={t} flexible={flexible} {tokens:?}"
@@ -1252,11 +1428,7 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
                     );
                     match result {
                         Some(r) => {
-                            assert_eq!(
-                                (r.equal, r.wildcards, r.variable_diffs, r.digit_diffs),
-                                (equal, wildcards, variable_diffs, digit_diffs),
-                                "t={t} flexible={flexible} {tokens:?}"
-                            );
+                            assert_eq!(r, reference, "t={t} flexible={flexible} {tokens:?}");
                         }
                         None => {
                             assert!(
@@ -1291,21 +1463,26 @@ fn marks_follow_the_patterns_and_do_not_change_the_choice() {
             assert!(node.marks.is_empty());
             return;
         }
-        let expected: Vec<u32> = node
-            .cluster_ids
-            .iter()
-            .flat_map(|&id| pattern_marks(&drain.clusters[id]))
-            .collect();
+        let mut expected = Marks::default();
+        for &id in &node.cluster_ids {
+            expected.push(&drain.clusters[id]);
+        }
         assert_eq!(node.marks, expected);
+        assert_eq!(expected.rows(), node.cluster_ids.len());
         seen.0 += 1;
-        seen.1 += expected.iter().filter(|&&mark| mark == 0).count();
+        seen.1 += expected
+            .columns()
+            .iter()
+            .flatten()
+            .filter(|&&mark| mark == 0)
+            .count();
         for &id in &node.cluster_ids {
             let cluster = &drain.clusters[id];
             let tokens: Vec<&str> = cluster.origin.split_whitespace().collect();
-            let choose = |marks: &[u32]| {
+            let choose = |marks: &Marks| {
                 drain.most_similar(&node.cluster_ids, marks, &tokens, &[], &node.positions)
             };
-            assert_eq!(choose(&node.marks), choose(&[]), "{tokens:?}");
+            assert_eq!(choose(&node.marks), choose(&Marks::default()), "{tokens:?}");
         }
     }
     let words = [
@@ -1347,7 +1524,7 @@ fn early_rejection_by_the_best_so_far_keeps_every_possible_winner() {
             if cluster.tokens().count() != tokens.len() {
                 continue;
             }
-            let (equal, ..) = compare_to_the_end(cluster, tokens, &positions);
+            let equal = compare_to_the_end(cluster, tokens, &positions).equal;
             for best in 0..=tokens.len() {
                 let mut shapes = Shapes::new(tokens, false);
                 let result = compare(
@@ -1515,6 +1692,8 @@ fn compare_reading_every_token(
         wildcards: 0,
         variable_diffs: 0,
         digit_diffs: 0,
+        learned_diffs: 0,
+        word: false,
     };
     let len = tokens.len();
     for (i, (p, t)) in cluster.tokens().zip(tokens).enumerate() {
@@ -1523,7 +1702,13 @@ fn compare_reading_every_token(
             (has_digit(t), shapes.shape(i).is_code())
         } else if p == *t {
             result.equal += 1;
+            result.word |= has_word(t);
             continue;
+        } else if settings.flexible_threshold
+            && let (Some(a), Some(b)) = (http_method(p), http_method(t))
+            && a != b
+        {
+            return None;
         } else {
             let shape_t = shapes.shape(i);
             (
@@ -1531,10 +1716,14 @@ fn compare_reading_every_token(
                 shape_t.is_code() && token_shape(p) == shape_t,
             )
         };
+        let learned = positions.get(i).is_some_and(Position::is_variable);
         if digits {
             result.digit_diffs += 1;
         }
-        if digits || code || positions.get(i).is_some_and(Position::is_variable) {
+        if learned && !digits {
+            result.learned_diffs += 1;
+        }
+        if digits || code || learned {
             result.variable_diffs += 1;
         }
         let remaining = len - (i + 1);
@@ -1892,4 +2081,26 @@ fn tokens_at_and_after_the_64th_are_compared_as_before() {
         }
     }
     assert_eq!(checked, 120);
+}
+
+#[test]
+fn the_most_promising_candidate_comes_first() {
+    // More equal positions first, then the more general pattern, then the older cluster
+    let expected = [
+        (7, 5, 0),
+        (0, 4, 3),
+        (9, 4, 1),
+        (2, 4, 0),
+        (8, 4, 0),
+        (1, 0, 6),
+    ];
+    let mut heap: std::collections::BinaryHeap<_> = [2, 5, 0, 4, 1, 3]
+        .iter()
+        .map(|&i: &usize| expected[i])
+        .map(|(row, equal, wildcards)| similarity::Candidate::new(row, equal, wildcards))
+        .collect();
+    let order: Vec<_> = std::iter::from_fn(|| heap.pop())
+        .map(|c| (c.row(), c.most_equal() as u16, c.most_wildcards() as u16))
+        .collect();
+    assert_eq!(order, expected);
 }

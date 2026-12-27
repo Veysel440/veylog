@@ -52,6 +52,7 @@ use std::time::{Duration, Instant};
 use accuracy_lab::comparison;
 use accuracy_lab::dataset::{self, Dataset};
 use accuracy_lab::gate::{self, BaselineFile, Expectation, Gate, Need};
+use accuracy_lab::loghub;
 use accuracy_lab::metrics::Ratio;
 use accuracy_lab::ordering::Order;
 use accuracy_lab::report;
@@ -1726,4 +1727,32 @@ mod gate_scenarios {
         assert_eq!(gate.overall_status, "FAIL");
         assert!(!gate.passes());
     }
+}
+
+/// GA, FGA, PA and FTA on the Loghub data under `VEYLOG_LOGHUB_DIR`; see
+/// `support/accuracy_lab/loghub.rs`.
+#[test]
+#[ignore = "needs the Loghub data in VEYLOG_LOGHUB_DIR"]
+fn loghub_scores() {
+    let directory = std::env::var_os("VEYLOG_LOGHUB_DIR").expect("VEYLOG_LOGHUB_DIR is not set");
+    let sets = loghub::find(Path::new(&directory)).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!sets.is_empty(), "no *.log_structured*.csv file");
+    println!("| Data set | Records | Labeled | Found | GA | FGA | PA | FTA |");
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|");
+    let mut sums = [0.0; 4];
+    for (name, path) in &sets {
+        let text = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let data = loghub::read_csv(&String::from_utf8_lossy(&text))
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let s = loghub::measure(&data, &Settings::default());
+        let (records, labeled, found) = (data.messages.len(), s.labeled, s.found);
+        let scores = [s.ga, s.fga, s.pa, s.fta];
+        let cells = scores.map(|score| format!("{score:.3}")).join(" | ");
+        println!("| {name} | {records} | {labeled} | {found} | {cells} |");
+        for (sum, score) in sums.iter_mut().zip(scores) {
+            *sum += score;
+        }
+    }
+    let means = sums.map(|sum| format!("{:.3}", sum / sets.len() as f64));
+    println!("| **Average** | | | | {} |", means.join(" | "));
 }

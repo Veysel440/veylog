@@ -113,8 +113,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   `--izle` ile ekran logu izler. Maskelenmemiş örnek mesaj siz isteyene kadar gizlidir
   ([tuşlar ve sınırlar](#etkileşimli-arayüz)).
 - **HTML rapor.** `--bicim html` raporu tarayıcıda internetsiz açılan tek bir dosya olarak
-  yazar: arama, seviye filtresi, sıralanabilen sütunlar ve ayrıntılar; açık ve koyu tema;
-  telefon ve baskı. Örnek mesajlar ve yığın izleri dosyaya konmaz
+  yazar: arama, filtreler, zaman aralığı, sıralanabilen sütunlar ve kopyalanabilen ayrıntılar;
+  koyu ve açık tema; telefon ve baskı. Örnek mesajlar ve yığın izleri dosyaya konmaz
   ([dosyada ne var](#html-rapor)).
 - **Dört çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub
   issue'larına yapıştırmak için Markdown, tarayıcı için HTML.
@@ -209,7 +209,7 @@ cargo build --release
 ## Kullanım
 
 ```text
-veylog [SEÇENEKLER] <log-dosyası>
+veylog [SEÇENEKLER] <log-dosyası>...
 ```
 
 | Seçenek | Açıklama | Varsayılan |
@@ -228,11 +228,14 @@ veylog [SEÇENEKLER] <log-dosyası>
 | `--son <süre>` | Yalnızca logun son kısmı: en yeni kayıttan bu kadar öncesinden bu yana. Süre: `30dk`, `2sa`, `1g`, `1sa30dk`. | |
 | `--saat-dilimi <dilim>` | Zamanları bu saat diliminde göster: `+03:00`, `-05:30`, `Z` (UTC). Saat dilimi yazılı kayıtlar bu dilime çevrilir. | logda yazılı ilk dilim |
 | `--desen <desen>` | Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi (`"%datetime% [%level_name%] %message% %context%"`) ya da adlandırılmış gruplu bir düzenli ifade. | Laravel'in biçimi |
+| `--maskele <AD=DESEN>` | Bu düzenli ifadeye uyan parçalar da `<AD>` olsun: yalnızca orada ayrılan mesajlar tek kalıp olur. Desende grup varsa yalnızca grup değişir. Yinelenebilir. | |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
-| `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir) ya da `ani-artis` (`--ani-artis` gerekir). `--izle` ile kullanılamaz. | |
+| `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir), `ani-artis` (`--ani-artis` gerekir) ya da `ilk-kez` (`--hafiza` gerekir). `--izle` ile kullanılamaz. | |
+| `--hafiza <dosya>` | Raporu bu dosyadaki hatalarla karşılaştır, ilk kez görülen grupları listele, sonra bu raporu dosyaya ekle. İlk çalıştırma dosyayı oluşturur. `--izle` ve `--arayuz` ile kullanılamaz. | |
+| `--hafiza-salt-okunur` | `--hafiza` ile: dosyayla karşılaştır ama dosyayı değiştirme. | |
 | `--aralik <süre>` | İzlemede girdiye bu sıklıkla bak; raporu en sık bu kadarda bir çiz. Süre `--son` gibi, `ms` de olur (`500ms`); 100 ms ile 1 sa arası. | `2sn` |
-| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json`, `markdown` ya da `html`, `--hata-ver`, `--karsilastir` ve `--ani-artis` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
+| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json`, `markdown` ya da `html`, `--hata-ver`, `--karsilastir`, `--ani-artis` ve `--hafiza` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
 | `--dil <dil>` | Arayüzün dili: `en` ya da `tr`. `VEYLOG_LANG` (ya da `VEYLOG_DIL`) ortam değişkeniyle de seçilir. | `en` |
 | `-h`, `--yardim` | Yardımı göster (`--help` da olur). | |
 | `-V`, `--surum` | Sürümü göster (`--version` da olur). | |
@@ -262,6 +265,15 @@ veylog --saat-dilimi +03:00 storage/logs/laravel.log
 
 # Biçimi config/logging.php'de değiştirilmiş bir log: Monolog'un biçim ve tarih dizgeleri
 veylog --desen '%datetime% [%level_name%] %message% %context%' --zaman-bicimi 'd.m.Y H:i:s' storage/logs/laravel.log
+
+# Ekim ayının günlük logları tek raporda; tırnak, deseni veylog'un kendisinin açması içindir
+veylog "storage/logs/laravel-2026-10-*.log"
+
+# SP-1042 gibi sipariş numaraları bu uygulamaya özgü: onlar da yer tutucu olsun
+veylog --maskele 'SIPARIS=SP-[0-9]+' storage/logs/laravel.log
+
+# Hangi hatalar daha önce hiç görülmedi? Dosya onları çalıştırmalar arasında hatırlar
+veylog --hafiza veylog-hafiza.json storage/logs/laravel.log
 
 # Sıkıştırılmış bir günlük log ya da sunucudaki bir log: dosya yerine - standart girdidir
 zcat laravel-2026-10-24.log.gz | veylog -
@@ -299,14 +311,16 @@ seçili dildeki adları gösterir:
 | `--karsilastir` | `--compare` | `--izle` | `--watch` |
 | `--ani-artis` | `--spikes` | `--aralik` | `--interval` |
 | `--seviye` | `--level` | `--dil` | `--lang` |
-| `--hata-ver yeni`, `artan`, `ani-artis` | `--fail-on new`, `increased`, `spike` | `--arayuz` | `--tui` |
+| `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez` | `--fail-on new`, `increased`, `spike`, `first-seen` | `--arayuz` | `--tui` |
+| `--hafiza` | `--memory` | `--hafiza-salt-okunur` | `--memory-read-only` |
+| `--maskele` | `--mask` | | |
 
 Yazım hatalarında en yakın seçenek önerilir:
 
 ```text
 $ veylog --esk 0,8 laravel.log
 veylog: bilinmeyen seçenek: --esk (bunu mu demek istediniz: --esik)
-Kullanım: veylog [SEÇENEKLER] <log-dosyası>
+Kullanım: veylog [SEÇENEKLER] <log-dosyası>...
 Ayrıntılar için: veylog --dil tr --yardim
 ```
 
@@ -381,16 +395,11 @@ ayırıyor:
  VEYLOG  ornekler/laravel.log                                 SABİT  Sıralama: önem
  Dosya: 59 kayıt  Görünen: 2 / 24 grup  Arama: null  Son kayıt: 18:31:07
 ━[Kalıplar]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▛▜   Adet  Seviye     Son       İlk → son      Kalıp
-▚▞      1  ERROR      09:47:12  ·◆···········  Attempt to read property "ad" on null
-▞▚ >    1  ERROR      13:18:20  ·····◆·······  Attempt to read property "ad" on null
-▟▙
-▀▀
-╋╋
-▘▗
-▗▘
-▘▗
-━━
+    Adet  Seviye     Son       08:59   18:31  Kalıp
+▌      1  ERROR      09:47:12  ·●···········  Attempt to read property "ad" on null
+▌ >    1  ERROR      13:18:20  ·····●·······  Attempt to read property "ad" on null
+
+
 
 ─ Ayrıntı ──────────────────────────────────────────────────────────────────────────
  Kayıt      1
@@ -419,9 +428,9 @@ ayırıyor:
 | `?` | Klavye yardımı |
 | `q`, `Ctrl+C` | Çık. Arama yazılırken `q` harftir; `Ctrl+C` her zaman çıkar |
 
-Ekran rapordan dokunur. Soldaki kenar, her seviyenin bütün kayıtlar içindeki payıdır. Satırdaki
-iplik grubun ilk kaydından son kaydına uzanır (`◆`: tek bir an); aradaki dağılımı göstermez. Dar
-terminalde ikisi de yoktur.
+Her satır bir kenarla başlar; WARNING ve üstü gruplarda kenar renklidir. Satırdaki çizgi,
+sütun başlığındaki iki saatin altında, grubun ilk kaydından son kaydına uzanır (`●`: tek bir an);
+aradaki dağılımı göstermez. Dar terminalde ikisi de yoktur.
 
 Tuşların çalıştığı panelin adı kalın çizginin üstünde köşeli ayraç içindedir (`━[Ayrıntı]━`);
 seçili satırın `>` işareti iki panelde de kalır. Renkler yalnızca metnin söylediğini yineler,
@@ -527,9 +536,9 @@ Kalıplar: 11 farklı mesaj → maskeleyince 11 → Drain ile 6 kalıp (eşik 0,
      2  WARNING    09:02:40  09:05:40  Sipariş <SAYI> durumu <*> olarak kaldı
                                        örnek: Sipariş 1051 durumu ORDER_PENDING olarak kaldı
                                        değerler: ORDER_PENDING ×1, ORDER_FAILED ×1
-     2  WARNING    09:06:18  09:06:19  Undefined array key <*>
+     2  WARNING    09:06:18  09:06:19  Undefined array key "<*>"
                                        örnek: Undefined array key "kargo_ucreti"
-                                       değerler: "kargo_ucreti" ×1, "indirim" ×1
+                                       değerler: kargo_ucreti ×1, indirim ×1
      4  INFO       09:00:03  09:01:12  İş tamamlandı: <*>
                                        örnek: İş tamamlandı: App\Jobs\FaturaGonder
                                        değerler: App\Jobs\FaturaGonder ×2, App\Jobs\EpostaGonder ×1,
@@ -561,6 +570,9 @@ veylog --hata-ver critical laravel.log
 veylog --son 1sa --ani-artis 5 --hata-ver ani-artis laravel.log
 veylog --karsilastir "2026-10-24 15:00" --hata-ver yeni,artan laravel.log
 
+# CI adımı: önceki çalıştırmaların görmediği bir hata varsa başarısız ol; dosyayı saklayın
+veylog --seviye error --hafiza veylog-hafiza.json --hata-ver ilk-kez laravel.log
+
 # --hata-ver'in kapsamadığı koşullar için jq ile
 veylog --bicim json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 ```
@@ -579,23 +591,30 @@ veylog --dil tr --bicim html --ani-artis 5 --hata-ver ani-artis laravel.log > ar
 Dosyayı tarayıcıyla açın. Rapor canlı bir sayfa değil, logun bir andaki özetidir ve başka hiçbir
 şeye ihtiyacı yoktur: stil ve betik dosyanın içindedir, hiçbir adrese bağlanmaz, içerik
 güvenlik politikası yalnızca bu iki parçaya izin verir. JavaScript kapalıyken de raporun tümü
-okunur; yalnızca arama, filtre, sıralama ve tema seçimi olmaz.
+okunur; yalnızca arama, filtreler, sıralama, kopyalama ve tema seçimi olmaz.
 
-- **Düzen.** Sayfa kilim gibi dokunur ve her parçası raporun bir sayısıdır. Kenar, seviyelerin
-  payıdır. Her grubun ilk kaydından son kaydına uzanan bir ipliği vardır; kayıt arttıkça
-  kalınlaşır. `--karsilastir` hepsini kesen tek bir çizgi çizer. 1200 pikselden geniş ekranda
-  seçili grubun ayrıntısı, siz kaydırırken, ararken ve sıralarken solda kalır; küçük ekranda ve
-  kâğıtta grubun kendi satırındadır.
+- **Düzen.** Sayfa üç sütunlu, sakin bir çalışma masasıdır. Üstte toplamlar, ilk bakılacak gruplar ve zaman çizelgesi
+  durur. Çizelgede her seviyenin bir şeridi vardır; kayıtlardaki payı adının altında, her grup ise
+  ilk görüldüğü anda bir sayı olarak yazar, çizgi son kayda uzanır. Bir gruba ya da sayıya basınca
+  listede oraya gidersiniz. Altta grupların listesi vardır; önce mesaj okunur. Seviye her yerde
+  sözcük, şekil ve yumuşak bir renkle birlikte gösterilir. `--karsilastir` çizelgeyi ve listeyi kesen tek bir
+  çizgi çizer; yeni, artan ve kaybolan grupları işaretler. 1200 pikselden geniş ekranda seçili
+  grubun ayrıntısı, siz kaydırırken, ararken ve sıralarken listenin yanında kalır; küçük ekranda ve
+  kâğıtta grubun kendi satırındadır. Sayfa koyudur; açık yapılabilir ya da sisteme uydurulabilir.
+- **Araçlar.** Seviyelere, `Yeni`, `Artan` ya da `Kaybolan` düğmesine basınca yalnızca o gruplar
+  kalır; çizelgenin üstündeki iki tutamak zaman seçer. `Kopyala` seçili grubu sohbete ya da issue'ya
+  yapıştırılacak metin olarak panoya alır. Geniş ekranda arama ve filtreler listenin yanında kalır.
+  `Ctrl K` arar, `↑` ve `↓` gruplar arasında gezer.
 - **İçinde ne var.** Aynı seçeneklerle öteki biçimlerin verdiği sayılar. Hangi satırların
   yazılacağını `--ilk` (varsayılan 10) ve `--hepsi` belirler; dışarıda kalan varsa sayfa söyler.
-  Arama yalnızca dosyadaki satırlara bakar. Sayfadaki seviye filtresi grubu en yüksek
+  Arama yalnızca dosyadaki satırlara bakar. Sayfadaki seviye düğmeleri grubu en yüksek
   seviyesiyle birebir seçer; `--seviye` ise o seviye *ve üstündeki* kayıtları seçer.
 - **İçinde ne yok.** Örnek mesajlar, `<*>` yerine gelen değerler, yığın izleri, logun klasörü ve
   proje dışındaki klasörler (`/home/ali/app/Cart.php` yerine `…/Cart.php`).
 - **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı gibi değerleri değiştirir ama
   anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı kalıpta
   kalır.
-- **Boyut.** Varsayılan 10 satırla yaklaşık 47 KB. 20.000 gruplu bir rapor (`--hepsi`) 20 MB
+- **Boyut.** Varsayılan 10 satırla yaklaşık 70 KB. 20.000 gruplu bir rapor (`--hepsi`) 19 MB
   tutar ve yaklaşık üç saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
 
 ## Nasıl çalışır
@@ -622,8 +641,10 @@ laravel.log
 3. **Drain.** Maskelenmiş mesajlar sabit derinlikli bir ağaçta kümelenir; değişen konumlar
    `<*>` olur. Eşik üç durumda gevşer: iki tarafında da rakam olan farklılıklarda (`120ms`,
    `95ms`), aynı biçimdeki iki kodsal değerde (`ORDER_CREATED`, `ORDER_FAILED`) ve bir
-   konumun 100'den fazla farklı sıradan kelime aldığı yaprakta (kullanıcı adları gibi). Her
-   `<*>` konumunun en sık değerleri raporda sayılır.
+   konumun 100'den fazla farklı sıradan kelime aldığı yaprakta (kullanıcı adları gibi). Tek
+   ortak yanı maskelenmiş bir değer olan ya da HTTP yöntemi farklı mesajlar birleşmez. Bütün
+   değerlerde aynı olan anahtar ve noktalama kalıpta kalır (`kullanıcı=<*>,`); her `<*>`
+   konumunun en sık değerleri raporda sayılır.
 4. **Parmak izi.** Stack trace'ten istisna sınıfı, uygulama kodundaki ilk satır ve o satırın
    içinde bulunduğu fonksiyon çıkarılır
    ([Sentry](https://docs.sentry.io/concepts/data-management/event-grouping/) gibi hata
@@ -727,7 +748,7 @@ cargo test
 - Saat dilimi yazılmamış kayıtlar (Laravel'in varsayılan biçimi) raporun diliminde yazılmış
   sayılır; `--saat-dilimi` onların zamanını değiştiremez.
 - Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır.
-- Tek seferde bir dosya okunur; birden çok dosya için `cat laravel-*.log | veylog -`.
+- `--izle` tek dosya izler; öteki raporlar birden çok dosya okuyabilir (`veylog "laravel-*.log"`).
 
 Tam liste: [sınırlamalar](docs/sinirlamalar.md).
 
@@ -738,6 +759,7 @@ src/
 ├── main.rs          girişi açar (dosya ya da standart girdi), özeti istenen biçimde yazar
 ├── komut_satiri.rs  seçenekler, yardım metni, hata mesajları, yazım hatasına öneri
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
+├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
 ├── okuyucu.rs       girdiyi satır satır okur; bir kaydı yeniden okumak için seyrek dizin
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
 ├── tui/             --arayuz: etkileşimli arayüz
@@ -749,6 +771,7 @@ src/
 │   └── tests.rs     durumun ve çizilen ekranların testleri
 ├── filtre.rs        --seviye, --baslangic, --bitis, --son: sınırların logun sonuna göre çözülmesi
 ├── gate.rs          --hata-ver: rapordan sonra denetlenen koşullar, 3 çıkış kodu
+├── hafiza.rs        --hafiza: önceki raporların grupları bir dosyada; ilk kez görülenler
 ├── kayit.rs         satırları kayıtlara toplar: başlık ya da JSON satırı, seviye, mesaj
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
 ├── time_format.rs   --zaman-bicimi: PHP'nin date() dizgesiyle yazılmış zamanları okur
@@ -776,9 +799,10 @@ src/
 ├── markdown.rs      Markdown çıktısı
 └── html/            HTML çıktısı
     ├── mod.rs       belge; parça parça yazılır
+    ├── chart.rs     zaman çizelgesi: saatler, seviye şeritleri, grupların sayıları ve çizgileri
     ├── escape.rs    logdan gelen metnin kaçırılması
-    ├── report.js    sayfadaki arama, filtre, sıralama ve tema
-    └── style.css    açık ve koyu tema, dar ekran, baskı
+    ├── report.js    sayfadaki arama, filtreler, sıralama, kopyalama ve tema
+    └── style.css    koyu ve açık tema, dar ekran, baskı
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
 tests/html.rs        HTML rapor: sayıları, yapısı ve içinde olmaması gerekenler
 tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te

@@ -118,8 +118,8 @@ in Turkish; the report around them is in English.
   message stays hidden until you ask for it
   ([keys and limits](#interactive-interface)).
 - **HTML report.** `--format html` writes the report as one file that opens in a browser without
-  a network connection: search, level filter, sortable columns and details; light and dark
-  theme; phones and print. Sample messages and stack traces are left out of it
+  a network connection: search, filters, a time range, sortable columns and details to copy;
+  dark and light theme; phones and print. Sample messages and stack traces are left out of it
   ([what is in the file](#html-report)).
 - **Four output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
   for GitHub issues and pull requests, HTML for the browser.
@@ -232,11 +232,14 @@ veylog [OPTIONS] <log-file>
 | `--last <duration>` | Only the end of the log: from this long before the newest record. Duration: `30m`, `2h`, `1d`, `1h30m`. | |
 | `--timezone <zone>` | Show times in this time zone: `+03:00`, `-05:30`, `Z` (UTC). Records that carry a time zone are converted to it. | first zone in the log |
 | `--pattern <pattern>` | Format of a line that starts a record: a Monolog format string (`"%datetime% [%level_name%] %message% %context%"`) or a regular expression with named groups. | Laravel's format |
+| `--mask <NAME=REGEX>` | Also replace what this regular expression matches with `<NAME>`, so that messages differing only there form one pattern. With a group only the group is replaced. Can be repeated. | |
 | `--time-format <format>` | Format of the timestamp, as a PHP `date()` string: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` or ISO 8601 |
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
-| `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`) or `spike` (needs `--spikes`). Cannot be combined with `--watch`. | |
+| `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`), `spike` (needs `--spikes`) or `first-seen` (needs `--memory`). Cannot be combined with `--watch`. | |
+| `--memory <file>` | Compare the report with the errors saved in this file, list the groups seen for the first time, then add this report to the file. The first run creates it. Cannot be combined with `--watch` or `--tui`. | |
+| `--memory-read-only` | With `--memory`: compare with the file but do not change it. | |
 | `--interval <duration>` | In watch mode, check the input this often and redraw at most this often. Durations as for `--last`, plus `ms` (`500ms`); between 100 ms and 1 h. | `2s` |
-| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json`, `markdown` or `html`, `--fail-on`, `--compare` or `--spikes`. With `--watch` the screen follows a regular file. | |
+| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json`, `markdown` or `html`, `--fail-on`, `--compare`, `--spikes` or `--memory`. With `--watch` the screen follows a regular file. | |
 | `--lang <language>` | Interface language: `en` or `tr`. Also set by the `VEYLOG_LANG` environment variable (or its Turkish name, `VEYLOG_DIL`). | `en` |
 | `-h`, `--help` | Show the help. | |
 | `-V`, `--version` | Show the version. | |
@@ -267,6 +270,15 @@ veylog --timezone +03:00 storage/logs/laravel.log
 # A log whose format was changed in config/logging.php: Monolog's format and date strings
 veylog --pattern '%datetime% [%level_name%] %message% %context%' --time-format 'd.m.Y H:i:s' storage/logs/laravel.log
 
+# Daily logs of October in one report; quotes let veylog expand the pattern itself
+veylog "storage/logs/laravel-2026-10-*.log"
+
+# Order numbers such as SP-1042 are this application's own: make them a placeholder too
+veylog --mask 'ORDER=SP-[0-9]+' storage/logs/laravel.log
+
+# Which errors were never seen before? The file remembers them between runs
+veylog --memory veylog-memory.json storage/logs/laravel.log
+
 # A compressed daily log, or a log on a server: - reads standard input
 zcat laravel-2026-10-24.log.gz | veylog -
 ssh server 'cat /var/www/shop/storage/logs/laravel.log' | veylog -
@@ -293,7 +305,7 @@ For a typo, the closest option is suggested:
 ```text
 $ veylog --treshold 0.8 laravel.log
 veylog: unknown option: --treshold (did you mean --threshold?)
-Usage: veylog [OPTIONS] <log-file>
+Usage: veylog [OPTIONS] <log-file>...
 For details: veylog --help
 ```
 
@@ -330,7 +342,9 @@ these names:
 | `--compare` | `--karsilastir` | `--watch` | `--izle` |
 | `--spikes` | `--ani-artis` | `--interval` | `--aralik` |
 | `--level` | `--seviye` | `--lang` | `--dil` |
-| `--fail-on new`, `increased`, `spike` | `--hata-ver yeni`, `artan`, `ani-artis` | `--tui` | `--arayuz` |
+| `--fail-on new`, `increased`, `spike`, `first-seen` | `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez` | `--tui` | `--arayuz` |
+| `--memory` | `--hafiza` | `--memory-read-only` | `--hafiza-salt-okunur` |
+| `--mask` | `--maskele` | | |
 
 ### Filters
 
@@ -352,16 +366,11 @@ same message comes from two places; a search finds both, and the details tell th
  VEYLOG  ornekler/laravel.log                                STATIC  Sort: severity
  File: 59 records  Shown: 2 / 24 groups  Search: null  Last record: 18:31:07
 ━[Patterns]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▛▜   Count  Level      Last      First → last  Pattern
-▚▞       1  ERROR      09:47:12  ·◆··········  Attempt to read property "ad" on null
-▞▚ >     1  ERROR      13:18:20  ·····◆······  Attempt to read property "ad" on null
-▟▙
-▀▀
-╋╋
-▘▗
-▗▘
-▘▗
-━━
+    Count  Level      Last      08:59   18:31  Pattern
+▌       1  ERROR      09:47:12  ·●···········  Attempt to read property "ad" on null
+▌ >     1  ERROR      13:18:20  ·····●·······  Attempt to read property "ad" on null
+
+
 
 ─ Details ──────────────────────────────────────────────────────────────────────────
  Records    1
@@ -390,9 +399,9 @@ same message comes from two places; a search finds both, and the details tell th
 | `?` | Keyboard help |
 | `q`, `Ctrl+C` | Quit. While typing a search `q` is a letter; `Ctrl+C` always quits |
 
-The screen is woven from the report. The edge on the left is the share of every level among all
-records. The thread of a row goes from its first record to its last (`◆`: one moment); it does not
-show how the records are spread between them. A narrow terminal has neither.
+Every row starts with an edge, in a color where the group is at WARNING or above. Its track goes from the first record of the
+group to the last (`●`: one moment), under the hours at both ends of the scale;
+it does not show how the records are spread between them. A narrow terminal has neither.
 
 The panel the keys act on has its name in brackets under a heavy line (`━[Details]━`); the selected
 row keeps its `>` in both panels. Colors only repeat what the text says, and your terminal's own
@@ -475,8 +484,8 @@ errors on two lines of the same function, use `--location line`
 
 ### Exit codes
 
-Exit codes let scripts tell failures apart: `0` success, `1` the file could not be read or the
-output could not be written, `2` usage error (unknown option, invalid value, a comparison point
+Exit codes let scripts tell failures apart: `0` success, `1` a file could not be read or the
+output or the memory could not be written, `2` usage error (unknown option, invalid value, a comparison point
 outside the log, an empty filter range), `3` a `--fail-on` condition held. With `--fail-on` the
 report is written as usual and the conditions that held are listed on standard error:
 
@@ -568,9 +577,9 @@ Patterns: 11 distinct messages → 11 after masking → 6 Drain patterns (thresh
       2  WARNING    09:02:40  09:05:40  Sipariş <NUM> durumu <*> olarak kaldı
                                         sample: Sipariş 1051 durumu ORDER_PENDING olarak kaldı
                                         values: ORDER_PENDING ×1, ORDER_FAILED ×1
-      2  WARNING    09:06:18  09:06:19  Undefined array key <*>
+      2  WARNING    09:06:18  09:06:19  Undefined array key "<*>"
                                         sample: Undefined array key "kargo_ucreti"
-                                        values: "kargo_ucreti" ×1, "indirim" ×1
+                                        values: kargo_ucreti ×1, indirim ×1
       4  INFO       09:00:03  09:01:12  İş tamamlandı: <*>
                                         sample: İş tamamlandı: App\Jobs\FaturaGonder
                                         values: App\Jobs\FaturaGonder ×2, App\Jobs\EpostaGonder ×1,
@@ -603,6 +612,9 @@ veylog --fail-on critical laravel.log
 veylog --last 1h --spikes 5 --fail-on spike laravel.log
 veylog --compare "2026-10-24 15:00" --fail-on new,increased laravel.log
 
+# CI step: fail if there is an error no earlier run has seen; keep the file between runs
+veylog --level error --memory veylog-memory.json --fail-on first-seen laravel.log
+
 # The same with jq, for conditions --fail-on does not cover
 veylog --format json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 ```
@@ -610,6 +622,31 @@ veylog --format json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 Every field is described in [output formats](docs/cikti-bicimleri.md) (in Turkish; the field
 names are English). `--format markdown` writes the same summary as tables that can be pasted
 into GitHub issues and pull request descriptions.
+
+### Errors seen for the first time
+
+`--compare` looks at the two halves of one log. `--memory` connects separate runs: it keeps the
+groups of earlier reports in a file and lists the ones that are not there yet.
+
+```text
+$ veylog --memory veylog-memory.json --fail-on first-seen laravel.log
+...
+Memory (veylog-memory.json): 24 groups known before; 24 seen in this report, 0 not seen
+
+First seen: 4
+  count  level      first     last      pattern
+     10  ERROR      10:00:00  10:30:00  AXQ-iade reddedildi: <NUM>
+...
+veylog: --fail-on: 4 groups seen for the first time
+$ echo $?
+3
+```
+
+The first run creates the file and lists nothing. The file is plain JSON: patterns, exception
+classes and places, levels and times, no sample messages. A pattern can still hold a value veylog
+did not recognize as variable, so treat the file like the report. After exit code 3 the file is
+updated too, so an error is reported once; with `--memory-read-only` it is reported until a run
+without that option accepts it.
 
 ### HTML report
 
@@ -622,23 +659,31 @@ veylog --format html --spikes 5 --fail-on spike laravel.log > spikes.html   # st
 Open the file with a browser. It is a static summary of one moment, not a live page, and it
 needs nothing else: style and script are inside, no address is contacted, and its content
 security policy allows only those two parts. Without JavaScript the whole report can still be
-read; only search, filter, order and the theme choice are missing.
+read; only search, filters, order, copying and the theme choice are missing.
 
-- **Layout.** The page is woven like a kilim, and each part of it is a number of the report. The
-  border is the share of every level. Every group has a thread from its first record to its last,
-  thicker with more records; `--compare` draws one line across all of them. From 1200 px on the
-  details of the selected group stay on the left while you scroll, search and sort; on a smaller
-  screen and on paper they are in the group's own row.
+- **Layout.** The page is a quiet desk in three columns. At the top are the totals, the first groups to look
+  at and a timeline: a lane for every level with its share of the records, and in it every group as
+  a number where it was first seen, with a line to its last record. Press a group or a number to go
+  to it. Below is the list, with the message of every group first. A level always has a
+  word, a shape and a soft color. `--compare` draws one line across the timeline and all rows and marks
+  the groups that are new, increased or gone. From 1200 px on the details of the selected group
+  stay beside the list while you scroll, search and sort; on a smaller screen and on paper they are
+  in the group's own row. The page is dark; it can be made light or follow the
+  system.
+- **Tools.** Press levels, `New`, `Increased` or `Gone` to see only those groups, and move the two
+  handles above the timeline to choose a time. `Copy` puts the selected group on the clipboard as
+  text for a chat or an issue. On a wide screen the search and the filters stay beside the list.
+  `Ctrl K` searches, `↑` and `↓` go from group to group.
 - **What is in it.** The numbers of the other formats, for the same options: `--top` (10 by
   default) and `--all` decide which rows are written, and the page says when some were left
-  out. Search looks only at the rows in the file. The level filter of the page picks groups by
+  out. Search looks only at the rows in the file. The level buttons of the page pick groups by
   their highest level exactly; `--level` selects records at that level *and above*.
 - **What is not in it.** Sample messages, the values behind `<*>`, stack traces, the directory of
   the log and directories outside the project (`/home/ali/app/Cart.php` becomes `…/Cart.php`).
 - **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers and
   the like, but it is not anonymization: a name or a company in a message that occurs with one
   value only stays in the pattern.
-- **Size.** About 47 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 20 MB
+- **Size.** About 70 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 19 MB
   and opens in about three seconds; the page lists 500 groups at a time and searches all of them.
 
 ## How it works
@@ -666,8 +711,9 @@ laravel.log
    `<*>`. The similarity threshold relaxes in three cases: differences with digits on both
    sides (`120ms`, `95ms`), two code-like values of the same shape (`ORDER_CREATED`,
    `ORDER_FAILED`), and a position that takes more than 100 different ordinary words in the
-   same leaf (such as user names). The most frequent values of every `<*>` position are
-   counted for the report.
+   same leaf (such as user names). Messages with nothing but a masked value in common, or with
+   different HTTP methods, never merge. A key or punctuation that every value has stays in the
+   pattern (`user=<*>,`), and the most frequent values of every `<*>` are counted for the report.
 4. **Fingerprinting.** The exception class, the first frame in application code and the
    function enclosing it are extracted from the stack trace, a simplified version of what
    error trackers such as [Sentry](https://docs.sentry.io/concepts/data-management/event-grouping/)
@@ -782,7 +828,7 @@ cargo test
 - Records without a time zone (Laravel's default format) are taken to be in the report's time
   zone; `--timezone` cannot change their times.
 - Spike detection ignores daily cycles, which is why only WARNING and above are considered.
-- One file is read at a time; for several files, use `cat laravel-*.log | veylog -`.
+- `--watch` follows one file; other reports can read several (`veylog "laravel-*.log"`).
 
 The full list is in [limitations](docs/sinirlamalar.md) (in Turkish).
 
@@ -796,6 +842,7 @@ src/
 ├── main.rs          opens the input (file or standard input), writes the summary in the requested format
 ├── komut_satiri.rs  command line: options, help text, error messages, typo suggestions
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
+├── girdiler.rs      several files: * and ? in names, the order of the files
 ├── okuyucu.rs       reads the input line by line; sparse index for re-reading a record
 ├── izle.rs          --watch: splits appended bytes into lines, detects rotation, redraws the report
 ├── tui/             --tui: the interactive interface
@@ -807,6 +854,7 @@ src/
 │   └── tests.rs     tests of the state and of the drawn screens
 ├── filtre.rs        --level, --since, --until, --last: resolves bounds relative to the end of the log
 ├── gate.rs          --fail-on: conditions checked after the report, exit code 3
+├── hafiza.rs        --memory: the groups of earlier reports, in a file; the ones seen first
 ├── kayit.rs         gathers lines into records: header or JSON line, level, message
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
 ├── time_format.rs   --time-format: reads times written with a PHP date() format
@@ -834,9 +882,10 @@ src/
 ├── markdown.rs      Markdown output
 └── html/            HTML output
     ├── mod.rs       the document, written piece by piece
+    ├── chart.rs     the timeline: hours, lanes of the levels, numbers and lines of the groups
     ├── escape.rs    escaping of text from the log
-    ├── report.js    search, filter, order and theme of the page
-    └── style.css    light and dark theme, small screens, print
+    ├── report.js    search, filters, order, copying and theme of the page
+    └── style.css    dark and light theme, small screens, print
 tests/cli.rs         end-to-end tests that run the compiled binary
 tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
 tests/tui.rs         the interface in a real (pseudo) terminal, on Unix

@@ -26,7 +26,7 @@ use crate::kayit::{
     Baglam, BaslangicTarayici, Kayit, KayitAlici, KayitBilgisi, KayitToplayici, SatirSayilari,
     Seviye,
 };
-use crate::mask::mask;
+use crate::mask::Masker;
 use crate::satir_bicimi::SatirBicimi;
 
 /// Bir satırın en fazla bu kadar baytı (256 MB) okunur; ötesi atlanır. Gerçek bir logda en
@@ -40,7 +40,9 @@ pub const DIZIN_ARALIGI: usize = 1024;
 /// Seyrek dizin: bazı kayıtların depodaki sıra numarası ve başlık satırının girdideki konumu,
 /// sıra numarasına göre artan. Her `DIZIN_ARALIGI` kayıtta bir kayıt girer; canlı izlemede
 /// döndürülen dosyanın ilk kaydı da (`Depo::yeni_girdi`): konumlar yeni dosyada sıfırdan
-/// sayılır, onun bloğundaki kayıtlar eski dosyanın konumlarıyla aranamaz. Bir kayıt, sırası
+/// sayılır, onun bloğundaki kayıtlar eski dosyanın konumlarıyla aranamaz. Birden çok dosya
+/// okunurken her dosyanın ilk kaydı da girer (`Depo::yeni_dosya`) ve her dizin kaydı hangi
+/// dosyada olduğunu bilir: bir blok hep tek bir dosyadadır. Bir kayıt, sırası
 /// ondan büyük olmayan en son dizin kaydından başlanarak bulunur.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeyrekDizin {
@@ -52,6 +54,8 @@ pub struct SeyrekDizin {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct DizinKaydi {
     sira: usize,
+    /// Kaydın dosyası: okunma sırasıyla kaçıncı.
+    dosya: usize,
     konum: u64,
     /// Kaydın satırındaki yeri: aynı satırda ondan önce başka kayıtlar olabilir.
     parca: u32,
@@ -61,11 +65,13 @@ struct DizinKaydi {
 }
 
 impl SeyrekDizin {
-    /// Bir kaydı ekler; sıra numaraları artarak eklenir.
-    pub fn ekle(&mut self, sira: usize, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+    /// Bir kaydı ekler; sıra numaraları artarak eklenir. `dosya`: kaydın okunan kaçıncı
+    /// dosyada olduğu.
+    pub fn ekle(&mut self, sira: usize, dosya: usize, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
         let zaman = if kayit.bozuk() { kayit.zaman() } else { "" };
         self.dizine(DizinKaydi {
             sira,
+            dosya,
             konum: bilgi.konum,
             parca: bilgi.parca,
             baglam: bilgi.baglam,
@@ -231,6 +237,26 @@ pub struct OkumaSonucu {
     pub gecersiz_utf8: bool,
 }
 
+impl OkumaSonucu {
+    /// Başka bir dosyanın sonucunu ekler.
+    pub fn ekle(&mut self, oteki: OkumaSonucu) {
+        // Alanlar tek tek açılır: yeni bir sayı eklenince burada unutulmasın
+        let SatirSayilari {
+            satir,
+            kayit,
+            devam,
+            yetim,
+            taninmayan_seviye,
+        } = oteki.sayilar;
+        self.sayilar.satir += satir;
+        self.sayilar.kayit += kayit;
+        self.sayilar.devam += devam;
+        self.sayilar.yetim += yetim;
+        self.sayilar.taninmayan_seviye += taninmayan_seviye;
+        self.gecersiz_utf8 |= oteki.gecersiz_utf8;
+    }
+}
+
 /// Girdiyi baştan sona okur; her kaydı tamamlanınca `alici`ya verir. `bicim`: satırların
 /// biçimi.
 pub fn oku<R: BufRead, A: KayitAlici + ?Sized>(
@@ -260,8 +286,17 @@ pub fn en_yeni_zaman<R: BufRead>(
     bicim: &SatirBicimi,
     dilim: Option<TimeZone>,
 ) -> io::Result<Option<DateTime>> {
+    dosyadaki_en_yeni_zaman(girdi, bicim, &mut ZoneConverter::new(dilim))
+}
+
+/// `en_yeni_zaman`, birden çok dosyanın her biri için: dosyalar depodaki sırayla ve aynı
+/// çeviriciyle taranır, raporun saat dilimi öncekilerden bulunmuş olabilir.
+pub fn dosyadaki_en_yeni_zaman<R: BufRead>(
+    girdi: R,
+    bicim: &SatirBicimi,
+    cevirici: &mut ZoneConverter,
+) -> io::Result<Option<DateTime>> {
     let mut okuyucu = SatirOkuyucu::new(girdi);
-    let mut cevirici = ZoneConverter::new(dilim);
     let mut tarayici = BaslangicTarayici::new(bicim);
     let mut en_yeni = None;
     while let Some((satir, _)) = okuyucu.sonraki()? {
@@ -271,6 +306,27 @@ pub fn en_yeni_zaman<R: BufRead>(
         });
     }
     Ok(en_yeni)
+}
+
+/// Girdinin ilk kaydının zamanı; hiç kayıt yoksa None. Kaydın başladığı satırdan sonrası
+/// okunmaz.
+pub fn ilk_zaman<R: BufRead>(
+    girdi: R,
+    bicim: &SatirBicimi,
+    cevirici: &mut ZoneConverter,
+) -> io::Result<Option<DateTime>> {
+    let mut okuyucu = SatirOkuyucu::new(girdi);
+    let mut tarayici = BaslangicTarayici::new(bicim);
+    let mut ilk = None;
+    while let Some((satir, _)) = okuyucu.sonraki()? {
+        tarayici.satir(&satir, |kayit| {
+            ilk.get_or_insert_with(|| cevirici.convert(kayit.zaman()).0);
+        });
+        if ilk.is_some() {
+            break;
+        }
+    }
+    Ok(ilk)
 }
 
 /// Okunan her baytı bir kopyaya da yazan okuyucu. Standart girdi yalnızca bir kez
@@ -363,9 +419,15 @@ pub trait OrnekKaynagi {
     }
 }
 
-/// Yeniden okunabilen bir girdi (dosya ya da kopyası) ve onun seyrek dizini.
-pub struct YenidenOkuyucu<R> {
-    girdi: R,
+/// Okunan kaçıncı dosyanın açılacağını alıp o dosyayı baştan açan işlev.
+type DosyaAcan<'d, R> = Box<dyn FnMut(usize) -> io::Result<R> + 'd>;
+
+/// Yeniden okunabilen bir girdi (dosya ya da kopyası; ya da birden çoğu) ve seyrek dizini.
+pub struct YenidenOkuyucu<'d, R> {
+    /// Açık olan dosya ve okunan kaçıncı dosya olduğu.
+    acik: Option<(usize, R)>,
+    /// Öteki dosyaları açar; tek girdide yoktur.
+    ac: Option<DosyaAcan<'d, R>>,
     dizin: SeyrekDizin,
     /// Depo filtreliyse aynı filtre: sıra numaraları yalnızca filtreye uyan kayıtlar
     /// arasındadır, yeniden okurken de öyle sayılır.
@@ -376,10 +438,12 @@ pub struct YenidenOkuyucu<R> {
     cevirici: ZoneConverter,
     /// Satırların biçimi: ilk okumadaki gibi.
     bicim: SatirBicimi,
+    /// Bulunan kayıt istenen mi diye mesajı maskeler; depodaki gibi.
+    maskeleyici: Masker,
     degisti: bool,
 }
 
-impl<R: BufRead + Seek> YenidenOkuyucu<R> {
+impl<'d, R: BufRead + Seek> YenidenOkuyucu<'d, R> {
     /// `dilim`: deponun saat dilimi (`Depo::saat_dilimi`).
     pub fn new(
         girdi: R,
@@ -388,18 +452,62 @@ impl<R: BufRead + Seek> YenidenOkuyucu<R> {
         dilim: Option<TimeZone>,
     ) -> Self {
         YenidenOkuyucu {
-            girdi,
+            acik: Some((0, girdi)),
+            ac: None,
             dizin,
             filtre,
             cevirici: ZoneConverter::new(dilim),
             bicim: SatirBicimi::default(),
+            maskeleyici: Masker::default(),
             degisti: false,
         }
+    }
+
+    /// Birden çok dosyayı yeniden okur. `ac`: okunan kaçıncı dosyanın gerektiğini alır, onu
+    /// baştan açar; aynı anda yalnızca biri açıktır.
+    pub fn cok_dosyali(
+        ac: impl FnMut(usize) -> io::Result<R> + 'd,
+        dizin: SeyrekDizin,
+        filtre: Option<CozulmusFiltre>,
+        dilim: Option<TimeZone>,
+    ) -> Self {
+        YenidenOkuyucu {
+            acik: None,
+            ac: Some(Box::new(ac)),
+            dizin,
+            filtre,
+            cevirici: ZoneConverter::new(dilim),
+            bicim: SatirBicimi::default(),
+            maskeleyici: Masker::default(),
+            degisti: false,
+        }
+    }
+
+    /// İstenen dosyayı açar (zaten açıksa bir şey yapmaz). Dosya bu arada silindiyse false.
+    fn dosyaya_gec(&mut self, no: usize) -> io::Result<bool> {
+        if let Some(ac) = &mut self.ac
+            && self.acik.as_ref().is_none_or(|(acik, _)| *acik != no)
+        {
+            self.acik = match ac(no) {
+                Ok(dosya) => Some((no, dosya)),
+                Err(hata) if hata.kind() == io::ErrorKind::NotFound => None,
+                Err(hata) => return Err(hata),
+            };
+        }
+        Ok(self.acik.is_some())
     }
 
     /// Satırları Laravel'inkinden başka bir biçimde okur (`--desen`, `--zaman-bicimi`).
     pub fn bicimle(self, bicim: SatirBicimi) -> Self {
         YenidenOkuyucu { bicim, ..self }
+    }
+
+    /// Mesajları deponun maskelediği gibi maskeler (`Depo::maskeleyici`).
+    pub fn maskeyle(self, maskeleyici: Masker) -> Self {
+        YenidenOkuyucu {
+            maskeleyici,
+            ..self
+        }
     }
 }
 
@@ -407,6 +515,7 @@ impl<R: BufRead + Seek> YenidenOkuyucu<R> {
 /// depoya giren kayıtlar arasındadır.
 struct Arayan<'b, 'i> {
     filtre: Option<&'b CozulmusFiltre>,
+    maskeleyici: &'b Masker,
     cevirici: &'b mut ZoneConverter,
     /// Bloğun ilk kaydının satırı ve o satırdaki yeri: satırın ondan önceki kayıtları önceki
     /// bloktadır.
@@ -431,7 +540,9 @@ impl KayitAlici for Arayan<'_, '_> {
             return;
         }
         if self.siradaki == istek.sira {
-            if kayit.seviye() == istek.seviye && mask(kayit.mesaj()) == istek.maskeli {
+            if kayit.seviye() == istek.seviye
+                && self.maskeleyici.mask(kayit.mesaj()) == istek.maskeli
+            {
                 self.bulunanlar.insert(istek.sira, kayit.mesaj().to_owned());
             } else {
                 *self.degisti = true;
@@ -454,23 +565,32 @@ fn depoda_mi(
     })
 }
 
-impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<R> {
+impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<'_, R> {
     fn mesajlar(&mut self, istekler: &[OrnekIstegi<'_>]) -> io::Result<HashMap<usize, String>> {
         let mut istenenler: Vec<&OrnekIstegi<'_>> = istekler.iter().collect();
         istenenler.sort_unstable_by_key(|istek| istek.sira);
         istenenler.dedup_by_key(|istek| istek.sira);
         let mut bulunanlar = HashMap::new();
         // Aynı bloktaki kayıtlar tek okumada bulunur
-        for blok in istenenler.chunk_by(|a, b| self.dizin.blok(a.sira) == self.dizin.blok(b.sira)) {
-            let Some(ilk) = self.dizin.blok(blok[0].sira) else {
+        let bloklar: Vec<_> = istenenler
+            .chunk_by(|a, b| self.dizin.blok(a.sira) == self.dizin.blok(b.sira))
+            .collect();
+        for blok in bloklar {
+            let Some(ilk) = self.dizin.blok(blok[0].sira).cloned() else {
                 continue;
             };
-            self.girdi.seek(SeekFrom::Start(ilk.konum))?;
-            let mut okuyucu = SatirOkuyucu::konumdan(&mut self.girdi, ilk.konum);
+            if !self.dosyaya_gec(ilk.dosya)? {
+                self.degisti = true;
+                continue;
+            }
+            let (_, girdi) = self.acik.as_mut().expect("dosyaya_gec açtı");
+            girdi.seek(SeekFrom::Start(ilk.konum))?;
+            let mut okuyucu = SatirOkuyucu::konumdan(girdi, ilk.konum);
             let mut toplayici = KayitToplayici::ortadan(self.bicim.clone(), ilk.baglam, &ilk.zaman);
             // Alanlar ayrı ayrı ödünç alınır: okuyucu girdiyi, arayan çeviriciyi
             let mut arayan = Arayan {
                 filtre: self.filtre.as_ref(),
+                maskeleyici: &self.maskeleyici,
                 cevirici: &mut self.cevirici,
                 bas: (ilk.konum, ilk.parca),
                 siradaki: ilk.sira,
@@ -506,6 +626,7 @@ impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<R> {
 mod testler {
     use super::*;
     use crate::kayit::deneme::ToplananKayit;
+    use crate::mask::mask;
     use std::io::Cursor;
 
     /// Girdiyi satırlarına ayırır: (satır, konum)
@@ -805,7 +926,7 @@ mod testler {
 
     impl KayitAlici for HerKayitDizinde {
         fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
-            self.dizin.ekle(self.kayitlar.len(), kayit, bilgi);
+            self.dizin.ekle(self.kayitlar.len(), 0, kayit, bilgi);
             self.kayitlar.push((
                 kayit.mesaj().to_owned(),
                 kayit.seviye(),

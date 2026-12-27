@@ -102,7 +102,9 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   haliyledir: `Illuminate\Database\UniqueConstraintViolationException`.
 - Bütün zamanlar raporun saat diliminde ve tek biçimdedir: `2026-10-24 17:05:13` (yıl, ay,
   gün, saat, dakika, saniye; kesir ve dilim yazılmaz). Dilim `time_zone` alanındadır.
-- `file` logun yoludur; standart girdiden okunduysa `<standard input>`.
+- `file` logun yoludur; standart girdiden okunduysa `<standard input>`. Birden çok dosya
+  okunduysa kaç dosya olduğudur (`2 files`, desenle verildiyse `laravel-*.log (2 files)`); o zaman
+  `files` dizisi de gelir ([birden çok dosya](#birden-çok-dosya)).
 - `exception`, kayıtlar bir istisnadan gelmiyorsa `null`'dır. `method` konumun içinde
   bulunduğu fonksiyonun tam adıdır: `App\Http\Middleware\HizSiniri->handle`, closure'larda
   `App\Services\SiparisServisi->{closure:olustur()}`. O zaman `line` o hatanın en yeni
@@ -126,8 +128,9 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 - `variables`: kalıptaki her `<*>` konumu için bir nesne, kalıptaki sırayla; `<*>` yoksa boş
   dizi. `position` konumun kalıptaki belirteç sırasıdır (1'den), `values` en sık beş değer
   (`value`) adetleriyle (`count`; adede göre azalan, eşitlikte logda önce görülen önce),
-  `others` listelenmeyen farklı değer sayısı. Değerler belirtecin cümleden gelen ayraç ve
-  noktalaması olmadan yazılır ([kategorik konumlar](nasil-calisir.md#kategorik-konumlar)).
+  `others` listelenmeyen farklı değer sayısı. `<*>` bir belirtecin ortasında olabilir
+  (`kullanıcı=<*>,`): bütün mesajlarda aynı olan kısım kalıpta kalır ve değere katılmaz
+  ([kalıbın metni](nasil-calisir.md#drain)).
 
 Örnek logdaki `Kullanıcı <NUM> <*> yaptı` kalıbının `variables` dizisi:
 
@@ -144,6 +147,42 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   }
 ]
 ```
+
+### Birden çok dosya
+
+Yalnızca birden çok dosya okunduysa vardır; dosyalar okundukları sıradadır. Üstteki `lines`,
+`records`, `continuation_lines` ve `orphan_lines` hepsinin toplamıdır.
+
+```json
+"files": [
+  { "file": "laravel-2026-10-23.log", "lines": 205, "records": 59, "continuation_lines": 143, "orphan_lines": 3 },
+  { "file": "laravel-2026-10-24.log", "lines": 40, "records": 40, "continuation_lines": 0, "orphan_lines": 0 }
+]
+```
+
+### Maskeler
+
+`--maskele` verildiyse `patterns.masks`, kuralları yazıldıkları gibi taşır:
+`"masks": ["ORDER=SP-[0-9]+"]`. Verilmediyse alan yoktur.
+
+### Hafıza
+
+Yalnızca `--hafiza` ile vardır.
+
+```json
+"memory": {
+  "file": "veylog-hafiza.json",
+  "new_file": false,
+  "seen_groups": 24,
+  "unseen_groups": 0,
+  "first_seen": { "count": 4, "omitted": 3, "rows": [ ... ] }
+}
+```
+
+- `new_file`: dosya bu çalıştırmadan önce yok muydu? O zaman hiçbir grup ilk kez sayılmaz.
+- `seen_groups` ve `unseen_groups`: önceden bilinen gruplardan bu raporda görülenler ve
+  görülmeyenler. İlk kez görülenler ikisinde de yoktur.
+- `first_seen.rows` tablo satırlarıyla aynı alanları taşır; `--ilk` onlara da uygulanır.
 
 ### Saat dilimi
 
@@ -399,23 +438,41 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
 
 ### Sayfa
 
-- Sayfa bir kilim gibi dokunur ve her parçası bir sayıdır: kenardaki şeritler kayıtların seviyelere
-  dağılımı, `Zaman` sütunundaki iplik grubun ilk kaydından son kaydına kadar geçen süredir.
-  İplik aradaki dağılımı göstermez; `--karsilastir` anı bütün iplikleri kesen dik çizgidir.
-- Kırmızı alanda dosyadaki kayıt, filtreye uyan kayıt, ERROR ve üstü kayıt ve grup sayıları ile
-  seviye dağılımı durur. Arama ve filtre bu sayıları değiştirmez. Komut satırında filtre
-  verilmediyse ilk iki sayı aynıdır ve bir kez yazılır.
-- 1200 piksel ve üstünde seçili grubun ayrıntısı listenin solundaki alanda sabit durur. Daha dar
-  ekranda, baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca
-  listede görünen bir grubu gösterir; kuralların tamamı
-  [tasarım kataloğundadır](tasarim-katalogu.md).
+- Sayfa koyudur ve her seviyenin yumuşak bir rengi vardır. En üstte dosyadaki kayıt, filtreye uyan
+  kayıt, ERROR ve üstü kayıt ve grup sayıları durur. Arama ve filtre bu sayıları değiştirmez;
+  çizelgede filtrenin dışında kalan gruplar solar. Komut satırında filtre verilmediyse ilk iki sayı
+  aynıdır ve bir kez yazılır.
+- `Önce bunlara bakın` kartı, ERROR ve üstü kayıtların kaç grupta toplandığını ve raporun ilk üç
+  grubunu yazar. Sıra komut satırındaki sıradır; `--siralama adet` ile kartın adı `En sık görülenler`,
+  `--siralama yeni` ile `En yeniler` olur.
+- Zaman çizelgesinde her seviyenin bir şeridi vardır; kayıt sayısı ve bütün kayıtlardaki payı adının
+  yanında ve altındadır. Şeritteki her sayı, en yüksek seviyesi o olan bir grubun kayıt sayısıdır:
+  grubun ilk görüldüğü anda durur, çizgi son kayda uzanır ve aradaki dağılımı göstermez. Bir şeritte
+  en çok üç sıra olur; çizilmeyen grupların sayısı şeritte yazar, hepsi listededir. `--karsilastir`
+  anı bütün şeritleri kesen dik çizgidir.
+- Karttaki bir gruba ya da çizelgedeki bir sayıya basmak o grubu listede gösterir; grup arama ya da
+  bir filtre yüzünden gizliyse hepsi sıfırlanır.
+- `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar;
+  `--hafiza` ile ilk kez görülen gruplar da işaretlenir ve kendi düğmeleri olur.
+- Birden çok dosya okunduysa dosyalar satır ve kayıt sayılarıyla bir tabloda durur.
+- 1200 piksel ve üstünde seçili grubun ayrıntısı listenin sağında sabit durur. Daha dar ekranda,
+  baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca listede
+  görünen bir grubu gösterir; kuralların tamamı [tasarım kataloğundadır](tasarim-katalogu.md).
 - Grup tablosu yazıldığı sırayla gelir; `Adet`, `Seviye`, `İlk` ve `Son` başlıkları sıralar,
   ikinci basış yönü çevirir. Eşit satırlar raporun sırasını korur; zamanlar ekranda kısa
   yazılsa da tam tarihle sıralanır.
 - Arama kalıpta, istisnada, dosyada ve fonksiyonda düz metin arar. `I`, `ı`, `İ` ve `i` iki dilde
   de aynı harf sayılır; bir kelimenin hangi dilde olduğu bilinemez.
-- Sayfanın seviye filtresi birebir eşleşir: `ERROR`, en yüksek seviyesi ERROR olan gruplardır.
-  Komut satırındaki `--seviye error` ise ERROR ve üstündeki kayıtları seçer.
+- Seviye düğmeleri birebir eşleşir: `ERROR`, en yüksek seviyesi ERROR olan gruplardır. Komut
+  satırındaki `--seviye error` ise ERROR ve üstündeki kayıtları seçer. Birkaç seviye birlikte
+  seçilebilir. `--karsilastir` ile `Yeni`, `Artan` ve `Kaybolan` düğmeleri de gelir; seviyeyle
+  birlikte seçilince ikisine de uyan gruplar kalır. Düğmedeki sayı, dosyadaki grupların sayısıdır.
+- Çizelgenin üstündeki iki tutamak bir zaman seçer. İlk ve son kaydının arası bu zamana değen gruplar
+  kalır; arada kaydı olmayan bir grup da kalabilir, çünkü dosyada aradaki anlar yoktur. Ölçeğe
+  basmak yakın tutamağı oraya götürür. Tek ana ait raporda tutamak yoktur.
+- `Kopyala`, seçili grubun seviyesini, kalıbını ve ayrıntılarını düz metin olarak panoya alır.
+- Geniş ekranda filtreler listenin solunda durur; liste kayarken arama ve filtreler ekranda kalır. `Ctrl K` aramaya gider, `Esc` aramayı temizler, listede `↑` ve `↓` gruplar arasında gezer.
+- Sayfa koyu temayla açılır; `Açık` ve `Sistem` seçilebilir, seçim saklanmaz.
 - 500'den uzun tablo 500'er satır listelenir; arama ve sıralama yine bütün satırlarla yapılır.
 - `--ilk` dışarıda bırakırsa o satırlar dosyada hiç yoktur; sayfa kaçının olmadığını yazar.
 - JavaScript kapalıyken bütün satırlar ve ayrıntılar görünür, denetimler gizli kalır.

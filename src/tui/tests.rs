@@ -100,15 +100,9 @@ fn text(app: &mut App, width: u16, height: u16) -> String {
     screen(app, width, height).join("\n")
 }
 
-/// A row without the woven edge, if it has one.
+/// A row without the edge, if it has one.
 fn uncovered(row: &str) -> &str {
-    const STITCHES: &str = "▛▜▙▟▚▞▀╋▘▗━ ";
-    let mut letters = row.chars();
-    let edge = letters.by_ref().take(2).all(|one| STITCHES.contains(one));
-    match letters.next() {
-        Some(' ') if edge => letters.as_str(),
-        _ => row,
-    }
+    row.strip_prefix("▌ ").unwrap_or(row)
 }
 
 /// The row with the `>` mark, from the mark on.
@@ -465,12 +459,17 @@ fn layouts() {
     // The names of the panels are on the line that was there before; the list has the keys
     assert!(rows[2].starts_with("━[Kalıplar]━"), "{}", rows[2]);
     assert!(rows[2].contains("━┬─ Ayrıntı ─"), "{}", rows[2]);
-    assert!(rows[3].starts_with("▛▜   Adet  Seviye") && rows[3].contains("│ Kayıt      2"));
-    assert!(rows[3].contains("Son       İlk → son "), "{}", rows[3]);
-    // The thread of the row, and the row reaches its details
+    assert!(rows[3].starts_with("    Adet  Seviye") && rows[3].contains("│ Kayıt      2"));
+    assert!(rows[4].starts_with("▌ >    2  CRITICAL"), "{}", rows[4]);
+    assert!(
+        rows[3].contains("Son       08:59  18:31  Kalıp"),
+        "{}",
+        rows[3]
+    );
+    // The track of the row, and the row reaches its details
     let row = marked(&rows);
     assert!(
-        row.starts_with(">    2  CRITICAL   17:06:45  ·········◆··  Redis"),
+        row.starts_with(">    2  CRITICAL   17:06:45  ·········●··  Redis"),
         "{row}"
     );
     assert!(row.contains("…► Seviye     CRITICAL"), "{row}");
@@ -618,7 +617,8 @@ fn the_list_is_called_search_while_searching() {
     assert!(screen(&mut app, 80, 24)[2].starts_with("━[Kalıplar]━"));
 }
 
-/// Nothing to read is faint: only the lines around the panels are.
+/// Nothing to read is faint: only the lines around the panels and the edges of the rows that are
+/// below WARNING are.
 #[test]
 fn only_lines_are_faint() {
     let summary = sample();
@@ -629,7 +629,10 @@ fn only_lines_are_faint() {
         terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
         for cell in terminal.backend().buffer().content() {
             if cell.modifier.contains(Modifier::DIM) {
-                assert!(["─", "│", "┬", "·"].contains(&cell.symbol()), "{cell:?}");
+                assert!(
+                    ["─", "│", "┬", "·", "▌"].contains(&cell.symbol()),
+                    "{cell:?}"
+                );
             }
         }
     }
@@ -768,7 +771,7 @@ fn the_english_screen_has_no_turkish() {
     assert!(rows[0].ends_with("STATIC  Sort: severity"), "{}", rows[0]);
     assert_eq!(
         rows[1],
-        " File: 2 records  Shown: 1 / 1 group  Last record: 10:00:05"
+        " File: 2 records  Shown: 1 / 1 group  Last record: 10:00:05  ERROR 2"
     );
     assert!(marked(&rows).contains("Cart <NUM> failed"));
 }
@@ -849,10 +852,10 @@ fn the_selected_row_is_marked_and_highlighted() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
     let buffer = terminal.backend().buffer();
-    // The woven edge is left of it and stays as it is
+    // The edge is left of it and stays as it is
     assert!(!buffer[(0, 4)].modifier.contains(Modifier::REVERSED));
-    assert_eq!(buffer[(3, 4)].symbol(), ">");
-    for x in 3..80 {
+    assert_eq!(buffer[(2, 4)].symbol(), ">");
+    for x in 2..80 {
         let style = Modifier::REVERSED | Modifier::BOLD;
         assert!(buffer[(x, 4)].modifier.contains(style), "{x}");
         // One style: red would be hard to read on the reversed background
@@ -861,46 +864,63 @@ fn the_selected_row_is_marked_and_highlighted() {
     }
 }
 
-/// The edge is the distribution of the records: every level that has any, in order, and the rows in
-/// proportion.
+/// Every row starts with an edge, also after scrolling; from WARNING on it has a color.
 #[test]
-fn the_edge_is_woven_from_the_levels() {
+fn every_row_has_an_edge_and_warnings_and_above_a_color() {
+    let levels = [
+        ("CRITICAL", Some(Color::Red), true),
+        ("ERROR", Some(Color::Red), false),
+        ("WARNING", Some(Color::Yellow), false),
+        ("NOTICE", None, false),
+        ("INFO", None, false),
+        ("DEBUG", None, false),
+    ];
     let mut log = String::new();
-    for (level, count) in [("CRITICAL", 1), ("ERROR", 60), ("INFO", 139)] {
-        for _ in 0..count {
-            log += &record("10:00:00", level, "bir");
+    for (level, ..) in levels {
+        for name in ["bir", "iki uc", "dort bes alti", "yedi sekiz dokuz on"] {
+            log += &record("10:00:00", level, &format!("{level} {name}"));
         }
     }
     let summary = report(&log, &all_rows());
-    let stripes = |width, height| {
-        let rows = screen(&mut App::new(&summary), width, height);
-        let edge = |row: &String| match row.chars().next() {
-            Some('▛' | '▙') => 'C',
-            Some('▚' | '▞') => 'E',
-            Some('▘' | '▗') => 'I',
-            _ => '-',
-        };
-        rows[3..].iter().map(edge).collect::<String>()
-    };
-    // 33 rows: one for each level, the other 30 by the share
-    let expected = ["C", &"E".repeat(10), &"I".repeat(22)].concat();
-    assert_eq!(stripes(120, 38), expected + "--");
-    // One line less than levels: no edge rather than a wrong one
-    assert!(!stripes(120, 7).contains(['C', 'E', 'I']));
-    // Nor where the list is narrow, or there is nothing to weave
-    assert!(!stripes(50, 30).contains(['C', 'E', 'I']));
-    let empty = report("", &all_rows());
-    let rows = screen(&mut App::new(&empty), 120, 36);
-    assert!(
-        rows[3..34]
-            .iter()
-            .all(|row| !row.starts_with(['▛', '▚', '▘', '━']))
-    );
+    let mut app = App::new(&summary);
+    for (keys, seen) in [(&[][..], "CRITICAL"), (&[Key::End], "DEBUG")] {
+        press(&mut app, keys);
+        for (width, height) in [(120, 18), (80, 24)] {
+            let rows = screen(&mut app, width, height);
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+            let rows = rows.iter().enumerate().skip(4);
+            let mut found = 0;
+            for (y, row) in rows.take_while(|(_, row)| !row.starts_with('─')) {
+                let mut words = row.split_whitespace();
+                let level = words.find_map(|word| levels.iter().find(|one| one.0 == word));
+                let (level, color, bold) = level.unwrap();
+                assert!(row.starts_with("▌ "), "{row}");
+                let edge = &terminal.backend().buffer()[(0, y as u16)];
+                assert_eq!(edge.fg, color.unwrap_or(Color::Reset), "{row}");
+                assert_eq!(edge.modifier.contains(Modifier::BOLD), *bold, "{row}");
+                assert_eq!(
+                    edge.modifier.contains(Modifier::DIM),
+                    color.is_none(),
+                    "{row}"
+                );
+                found += usize::from(*level == seen);
+            }
+            assert_eq!(found, 4, "{width}×{height}");
+        }
+    }
+    // Not where the list is narrow
+    let rows = screen(&mut App::new(&summary), 50, 30);
+    assert!(rows.iter().all(|row| !row.starts_with('▌')));
+    // The numbers of the levels are above the list where there is room for them
+    let rows = screen(&mut App::new(&summary), 190, 36);
+    let numbers = "CRITICAL 4 · ERROR 4 · WARNING 4 · NOTICE 4 · INFO 4 · DEBUG 4";
+    assert!(rows[1].ends_with(numbers), "{}", rows[1]);
 }
 
-/// A thread goes from the first record of its group to the last one, on one axis for all.
+/// A track goes from the first record of its group to the last one, on one axis for all.
 #[test]
-fn threads_show_when_the_records_were() {
+fn tracks_show_when_the_records_were() {
     let log = [
         record("10:00:00", "ERROR", "bir"),
         record("11:30:00", "WARNING", "orta"),
@@ -911,25 +931,35 @@ fn threads_show_when_the_records_were() {
     .concat();
     let summary = report(&log, &all_rows());
     let rows = screen(&mut App::new(&summary), 120, 36);
-    let thread = |name: &str| {
+    let track = |name: &str| {
         let row = rows.iter().find(|row| row.contains(name)).unwrap();
         let cells: Vec<char> = row.chars().collect();
         // Edge, count, level and time come before it
-        cells[32..44].iter().collect::<String>()
+        cells[31..43].iter().collect::<String>()
     };
-    assert_eq!(thread("  bir"), "◆···········");
-    assert_eq!(thread("  orta"), "······◆·····");
-    assert_eq!(thread("  uzun"), "······━━━━━━");
-    assert_eq!(thread("  son"), "···········◆");
+    assert_eq!(track("  bir"), "●···········");
+    assert_eq!(track("  orta"), "······●·····");
+    assert_eq!(track("  uzun"), "······●━━━━●");
+    assert_eq!(track("  son"), "···········●");
+
+    // The title has the hours of the scale; over more than a day there is no room for the days
+    assert!(rows[3].contains("10:00  13:00  Kalıp"), "{}", rows[3]);
+    let days = record("10:00:00", "ERROR", "bir")
+        + &record("11:00:00", "ERROR", "iki").replace("-24 ", "-25 ");
+    let rows = screen(&mut App::new(&report(&days, &all_rows())), 120, 36);
+    assert!(rows[3].contains("İlk → son"), "{}", rows[3]);
 
     // All at one moment: in the middle, and no division by zero
     let summary = report(&record("10:00:00", "ERROR", "tek"), &all_rows());
     let rows = screen(&mut App::new(&summary), 120, 36);
-    assert!(marked(&rows).contains(" ······◆·····  tek"), "{rows:#?}");
+    assert!(marked(&rows).contains(" ······●·····  tek"), "{rows:#?}");
 
-    // The pattern comes first: on a narrow screen there are no threads
+    // The pattern comes first: on a narrow screen there are no tracks
     let shown = text(&mut App::new(&sample()), 60, 20);
-    assert!(!shown.contains('◆') && !shown.contains("→"), "{shown}");
+    assert!(
+        !shown.contains('●') && !shown.contains("08:59  18:31"),
+        "{shown}"
+    );
 }
 
 #[test]

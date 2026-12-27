@@ -133,6 +133,31 @@ iki zaman aralığının kalıplarını karşılaştırır, yenileri "New", kayb
 işaretler. Değişimi kalıbın toplam loglar içindeki payıyla ölçer; veylog ise saatlik sıklığı
 kullanır, böylece "saatte 0,1 → 2,1" doğrudan okunur.
 
+## Hafıza: ilk kez görülenler
+
+`--karsilastir` tek bir raporun iki yarısına bakar. `--hafiza <dosya>` ayrı çalıştırmaları birbirine
+bağlar: önceki raporların gruplarını dosyada tutar ve orada olmayanları "ilk kez görülen" diye
+listeler. Raporun kendisi değişmez, yalnızca bir bölüm eklenir.
+
+```text
+veylog --hafiza veylog-hafiza.json laravel.log                     # karşılaştır, sonra ekle
+veylog --hafiza veylog-hafiza.json --hata-ver ilk-kez laravel.log  # yeni hata varsa 3
+veylog --hafiza veylog-hafiza.json --hafiza-salt-okunur laravel.log
+```
+
+- **İlk çalıştırma** dosyayı oluşturur ve hiçbir şeyi ilk kez saymaz: karşılaştıracak bir şey yoktur.
+  `--hata-ver ilk-kez` verildiyse veylog bunu uyarıyla söyler.
+- **Kimlik:** kalıp ve istisnanın parmak izi. Kalıp loga göre değişebilir (dün `Kuyruk durdu:
+  emails`, bugün `Kuyruk durdu: <*>`); bu yüzden `<*>` karşısındaki kelimeyle aynı sayılır.
+- **Dosya** düz bir JSON'dur: kalıplar, istisna sınıfları ve yerleri, seviyeler, zamanlar. Örnek
+  mesaj ve sayı yoktur; aynı log iki kez özetlenirse dosya değişmez. Kalıplar maskelenir ama
+  tamamen anonim değildir: dosya rapor kadar özenle saklanmalıdır.
+- **Yazma:** rapor yazıldıktan sonra, önce yanındaki geçici bir dosyaya. `3` koduyla çıkılsa da
+  güncellenir: bir hata bir kez bildirilir. Her çalıştırmada bildirilsin isteniyorsa
+  `--hafiza-salt-okunur` verilir. Bozuk ya da başka türden bir dosyanın üzerine yazılmaz (kod 1).
+
+CI'da dosyanın çalıştırmalar arasında saklanması gerekir (önbellek, yapıt ya da depo).
+
 ## Ani artışlar
 
 Karşılaştırma için bakılacak anı bilmek gerekir. Ani artışlarda log tek bir anda bölünmez:

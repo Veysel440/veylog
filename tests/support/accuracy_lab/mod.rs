@@ -4,6 +4,7 @@
 //! - `sha256`: digest for the manifest and the order fingerprints;
 //! - `dataset`: loading and fail-closed validation of the datasets;
 //! - `metrics`: the scorer (contingency table, pairwise and group metrics);
+//! - `loghub`: GA, FGA, PA and FTA on the public Loghub data, which is not in the repository;
 //! - `ordering`: the experiment orders;
 //! - `adapter`: runs veylog's own masking and Drain as the store does;
 //! - `runner`: one experiment and the summary over orders;
@@ -20,6 +21,7 @@ pub mod comparison;
 pub mod dataset;
 pub mod gate;
 pub mod json_keys;
+pub mod loghub;
 pub mod metrics;
 pub mod ordering;
 pub mod provenance;

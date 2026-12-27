@@ -308,10 +308,81 @@ machine than the baseline above (WSL 2), so the times are not comparable with th
 One run each: high_cardinality 100k 4.5 s → 1.0 s, 1M 188 s → 27 s (before and after in
 different sessions).
 
+### The most promising cluster first, and one second pass instead of two
+
+Profiled with timers on 400,000 records of almost only different messages (about 214,000
+clusters). Two costs stood out: reading the text of 4.6 million candidate clusters, each a wait for
+the memory, and a second pass that started again from the first record when a group split.
+
+- `src/drain`: the marks give an upper bound of the equal positions of every cluster. The ones
+  left are compared from the highest bound down and the search stops when none after can win, so
+  mostly one cluster is read instead of a dozen. The marks are stored by position, two bytes each
+  instead of four.
+- `src/depo.rs`: when a group splits in the second pass, the pass goes on from that record; the
+  clusters of the records before it are known already.
+
+Processor time, best of 3 runs (1M: one run), same machine (Windows 11), JSON report:
+
+| Workload | Before | After | Change |
+|---|---:|---:|---:|
+| different messages, 100k | 0.81 s | 0.78 s | within noise |
+| different messages, 400k | 7.34 s | 4.61 s | −37% |
+| different messages, 1M (`--all`) | 23.8 s | 16.0 s | −33% |
+| same few patterns, 1M | 0.77 s | 0.78 s | within noise |
+| `workload_dump` files (20k different, long, malformed, realistic, repeated, stack traces) | 0.06–0.20 s | 0.06–0.19 s | within noise |
+
+Peak memory at 1M: 1,007 → 1,003 MB. The report was the same, byte for byte, in all of these and
+in 353 more runs (80 random logs at four settings, the `workload_dump` files in three formats); `src/drain/tests.rs` checks that the choice is
+the same without the marks.
+
+### A heap of candidates, and values counted without a table for each
+
+Counted on the same 400,000 records: a message had on average 56 candidates left after the marks,
+all of them were sorted, and one was looked at. And the report built a hash table for every `<*>` of
+103,000 groups and sorted all its values to show five.
+
+- `src/drain/similarity.rs`: a candidate is one number that orders itself, and a heap gives the most
+  promising one without sorting the others. `src/drain/tree.rs` keeps the number of wildcards of
+  each pattern instead of counting them for each candidate.
+- `src/rapor.rs`: the values of a `<*>` are a short list; a table is built only past 16. The five
+  most frequent are kept while counting.
+
+Processor time, best of 3 runs or more (1M different: 2 runs), same machine, JSON report without
+`--all`. "Before" also lacks the changes to grouping and masking of the same day; they cost nothing
+measurable on the logs of different messages.
+
+| Workload | Before | After | Change |
+|---|---:|---:|---:|
+| different messages, 400k | 4.27 s | 3.64 s | −15% |
+| different messages, 1M | 12.31 s | 10.03 s | −19% |
+| different messages, 100k | 0.70 s | 0.70 s | within noise |
+| same few patterns, 1M | 0.78 s | 0.81–0.84 s | about +5%, from the new masking and grouping rules |
+| `realistic`, 100k | 0.20 s | 0.20 s | within noise |
+
+Peak memory at 1M different messages (`--all`): 1,002 → 980 MB. The report was the same, byte for
+byte, with and without the two changes on 480 runs of random logs and on eight large logs.
+
+What is left on such a log, by timers at 400,000 records: 1.8 s reading and the first pass, 1.1 s the
+second pass, the rest the report. The second pass cannot be limited to some message lengths:
+variable positions were found in all of them.
+
 ## Evaluated and rejected
 
 Optimizations that were implemented, measured on the baseline above and dropped because the
 measurements showed no gain. Kept here so that they are not tried again without new evidence.
+
+### An index from marks to clusters
+
+Idea: for every position and mark, a chain of the clusters that have it, so that only clusters
+sharing enough marks with a message are looked at. On 400,000 different messages it cut the rows
+looked at from 126 to 29 million, but following the chains cost as much as it saved: 8.2 s → 8.9 s.
+Going through the marks was not the cost; reading the texts of the clusters left was.
+
+### Looking at variable positions only in promising rows
+
+Idea: `Probe::candidates` counts the equal marks of every row twice, once for all positions and once
+for the variable ones; count the second only for rows that could pass. With 56 such rows per
+message, going back to the columns for each cost more than the simple loop: 4.27 s → 4.50 s.
 
 ### Pattern-side token shape cache (after the module split)
 

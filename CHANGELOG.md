@@ -6,6 +6,55 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `--memory <file>` (`--hafiza`): remembers the error groups of earlier reports in a file and lists
+  the ones seen for the first time, in every format. `--fail-on first-seen` (`--hata-ver ilk-kez`)
+  exits with 3 when there is one, `--memory-read-only` leaves the file as it is. The file has
+  patterns, exception classes and places, levels and times, no sample messages.
+- Several files in one report: `veylog "laravel-*.log"`. veylog expands `*` and `?` in file names
+  itself, reads the files in the order of their first records and never joins a line or a record
+  across two files. JSON has `files` only then; a report of one file does not change.
+- `--mask <NAME=REGEX>` (`--maskele`): your own masking rules, for values only your application
+  has: `--mask 'ORDER=SP-[0-9]+'`. JSON has `patterns.masks` only then.
+- Accuracy Lab: `loghub_scores` measures GA, FGA, PA and FTA on Loghub data that you download
+  yourself. On the 14 sets of 2,000 records the averages are 0.857, 0.830, 0.716 and 0.662
+  (`docs/accuracy-lab.md`, with what goes wrong).
+
+### Changed
+
+- A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of
+  `Login <*> ok`, `Undefined array key "<*>"` instead of `Undefined array key <*>`. The listed
+  values are without it: `price` instead of `"price"`. This changes `pattern` and `variables` in JSON
+  too; a script that looks for a pattern by its text may need the new one.
+- Grouping makes fewer mistakes, found by measuring on Loghub: requests with different HTTP methods
+  are different events, two messages are not merged because of a masked value alone, and a first
+  word with a masked value in it (`db-1.eu:3306`) no longer keeps the same message apart.
+- Masking knows the sign of a number (`delta=-5`), hexadecimal numbers (`0x7ffd4a`), the long number
+  at the end of an identifier (`job_1537864556`) and a list of IP addresses (one `<IP>`).
+- Logs with very many different messages are summarized about twice as fast: 400,000 records 7.3 s →
+  3.6 s of processor time. Other logs take as long as before or up to 5% longer (`docs/benchmarks.md`).
+
+- New design for the HTML report and `--tui`, made for reading: a quiet desk in three columns instead
+  of a kilim (`docs/tasarim-katalogu.md`). Every level has a soft color, a word and a shape. The
+  report opens with the totals, the first three groups to look at with the number of severe records,
+  and a timeline: a lane for every level with its share of the records, and every group as a number
+  where it was first seen. Pressing a group or a number goes to its row. In the list the message
+  comes first, in a larger type and up to three lines, with its placeholders set apart; with
+  `--compare` the groups that are new, increased or gone are marked. On a phone every group is a
+  small page instead of a row that has to be moved sideways. The details of the selected group are
+  to the right of the list. The page is dark unless the reader chooses the light theme or the
+  system's. In `--tui` every row starts with an edge, in a color from WARNING on,
+  instead of a strip with the shares of all levels, the numbers of the levels are above the list
+  where there is room, and the title of the tracks has the hours at both ends of the range. The keys
+  and the other formats do not change.
+- The HTML report does more: buttons for the levels, of which several can be on, and with `--compare`
+  for the new, increased and gone groups; two handles on the timeline that choose a time; `Copy` for
+  the selected group as text; the search and the filters stay beside the list on a wide screen;
+  `Ctrl K` for the search and `↑` `↓` from group to group.
+- Sorting the page of a report with 20,000 groups takes about 0.01 seconds instead of 0.4: only the
+  listed rows stay in the document.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

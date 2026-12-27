@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::WILDCARD;
 use super::cluster::{Cluster, WILDCARD_SPAN};
-use super::shape::{has_digit, token_shape};
+use super::shape::{has_digit, has_placeholder, has_word, token_shape};
 
 /// A node of the tree.
 #[derive(Debug, Default)]
@@ -16,10 +16,8 @@ pub(super) struct Node {
     /// Filled only in leaves: the indexes of the clusters that fall into this leaf.
     pub(super) cluster_ids: Vec<usize>,
     /// Filled only in leaves with more than `PROBE_FROM` clusters: the marks (`token_mark`) of the
-    /// clusters' patterns, in the order of `cluster_ids`, as many for each as the pattern has
-    /// tokens. One block of memory, so that a message can be held against a full leaf quickly
-    /// (`similarity::Probe`).
-    pub(super) marks: Vec<u32>,
+    /// clusters' patterns, a row for each cluster, in the order of `cluster_ids`.
+    pub(super) marks: Marks,
     /// Only in full leaves: the cluster of the messages that resemble no cluster (`LEAF_FACTOR`).
     /// It is not in `cluster_ids`.
     pub(super) overflow: Option<usize>,
@@ -50,14 +48,74 @@ impl Position {
 /// directly is cheaper.
 pub(super) const PROBE_FROM: usize = 8;
 
-/// The mark of a wildcard; no token has it.
-const WILDCARD_MARK: u32 = 0;
+/// The marks of the patterns in a leaf: a row for each pattern, a column for each position.
+///
+/// Stored by column. A message is held against a full leaf one position at a time: the same
+/// comparison on numbers that lie next to each other, which the processor does several at a time
+/// (`similarity::Probe::candidates`).
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Marks {
+    columns: Vec<Vec<u16>>,
+    /// The number of wildcards in each pattern.
+    wildcards: Vec<u16>,
+}
 
-/// A short hash of a token's text. Equal tokens have equal marks; different ones almost always
-/// have different marks. It only decides which clusters are worth comparing
-/// (`similarity::Probe::could_join`), never the result, so a message made up to collide costs time
+impl Marks {
+    pub(super) fn is_empty(&self) -> bool {
+        self.columns.is_empty()
+    }
+
+    /// The number of patterns.
+    pub(super) fn rows(&self) -> usize {
+        self.columns.first().map_or(0, Vec::len)
+    }
+
+    pub(super) fn columns(&self) -> &[Vec<u16>] {
+        &self.columns
+    }
+
+    /// The number of wildcards in the pattern of this row.
+    pub(super) fn wildcards(&self, row: usize) -> u16 {
+        self.wildcards[row]
+    }
+
+    fn count_wildcards(marks: &[u16]) -> u16 {
+        // At most `PROBE_TOKENS` of them
+        marks.iter().filter(|&&mark| mark == WILDCARD_MARK).count() as u16
+    }
+
+    /// Adds the marks of the next pattern.
+    pub(super) fn push(&mut self, cluster: &Cluster) {
+        let marks: Vec<u16> = pattern_marks(cluster).collect();
+        self.columns.resize_with(marks.len(), Vec::new);
+        self.wildcards.push(Marks::count_wildcards(&marks));
+        for (column, mark) in self.columns.iter_mut().zip(marks) {
+            column.push(mark);
+        }
+    }
+
+    /// The pattern of this row changed: its marks are now these.
+    pub(super) fn set(&mut self, row: usize, marks: &[u16]) {
+        self.wildcards[row] = Marks::count_wildcards(marks);
+        for (column, &mark) in self.columns.iter_mut().zip(marks) {
+            column[row] = mark;
+        }
+    }
+}
+
+/// Messages with more tokens than this are compared without marks: the positions with equal marks
+/// are counted in two bytes.
+pub(super) const PROBE_TOKENS: usize = u16::MAX as usize;
+
+/// The mark of a wildcard; no token has it.
+const WILDCARD_MARK: u16 = 0;
+
+/// A short hash of a token's text, two bytes: the marks of a full leaf then fit in the
+/// processor's cache. Equal tokens have equal marks; different ones almost always have different
+/// marks. It only decides which clusters are worth comparing
+/// (`similarity::Probe::candidates`), never the result, so a message made up to collide costs time
 /// and nothing else.
-pub(super) fn token_mark(token: &str) -> u32 {
+pub(super) fn token_mark(token: &str) -> u16 {
     const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut hash = token.len() as u64;
     for chunk in token.as_bytes().chunks(8) {
@@ -66,11 +124,11 @@ pub(super) fn token_mark(token: &str) -> u32 {
         hash = (hash.rotate_left(23) ^ u64::from_le_bytes(word)).wrapping_mul(FACTOR);
     }
     // Never the wildcard's
-    (hash >> 32) as u32 | 1
+    (hash >> 48) as u16 | 1
 }
 
 /// The marks of a pattern.
-pub(super) fn pattern_marks(cluster: &Cluster) -> impl Iterator<Item = u32> + '_ {
+pub(super) fn pattern_marks(cluster: &Cluster) -> impl Iterator<Item = u16> + '_ {
     cluster.spans().iter().map(|&span| {
         if span == WILDCARD_SPAN {
             WILDCARD_MARK
@@ -101,9 +159,14 @@ pub(super) fn branch_key(
     if children.contains_key(token) {
         return token.to_string();
     }
-    // A token with a digit in it (e.g. "a1b2c3") or with a code-like shape (e.g. "ORDER_CREATED")
-    // is most likely a variable: no separate branch for it
-    if has_digit(token) || token_shape(token).is_code() {
+    // A token with a digit in it (e.g. "a1b2c3"), with a code-like shape (e.g. "ORDER_CREATED") or
+    // with a masked value inside (e.g. "db-1.internal:3306", now "db-<NUM>.internal:<NUM>") is
+    // most likely a variable: no separate branch for it. A token that is nothing but masked
+    // values is the same in every message and keeps its branch.
+    if has_digit(token)
+        || token_shape(token).is_code()
+        || (has_placeholder(token) && has_word(token))
+    {
         return WILDCARD.to_string();
     }
     // If the node is full, the new token goes to the wildcard branch. Room is always kept for the

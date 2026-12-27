@@ -27,6 +27,7 @@ cargo test --test accuracy_lab second_pass_experiments -- --nocapture
 cargo test --test accuracy_lab second_pass_full_profile -- --ignored --exact --nocapture
 cargo test --test accuracy_lab second_pass_baseline_candidate -- --ignored --exact --nocapture
 cargo test --test accuracy_lab gate_scenarios      # the gate against broken baselines
+VEYLOG_LOGHUB_DIR=/path/to/loghub cargo test --release --test accuracy_lab loghub_scores -- --ignored --exact --nocapture
 ```
 
 The smoke profile runs with every `cargo test` (and so in CI on every platform and on the
@@ -62,6 +63,7 @@ tests/support/accuracy_lab/
   provenance.rs  what every baseline records: commit, tree, digest, review
   json_keys.rs   std-only JSON scanner that rejects a key written twice (Faz 01.1)
   sha256.rs      SHA-256 (no new dependency)
+  loghub.rs      GA, FGA, PA and FTA on the Loghub data, which is not in the repository
 src/accuracy_parity.rs                 #[cfg(test)]: adapter vs. the real store and report
 src/accuracy_source_formats.rs         #[cfg(test)]: parser and clustering on raw log formats
 tests/data/accuracy_lab/v1/            the dataset (see its README for the labeling policy)
@@ -367,6 +369,115 @@ write `<target>/tmp/accuracy-lab/context-02b/` and `semantic-context-02ab/`.
 `raw_parsed_messages` (a unit test in `src/accuracy_source_formats.rs`) checks the source-format
 fixture's messages as the parser gives them, before masking, next to the masked check of the
 source-format profile; its totals are asserted in the test, apart from the tracked baseline.
+
+## Loghub: the measures of other log parsers
+
+`loghub_scores` scores veylog with the four measures log parsers are compared by
+([Loghub-2.0](https://github.com/logpai/loghub-2.0)): grouping accuracy by record (GA) and by
+template (FGA), and the accuracy of the template text by record (PA) and by template (FTA). It
+prints a table and is not a gate.
+
+The data is not in this repository and no test downloads it: its licence allows research and
+academic use and asks for its notice in every copy. Download it yourself and point
+`VEYLOG_LOGHUB_DIR` at it; every `*.log_structured_corrected.csv` below that directory is read, or
+`*.log_structured.csv` where there is no corrected one.
+
+Before the texts are compared, veylog's named placeholders (`<NUM>`, `<IP>`) become `<*>`, the only
+name the labels know, and both sides go through the correction rules of the benchmark. This
+affects PA and FTA. The scores say how veylog does on those logs, mostly of servers and
+distributed systems, not of Laravel applications.
+
+Measured on 2026-12-27 with the default settings, the same for every set, on the 14 sets of
+`2k_dataset` (corrected templates, 2,000 records each). The template compared is the one the report
+shows (`Cluster::shown`):
+
+| Data set | Records | Labeled | Found | GA | FGA | PA | FTA |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Apache_2k | 2000 | 6 | 6 | 1.000 | 1.000 | 0.984 | 0.833 |
+| BGL_2k | 2000 | 120 | 112 | 0.983 | 0.914 | 0.973 | 0.819 |
+| HDFS_2k | 2000 | 14 | 16 | 0.998 | 0.867 | 0.941 | 0.867 |
+| HPC_2k | 2000 | 46 | 45 | 0.903 | 0.791 | 0.902 | 0.703 |
+| Hadoop_2k | 2000 | 114 | 108 | 0.976 | 0.874 | 0.465 | 0.586 |
+| HealthApp_2k | 2000 | 75 | 70 | 0.890 | 0.897 | 0.763 | 0.800 |
+| Linux_2k | 2000 | 118 | 112 | 0.692 | 0.930 | 0.403 | 0.757 |
+| Mac_2k | 2000 | 341 | 303 | 0.838 | 0.832 | 0.553 | 0.590 |
+| OpenSSH_2k | 2000 | 26 | 24 | 0.926 | 0.880 | 0.924 | 0.720 |
+| OpenStack_2k | 2000 | 43 | 37 | 0.881 | 0.825 | 0.335 | 0.575 |
+| Proxifier_2k | 2000 | 8 | 17 | 0.040 | 0.400 | 0.000 | 0.000 |
+| Spark_2k | 2000 | 36 | 29 | 0.920 | 0.769 | 0.881 | 0.615 |
+| Thunderbird_2k | 2000 | 149 | 163 | 0.960 | 0.859 | 0.917 | 0.660 |
+| Zookeeper_2k | 2000 | 50 | 47 | 0.985 | 0.784 | 0.984 | 0.742 |
+| **Average** | | | | 0.857 | 0.830 | 0.716 | 0.662 |
+
+### What the first measurement changed
+
+The first measurement, earlier the same day, gave 0.796, 0.789, 0.583 and 0.582. What went wrong was
+looked at pattern by pattern, and each change was measured alone and left out of the whole. A change
+stayed only if it helped here and made no new mistake on the Laravel labels (v1, second pass,
+`tests/data/accuracy.txt`), in any of the eight orders:
+
+| Change | Average when left out (GA / FGA / PA / FTA) |
+|---|---|
+| all of the first five | 0.857 / 0.829 / 0.619 / 0.609 |
+| a merge needs a common word, not only a masked value | 0.848 / 0.828 / 0.610 / 0.608 |
+| different HTTP methods never merge | 0.821 / 0.825 / 0.619 / 0.610 |
+| a first token with a masked value in it does not choose the branch | 0.855 / 0.808 / 0.619 / 0.610 |
+| the sign is part of a number | 0.843 / 0.816 / 0.592 / 0.583 |
+| a list of addresses is one `<IP>` | 0.824 / 0.827 / 0.619 / 0.609 |
+
+Then, one after the other: the key and the punctuation around a `<*>` stay in the pattern (PA 0.619 →
+0.711, FTA 0.609 → 0.632), hexadecimal numbers are masked (0.716, 0.653), and so is the long number at
+the end of an identifier (FTA 0.662). Two sets lost a little GA on the way: Hadoop 0.982 → 0.976 and Mac 0.840 →
+0.838.
+
+On the Laravel labels only v1's evaluation split changed: `GET` and `POST` requests of an access log are
+no longer one pattern (precision 0.536 → 0.570, F1 0.695 → 0.723, 15 → 12 merged pairs of groups).
+
+The ideas are from the papers, the rules are not copied. Grafana Loki's
+[Drain](https://github.com/grafana/loki/tree/main/pkg/pattern/drain) splits tokens at `=` and
+punctuation and has tokens that must match exactly; here the tokens stay whole and only the
+text shown keeps the key, so the threshold means what it did. The
+[extended Drain](https://arxiv.org/abs/1806.04356) chooses the branch by another token when the first
+one looks like a variable.
+
+Tried and not taken:
+
+- **Similarity over constant tokens only** (extended Drain): masked values would not count as equal.
+  It merges less but splits events that are one: GA 0.857 → 0.741; in v1, evaluation improves (F1
+  0.723 → 0.799), development gets worse (0.832 → 0.791) and split groups go from 1 to 10.
+- **A key ending in `:`** (`rates:<*>`): FTA +0.001. `Scheduled task started: <*>` reads better than
+  a pattern that changes with the first few values.
+- **A rule for dates such as `Fri Jun 17 07:07:00 2005`**: no change in any score.
+- **Merging patterns of different lengths** (the extended Drain, and
+  [PIPLUP](https://arxiv.org/abs/2508.09366) with safeguards): it would help one set of the 14, Proxifier, and
+  a wrong merge hides an error, which costs a reader more than a second row.
+
+These scores are measured on the data that showed the mistakes, so they say less about other
+logs than the first ones did. The rules are general and there are no settings per set, but a
+number for unseen logs needs unseen logs (the full Loghub-2.0 sets, for example).
+
+### What is still different
+
+- **Proxifier, 8 events in 17 patterns.** `13155 bytes (12.8 KB) sent` has more tokens than
+  `0 bytes sent`, and Drain never joins messages of different lengths; messages that have the same
+  length by chance merge instead, as `<*> <*>`.
+- **OpenStack, PA 0.34.** The labels leave `HTTP/1.1` out of the request.
+- **Linux, GA 0.69.** The labels keep a failed login of `user=guest` and of `user=test` as events of
+  their own; veylog has one pattern for all users. One such merge costs the whole group of 351
+  records in GA.
+- **PA below GA.** The groups are right but the text is not the label's: a host name that never
+  changes stays as it is (Hadoop), and a date is several `<*>` (Linux).
+
+For orientation, the
+[results in the benchmark's repository](https://github.com/logpai/loghub-2.0/blob/main/RQs_experiments/RQ2/effectiveness_results.csv)
+give Drain an average of 0.85 GA, 0.74 FGA, 0.32 PA and 0.28 FTA on its 2k sets. This is not a race
+run here: those numbers were not reproduced, the file does not say which version of the labels
+they are for, and the settings differ. The sets are small and old; no number (threshold, depth,
+limits) was tuned on them and none should be.
+
+The data: J. Zhu et al., "Loghub: A Large Collection of System Log Datasets for AI-driven Log
+Analytics", ISSRE 2023; Z. Jiang et al., "A Large-Scale Evaluation for Log Parsing Techniques: How
+Far Are We?", ISSTA 2024.
 
 ## Changing the dataset
 

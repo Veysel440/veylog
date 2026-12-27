@@ -28,7 +28,7 @@ bir iştir.
 - Aynı kodsal biçimdeki iki değer başka bir fark olsa da birleştirebilir: `syntax error,
   unexpected identifier "x", expecting "function"` ile `syntax error, unexpected token "}",
   expecting ";"` iki tırnaklı değerde ayrıldığı için eşik gevşer ve `identifier` ile `token`
-  farkına rağmen `syntax error, unexpected <*> <*> expecting <*>` olur. Kayıtlar bir istisnadan
+  farkına rağmen `syntax error, unexpected <*> "<*>", expecting "<*>"` olur. Kayıtlar bir istisnadan
   geliyorsa parmak izi onları yine ayırır.
 - SQL'in ters tırnaklı adları (`` `urunler` ``) kodsal sayılmaz; `'...'` ile tırnaklı değerler
   sayılır. Bir mesajda tırnak içinde yazılan sabit bir kelime (`durum 'hazır' oldu`) başka bir
@@ -38,7 +38,8 @@ bir iştir.
   satır olur.
 - Boşluk içeren bir değer (ör. `Ali Veli`) belirteç sayısını değiştirdiği için aynı kalıptan
   gelen mesajlar farklı kümelere düşebilir. Parmak izi kalıpları birleştirmediği için bu
-  kayıtlar aynı yerden gelseler de ayrı satırlarda kalır.
+  kayıtlar aynı yerden gelseler de ayrı satırlarda kalır. `0 bayt gönderildi` ile
+  `13155 bayt (12,8 KB) gönderildi` de bu yüzden iki kalıptır.
 - Linux ve macOS'ta `/` ile başlayan bir yol ancak bir dosya uzantısıyla bitiyorsa maskelenir;
   `/var/www/magaza/storage` gibi uzantısız yollar maskelenmez. View hatalarının ekindeki yol
   dışında, boşluk içeren bir yolun (`C:\Program Files\...`) yalnızca ilk parçası maskelenir.
@@ -49,7 +50,10 @@ bir iştir.
 - ANSI renk kodları (`␛[31m`) rakam içerdiği için Drain onları değişken sayar; renk kodlu
   kısa mesajlar aynı uzunluktaki başka renk kodlu mesajlarla birleşebilir.
 - Kelime sınırları ASCII'dir: ASCII olmayan bir harfe yapışık rakam (`Sipariş5`, `4üncü`)
-  maskelenir, ASCII bir harfe yapışık olan (`oauth2`) maskelenmez.
+  maskelenir, ASCII bir harfe yapışık olan (`oauth2`) maskelenmez. Alt çizgiden sonraki numara
+  en az altı rakamsa maskelenir (`is_1537864556`), kısaysa kalır (`siparis_42`).
+- Bir listedeki IP adresleri tek bir `<IP>` olur; kalıptan kaç adres olduğu görülmez, örnek
+  mesajda görülür.
 - Mesajın kendisi ` {"` ile başlayan ve ardından kelime gelmeyen bir JSON içeriyorsa
   (`Yanıt: {"durum":"ok"}`) o JSON bağlam sayılır ve kalıba girmez.
 - Bir Drain yaprağında 1 000 küme olunca ([değişken konumlar](nasil-calisir.md#değişken-konumlar))
@@ -163,8 +167,11 @@ bir iştir.
   256 MB'tan ve bir milyon satırdan sonrası saklanmaz
   ([akışlı okuma](nasil-calisir.md#akışlı-okuma-ve-bellek)). İlk 64 KB'ı aynı olan iki dev
   mesaj aynı mesaj sayılır. Gerçek loglarda satırlar bunun çok altındadır.
-- Tek seferde bir log okunur. Birden çok dosya standart girdiden birleştirilebilir:
-  `cat storage/logs/laravel-*.log | veylog -`.
+- Birden çok dosyada (`veylog "laravel-*.log"`) desen yalnızca dosya adında olabilir, klasör adında
+  olamaz; sıkıştırılmış dosyalar açılmaz (`zcat ... | veylog -`). Dosyalar bütün olarak
+  sıralanır: iki sunucunun aynı saatlerdeki logları kayıt kayıt iç içe geçirilmez.
+- Kullanıcının maskeleri (`--maskele`) mesajlara uygulanır; bir yer tutucunun içine uygulanmaz.
+  Çok geniş bir desen farklı hataları tek kalıpta birleştirir.
 - `--son` ve yalnızca saat verilmiş filtre sınırları için log iki kez okunur: önce en yeni
   kaydı bulmak için taranır. Borudan gelen standart girdi bu yüzden geçici bir dosyaya
   kopyalanır; girdi kadar disk yeri gerekir, yer yoksa rapor çıkmaz.
@@ -222,8 +229,13 @@ bir iştir.
   sıfırlamaz; çok kalıplı bir logda arada bir tesadüfi bir "artan" görülebilir.
 - Karşılaştırmadaki test, kayıtların zamana rastgele serpildiğini varsayar. Zamanlanmış
   görevler gibi düzenli olaylar ve tek bir anda yığılan patlamalar bu varsayıma uymaz.
-- Log tek bir noktada ikiye bölünür; iki ayrı dosya ya da iki keyfi aralık
-  karşılaştırılamaz.
+- Log tek bir noktada ikiye bölünür; iki keyfi aralık karşılaştırılamaz. Ayrı günlerin logları
+  birlikte okunup aralarından bölünebilir; önceki çalıştırmalarla fark için `--hafiza` vardır.
+- Hafıza yalnızca "görüldü mü" sorusuna cevap verir; sayı tutmaz, artışı ölçmez. Eşik, konum ya da
+  maskeler değişirse kalıplar da değişebilir ve bilinen bir hata ilk kez görülmüş sayılabilir;
+  veylog bunu uyarıyla söyler. En fazla 50 000 grup saklanır, aşılırsa en uzun süredir
+  görülmeyenler atılır.
+- Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.
 - Ani artışlarda olağan seviye bütün log için tektir; günlük döngü hesaba katılmaz. Gündüz
   sıklaşan bir kalıbın yoğun saatleri, özellikle uzun dilimlerde, artış gibi görünebilir. Bu
   yüzden yalnızca WARNING ve üstündeki kayıtlara bakılır; INFO ve DEBUG'daki artışlar

@@ -231,8 +231,7 @@ fn the_numbers_are_those_of_the_json_report() {
         for language in ["tr", "en"] {
             let args = [&["--lang", language], options, &[SAMPLE]].concat();
             let elements = elements(&html(&args));
-            // Each number, and the note below it if there is one. The number is drawn in stitches;
-            // its text is there for the search of the browser and for screen readers
+            // Each number, and the note below it if there is one
             let start = elements.iter().position(|one| one.is("dl", "totals"));
             let end = elements.iter().position(|one| one.name == "section");
             let overview = &elements[start.unwrap()..end.unwrap()];
@@ -243,7 +242,6 @@ fn the_numbers_are_those_of_the_json_report() {
                 .map(|(at, total)| {
                     let inside = overview[at + 1..].iter().take_while(|one| one.name != "dt");
                     let note = inside.clone().find(|one| one.is("span", "small"));
-                    assert!(inside.clone().any(|one| one.is("svg", "stitched")));
                     let note = note.map_or("", |note| note.text.as_str());
                     (
                         total.text.strip_suffix(note).unwrap().parse().unwrap(),
@@ -316,10 +314,10 @@ fn the_numbers_are_those_of_the_json_report() {
     }
 }
 
-/// What the weave shows is in the JSON report too: the border is the share of every level, a thread
-/// goes from the first record of its group to the last one.
+/// What the chart shows is in the JSON report too: a lane for every level, a pill for every group
+/// in it, and a track from the first record of a group to its last one.
 #[test]
-fn the_weave_is_drawn_from_the_numbers() {
+fn the_chart_is_drawn_from_the_numbers() {
     let percent = |element: &Element, name: &str| -> f64 {
         let value = element.attribute(name).unwrap();
         value.strip_suffix('%').unwrap().parse().unwrap()
@@ -327,42 +325,6 @@ fn the_weave_is_drawn_from_the_numbers() {
     let args = ["--lang", "en", "--all", "--compare", "15:00", SAMPLE];
     let report = json(&args);
     let elements = elements(&html(&args));
-
-    let mut levels: Vec<(usize, f64)> = report["levels"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(name, count)| {
-            let level = LEVELS.iter().position(|one| *one == name.to_uppercase());
-            (level.unwrap(), count.as_f64().unwrap())
-        })
-        .filter(|(_, count)| *count > 0.0)
-        .collect();
-    levels.sort_by_key(|(level, _)| std::cmp::Reverse(*level));
-    let total: f64 = levels.iter().map(|(_, count)| count).sum();
-    for (class, start, length) in [("down", "y", "height"), ("along", "x", "width")] {
-        let border = elements
-            .iter()
-            .position(|one| one.is("svg", class))
-            .unwrap();
-        let stripes: Vec<&Element> = elements[border + 1..]
-            .iter()
-            .take_while(|one| one.name == "rect")
-            .collect();
-        assert_eq!(stripes.len(), levels.len());
-        let mut at = 0.0;
-        for (stripe, (level, count)) in stripes.iter().zip(&levels) {
-            let class = ["debug", "info", "note", "warn", "err", "crit"][*level.min(&5)];
-            let fill = format!("url(#w-{class})");
-            assert_eq!(stripe.attribute("fill"), Some(fill.as_str()));
-            // Each has one percent, the rest is shared in proportion
-            let share = 1.0 + (100.0 - levels.len() as f64) * count / total;
-            assert!((percent(stripe, length) - share).abs() < 0.01, "{stripe:?}");
-            assert!((percent(stripe, start) - at).abs() < 0.02, "{stripe:?}");
-            at += share;
-        }
-        assert!((at - 100.0).abs() < 1e-6);
-    }
 
     // All records of the sample are of one day
     let second = |time: &str| -> f64 {
@@ -380,36 +342,149 @@ fn the_weave_is_drawn_from_the_numbers() {
     let start = first.iter().copied().fold(f64::MAX, f64::min);
     let end = last.iter().copied().fold(0.0, f64::max);
     let place = |time: f64| 3.0 + 94.0 * (time - start) / (end - start);
-    let mut threads = elements
+
+    let mut levels: Vec<(usize, &str, f64)> = report["levels"]
+        .as_object()
+        .unwrap()
         .iter()
-        .filter(|one| one.name == "line" && one.attribute("stroke-width").is_some());
+        .map(|(name, count)| {
+            let level = LEVELS.iter().position(|one| *one == name.to_uppercase());
+            (level.unwrap(), name.as_str(), count.as_f64().unwrap())
+        })
+        .filter(|(_, _, count)| *count > 0.0)
+        .collect();
+    levels.sort_by_key(|(level, _, _)| std::cmp::Reverse(*level));
+    let total: f64 = levels.iter().map(|(_, _, count)| count).sum();
+    let zones: Vec<usize> = (0..elements.len())
+        .filter(|at| elements[*at].is("div", "zone"))
+        .collect();
+    assert_eq!(zones.len(), levels.len());
+    let after = |at: usize| zones.get(at + 1).copied().unwrap_or(elements.len());
+    let mut drawn = 0;
+    for (at, (level, name, count)) in levels.iter().enumerate() {
+        let class = ["debug", "info", "note", "warn", "err", "crit"][*level.min(&5)];
+        let zone = &elements[zones[at]..after(at)];
+        assert!(zone[0].is("div", class), "{name}");
+        assert_eq!(zone[1].text, name.to_uppercase());
+        let word = if *count == 1.0 { "record" } else { "records" };
+        assert_eq!(zone[2].text, format!("{count} {word}"));
+        let share = zone.iter().find(|one| one.name == "rect").unwrap();
+        let expected = (100.0 * count / total).max(1.0);
+        assert!((percent(share, "width") - expected).abs() < 0.01, "{name}");
+
+        // Every group of the level is a number in its zone, or is counted as left out
+        let water = zone.iter().find(|one| one.is("dd", "water")).unwrap();
+        let links: Vec<usize> = (0..zone.len())
+            .filter(|at| zone[*at].name == "a" && zone[*at].attribute("tabindex").is_some())
+            .collect();
+        for &link in &links {
+            let target = zone[link].attribute("href").unwrap();
+            let group: usize = target.strip_prefix("#g").unwrap().parse().unwrap();
+            assert_eq!(rows[group]["level"], name.to_uppercase());
+            let [title, line, pill, _, number] = &zone[link + 1..link + 6] else {
+                unreachable!()
+            };
+            assert_eq!(title.text, rows[group]["pattern"].as_str().unwrap());
+            assert!((percent(line, "x1") - place(first[group])).abs() < 0.06);
+            assert!((percent(line, "x2") - place(last[group])).abs() < 0.06);
+            assert_eq!(number.text, rows[group]["count"].to_string());
+            assert!((percent(pill, "x") - place(first[group])).abs() < 0.06);
+        }
+        let groups = rows
+            .iter()
+            .filter(|row| row["level"] == name.to_uppercase())
+            .count();
+        let left_out = groups - links.len();
+        assert_eq!(
+            water.text.contains(&format!("{left_out} more in the list")),
+            left_out > 0
+        );
+        drawn += links.len();
+    }
+    assert!(drawn > rows.len() / 2, "{drawn}");
+
+    let mut tracks = elements
+        .iter()
+        .filter(|one| one.is("line", "run") && one.attribute("stroke-width").is_some());
     let mut widths: Vec<(u64, f64)> = Vec::new();
     for (at, row) in rows.iter().enumerate() {
-        let thread = threads.next().unwrap();
-        assert!((percent(thread, "x1") - place(first[at])).abs() < 0.06);
-        assert!((percent(thread, "x2") - place(last[at])).abs() < 0.06);
-        let width = thread.attribute("stroke-width").unwrap().parse().unwrap();
+        let track = tracks.next().unwrap();
+        assert!((percent(track, "x1") - place(first[at])).abs() < 0.06);
+        assert!((percent(track, "x2") - place(last[at])).abs() < 0.06);
+        let width = track.attribute("stroke-width").unwrap().parse().unwrap();
         widths.push((row["count"].as_u64().unwrap(), width));
     }
-    // More records, a thicker thread
+    // More records, a thicker track
     widths.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert!(
         widths.windows(2).all(|two| two[0].1 <= two[1].1),
         "{widths:?}"
     );
     assert!(widths[0].1 < widths.last().unwrap().1);
-    // The line of the comparison is at the same place in every row
+    // The line of the comparison is at the same place in the chart and in every row
     let cuts: Vec<f64> = elements
         .iter()
         .filter(|one| one.is("line", "cut"))
         .map(|cut| percent(cut, "x1"))
         .collect();
-    assert!(cuts.len() >= rows.len());
+    assert!(cuts.len() > rows.len());
     let cut = place(15.0 * 3600.0);
     assert!(cuts.iter().all(|at| (at - cut).abs() < 0.06), "{cuts:?}");
 
-    // Without a comparison there is no such line
-    assert!(!html(&["--all", SAMPLE]).contains("class=\"cut\""));
+    // What the comparison found is said in the list too
+    for (list, name) in [("new", "New"), ("gone", "Gone"), ("increased", "Increased")] {
+        let expected = report["comparison"][list]["rows"].as_array().unwrap().len();
+        let said = texts(&elements, "p", "change");
+        assert_eq!(said.iter().filter(|one| *one == name).count(), expected);
+    }
+
+    // Without a comparison there is none of it
+    let plain = html(&["--all", SAMPLE]);
+    assert!(!plain.contains("class=\"cut") && !plain.contains("class=\"change\""));
+}
+
+/// The top of the page: the number of severe records and of their groups, and the first rows.
+#[test]
+fn the_page_says_where_to_start() {
+    let first = |args: &[&str]| -> (String, Vec<String>) {
+        let elements = elements(&html(&[&["--lang", "en"], args].concat()));
+        let links = elements.iter().filter(|one| one.name == "li");
+        let lead = elements.iter().find(|one| one.is("p", "lead"));
+        let lead = lead.map(|one| one.text.clone()).unwrap_or_default();
+        (lead, links.map(|one| one.text.clone()).collect())
+    };
+    for args in [
+        &[SAMPLE][..],
+        &["--all", "--sort", "count", SAMPLE],
+        &["--top", "2", SAMPLE],
+    ] {
+        let (lead, links) = first(args);
+        let rows = &json(args)["patterns"]["rows"];
+        let rows = rows.as_array().unwrap();
+        assert_eq!(lead, "18 records at ERROR or above, in 7 groups.");
+        assert_eq!(links.len(), rows.len().min(3));
+        for (link, row) in links.iter().zip(rows) {
+            assert!(link.starts_with(row["level"].as_str().unwrap()), "{link}");
+            assert!(
+                link.contains(&format!(" {} record", row["count"])),
+                "{link}"
+            );
+            assert!(link.contains(row["pattern"].as_str().unwrap()), "{link}");
+        }
+    }
+    let calm = Log::new("calm", "[2026-10-24 10:00:00] local.INFO: Started\n");
+    let (lead, links) = first(&[&calm.path()]);
+    assert_eq!(
+        (lead.as_str(), links.len()),
+        ("No record is at ERROR or above.", 1)
+    );
+    let one = Log::new("one", "[2026-10-24 10:00:00] local.ERROR: Refused\n");
+    assert_eq!(
+        first(&[&one.path()]).0,
+        "1 record at ERROR or above, in 1 group."
+    );
+    let empty = Log::new("nothing", "");
+    assert_eq!(first(&[&empty.path()]), (String::new(), Vec::new()));
 }
 
 /// The story of the task: what appeared after a deploy at 15:00, and two errors with the same
@@ -512,14 +587,14 @@ fn the_spikes_have_the_measures_of_the_report() {
     assert!(row.text.trim_start().starts_with(&count), "{}", row.text);
     assert!(row.text.contains("OdemeServisi.php:64"), "{}", row.text);
 
-    // The thread is of the spike: six minutes of nine hours are one knot
-    let threads = found.iter().rev();
-    let mut threads = threads.filter(|one| one.attribute("stroke-width").is_some());
-    let thread = threads.next().unwrap();
-    assert!(
-        thread.is("line", "knot") && thread.is("line", "err"),
-        "{thread:?}"
-    );
+    // The track is of the spike: six minutes of nine hours
+    let mut tracks = found.iter().rev().filter(|one| one.is("line", "run"));
+    let track = tracks.next().unwrap();
+    let [start, end] = ["x1", "x2"].map(|name| -> f64 {
+        let value = track.attribute(name).unwrap();
+        value.strip_suffix('%').unwrap().parse().unwrap()
+    });
+    assert!((0.5..1.5).contains(&(end - start)), "{track:?}");
 
     // No spike, and a log too short to look for one
     let none = html(&["--lang", "en", "--spikes", "5", SAMPLE]);
@@ -648,9 +723,9 @@ fn log_text_is_only_text() {
     let known = [
         "html", "head", "meta", "title", "style", "body", "header", "div", "h1", "span", "label",
         "select", "option", "dl", "dt", "dd", "p", "main", "section", "h2", "h3", "table", "thead",
-        "tbody", "tr", "th", "td", "svg", "defs", "pattern", "path", "rect", "line", "a", "b",
-        "input", "button", "details", "summary", "code", "time", "wbr", "aside", "footer",
-        "script",
+        "tbody", "tr", "th", "td", "ol", "li", "svg", "text", "rect", "line", "a", "b", "i",
+        "input", "button", "kbd", "path", "details", "summary", "code", "time", "wbr", "aside",
+        "footer", "script",
     ];
     for element in &found {
         assert!(known.contains(&element.name.as_str()), "{element:?}");
@@ -727,17 +802,20 @@ fn controls_are_hidden_until_the_script_starts() {
             controls += 1;
         }
         // Hidden parts other than the controls: the text for a search without a result, the
-        // button of a long table and the panel for the details
+        // button of a long table, the panel for the details and, inside the controls, the chosen
+        // time and the word after copying
         if element.attribute("hidden").is_some() && !element.is(&element.name, "needs-js") {
-            let id = element.attribute("id").unwrap();
-            assert!(["no-match", "more", "panel"].contains(&id), "{id}");
+            let id = element.attribute("id").unwrap_or(&element.text);
+            assert!(
+                ["no-match", "more", "panel", "chosen-time", "Copied"].contains(&id),
+                "{id}"
+            );
         }
     }
-    assert_eq!(controls, 3);
+    assert_eq!(controls, 5);
     // The panel holds nothing of the report: the script copies one group into it
     let panel = texts(&found, "aside", "");
-    let words =
-        "Selected group No group is selected. Choose a pattern in the list to see its details.";
+    let words = "Selected groupCopyCopied No group is selected. Choose a pattern in the list to see its details.";
     assert_eq!(
         panel[0].split_whitespace().collect::<Vec<_>>().join(" "),
         words
@@ -748,12 +826,18 @@ fn controls_are_hidden_until_the_script_starts() {
         .map(|element| element.text.as_str())
         .collect();
     assert_eq!(sorted, ["Level"]);
-    // Every control has a label around it
-    for id in ["theme", "search", "level"] {
-        let label = format!(
-            "<{} id=\"{id}\"",
-            if id == "search" { "input" } else { "select" }
-        );
+    // Every control has a label around it or a name of its own
+    for (id, name) in [
+        ("from", "Start of the time range"),
+        ("to", "End of the time range"),
+        ("previous", "Previous group"),
+        ("next", "Next group"),
+    ] {
+        let mut same = found.iter().filter(|one| one.attribute("id") == Some(id));
+        assert_eq!(same.next().unwrap().attribute("aria-label"), Some(name));
+    }
+    for (id, element) in [("theme", "select"), ("search", "input")] {
+        let label = format!("<{element} id=\"{id}\"");
         let document = html(&["--lang", "en", SAMPLE]);
         let before = document.split_once(&label).unwrap().0;
         assert!(before.rfind("<label") > before.rfind("</label>"), "{id}");
@@ -842,6 +926,73 @@ fn html_cannot_be_used_with_the_interface_or_watching() {
 }
 
 /// The readable text of the English page has no Turkish left in it. The log is English.
+/// The memory has a section, a number at the top, and a mark on the groups it does not know.
+#[test]
+fn the_memory_marks_the_groups_seen_for_the_first_time() {
+    let known = "[2026-10-24 10:00:00] local.ERROR: Disk full\n";
+    let first_seen = "[2026-10-24 11:00:00] local.ERROR: Payment <b>declined</b>\n";
+    let log = Log::new("memory", known);
+    let path = log.path();
+    let memory = log.0.join("memory.json");
+    let memory = memory.to_str().unwrap();
+    let page = html(&["--memory", memory, &path]);
+    let titles = texts(&elements(&page), "h2", "");
+    let title = "Memory (memory.json): new file, no earlier report to compare with; saving 1 group";
+    assert!(titles.iter().any(|one| one == title), "{titles:?}");
+
+    fs::write(&path, format!("{known}{first_seen}")).unwrap();
+    let args = ["--memory", memory, "--memory-read-only", &path];
+    let page = html(&args);
+    // The directory of the file is not in the page
+    assert!(!page.contains(log.0.to_str().unwrap()));
+    let all = elements(&page);
+    let marked: Vec<&Element> = all
+        .iter()
+        .filter(|one| one.name == "tr" && one.attribute("data-change").is_some())
+        .collect();
+    assert_eq!(marked.len(), 1);
+    assert_eq!(marked[0].attribute("data-change"), Some("3"));
+    assert!(marked[0].text.contains("Payment <b>declined</b>"));
+    assert_eq!(texts(&all, "p", "change"), ["First seen"]);
+    let button = all
+        .iter()
+        .find(|one| one.name == "button" && one.attribute("data-change") == Some("3"));
+    assert_eq!(button.unwrap().text, "First seen 1");
+
+    // A group can be both new in the comparison and unknown to the memory
+    let page = html(&[&["--compare", "10:30"][..], &args].concat());
+    let all = elements(&page);
+    let marks: Vec<&str> = all
+        .iter()
+        .filter(|one| one.name == "tr")
+        .filter_map(|one| one.attribute("data-change"))
+        .collect();
+    assert_eq!(marks, ["2", "0 3"]);
+    assert_eq!(texts(&all, "p", "change"), ["Gone", "New · First seen"]);
+}
+
+/// Several files: their names, without directories, are in a section of their own.
+#[test]
+fn several_files_are_listed() {
+    let log = Log::new("files", "[2026-10-24 10:00:00] local.ERROR: One\n");
+    let two = log.0.join("<b>2.log");
+    // Windows does not allow < in a name
+    let two = if cfg!(windows) {
+        log.0.join("2.log")
+    } else {
+        two
+    };
+    fs::write(&two, "[2026-10-23 10:00:00] local.ERROR: Two\nmore\n").unwrap();
+    let page = html(&[&log.path(), two.to_str().unwrap()]);
+    assert!(!page.contains(log.0.to_str().unwrap()));
+    let all = elements(&page);
+    assert_eq!(texts(&all, "h1", ""), ["2 files"]);
+    let names: Vec<String> = texts(&all, "th", "pattern");
+    let first = two.file_name().unwrap().to_str().unwrap();
+    assert_eq!(names[names.len() - 2..], [first, "app.log"]);
+    assert!(texts(&all, "h2", "").contains(&"Files: 2".to_owned()));
+}
+
 #[test]
 fn the_english_page_is_english() {
     let mut log = String::new();
@@ -872,4 +1023,48 @@ fn the_english_page_is_english() {
             assert!(!page.text.contains(word), "{word}");
         }
     }
+}
+
+/// The buttons say how many groups they show, and only what the report has gets a button.
+#[test]
+fn the_filters_count_the_groups_of_the_report() {
+    let args = ["--lang", "en", "--all", "--compare", "15:00", SAMPLE];
+    let found = elements(&html(&args));
+    let count = |name: &str, value: &str| {
+        let rows = found.iter().filter(|one| one.name == "tr");
+        rows.filter(|row| row.attribute(name) == Some(value))
+            .count()
+    };
+    let buttons = |name: &str| -> Vec<(String, String)> {
+        let all = found.iter().filter(|one| one.name == "button");
+        all.filter_map(|one| Some((one.attribute(name)?.to_string(), one.text.clone())))
+            .collect()
+    };
+    let levels = buttons("data-level");
+    assert_eq!(levels.len(), 6);
+    for (value, text) in &levels {
+        let shown = text.rsplit(' ').next().unwrap();
+        assert_eq!(shown, count("data-level", value).to_string(), "{text}");
+    }
+    // Nothing has increased in the sample
+    let changes = buttons("data-change");
+    let names: Vec<&str> = changes.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(names, ["New 7", "Gone 10"]);
+    for (value, text) in &changes {
+        assert!(text.ends_with(&format!(" {}", count("data-change", value))));
+    }
+    // Without a comparison there is nothing to say about it
+    let plain = html(&["--lang", "en", "--all", SAMPLE]);
+    assert!(!plain.contains("data-change=\""));
+}
+
+/// One moment has no part to choose.
+#[test]
+fn one_moment_has_no_time_range() {
+    let log = Log::new(
+        "one-moment",
+        "[2026-10-24 10:00:00] production.ERROR: one\n",
+    );
+    let page = html(&[&log.path()]);
+    assert!(!page.contains("id=\"from\""));
 }
