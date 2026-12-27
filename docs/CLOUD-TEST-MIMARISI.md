@@ -106,7 +106,7 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
 | Yerel sohbet tek başına başlatabilir mi | Evet | Hayır, ölçülen: aşağıda |
 | Makine | 4 çekirdek, 16 GB | 4 çekirdek, 16 GB, 60 GB boş disk |
 | Maliyet | Açık depoda standart makineler ücretsiz | Abonelik kotasından düşer |
-| Kanıt | Deneme uçtan uca geçti (`duman-202612271804-62f52f`) | Yoklama oturumu açıldı ve makineyi raporladı; test betiği orada henüz koşmadı |
+| Kanıt | Deneme uçtan uca geçti (`duman-202612271804-62f52f`) | Yoklama oturumu çalıştı; test (`duman-202612271805-f2c2cf`) sonucunu gönderemediği için başarısız oldu |
 
 Claude Cloud asıl istenen yoldu. 27 Aralık 2026'da görülen engeller:
 
@@ -116,7 +116,10 @@ Claude Cloud asıl istenen yoldu. 27 Aralık 2026'da görülen engeller:
 - Bir bildirimle uyanan sohbet yeni bulut oturumu başlatamıyor; yalnızca kullanıcının tıklayacağı bir kart
   bırakabiliyor.
 
-Son iki engel, testlerin kullanıcı beklemeden başlamasını önler. `yeni … --claude` aynı testi bir Claude
+- Oturum depoyu okuyabiliyor ama yazamıyor: sonuç dalına gönderim 403 ile reddedildi. Bunun için Claude
+  GitHub uygulamasının depoya kurulması gerekiyor. Bu bir yetkilendirmedir, kararı depo sahibinindir.
+
+Yazma yetkisi verilse bile ikinci ve üçüncü engel, testlerin kullanıcı beklemeden başlamasını önler. `yeni … --claude` aynı testi bir Claude
 Cloud oturumunun çalıştıracağı komut olarak yazdırır; kayıt, takip ve doğrulama aynıdır.
 
 ## Kullanılan Claude Code özellikleri
