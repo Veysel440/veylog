@@ -63,6 +63,16 @@ gider: başlık, devam ya da yetim.
   mesajın parçasıdır, bağlam sondaki nesnedir. Monolog boş bağlamı ve eki `[]` diye yazıyorsa
   (`ignoreEmptyContextAndExtra` kapalıyken) mesajın sonundaki `[]`'lar atılır; yoksa aynı mesaj
   bağlamlı ve bağlamsız haliyle iki kalıba bölünürdü.
+- Bağlam bir liste de olabilir: `Log::info('Giriş', ['ali'])` → `Giriş ["ali"] []`. Köşeli
+  parantez dürüst mesajlarda da olağan olduğu için liste yalnızca Monolog'un `BAĞLAM EK`
+  ikilisinin ilk yarısıysa bağlam sayılır: geçerli bir JSON dizisidir, ardından yalnızca boş
+  ek (`["ali"] []`) ya da bir nesne (`["ali"] {"uid":"ab"}`) gelir ve satır onunla biter.
+  Boş ekten önceki listede en az bir metin, sayı ya da nesne; nesneden önceki listede en az
+  bir metin ya da nesne bulunmalıdır (`Sipariş [12] {"id":5}` satırında `[12]` mesajındır).
+  Nesneden sonra satır boşlukla bitiyorsa liste mesajda kalır: Laravel'in varsayılan
+  biçimlendiricisi boş eki yazmaz ama önündeki boşluğu yazar, demek ki nesne bağlamın
+  kendisidir. `Undefined index [foo]`, `Allowed: [GET, POST]` ve tek başına duran
+  `values [1, 2]` kesilmez.
 
 ## JSON satırları
 
@@ -308,6 +318,53 @@ ile başlayan bir yol ancak bir dosya uzantısıyla bitiyorsa maskelenir
 (`/var/www/magaza/app/X.php`): böylece `GET /api/urunler/15` gibi URL yolları kalıpta kalır.
 Uzantıdan sonra yol sürmemelidir: `GET /api/v1.2/urunler` de bir URL yoludur.
 
+### Gizli veriler
+
+Parola, jeton ve anahtarlar `<GIZLI>` olur; bunun için seçenek gerekmez. Metin soldan sağa bir kez
+okunur ve şunlar aranır:
+
+- URL'deki kullanıcı bilgisi: `mysql://app:parola@db/shop` (tamamı zaten `<URL>` değilse).
+- Gizli bir adın değeri: `password=`, `"api_key":"…"`, `'token' => '…'`, `DB_PASSWORD=`,
+  `laravel_session=`; adın sonuna bakılır. İki noktadan, `Bearer` ve `Basic`ten sonra tırnaksız
+  bir metin ancak anahtara benziyorsa (rakam, karışık harf) gizlenir: `Invalid token: expected
+  string` ve `Bearer token missing` birer cümledir. `şifre: kiraz` bu yüzden kalır.
+- Bilinen bir önekle başlayan anahtarlar (`sk_live_`, `ghp_`, `AKIA`…), harfi ve rakamı karışık uzun
+  metinler, en az 32 onaltılık rakam.
+- Yalnızca örneklerde: IBAN ve kart numarası. Kalıpta rakamları zaten maskelenir.
+
+Örnek mesaj ve değerler de bu taramadan geçer. Biçime bakan her tarama gibi eksik kalabilir:
+sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
+
+### Güvenli rapor
+
+`--guvenli` ters yoldan gider: gizli olanı tanımaya çalışmaz, zararsız olduğu bilinen kalır. Programda
+sabit bir kelime listesi vardır (`src/safe.rs`). Maskelenmiş mesajın bir belirteci ancak bütün
+parçaları bu listede, bir yer tutucu ya da ASCII noktalama ise yazılır; öteki her belirteç `<*>` olur,
+yan yana olanlar tek `<*>`. PHP'nin ve Laravel'in kendi istisna sınıfları kalır, ötekilerin ve
+dosyaların yerine numara yazılır (`<CLASS-1>`, `<FILE-1>`).
+
+```text
+Payment failed for Ayşe Yılmaz, card visa-4242   →  Payment failed for <*> card <*>
+```
+
+Bunun üç sonucu ispatlanır (ispatlar `src/safe.rs`'in başında, İngilizce):
+
+1. **Sözlük:** raporda logdan gelen her parça listedeki bir kelime, bir yer tutucu ya da
+   noktalamadır.
+2. **Rapora kadar geçerlidir:** Drain metni yalnızca boşluktan ve noktalamadan böler; kalıp, değer ve
+   örnekte de listede olmayan bir parça oluşamaz.
+3. **Bağımsızlık:** zamanları, seviyeleri, satır sayıları, bilinen kelimeleri ve hangi kayıtların
+   aynı sınıf ile yeri paylaştığı aynı olan iki log bayt bayt aynı raporu verir. Rapora bakan biri
+   gizlenen metnin ne olduğunu bu yüzden hesapla da bulamaz.
+
+`tests/safe.rs` üçüncüyü derlenmiş programla dener: listede olmayan her şeyi değiştirilmiş üç logun
+raporları sekiz biçimde karşılaştırılır.
+
+**Güvenceye almadıkları:** yalnızca listedeki kelimelerden oluşan bir parola (`user-test-error`),
+önünde `password=` gibi bir ad yoksa kalır. Zamanlar, seviyeler, adetler ve kaç farklı değer olduğu
+rapordadır. Logun dosya adı (klasörü değil) ve `--maskele` ile verilen adlar da yazılır; onları siz
+seçersiniz. İspat programın bu kuralı içindir; testler onu denetler ama her girdiyi deneyemez.
+
 ### Kendi kurallarınız
 
 Uygulamaya özgü değerleri (`SP-1042` gibi bir sipariş numarası, `TR-KDK-8841` gibi bir kod) veylog
@@ -423,7 +480,8 @@ Birleşmenin üç sınırı vardır:
 
 Kalıptaki `<*>` içeride boşluk içeren bir işaretle tutulur; belirteçler boşluklardan
 bölündüğü için mesajdaki hiçbir kelimeyle karışmaz. Mesajda yazılı bir `<*>` bu yüzden
-sıradan bir kelimedir ve birebir aynı mesajlar birleşir. Karışsaydı her biri ayrı bir küme
+sıradan bir kelimedir ve birebir aynı mesajlar birleşir; hafıza dosyası da ikisini ayrı tutar
+([hafıza](cikti-bicimleri.md#hafıza)). Karışsaydı her biri ayrı bir küme
 açar, 20 bin satırlık bir log yaklaşık 10 saniye sürerdi.
 
 **Kalıbın metni.** Kümeleme bütün belirteçleri karşılaştırır, ama raporda `<*>` belirtecin
@@ -960,8 +1018,9 @@ Her satıra şu bilgiler eklenir:
   yayılan logda yıl da (`2025-07-23 08:37:53`) gösterilir. Zamanlar metin olarak değil tarih
   olarak karşılaştırılır; aynı logdaki iki zaman biçimi (`2026-10-24 10:00:00` ve
   `2026-10-24T09:00:00+00:00`) doğru sıralanır.
-- **örnek:** satırdaki ilk kaydın maskelenmemiş mesajı; `<SAYI>` ve `<*>`'ın arkasındaki
-  gerçek değerleri gösterir. Kalıp ham mesajla aynıysa gösterilmez.
+- **örnek:** satırdaki ilk kaydın mesajı; `<SAYI>` ve `<*>`'ın arkasındaki gerçek değerleri
+  gösterir. Yalnızca [gizli veriler](#gizli-veriler) ve `--maskele`'nin gizledikleri örnekte de
+  maskelidir. Kalıp örnekle aynıysa gösterilmez.
 - **değerler:** kalıptaki her `<*>` konumunun satırdaki kayıtlarda aldığı en sık beş değer,
   adetleriyle; kalanı `+N başka` (N: listelenmeyen farklı değer sayısı). Adetler alt
   grupların adetlerinin toplamıdır; eşit adette logda önce görülen önce. Birden çok `<*>`
@@ -1318,9 +1377,19 @@ Metin, Markdown ve HTML çıktısı bu yüzden logdan ve dosya adından gelen he
   karakter yine tek karakter kalır; tablonun hizası bozulmaz.
 - DEL (U+007F) → ␡. C1 karakterlerinin (U+0080–U+009F) sembolü yoktur, `\u{9b}` diye
   yazılır; VTE tabanlı terminaller, kitty ve WezTerm bunları da komut olarak okur.
+- Görünmeyen ve yazının yönünü değiştiren Unicode karakterleri `\u{202e}` diye yazılır:
+  Unicode 16.0'ın Biçim (`Cf`) kategorisi ile `Default_Ignorable_Code_Point` özelliğindeki
+  bütün karakterler, U+2028 ve U+2029. Yön denetimi bir mesajı başka bir mesaj gibi gösterir;
+  sıfır genişlikli karakterler ve boş görünen dolgu harfleri (U+200B, U+3164) iki farklı metni
+  aynı gösterir; etiket karakterleri (U+E0000–U+E007F) ve biçim seçiciler görünmeyen bir
+  metnin tamamını taşıyabilir. Emoji ve bazı yazılar için iki istisna vardır:
+  - ZWJ ve ZWNJ (U+200D, U+200C) hiç kaçılmaz; `👩‍💻` tek bir simge kalır.
+  - U+FE0F yalnızca bir emojinin hemen ardında (`⚠️`) ve tuş dizisinde (`1️⃣`) olduğu gibi
+    kalır: dürüst loglarda orada görülür. Bir harfin, rakamın ya da başka bir seçicinin
+    ardında hiçbir şey değiştirmez, yalnızca saklanır; orada kaçılır.
 - Kullanıcının yazdığı argümanları geri yazan hata mesajları da aynı temizlikten geçer.
-- JSON'da veri kaybı yoktur: ham mesaj kaçışlarıyla eksiksiz yazılır (`\u001b`), okuyan
-  program aslını alır.
+- JSON'da veri kaybı yoktur: ham mesaj kaçışlarıyla eksiksiz yazılır (`\u001b`, `\u202e`),
+  okuyan program aslını alır.
 
 Bu bilinen bir açık sınıfıdır ([CWE-150](https://cwe.mitre.org/data/definitions/150.html)).
 Terminal emülatörlerinde bu yolla bulunan açıklar için

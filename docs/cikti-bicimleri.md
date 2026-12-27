@@ -162,8 +162,14 @@ Yalnızca birden çok dosya okunduysa vardır; dosyalar okundukları sıradadır
 
 ### Maskeler
 
-`--maskele` verildiyse `patterns.masks`, kuralları yazıldıkları gibi taşır:
-`"masks": ["ORDER=SP-[0-9]+"]`. Verilmediyse alan yoktur.
+`--maskele` verildiyse `patterns.masks` kuralların adlarını taşır: `"masks": ["ORDER"]`. Desenleri
+yazılmaz: gizlenen değerin kendisi desende geçebilir. Verilmediyse alan yoktur.
+
+### Güvenli rapor
+
+`--guvenli` verildiyse belgede `"safe": true` vardır; verilmediyse alan yoktur. O zaman dosya
+adlarının klasörü yazılmaz, sınıf ve dosya yerine `<CLASS-1>`, `<FILE-1>` yazılır, fonksiyon ve
+satır `null`'dır ([neyi güvenceye alır](nasil-calisir.md#güvenli-rapor)).
 
 ### Hafıza
 
@@ -183,6 +189,13 @@ Yalnızca `--hafiza` ile vardır.
 - `seen_groups` ve `unseen_groups`: önceden bilinen gruplardan bu raporda görülenler ve
   görülmeyenler. İlk kez görülenler ikisinde de yoktur.
 - `first_seen.rows` tablo satırlarıyla aynı alanları taşır; `--ilk` onlara da uygulanır.
+
+Hafıza dosyasının kendisi de JSON'dur. `groups` içindeki `pattern` kalıbın metni, `wildcards`
+kalıptaki jokerlerin başladıkları baytlardır (0'dan, UTF-8). Listede olmayan bir `<*>` mesajda
+yazılıdır ve yalnızca kendisiyle eşleşir; joker yoksa alan da yoktur. Alanın hiç olmadığı eski
+dosyalar okunur, ama `<*>`ları düz metin sayılır: aynı kalıp bilinir, özel bir hali
+(`Kuyruk durdu: <*>` biliniyorken `Kuyruk durdu: emails`) kalıp yeniden kaydedilene kadar ilk kez
+görülmüş sayılabilir.
 
 ### Saat dilimi
 
@@ -368,8 +381,10 @@ bağımlılıklarını 5 paketten 15'e çıkarırdı; yalnızca serde_json bile 
   ve özyinelemeli olarak yazılır. Nesnelerin alanları eklendikleri sırayla yazılır.
 - Metinlerde `"` ve `\` kaçılır; kontrol karakterleri `\n`, `\t` gibi kısa biçimleriyle ya da
   `\u001b` olarak yazılır. RFC'nin zorunlu tuttuğu U+0000–U+001F'ye ek olarak DEL ve C1
-  karakterleri de kaçılır; böylece JSON doğrudan terminale yazıldığında da güvenlidir. Türkçe
-  harfler olduğu gibi kalır.
+  karakterleri de kaçılır; böylece JSON doğrudan terminale yazıldığında da güvenlidir.
+  Görünmeyen Unicode karakterleri de öteki biçimlerdeki kuralla
+  ([terminal güvenliği](nasil-calisir.md#terminal-güvenliği)) kaçılır: `\u202e`, U+FFFF'in
+  üstündekiler vekil çiftiyle `\udb40\udc41`. Türkçe harfler olduğu gibi kalır.
 - NaN ve sonsuz JSON'da olmadığı için `null` yazılır.
 
 Testler çıktıyı [serde_json](https://crates.io/crates/serde_json) ile ayrıştırarak denetler:
@@ -390,8 +405,8 @@ $ veylog --bicim markdown --ilk 2 ornekler/laravel.log
 
 | Adet | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---|---|---|---|---|---|---|
-| 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` RedisException |
-| 6 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` ConnectionException |
+| 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` `RedisException` |
+| 6 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` |
 
 … 22 satır daha; tümünü görmek için `--hepsi`
 ```
@@ -402,7 +417,7 @@ yazılır: `6 (16:10–16:20)`. `Değerler` sütunu kalıptaki `<*>` konumların
 taşır, her değer kod olarak: `` `giriş` ×8, `çıkış` ×1 ``; birden çok `<*>` varsa konum
 sırasıyla (`` 2: `ahmet` ×4; 4: `giriş` ×5 ``). Kalıpta `<*>` yoksa hücre boştur.
 
-Markdown'da logdan gelen metin için üç tuzak var; üçü de GitHub'ın ayrıştırıcısıyla
+Markdown'da logdan gelen metin için dört tuzak var; ilk üçü GitHub'ın ayrıştırıcısıyla
 ([cmark-gfm](https://github.com/github/cmark-gfm)) denendi:
 
 - `<SAYI>`, `<IP>` gibi yer tutucular düz metin olsa HTML etiketi sanılıp silinir. Bu yüzden
@@ -415,6 +430,10 @@ Markdown'da logdan gelen metin için üç tuzak var; üçü de GitHub'ın ayrı�
 - `|` tabloda sütun ayırıcıdır, kodun içinde bile; hücrelerde `\|` yazılır. Bu kaçış yalnızca
   tabloda geçerlidir: tablo dışında `\|` ters bölüyle birlikte görünür. Bu yüzden başlıktaki
   dosya adında yapılmaz.
+- Düz metindeki `@ad` GitHub'da o kişiye bildirim gönderir, `#12` başka bir issue'ya bağlanır.
+  İstisna sınıfının adı da logdan gelir ve uydurulabilir (`@octocat`, `__Foo__`); bu yüzden o
+  da kod olarak yazılır. Kural: logdan ya da komut satırından gelen hiçbir metin (kalıp,
+  örnek, değer, yol, metot, sınıf, dosya ve hafıza dosyası adı) kod dışında yazılmaz.
 
 Ayrıca CR, Markdown'da da satır sonudur ve tablonun satırını ikiye böler; kontrol
 karakterleri bu yüzden önce sembollere çevrilir
@@ -484,7 +503,8 @@ klasörü (yalnızca adı yazılır), proje kökünün dışındaki klasörler (
 karşılığında HTML, Markdown'daki `Örnek` ve `Değerler` sütunlarını taşımaz.
 
 Maskeleme anonimleştirme değildir. Kalıpta kalan bir ad, sınıf ve dosya adları ya da
-tablo adları kurumunuza ait bilgi olabilir; paylaşmadan önce raporu okuyun.
+tablo adları kurumunuza ait bilgi olabilir. Kurum dışına verilecek bir rapor için `--guvenli`
+vardır ([güvenli rapor](nasil-calisir.md#güvenli-rapor)).
 
 Logdan gelen her metin HTML için kaçırılır, kontrol ve yön değiştiren karakterler görünür
 sembollere çevrilir. Belgenin içerik güvenlik politikası (`Content-Security-Policy`) yalnızca

@@ -233,6 +233,7 @@ veylog [OPTIONS] <log-file>
 | `--timezone <zone>` | Show times in this time zone: `+03:00`, `-05:30`, `Z` (UTC). Records that carry a time zone are converted to it. | first zone in the log |
 | `--pattern <pattern>` | Format of a line that starts a record: a Monolog format string (`"%datetime% [%level_name%] %message% %context%"`) or a regular expression with named groups. | Laravel's format |
 | `--mask <NAME=REGEX>` | Also replace what this regular expression matches with `<NAME>`, so that messages differing only there form one pattern. With a group only the group is replaced. Can be repeated. | |
+| `--safe` | A report to share: only the words on the program's own list are written from the log, everything else becomes `<*>`; files and the application's classes are numbered. Cannot be combined with `--memory`, `--watch` or `--tui`. | |
 | `--time-format <format>` | Format of the timestamp, as a PHP `date()` string: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` or ISO 8601 |
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
 | `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`), `spike` (needs `--spikes`) or `first-seen` (needs `--memory`). Cannot be combined with `--watch`. | |
@@ -275,6 +276,9 @@ veylog "storage/logs/laravel-2026-10-*.log"
 
 # Order numbers such as SP-1042 are this application's own: make them a placeholder too
 veylog --mask 'ORDER=SP-[0-9]+' storage/logs/laravel.log
+
+# A report for somebody outside: no names, values, files or classes of the application
+veylog --safe --format html storage/logs/laravel.log > report.html
 
 # Which errors were never seen before? The file remembers them between runs
 veylog --memory veylog-memory.json storage/logs/laravel.log
@@ -344,7 +348,7 @@ these names:
 | `--level` | `--seviye` | `--lang` | `--dil` |
 | `--fail-on new`, `increased`, `spike`, `first-seen` | `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez` | `--tui` | `--arayuz` |
 | `--memory` | `--hafiza` | `--memory-read-only` | `--hafiza-salt-okunur` |
-| `--mask` | `--maskele` | | |
+| `--mask` | `--maskele` | `--safe` | `--guvenli` |
 
 ### Filters
 
@@ -828,6 +832,8 @@ cargo test
 - Records without a time zone (Laravel's default format) are taken to be in the report's time
   zone; `--timezone` cannot change their times.
 - Spike detection ignores daily cycles, which is why only WARNING and above are considered.
+- Passwords and tokens are recognized by their shape or the name before them; one that looks like an
+  ordinary word stays. `--safe` writes only known words instead.
 - `--watch` follows one file; other reports can read several (`veylog "laravel-*.log"`).
 
 The full list is in [limitations](docs/sinirlamalar.md) (in Turkish).
@@ -864,6 +870,8 @@ src/
 ├── json_okuyucu.rs  dependency-free JSON reader for Monolog's JSON lines
 ├── metin.rs         fast splitting of text at a short separator
 ├── mask.rs          replaces variables with placeholders: <NUM>, <IP>, <PATH>...
+├── secrets.rs       passwords, tokens and keys of known shapes: <SECRET>
+├── safe.rs          --safe: the list of words that may stay, and proofs of what that guarantees
 ├── drain/           Drain: extracts patterns from masked messages
 │   ├── mod.rs       the tree, the clusterer with its cache and the second pass; settings
 │   ├── cluster.rs   a cluster: origin message, wildcard spans, count, pattern text
@@ -887,6 +895,7 @@ src/
     ├── report.js    search, filters, order, copying and theme of the page
     └── style.css    dark and light theme, small screens, print
 tests/cli.rs         end-to-end tests that run the compiled binary
+tests/safe.rs        what must not leave the log: secrets, and everything unknown with --safe
 tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
 tests/tui.rs         the interface in a real (pseudo) terminal, on Unix
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt

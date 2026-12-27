@@ -17,12 +17,39 @@ All notable changes to this project are documented in this file. The format is b
   across two files. JSON has `files` only then; a report of one file does not change.
 - `--mask <NAME=REGEX>` (`--maskele`): your own masking rules, for values only your application
   has: `--mask 'ORDER=SP-[0-9]+'`. JSON has `patterns.masks` only then.
+- `--safe` (`--guvenli`): a report to share. Only the words on a fixed list in the program are written
+  from the log, everything else becomes `<*>`; files and the application's own classes are numbered
+  (`<FILE-1>`, `<CLASS-1>`). What this guarantees, with proofs, and what it does not is in
+  `src/safe.rs`. JSON has `"safe": true` only then. Cannot be used with `--memory`, `--watch` or
+  `--tui`.
 - Accuracy Lab: `loghub_scores` measures GA, FGA, PA and FTA on Loghub data that you download
   yourself. On the 14 sets of 2,000 records the averages are 0.857, 0.830, 0.716 and 0.662
   (`docs/accuracy-lab.md`, with what goes wrong).
 
+### Security
+
+- Secrets of known shapes become `<SECRET>` in patterns, values and samples, in every format and
+  without an option: passwords in URLs, values after names such as `password`, `token` or `api_key`,
+  `Bearer` and `Basic`, keys with a known prefix (`sk_live_`, `ghp_`, `AKIA`...), long random texts; in
+  samples also IBANs and card numbers. A list of shapes misses the secret that looks like nothing:
+  for a report that leaves your company use `--safe`.
+- Samples have what `--mask` hides as a placeholder too, and neither JSON nor the memory file has the
+  regular expressions of `--mask` anymore, only their names (the file also a hash of the rule).
+- A list as context (`Log::info('Login', ['ali'])`) no longer gets into the pattern where the
+  formatter also writes the extra part.
+- Invisible characters and those that change the direction of text are escaped in every format, all
+  of them and not only the best known. In Markdown exception classes are code: a made-up class
+  name such as `@someone` no longer notifies anybody on GitHub.
+- A `<*>` written in a message is only text for `--memory`: nobody can make later errors count as
+  known by logging one.
+- Logs written to slow veylog down no longer do: very long closure names took 946 MB and more for a
+  log of 0.26 MB, thousands of parentheses in a token 3.3 s, comparing with a memory file of 50,000
+  groups 11 minutes. Now the first two take 0.2 s or less, the memory file about one.
+
 ### Changed
 
+- 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5. Ordinary logs
+  take 0.01 to 0.07 s longer per 100,000 records, for the search for secrets.
 - A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of
   `Login <*> ok`, `Undefined array key "<*>"` instead of `Undefined array key <*>`. The listed
   values are without it: `price` instead of `"price"`. This changes `pattern` and `variables` in JSON

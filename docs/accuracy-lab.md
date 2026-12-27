@@ -456,6 +456,38 @@ These scores are measured on the data that showed the mistakes, so they say less
 logs than the first ones did. The rules are general and there are no settings per set, but a
 number for unseen logs needs unseen logs (the full Loghub-2.0 sets, for example).
 
+### Logs the rules had not seen
+
+Eight more sets were scored before any rule was touched again, with the program before the rules
+above (commit `6cb61a8`) and after them (`4fcec32`). Nobody looked at their lines, only at these
+numbers, and no rule was changed because of them. The two of 2,000 records are Android and Windows
+(`2k_dataset`); the six large ones are from Loghub-2.0, 642,873 records together, and are other
+records of systems whose small sets had been seen.
+
+| Data | GA | FGA | PA | FTA |
+|---|---:|---:|---:|---:|
+| Android, Windows: before | 0.653 | 0.783 | 0.257 | 0.480 |
+| Android, Windows: after | 0.685 | 0.827 | 0.611 | 0.636 |
+| Six large sets: before | 0.914 | 0.863 | 0.498 | 0.559 |
+| Six large sets: after | 0.944 | 0.883 | 0.642 | 0.588 |
+
+So the rules help on logs they were not made for, but less than on the 14 sets: GA of 0.685 instead of 0.857.
+The first number is the one to expect from an unknown system. Three values fell a little: Linux FTA
+0.472 → 0.465, Mac FGA 0.846 → 0.845, Zookeeper PA 0.537 → 0.515.
+
+| Data set | Records | Labeled | Found | GA | FGA | PA | FTA |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Android_2k | 2000 | 158 | 156 | 0.680 | 0.803 | 0.545 | 0.580 |
+| Windows_2k | 2000 | 50 | 51 | 0.690 | 0.851 | 0.676 | 0.693 |
+| Apache | 51978 | 29 | 30 | 0.997 | 0.949 | 0.863 | 0.678 |
+| Hadoop | 179993 | 236 | 243 | 0.954 | 0.944 | 0.819 | 0.672 |
+| HealthApp | 212394 | 156 | 152 | 0.974 | 0.864 | 0.493 | 0.675 |
+| Linux | 23921 | 338 | 406 | 0.841 | 0.828 | 0.551 | 0.465 |
+| Mac | 100314 | 626 | 623 | 0.905 | 0.845 | 0.609 | 0.447 |
+| Zookeeper | 74273 | 89 | 77 | 0.994 | 0.867 | 0.515 | 0.590 |
+
+Masking secrets and the bounds against slow logs, added afterwards, changed none of the averages.
+
 ### What is still different
 
 - **Proxifier, 8 events in 17 patterns.** `13155 bytes (12.8 KB) sent` has more tokens than

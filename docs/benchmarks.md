@@ -366,6 +366,29 @@ What is left on such a log, by timers at 400,000 records: 1.8 s reading and the 
 second pass, the rest the report. The second pass cannot be limited to some message lengths:
 variable positions were found in all of them.
 
+### No comparison without a common word, and a search for secrets
+
+A message of ever new words was compared with every cluster of its leaf, and each comparison failed for
+want of a common word. `Probe::candidates` now leaves those clusters out before comparing; the proof
+that this changes no result is in its documentation, and a test compares both ways. In the same
+change every message is searched for secrets (`src/secrets.rs`), which costs time.
+
+Processor time, release build, pinned to one core, best of 1 to 5 runs, before and after:
+
+| Log | Before | After |
+|---|---:|---:|
+| 10,000 records, every word new | 5.47 s | 0.17 s |
+| 100,000 records, a new value in each | 2.77 s | 1.03 s |
+| high_cardinality, 100,000 | 1.42 s | 1.50 s |
+| high_cardinality, 400,000 | 6.94 s | 7.48 s |
+| realistic, 100,000 | 0.27 s | 0.34 s |
+| repeated, 100,000 | 0.23 s | 0.25 s |
+| long_messages, 20,000 (17 MB of SQL) | 0.08 s | 0.13 s |
+| stack_traces, 5,000 | 0.17 s | 0.16 s |
+
+Without pinning the same program took 0.9 or 2.5 s on this processor, depending on which kind of core
+it ran on; such numbers were not used.
+
 ## Evaluated and rejected
 
 Optimizations that were implemented, measured on the baseline above and dropped because the

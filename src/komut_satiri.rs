@@ -461,6 +461,19 @@ where
             return Err(SecenekHatasi::Celisen("--son", "--bitis"));
         }
     }
+    if rapor.guvenli {
+        // Dosyaların ve sınıfların numaraları her raporda baştan verilir: iki raporun numaraları
+        // karşılaştırılamaz. Arayüz ve izleme ise raporu paylaşılacak bir dosyaya yazmaz
+        for (verildi, ad) in [
+            (hafiza.is_some(), "--hafiza"),
+            (izle, "--izle"),
+            (arayuz, "--arayuz"),
+        ] {
+            if verildi {
+                return Err(SecenekHatasi::Celisen("--guvenli", ad));
+            }
+        }
+    }
     rapor.satir_bicimi = match &desen {
         Some((ad, deger)) => SatirBicimi::new(Some(deger), zaman_bicimi)
             .map_err(|hata| gecersiz(ad, deger, hata.to_string()))?,
@@ -651,6 +664,10 @@ fn secenek_isle(
             let kural = CustomMask::parse(&deger)
                 .map_err(|hata| gecersiz(ad, &deger, maske_hatasi(&hata)))?;
             durum.maskeler.push(kural);
+        }
+        "--guvenli" | "--safe" => {
+            deger_almaz(ad, bitisik)?;
+            durum.rapor.guvenli = true;
         }
         "-n" | "--ilk" | "--top" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
@@ -863,6 +880,10 @@ Options:
                           ORDER=SP-[0-9]+. With a group only the group is replaced:
                           REF=ref=(\\w+). Can be repeated. Runs after URLs, paths, emails,
                           IPs, UUIDs and times are masked, and before numbers are.
+      --safe              A report to share: only the words on the program's own list are
+                          written from the log, everything else becomes <*>; files and
+                          the application's classes are numbered. Cannot be used with
+                          --memory, --watch or --tui.
 
 Log format (default: Laravel's; Monolog's JSON lines are always read):
       --pattern <pattern> Format of a line that starts a record: a Monolog format string
@@ -997,6 +1018,10 @@ Seçenekler:
                           grup varsa yalnızca grup değişir: REF=ref=(\\w+). Yinelenebilir.
                           URL, yol, e-posta, IP, UUID ve zamanlar maskelendikten sonra,
                           sayılardan önce uygulanır.
+      --guvenli           Paylaşılabilir rapor: logdan yalnızca programın listesindeki
+                          kelimeler yazılır, öteki her şey <*> olur; dosyalar ve
+                          uygulamanın sınıfları numarayla yazılır. --hafiza, --izle ve
+                          --arayuz ile kullanılamaz.
 
 Log biçimi (verilmezse Laravel'inki; Monolog'un JSON satırları her zaman okunur):
       --desen <desen>     Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi

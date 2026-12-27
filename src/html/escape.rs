@@ -20,8 +20,8 @@ pub fn text<'a>(text: impl Into<Cow<'a, str>>) -> Text<'a> {
     Text(text.into())
 }
 
-/// Text from the log or from the command line: control characters and the characters that change
-/// the direction of text become visible first, as in the other formats.
+/// Text from the log or from the command line: control characters, invisible characters and the
+/// characters that change the direction of text become visible first, as in the other formats.
 pub fn untrusted(text: &str) -> Text<'_> {
     Text(gorunur(text))
 }

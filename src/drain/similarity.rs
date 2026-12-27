@@ -236,6 +236,8 @@ pub(super) struct Probe {
     /// Has the token a digit or a code-like shape, or is the position variable in the leaf?
     /// Whatever the pattern has there, no other difference is a variable one (`compare`).
     variable: Vec<bool>,
+    /// Has every token a digit?
+    all_digits: bool,
 }
 
 impl Probe {
@@ -256,6 +258,8 @@ impl Probe {
                         || shapes.shape(i).is_code()
                 })
                 .collect(),
+            all_digits: (tokens.iter().enumerate())
+                .all(|(i, token)| has_digit_at(message_digits, i, token)),
         }
     }
 
@@ -273,6 +277,14 @@ impl Probe {
     /// the E − e positions whose marks are equal by chance adds at most one to v, so
     /// v ≤ W + (E − e). Passing needs e ≥ t·(n − v), hence E ≥ t·(n − W) + (1 − t)·(E − e), and
     /// with t ≤ 1 at least t·(n − W): what `may_pass` checks with nothing left to look at.
+    ///
+    /// That bound is 0 when every position is variable, and then it leaves out nothing: with
+    /// messages of ever new words every cluster of the leaf would be compared, only to be refused
+    /// for want of a common word. So the foothold of `passes_threshold` is a second bound: with
+    /// t > 0, E ≥ 1 unless every token of the message has a digit. Proof: a comparison passes in
+    /// one of four ways. With a common word e ≥ 1; the second way asks for e > 0; the third needs
+    /// n digit differences, each with a digit on the message's side; the fourth is t ≤ 0. Without
+    /// the flexible threshold passing needs e ≥ t·n > 0. And E ≥ e.
     pub(super) fn candidates(&self, settings: &Settings, marks: &Marks) -> BinaryHeap<Candidate> {
         // For each row, the positions with equal marks, and the variable ones among them
         let mut equal = vec![0_u16; marks.rows()];
@@ -293,7 +305,8 @@ impl Probe {
         let needed = self.needed(settings);
         let variable = needed.len() - 1;
         // With every variable position different, the fewest are needed
-        let fewest = needed[variable];
+        let foothold = settings.similarity_threshold > 0.0 && !self.all_digits;
+        let fewest = needed[variable].max(u32::from(foothold));
         let found: Vec<Candidate> = equal
             .iter()
             .zip(&equal_variable)

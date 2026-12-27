@@ -1,0 +1,269 @@
+//! What must not leave the log: secrets in any report, and in a safe report (`--safe`) everything
+//! that is not on the program's list of words. The program is really run, and everything it
+//! writes is looked at.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, Output};
+
+/// Every form of output, in both languages, with the sections that are only written on request.
+const FORMATS: [&[&str]; 8] = [
+    &["--all"],
+    &["--all", "--lang", "tr"],
+    &["--all", "--format", "json"],
+    &["--all", "--format", "markdown"],
+    &["--all", "--format", "html"],
+    &["--all", "--format", "html", "--lang", "tr"],
+    &[
+        "--all",
+        "--format",
+        "json",
+        "--compare",
+        "10:20",
+        "--spikes",
+        "1",
+    ],
+    &[
+        "--all",
+        "--format",
+        "markdown",
+        "--compare",
+        "10:20",
+        "--spikes",
+        "1",
+    ],
+];
+
+/// A folder of the test's own, deleted at the end.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let path = std::env::temp_dir().join(format!("veylog-safe-{}-{name}", process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Folder(path)
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn veylog(options: &[&str], log: &Path) -> Output {
+    let output = Command::new(env!("CARGO_BIN_EXE_veylog"))
+        .env_remove("VEYLOG_LANG")
+        .env_remove("VEYLOG_DIL")
+        .args(options)
+        .arg(log)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{options:?}: {output:?}");
+    output
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// A log in which everything that is not on the list comes from `slot`: the words of messages
+/// (`free`, one for each place), and the names of folders, files, classes and functions, where
+/// equal numbers must give equal names and different numbers different ones.
+fn log(free: impl Fn(usize) -> String, name: impl Fn(usize) -> String) -> String {
+    let mut log = String::new();
+    for i in 0..240 {
+        let time = format!("2026-10-24 10:{:02}:{:02}", i / 6, i % 60);
+        let (a, b) = (free(2 * i), free(2 * i + 1));
+        let root = format!("/srv/{}/{}", name(900), name(901));
+        let app = format!("{root}/app/{}", name(i % 7));
+        match i % 6 {
+            0 => log.push_str(&format!(
+                "[{time}] local.INFO: User {a} logged in from 10.0.0.{} {{\"user\":\"{b}\"}} \n",
+                i % 250
+            )),
+            1 => log.push_str(&format!(
+                "[{time}] local.ERROR: Payment {i} failed: {a} {b} (code '{a}') {{\"exception\":\"[object] ({class}(code: 0): {b} at {app}.php:{line})\n[stacktrace]\n#0 {root}/vendor/laravel/x.php(5): App\\\\{f}->{f}()\n#1 {app}.php({line}): App\\\\{f}->{f}('{a}')\n#2 {{main}}\n\"}} \n",
+                class = name(100 + i % 5),
+                f = name(200 + i % 7),
+                line = 10 + i % 7,
+            )),
+            2 => log.push_str(&format!(
+                "[{time}] local.CRITICAL: SQLSTATE[HY000] connection refused {{\"exception\":\"[object] (PDOException(code: 0): {a} at {app}.php:7)\"}} \n"
+            )),
+            3 => log.push_str(&format!(
+                "{{\"message\":\"Kuyruk {a} dolu\",\"context\":{{\"x\":\"{b}\",\"exception\":{{\"class\":\"{}\",\"message\":\"{a}\",\"code\":0,\"file\":\"{app}.php:9\"}}}},\"level\":300,\"level_name\":\"WARNING\",\"channel\":\"{b}\",\"datetime\":\"{}+00:00\",\"extra\":{{}}}}\n",
+                name(300 + i % 3),
+                time.replace(' ', "T"),
+            )),
+            // Neighbouring tokens that are not known are one, however many there are
+            4 => log.push_str(&format!(
+                "[{time}] local.WARNING: order {a}{} declined\ncontinued {b}\n",
+                " x".repeat(free(i).len() % 4)
+            )),
+            _ => log.push_str(&format!("[{time}] local.INFO: {a}={b}@{a}.test\n")),
+        }
+    }
+    log
+}
+
+/// Theorem 3 of `src/safe.rs`: two logs that agree in the times, the levels, the lines, the known
+/// words and in which records share a class and a place give the same report, byte for byte.
+#[test]
+fn safe_report_does_not_depend_on_the_rest() {
+    let folder = Folder::new("same");
+    // In the first log every value is another one, in the second they are all the same; their
+    // lengths, letters, digits and signs have nothing in common
+    let worlds = [
+        log(
+            |i| format!("Ayşe{}", i * 7919),
+            |i| format!("Acme{}Shop", (b'a' + (i % 26) as u8) as char).repeat(1 + i / 26),
+        ),
+        log(|_| "zq-%xx".to_owned(), |i| format!("n{i}")),
+        log(
+            |i| ["hunter2!", "naïve\u{200b}", "(((zq", "ORDER_ZQ"][i % 4].to_owned(),
+            |i| format!("Zz\u{e9}{}", 1000 - i),
+        ),
+    ];
+    let paths: Vec<PathBuf> = (worlds.iter().enumerate())
+        .map(|(i, world)| folder.write(&format!("customer-{i}/laravel.log"), world))
+        .collect();
+    for format in FORMATS {
+        let mut options = vec!["--safe"];
+        options.extend(format);
+        let reports: Vec<Output> = paths.iter().map(|path| veylog(&options, path)).collect();
+        for other in &reports[1..] {
+            let (one, two) = (text(&reports[0].stdout), text(&other.stdout));
+            for (one, two) in one.lines().zip(two.lines()) {
+                assert_eq!(one, two, "{format:?}: the reports differ");
+            }
+            assert_eq!(one.len(), two.len(), "{format:?}");
+            assert_eq!(text(&reports[0].stderr), text(&other.stderr), "{format:?}");
+        }
+        // It is not equal because it is empty
+        let report = text(&reports[0].stdout);
+        for expected in ["laravel.log", "User", "logged in from", "PDOException"] {
+            assert!(
+                report.contains(expected),
+                "{format:?}: {expected}\n{report}"
+            );
+        }
+    }
+}
+
+/// The names in a safe report are numbers, and records with the same class and place still are one
+/// group.
+#[test]
+fn safe_report_numbers_places_and_classes() {
+    let folder = Folder::new("numbers");
+    let record = |second: usize, class: &str, file: &str| {
+        format!(
+            "[2026-10-24 10:00:0{second}] local.ERROR: Payment failed {{\"exception\":\"[object] ({class}(code: 0): x at /srv/acme/app/{file}.php:4)\"}} \n"
+        )
+    };
+    let path = folder.write(
+        "a.log",
+        &[
+            record(0, "App\\\\Acme", "One"),
+            record(1, "App\\\\Acme", "Two"),
+            record(2, "App\\\\Acme", "One"),
+            record(3, "RuntimeException", "Two"),
+        ]
+        .concat(),
+    );
+    let report = text(&veylog(&["--safe", "--format", "json"], &path).stdout);
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["safe"], true);
+    assert_eq!(report["file"], "a.log");
+    let mut groups: Vec<String> = (report["patterns"]["rows"].as_array().unwrap().iter())
+        .map(|row| {
+            let place = &row["exception"];
+            assert!(
+                place["line"].is_null() && place["method"].is_null(),
+                "{row}"
+            );
+            format!("{} {} {}", row["count"], place["class"], place["file"])
+        })
+        .collect();
+    groups.sort();
+    assert_eq!(
+        groups,
+        [
+            r#"1 "<CLASS-1>" "<FILE-2>""#,
+            r#"1 "RuntimeException" "<FILE-2>""#,
+            r#"2 "<CLASS-1>" "<FILE-1>""#,
+        ]
+    );
+}
+
+/// Secrets of known shapes are in no output, without any option; nor in the memory file.
+#[test]
+fn secrets_are_in_no_report() {
+    let folder = Folder::new("secrets");
+    // The marker is in every secret, wherever it is cut
+    let messages = [
+        "connect mysql://app:gizliZQ7gizli@10.0.0.7/shop failed",
+        "connect pgsql://app:gizliZQ7@gizliZQ7@db-primary/shop failed",
+        "env DB_PASSWORD=gizliZQ7 loaded",
+        "login {\\\"password\\\":\\\"gizliZQ7 gizliZQ7\\\",\\\"id\\\":5} refused",
+        "Authorization: Bearer gizliZQ7gizliZQ7 refused",
+        "Authorization: Basic Z2l6bGlgizliZQ7== refused",
+        "reset /reset?token=gizliZQ7&page=2 opened",
+        "key sk_live_gizliZQ7gizliZQ7 refused",
+        "laravel_session=gizliZQ7 expired",
+        "customer gizliZQ7 is unknown",
+    ];
+    let mut log = String::new();
+    // Each three times with different numbers: samples, wildcards and spikes have them as well
+    for (i, message) in messages.iter().cycle().take(3 * messages.len()).enumerate() {
+        log.push_str(&format!(
+            "[2026-10-24 10:{:02}:00] local.ERROR: {message} in {i} ms\n",
+            i + 5
+        ));
+    }
+    let path = folder.write("laravel.log", &log);
+    let memory = folder.0.join("memory.json");
+    let memory = memory.to_str().unwrap();
+    let mask = ["--mask", "CUSTOMER=customer (gizliZQ7)"];
+    for format in FORMATS
+        .iter()
+        .copied()
+        .chain([&["--memory", memory][..]; 2])
+    {
+        let output = veylog(&[&mask[..], format].concat(), &path);
+        for written in [output.stdout, output.stderr] {
+            let written = text(&written);
+            assert!(!written.contains("ZQ7"), "{format:?}\n{written}");
+        }
+    }
+    let written = fs::read_to_string(memory).unwrap();
+    assert!(!written.contains("ZQ7"), "{written}");
+    assert!(written.contains("CUSTOMER#"), "{written}");
+}
+
+#[test]
+fn options_that_do_not_go_with_safe() {
+    for option in [&["--memory", "x.json"][..], &["--watch"], &["--tui"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_veylog"))
+            .env_remove("VEYLOG_LANG")
+            .env_remove("VEYLOG_DIL")
+            .arg("--safe")
+            .args(option)
+            .arg("a.log")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{option:?}");
+        let error = text(&output.stderr);
+        assert!(
+            error.contains("--safe") && error.contains(option[0]),
+            "{error}"
+        );
+    }
+}

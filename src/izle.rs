@@ -764,6 +764,7 @@ impl<'a> Izleyici<'a> {
             satir_bicimi: rapor.satir_bicimi.clone(),
             konum_turu: rapor.konum_turu,
             maskeler: rapor.maskeler.clone(),
+            guvenli: rapor.guvenli,
         });
         let mut uyarildi = Uyarilar::default();
         let mut uyarilar = Vec::new();

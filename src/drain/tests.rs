@@ -1,3 +1,4 @@
+use super::cluster::common_edges;
 use super::shape::{Shape, has_digit, http_method, token_core, token_shape};
 use super::similarity::{
     Comparison, Probe, Shapes, compare, digit_bits, may_pass, passes_threshold,
@@ -439,6 +440,118 @@ fn code_like_difference_alone_is_no_foothold() {
         &["payment.failed", "payment.succeeded", "ORDER_FAILED"],
     );
     assert_eq!(result.len(), 3);
+}
+
+/// Every combination of one to three tokens of each kind, on both sides, with every set of
+/// variable positions: a cluster the marks leave out never passes the threshold.
+#[test]
+fn the_marks_leave_out_no_cluster_that_passes() {
+    const TOKENS: [&str; 6] = ["w", "x", "1", "2", "A_B", "<NUM>"];
+    let combinations = |kinds: usize, len: usize| {
+        (0..kinds.pow(len as u32))
+            .map(move |no| (0..len).map(move |i| no / kinds.pow(i as u32) % kinds))
+    };
+    let (mut left_out, mut passing) = (0, 0);
+    for len in 1..=3 {
+        for pattern in combinations(TOKENS.len() + 1, len) {
+            let kinds: Vec<usize> = pattern.collect();
+            let wildcards: Vec<usize> = (0..len).filter(|&i| kinds[i] == TOKENS.len()).collect();
+            let text: Vec<&str> = (kinds.iter())
+                .map(|&kind| TOKENS.get(kind).copied().unwrap_or("w"))
+                .collect();
+            let cluster = pattern_cluster(&text.join(" "), &wildcards);
+            let mut marks = Marks::default();
+            marks.push(&cluster);
+            for message in combinations(TOKENS.len(), len) {
+                let tokens: Vec<&str> = message.map(|kind| TOKENS[kind]).collect();
+                for learned in 0..1 << len {
+                    let positions: Vec<Position> = (0..len)
+                        .map(|i| match learned >> i & 1 {
+                            0 => Position::Values(HashSet::new()),
+                            _ => Position::Variable,
+                        })
+                        .collect();
+                    let result = compare_to_the_end(&cluster, &tokens, &positions);
+                    let mut shapes = Shapes::new(&tokens, false);
+                    let probe = Probe::new(&tokens, &positions, &mut shapes, digit_bits(&tokens));
+                    for threshold in [0.0, 0.4, 0.7, 1.0] {
+                        let settings = settings_with(threshold, true);
+                        let candidate = !probe.candidates(&settings, &marks).is_empty();
+                        let passes = passes_threshold(&settings, &result, len);
+                        assert!(candidate || !passes, "{text:?} {wildcards:?} {tokens:?}");
+                        left_out += usize::from(!candidate);
+                        passing += usize::from(passes);
+                    }
+                }
+            }
+        }
+    }
+    assert!(left_out > 10_000 && passing > 10_000);
+}
+
+/// Was the bracket or the quote that `closer` closes opened in `value`: `Brackets::opened` as it
+/// is defined, counting anew each time.
+fn opened_by_counting(value: &str, closer: char) -> bool {
+    let count = |letter: char| value.matches(letter).count();
+    match closer {
+        ')' => count('(') > count(')'),
+        ']' => count('[') > count(']'),
+        '}' => count('{') > count('}'),
+        '"' => count('"') % 2 == 1,
+        _ => false,
+    }
+}
+
+/// `token_core` and `common_edges` keep their counts of brackets while they strip a token. On
+/// every short text they give what counting anew gives.
+#[test]
+fn brackets_are_counted_right_while_stripping() {
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..6 {
+        let to = texts.len();
+        for no in from..to {
+            for letter in ['(', ')', '[', ']', '"', ',', 'a'] {
+                let longer = format!("{}{letter}", texts[no]);
+                texts.push(longer);
+            }
+        }
+        from = to;
+    }
+    for token in &texts {
+        let mut core = token.trim_start_matches(['(', '[', '{']);
+        while let Some(last) = core.chars().last().filter(|&last| ")],".contains(last)) {
+            let value = &core[..core.len() - 1];
+            if opened_by_counting(value, last) {
+                break;
+            }
+            core = value;
+        }
+        let expected = if core.is_empty() { token } else { core };
+        assert_eq!(token_core(token), expected, "{token}");
+    }
+    // Two tokens at a time: those of up to four characters
+    let short: Vec<&String> = texts.iter().take_while(|text| text.len() <= 3).collect();
+    for a in &short {
+        for b in &short {
+            let same = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
+            let prefix = a[..same].rfind(['(', '[', '"']).map_or(0, |at| at + 1);
+            let rest = a.len().min(b.len()) - prefix;
+            let mut suffix = (a.chars().rev().zip(b.chars().rev()).take(rest))
+                .take_while(|&(a, b)| a == b && ")],\"".contains(a))
+                .count();
+            while suffix > 0 {
+                let closer = a[a.len() - suffix..].chars().next().unwrap();
+                let opened = |t: &str| opened_by_counting(&t[prefix..t.len() - suffix], closer);
+                if !opened(a) && !opened(b) {
+                    break;
+                }
+                suffix -= 1;
+            }
+            let found = common_edges(a, b, usize::MAX, usize::MAX);
+            assert_eq!(found, (prefix, suffix), "{a} {b}");
+        }
+    }
 }
 
 #[test]
@@ -1407,9 +1520,11 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
                         })
                         .count();
                     let same = same.iter().filter(|&&same| same).count();
+                    // ... and for a foothold
+                    let foothold = same > 0 || t <= 0.0 || tokens.iter().all(|t| has_digit(t));
                     assert_eq!(
                         could_join,
-                        may_pass(&settings, same, variable, 0, tokens.len()),
+                        foothold && may_pass(&settings, same, variable, 0, tokens.len()),
                         "t={t} flexible={flexible} {tokens:?}"
                     );
                     assert!(

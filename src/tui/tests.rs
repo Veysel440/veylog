@@ -20,7 +20,7 @@ use crate::izle::Goruntu;
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
 use crate::parmak_izi::KonumTuru;
-use crate::rapor::{KalipSatiri, Ozet, RaporAyarlari, Siralama};
+use crate::rapor::{KalipSatiri, Ozet, RaporAyarlari, Siralama, gorunmez_bicim_mi};
 
 const SAMPLE_LOG: &str = include_str!("../../ornekler/laravel.log");
 
@@ -778,22 +778,25 @@ fn the_english_screen_has_no_turkish() {
 
 #[test]
 fn log_text_cannot_control_the_terminal() {
-    let log = "[2026-10-24 10:00:00] local.ERROR: \u{1b}[2Jsilindi\ttab\u{9b}31m\u{202e}ters {\"exception\":\"[object] (RuntimeException(code: 0): x at /var/www/app/K\u{1b}]0;baslik\u{7}otu.php:5)\"}\n";
-    let summary = Ozet::metinden("kötü\u{1b}[31m\nad.log", log, &all_rows()).unwrap();
+    let log = "[2026-10-24 10:00:00] local.ERROR: \u{1b}[2Jsilindi\ttab\u{9b}31m\u{202e}ters\u{e0041}\u{3164} {\"exception\":\"[object] (RuntimeException(code: 0): x at /var/www/app/K\u{1b}]0;baslik\u{7}otu.php:5)\"}\n";
+    let summary = Ozet::metinden("kötü\u{1b}[31m\nad\u{ad}.log", log, &all_rows()).unwrap();
     let summary = Rc::new(summary);
     let mut app = App::new(&summary);
     press(&mut app, &[Key::Enter, Key::Char('o')]);
     for (width, height) in [(120, 36), (80, 24), (40, 10)] {
         for row in screen(&mut app, width, height) {
-            let hidden = |letter: char| letter.is_control() || letter == '\u{202e}';
+            let hidden = |letter: char| letter.is_control() || gorunmez_bicim_mi(letter);
             assert!(!row.contains(hidden), "{row:?}");
         }
     }
     let shown = text(&mut app, 120, 36);
-    assert!(shown.contains("kötü␛[31m␊ad.log"), "{shown}");
+    assert!(shown.contains("kötü␛[31m␊ad\\u{ad}.log"), "{shown}");
     // The list too says that the characters are there; Ratatui alone would drop them silently
     let rows = screen(&mut app, 160, 36);
-    assert!(marked(&rows).contains("␛[2Jsilindi tab\\u{9b}31m\\u{202e}ters"));
+    assert!(
+        marked(&rows).contains("␛[2Jsilindi tab\\u{9b}31m\\u{202e}ters\\u{e0041}\\u{3164}"),
+        "{rows:?}"
+    );
     assert!(shown.contains("␛[2Jsilindi␉tab"), "{shown}");
     assert!(shown.contains("K␛]0;baslik␇otu.php:5"), "{shown}");
 }

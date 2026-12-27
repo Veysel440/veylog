@@ -104,7 +104,7 @@ pub fn option_name(name: &'static str) -> &'static str {
 
 /// The Turkish and English names of the long options. Both work in every language; the help text
 /// and the messages show the one in the selected language.
-pub const OPTION_NAMES: [(&str, &str); 25] = [
+pub const OPTION_NAMES: [(&str, &str); 26] = [
     ("--esik", "--threshold"),
     ("--konum", "--location"),
     ("--ilk", "--top"),
@@ -124,6 +124,7 @@ pub const OPTION_NAMES: [(&str, &str); 25] = [
     ("--aralik", "--interval"),
     ("--hata-ver", "--fail-on"),
     ("--maskele", "--mask"),
+    ("--guvenli", "--safe"),
     ("--hafiza", "--memory"),
     ("--hafiza-salt-okunur", "--memory-read-only"),
     ("--arayuz", "--tui"),
@@ -179,11 +180,12 @@ pub fn list<S: AsRef<str>>(items: &[S]) -> String {
 /// The placeholders of masking: their English names (in storage, in the English interface and in
 /// JSON) and their Turkish names (in the Turkish interface). `<URL>`, `<UUID>` and `<IP>` are the
 /// same in both languages.
-const PLACEHOLDERS: [(&str, &str); 4] = [
+const PLACEHOLDERS: [(&str, &str); 5] = [
     ("<NUM>", "<SAYI>"),
     ("<PATH>", "<YOL>"),
     ("<EMAIL>", "<EPOSTA>"),
     ("<TIME>", "<ZAMAN>"),
+    ("<SECRET>", "<GIZLI>"),
 ];
 
 /// Shows the placeholders of a pattern in the selected language: in Turkish `<NUM>` → `<SAYI>`.

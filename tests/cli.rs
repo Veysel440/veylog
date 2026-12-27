@@ -1074,7 +1074,7 @@ fn view_hatalari_middleware_ve_kok() {
     let cikti = veylog(&["-b", "markdown", "--hepsi", "ornekler/karisik.log"]);
     let stdout = metin(&cikti.stdout);
     assert!(
-        stdout.contains("| `resources/views/panel/kampanyalar.blade.php` ViewException |\n"),
+        stdout.contains("| `resources/views/panel/kampanyalar.blade.php` `ViewException` |\n"),
         "{stdout}"
     );
 }
@@ -2549,10 +2549,11 @@ fn kendi_maskeleme_kurali() {
     let satirlar = rapor["patterns"]["rows"].as_array().unwrap();
     assert_eq!(satirlar.len(), 1);
     assert_eq!(satirlar[0]["pattern"], "<KOD>-iade reddedildi: <NUM>");
-    assert_eq!(rapor["patterns"]["masks"][0], "KOD=([A-Z]{3})-");
+    assert_eq!(rapor["patterns"]["masks"][0], "KOD");
+    // Kullanıcının maskelediği, örnekte de maskelidir; sayı ise örneğin gösterdiği değişkendir
     assert_eq!(
         rapor["spikes"]["rows"][0]["spike"]["sample"],
-        "AXQ-iade reddedildi: 4"
+        "<KOD>-iade reddedildi: 4"
     );
     fs::remove_file(yol).unwrap();
 }
@@ -2664,6 +2665,34 @@ fn hafiza_ilk_kez_gorulenleri_bildirir() {
     assert_eq!(fs::read(&hafiza).unwrap(), b"{\"format\": \"baska\"}");
     fs::remove_file(&hafiza).unwrap();
     fs::remove_file(yeni).unwrap();
+}
+
+/// Loga `<*>` yazan biri sonraki hataları bilinen saydıramaz: `--hata-ver ilk-kez` yine 3 verir.
+#[test]
+fn hafiza_mesajda_yazili_jokere_kanmaz() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-sahte.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let log = |ad: &str, icerik: &str| gecici_dosya(ad, icerik.as_bytes());
+    let sahte = log(
+        "sahte-joker.log",
+        "[2026-10-24 09:00:00] local.INFO: Payment <*> <*> <*>\n",
+    );
+    let gercek = log(
+        "sahte-joker-2.log",
+        "[2026-10-25 09:00:00] local.CRITICAL: Payment gateway signature forged\n",
+    );
+    let calistir = |log: &std::path::Path| {
+        let hafiza = hafiza.to_str().unwrap();
+        let log = log.to_str().unwrap();
+        veylog(&["--hafiza", hafiza, "--hata-ver", "ilk-kez", log])
+    };
+    for (log, kod) in [(&sahte, 0), (&sahte, 0), (&gercek, 3), (&gercek, 0)] {
+        let cikti = calistir(log);
+        assert_eq!(cikti.status.code(), Some(kod), "{}", metin(&cikti.stderr));
+    }
+    for dosya in [hafiza, sahte, gercek] {
+        fs::remove_file(dosya).unwrap();
+    }
 }
 
 /// Günlük loglar: birkaç dosya tek bir log gibi özetlenir. Sonuç, kayıtların hepsi tek dosyada

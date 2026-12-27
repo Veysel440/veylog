@@ -53,7 +53,9 @@ use crate::filtre::CozulmusFiltre;
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::mask::{CustomMask, Masker};
 use crate::okuyucu::{self, DIZIN_ARALIGI, OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
-use crate::parmak_izi::{Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi};
+use crate::parmak_izi::{
+    Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi,
+};
 use crate::satir_bicimi::SatirBicimi;
 
 /// Bir kaydın istisnası: yok, parmak izi belli ya da bütün kökler bilinince çıkarılacak.
@@ -104,7 +106,9 @@ impl Hash for AltGrupAnahtari {
 pub struct AltGrup {
     anahtar: AltGrupAnahtari,
     adet: usize,
-    /// İlk kaydının sıra numarası ve maskelenmemiş mesajı. Maskeleme mesajı değiştirmediyse
+    /// İlk kaydının sıra numarası ve mesajı: değişkenleri yerinde, gizli değerleri ve
+    /// kullanıcının maskeledikleri değiştirilmiş (`Masker::sample`); ham mesaj saklanmaz.
+    /// Maskeleme mesajı değiştirmediyse
     /// (mesajda sayı, adres... yoksa) örnek, maskeli mesajla aynı metni paylaşır: her mesajı
     /// farklı bir logda metinler iki kez saklanmaz.
     ilk_kayit: usize,
@@ -260,9 +264,15 @@ impl KayitAlici for Depo {
         }
         self.en_eski = Some(self.en_eski.map_or(zaman, |en_eski| en_eski.min(zaman)));
         self.en_yeni = Some(self.en_yeni.map_or(zaman, |en_yeni| en_yeni.max(zaman)));
-        self.ham_mesajlar.insert(kayit.mesaj());
 
         let (maskeli, maskelendi) = self.maskeli_no(kayit.mesaj());
+        // Güvenli raporda hiçbir sayı listede olmayan kelimelere bağlı değildir: ham mesaj yerine
+        // rapora girebilecek hali sayılır
+        if self.maskeleyici.safe {
+            self.ham_mesajlar.insert(&self.maskeliler[maskeli as usize]);
+        } else {
+            self.ham_mesajlar.insert(kayit.mesaj());
+        }
         let kume = self
             .kumeleyici
             .add(maskeli as usize, &self.maskeliler[maskeli as usize]);
@@ -288,8 +298,8 @@ impl KayitAlici for Depo {
             }
             None => {
                 let no = numara(self.alt_gruplar.len());
-                let ornek = if maskelendi {
-                    Rc::from(kayit.mesaj())
+                let ornek = if maskelendi && !self.maskeleyici.safe {
+                    Rc::from(self.maskeleyici.sample(kayit.mesaj()))
                 } else {
                     Rc::clone(&self.maskeliler[maskeli as usize])
                 };
@@ -330,6 +340,8 @@ pub struct DepoAyarlari {
     pub konum_turu: KonumTuru,
     /// Kullanıcının maskeleme kuralları (`--maskele`).
     pub maskeler: Arc<[CustomMask]>,
+    /// Yalnızca kapalı sözlük (`--guvenli`).
+    pub guvenli: bool,
 }
 
 /// Yarıda kalan ikinci tur (`Depo::ikinci_tur`): `Depo::bolerek_kur` buradan sürer.
@@ -353,6 +365,7 @@ impl Depo {
             maskeleyici: Masker {
                 detect: ayarlar.drain.detect(),
                 custom: ayarlar.maskeler,
+                safe: ayarlar.guvenli,
             },
             kumeleyici: Clusterer::new(ayarlar.drain),
             filtre: ayarlar.filtre,
@@ -673,7 +686,7 @@ impl Depo {
             if !alt.ornek_kesin
                 && let Some(mesaj) = mesajlar.get(&alt.ilk_kayit)
             {
-                alt.ornek = Rc::from(mesaj.as_str());
+                alt.ornek = Rc::from(self.maskeleyici.sample(mesaj));
                 alt.ornek_kesin = true;
             }
         }
@@ -764,7 +777,8 @@ impl Depo {
             .zip(&taslak_kokleri)
             .map(|(istisna, &kok)| tamamla(istisna.koke_gore(kok, self.konum_turu)))
             .collect();
-        self.alt_gruplar
+        let mut parmak_izleri: Vec<Option<ParmakIzi>> = self
+            .alt_gruplar
             .iter()
             .map(|alt| match alt.anahtar.istisna {
                 IstisnaNo::Yok => None,
@@ -775,7 +789,15 @@ impl Depo {
                 }
                 IstisnaNo::Taslak(no) => Some(taslak_izleri[no as usize].clone()),
             })
-            .collect()
+            .collect();
+        if self.maskeleyici.safe {
+            // Alt gruplar ilk kayıtlarının sırasındadır: numaralar logda ilk görülme sırasıyladır
+            let mut adsiz = Adsizlastirici::default();
+            for iz in parmak_izleri.iter_mut().flatten() {
+                *iz = adsiz.uygula(iz);
+            }
+        }
+        parmak_izleri
     }
 
     /// Farklı ham (maskelenmemiş) mesajların sayısı.

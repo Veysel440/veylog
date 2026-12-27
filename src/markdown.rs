@@ -1,9 +1,12 @@
 //! Markdown çıktısı: özeti GitHub issue'larına ve PR açıklamalarına yapıştırılabilecek bir
 //! tablo olarak yazar.
 //!
-//! Kalıplar, örnekler ve yollar satır içi kod (`...`) olarak yazılır. Böylece `<SAYI>` gibi
-//! yer tutucular HTML etiketi sanılıp silinmez, `*` ve `_` vurguya dönüşmez. Logdan gelen
-//! metinlerdeki kontrol karakterleri önce görünür sembollere çevrilir: Markdown'da CR de satır
+//! Logdan ve komut satırından gelen her metin (kalıp, örnek, değer, yol, metot, istisna sınıfı,
+//! dosya adları) satır içi kod (`...`) olarak yazılır. Böylece `<SAYI>` gibi yer tutucular HTML
+//! etiketi sanılıp silinmez, `*` ve `_` vurguya, `@ad` GitHub'da bir kişiye giden bildirime,
+//! `#12` başka bir issue'nun bağlantısına dönüşmez. Kod dışında yalnızca programın kendi
+//! yazdıkları kalır: etiketler, sayılar, seviye adları ve biçimi denetlenmiş zamanlar.
+//! Metinlerdeki kontrol karakterleri önce görünür sembollere çevrilir: Markdown'da CR de satır
 //! sonu sayılır ve tablonun satırını ikiye böler.
 
 use std::io::{self, Write};
@@ -15,8 +18,8 @@ use crate::karsilastirma::Karsilastirma;
 use crate::lang::{self, Lang};
 use crate::rapor::{
     Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
-    degerler_metni, dilim_araligi, gorunur, karsilastirma_basligi, karsilastirma_bolumleri,
-    kat_yaz, kisalt, ondalik, ondalik_kisa, zaman_goster,
+    degerler_metni, dilim_araligi, gorunur, guvenli_aciklamasi, karsilastirma_basligi,
+    karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa, zaman_goster,
 };
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
@@ -32,6 +35,14 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         "- **{satir}:** {} · **{kayit}:** {} · **{devam}:** {} · **{yetim}:** {}",
         ozet.satir_sayisi, ozet.kayit_sayisi, ozet.devam_satiri_sayisi, ozet.yetim_satir_sayisi
     )?;
+    if ozet.ayarlar.guvenli {
+        writeln!(
+            cikti,
+            "- **{}:** {}",
+            lang::pick("Güvenli", "Safe"),
+            guvenli_aciklamasi().replace("<*>", "`<*>`")
+        )?;
+    }
     if let Some(filtre) = &ozet.filtre {
         writeln!(
             cikti,
@@ -351,25 +362,28 @@ fn degerler(satir: &KalipSatiri) -> String {
     })
 }
 
-/// Konum hücresi: `app/Services/X.php:88, toplam()` ErrorException. View hatalarında satırsız
-/// bir şablon: `resources/views/vitrin.blade.php` ViewException
+/// Konum hücresi, yer ve kısa sınıf adı ayrı birer kod olarak:
+/// `` `app/Services/X.php:88, toplam()` `ErrorException` ``. View hatalarında satırsız bir
+/// şablon: `` `resources/views/vitrin.blade.php` `ViewException` ``
 ///
-/// Kısa sınıf adı kod dışında yazılabilir: parmak izi yalnızca harf, rakam, `_`, `\` ve `@`
-/// içeren sınıf adlarını kabul eder.
+/// Sınıf adı da logdan gelir ve uydurulabilir. Harf, rakam, `_`, `\` ve `@`'ten oluşur, ama
+/// bunlar yeter: kod dışında `@octocat` GitHub'da o kişiye bildirim gönderir, `__Foo__` kalın
+/// yazılır. JSON'un kaçışlarıyla yazılmış bir ad (`\u003cb\u003e`) ise çözülünce her karakteri
+/// içerebilir.
 fn konum(satir: &KalipSatiri) -> String {
-    match &satir.parmak_izi {
-        Some(parmak_izi) => match parmak_izi.konum_metni() {
-            Some(yer) => format!("{} {}", kod(&gorunur(&yer)), parmak_izi.kisa_sinif()),
-            None => format!(
-                "{} ({})",
-                lang::pick(
-                    "uygulama kodunda bulunamadı",
-                    "not found in application code"
-                ),
-                parmak_izi.kisa_sinif()
-            ),
-        },
-        None => String::new(),
+    let Some(parmak_izi) = &satir.parmak_izi else {
+        return String::new();
+    };
+    let sinif = kod(&gorunur(parmak_izi.kisa_sinif()));
+    match parmak_izi.konum_metni() {
+        Some(yer) => format!("{} {sinif}", kod(&gorunur(&yer))),
+        None => format!(
+            "{} ({sinif})",
+            lang::pick(
+                "uygulama kodunda bulunamadı",
+                "not found in application code"
+            )
+        ),
     }
 }
 
@@ -449,7 +463,7 @@ mod testler {
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 0 | 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` RedisException |
+| 0 | 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` `RedisException` |
 | 0 | 1 | INFO | 16:24:10 | 16:24:10 | `Ödeme sağlayıcısı yeniden yanıt veriyor` |  |  |  |
 
 … 1 satır daha; tümünü görmek için `--hepsi`
@@ -458,8 +472,8 @@ mod testler {
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 1 | 0 | ERROR | 09:47:12 | 09:47:12 | `Attempt to read property "ad" on null` |  |  | `app/Http/Controllers/KategoriController.php:54, goster()` ErrorException |
-| 1 | 0 | ERROR | 11:30:44 | 11:30:44 | `App\Jobs\FaturaGonder has been attempted too many times.` |  |  | uygulama kodunda bulunamadı (MaxAttemptsExceededException) |
+| 1 | 0 | ERROR | 09:47:12 | 09:47:12 | `Attempt to read property "ad" on null` |  |  | `app/Http/Controllers/KategoriController.php:54, goster()` `ErrorException` |
+| 1 | 0 | ERROR | 11:30:44 | 11:30:44 | `App\Jobs\FaturaGonder has been attempted too many times.` |  |  | uygulama kodunda bulunamadı (`MaxAttemptsExceededException`) |
 
 … 9 satır daha; tümünü görmek için `--hepsi`
 
@@ -467,7 +481,7 @@ mod testler {
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 1 | 5 (15,4 kat) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` ConnectionException |
+| 1 | 5 (15,4 kat) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` |
 "#;
         let metin = karsilastirmali("16:11");
         assert!(metin.ends_with(beklenen), "{metin}");
@@ -487,7 +501,7 @@ mod testler {
 
 | Zirve | Olağan | Puan | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---:|---|---|---|---|---|---|---|
-| 6 (16:10–16:20) | 0 | 4,0 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` ConnectionException |
+| 6 (16:10–16:20) | 0 | 4,0 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` |
 "#;
         let ani_artisli = |dakika| {
             let ayarlar = RaporAyarlari {
@@ -557,11 +571,9 @@ mod testler {
         assert!(
             metin.contains("`Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<NUM>]`")
         );
-        assert!(
-            metin.contains(
-                "|  |  | not found in application code (MaxAttemptsExceededException) |\n"
-            )
-        );
+        assert!(metin.contains(
+            "|  |  | not found in application code (`MaxAttemptsExceededException`) |\n"
+        ));
         assert!(metin.ends_with("\n… 14 more rows; use `--all` to see them all\n"));
 
         let beklenen = r#"
@@ -632,11 +644,11 @@ mod testler {
         ));
         // Yer tutucular kod içinde; konum dosya:satır ve kısa sınıf adıyla
         assert!(metin.contains(
-            "| 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` RedisException |\n"
+            "| 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` `RedisException` |\n"
         ));
         // Kalıp ham mesajla aynıysa örnek hücresi boş
         assert!(metin.contains(
-            "| 4 | ERROR | 15:02:11 | 16:58:12 | `Undefined array key \"kargo_ucreti\"` |  |  | `app/Services/SepetHesaplayici.php:88, toplam()` ErrorException |\n"
+            "| 4 | ERROR | 15:02:11 | 16:58:12 | `Undefined array key \"kargo_ucreti\"` |  |  | `app/Services/SepetHesaplayici.php:88, toplam()` `ErrorException` |\n"
         ));
         // SQL'deki ters tırnaklar yüzünden çift çerçeve
         assert!(metin.contains("| `` Yavaş sorgu (<SAYI> ms): select * from `siparisler`"));
@@ -658,6 +670,97 @@ mod testler {
             ),
             "{metin}"
         );
+    }
+
+    /// Markdown'dan satır içi kodları çıkarır: geriye GitHub'ın Markdown olarak yorumlayacağı
+    /// metin kalır. Kod, açan ters tırnak dizisiyle aynı uzunluktaki ilk dizide kapanır.
+    fn kod_disi(metin: &str) -> String {
+        let dizi = |metin: &str| metin.len() - metin.trim_start_matches('`').len();
+        let mut sonuc = String::new();
+        let mut kalan = metin;
+        while let Some(bas) = kalan.find('`') {
+            sonuc.push_str(&kalan[..bas]);
+            let acan = dizi(&kalan[bas..]);
+            let mut yer = bas + acan;
+            loop {
+                yer += kalan[yer..].find('`').expect("kod kapanmadı");
+                let kapanan = dizi(&kalan[yer..]);
+                yer += kapanan;
+                if kapanan == acan {
+                    break;
+                }
+            }
+            kalan = &kalan[yer..];
+        }
+        sonuc + kalan
+    }
+
+    #[test]
+    fn uydurma_sinif_adi_markdown_olmaz() {
+        let log = r#"[2026-10-24 10:00:00] local.ERROR: Bir {"exception":"[object] (@octocat(code: 0): Bir at /var/www/magaza/app/A.php:5)"}
+[2026-10-24 10:00:01] local.ERROR: Baska hata {"exception":"[object] (App\\__Foo__(code: 0): Baska hata at /var/www/magaza/vendor/x/B.php:6)"}
+"#;
+        for (dil, yok) in [
+            (Lang::Tr, "uygulama kodunda bulunamadı"),
+            (Lang::En, "not found in application code"),
+        ] {
+            let _dil = crate::lang::scoped(dil);
+            let metin = markdown(log, "a.log");
+            assert!(metin.contains("app/A.php:5` `@octocat` |\n"), "{metin}");
+            assert!(
+                metin.contains(&format!("| {yok} (`__Foo__`) |\n")),
+                "{metin}"
+            );
+        }
+    }
+
+    #[test]
+    fn logdan_ve_komut_satirindan_gelen_metin_hep_kod_icindedir() {
+        // Her alanda aynı iz: bildirim, vurgu, bağlantı, HTML etiketi, ters tırnak ve `|`.
+        // Sınıf adında bunlar JSON'un kaçışlarıyla yazılmıştır: ad ancak çözülünce onları içerir
+        const IZ: &str = "@octocat __k__ [a](#x) <img> `t` c|d";
+        let kacisli: String = IZ
+            .chars()
+            .map(|harf| match harf {
+                'a'..='z' | '_' => harf.to_string(),
+                _ => format!("\\u{:04x}", u32::from(harf)),
+            })
+            .collect();
+        let kayit = |saniye: u32, mesaj: &str, sinif: &str| {
+            format!(
+                r#"{{"message":"{mesaj}","context":{{"exception":{{"class":"{sinif}","message":"m","code":0,"file":"/var/www/magaza/app/{IZ}.php:7"}}}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:00:{saniye:02}+00:00","extra":{{}}}}"#
+            )
+        };
+        let log = [
+            kayit(0, &format!("Durum: {IZ}"), &kacisli),
+            kayit(1, "Kuyruk ORDER_A icin doldu", "RuntimeException"),
+            kayit(2, "Kuyruk @octocat icin doldu", "RuntimeException"),
+        ]
+        .join("\n");
+        let ayarlar = RaporAyarlari {
+            karsilastir: TimePoint::parse("10:00:01"),
+            ani_artis: Some(1),
+            ..RaporAyarlari::default()
+        };
+        let metin = markdown_ayarlarla(&log, &format!("{IZ}.log"), &ayarlar);
+        // İz gerçekten her alanda: başlık, kalıp, değer, yol ve sınıf
+        assert!(
+            metin.starts_with("## veylog: `` @octocat __k__ "),
+            "{metin}"
+        );
+        assert!(
+            metin.contains(r"| `` Durum: @octocat __k__ [a](#x) <img> `t` c\|d `` |"),
+            "{metin}"
+        );
+        assert!(metin.contains("`@octocat` ×1"), "{metin}");
+        assert!(
+            metin.contains(r".php:7 `` `` @octocat __k__ [a](#x) <img> `t` c\|d `` |"),
+            "{metin}"
+        );
+        let kalan = kod_disi(&metin);
+        for iz in ["octocat", "__", "](", "<img", "c|d", r"c\|d"] {
+            assert!(!kalan.contains(iz), "{iz}: {kalan}");
+        }
     }
 
     #[test]
@@ -690,7 +793,7 @@ mod testler {
         );
         // Yığın izinden gelen yol da temizlenir
         assert!(
-            metin.contains("| `/var/www/app/K␛]0;x␇otu.php:5` RuntimeException |\n"),
+            metin.contains("| `/var/www/app/K␛]0;x␇otu.php:5` `RuntimeException` |\n"),
             "{metin}"
         );
         // Başlık, ayraç ve üç kayıt: tablo tam beş satır

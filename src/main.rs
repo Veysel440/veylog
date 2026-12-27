@@ -161,6 +161,21 @@ fn main() {
         Ok(ozet) => ozet,
         Err(hata) => hata_bildir(hata, &gosterilen_yol),
     };
+    // Paylaşılacak raporda dosyanın klasörleri (kullanıcı adı, müşteri) yazılmaz
+    let adlar = if secenekler.rapor.guvenli {
+        for dosya in &mut ozet.dosyalar {
+            dosya.ad = yalin_ad(Path::new(&dosya.ad));
+        }
+        let adlar: Vec<PathBuf> = adlar.iter().map(|ad| yalin_ad(ad).into()).collect();
+        ozet.dosya = if cok_dosya {
+            girdiler::basligi(&adlar, dosyalar.len(), lang::current())
+        } else {
+            yalin_ad(yol)
+        };
+        adlar
+    } else {
+        adlar
+    };
     ozet.hafiza = hafiza
         .as_ref()
         .map(|hafiza| hafiza.karsilastir(&ozet.analiz));
@@ -234,6 +249,12 @@ fn kullanim_hatasi(hata: &SecenekHatasi) -> ! {
         )
     );
     process::exit(2);
+}
+
+/// Yolun son parçası: `/home/ali/magaza/laravel.log` → `laravel.log`.
+fn yalin_ad(yol: &Path) -> String {
+    let ad = yol.file_name().unwrap_or(yol.as_os_str());
+    ad.to_string_lossy().into_owned()
 }
 
 /// Hafıza dosyası kullanılamadı: hatayı yazar ve 1 koduyla çıkar.
@@ -652,6 +673,7 @@ fn depo_ayarlari(
         satir_bicimi: rapor.satir_bicimi.clone(),
         konum_turu: rapor.konum_turu,
         maskeler: rapor.maskeler.clone(),
+        guvenli: rapor.guvenli,
     })
 }
 
