@@ -122,7 +122,12 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   `drain_patterns` Drain'in kalıp, `groups` parmak iziyle bölünmüş satır sayısıdır.
 - `distinct_messages_estimated`: `distinct_messages` bir tahmin mi? 262 144'ten fazla farklı
   ham mesaj varsa sayı HyperLogLog ile tahmin edilir (±%0,4,
-  [ayrıntılar](nasil-calisir.md#akışlı-okuma-ve-bellek)); öteki bütün sayılar tamdır.
+  [ayrıntılar](nasil-calisir.md#akışlı-okuma-ve-bellek)); bellek sınırına ulaşılmadıysa öteki
+  bütün sayılar tamdır.
+- `memory_limit` yalnızca [bellek sınırına](nasil-calisir.md#bellek-sınırı) ulaşıldıysa vardır:
+  `values_not_listed` bilinen bir kalıpta sayılan ama değerleri listelenmeyen, `other` ise
+  `<OTHER>` satırında toplanan kayıtların sayısıdır; `masked_messages_estimated`
+  `masked_messages`ın bir tahmin olup olmadığını söyler. Kayıt sayıları tam kalır.
 - `rows` en fazla `--ilk` kadar satırdır; `omitted` dışarıda kalanların sayısıdır. Bütün
   satırlar için `--hepsi`.
 - `variables`: kalıptaki her `<*>` konumu için bir nesne, kalıptaki sırayla; `<*>` yoksa boş

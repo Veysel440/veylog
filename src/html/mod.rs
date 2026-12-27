@@ -29,8 +29,8 @@ use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi, ani_artis_basligi,
-    artis_yaz, guvenli_aciklamasi, karsilastirma_basligi, karsilastirma_bolumleri, ondalik,
-    ondalik_kisa, zaman_goster,
+    artis_yaz, bellek_aciklamasi, guvenli_aciklamasi, karsilastirma_basligi,
+    karsilastirma_bolumleri, ondalik, ondalik_kisa, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -161,6 +161,13 @@ fn write_facts(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if ozet.ayarlar.guvenli {
         write_fact(cikti, pick("Güvenli", "Safe"), guvenli_aciklamasi())?;
+    }
+    if let Some(missing) = &ozet.analiz.eksikler {
+        write_fact(
+            cikti,
+            pick("Bellek sınırı", "Memory limit"),
+            bellek_aciklamasi(missing),
+        )?;
     }
     Ok(())
 }

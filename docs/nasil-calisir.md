@@ -1157,6 +1157,44 @@ araçlar deneysel düzeltme tabloları kullanır, bu tahminci kullanmaz. Standar
 1'den 18 milyona kadar denenen sayılarda en büyük hata %0,6 çıktı. Tahmin olan sayının önünde
 `≈` yazar; JSON'da `distinct_messages_estimated` alanı `true` olur.
 
+### Bellek sınırı
+
+Farklı mesajların, istisnaların ve kalıpların sayısı olağan bir logda azdır. Her kaydı başka olan
+(belki de bunun için yazılmış) bir logda ise bellek dosyadan hızlı büyürdü: her uzunlukta bir
+mesaj taşıyan 107 MB'lık bir log 489 MB istiyordu. Depo bu yüzden sakladığı her şeyin boyunu
+hesaplar ve 512 MB'da durur (`src/butce.rs`). Boy ölçülmez, hesaplanır: aynı log her bilgisayarda
+aynı yerde sınıra ulaşır, rapor aynı çıkar.
+
+Sınırdan sonra hiçbir kayıt atılmaz, yalnızca daha az şey saklanır:
+
+1. **Daha önce görülmüş bir mesaj** eskisi gibi sayılır.
+2. **Bilinen bir kalıba uyan yeni bir mesaj** o kalıpta sayılır, kendisi saklanmaz: değerleri
+   listelenmez. Tek bir kalıbın milyonlarca hali böylece yer kaplamaz.
+3. **Hiçbir kalıba uymayan bir mesaj ya da yeni bir istisna** sınırın sekizde biri kadar (64 MB) bir
+   yedekten yer alır: sel başladıktan sonra çıkan yeni bir hata yine kendi satırını açar.
+4. Yedek de bitince kayıt, seviyesiyle, `<DIGER>` (`<OTHER>`) satırında sayılır.
+
+Kayıt sayıları, seviyeler ve ilk–son zamanlar her durumda tamdır; rapor sınıra ulaşıldığını ve kaç
+kaydın eksik saklandığını bütün biçimlerde söyler. Maskeli mesajların hepsi saklanmadığı için
+farklı olanlarının sayısı ham mesajlarınki gibi özetlerden bulunur. `--hafiza` `<DIGER>` satırını
+hatırlamaz ve her zaman ilk kez görülmüş sayar: içinde bilinmeyen bir hata olabilir.
+
+İkinci tur mesajları baştan kümeler, saklanmamış bir mesaj ise kümelenemez. Yerine, sayıldığı eski
+kümenin saklanan bir mesajı geçer; düştüğü yeni kümenin kalıbı, eski kalıbın kapsadığı her şeyi
+kapsayacak kadar genişletilir (`Cluster::widen`, kanıtı yanında). Böylece bir kalıp, saydığı her
+kayda uyar. Bu, küçük sınırlarla ve rastgele loglarla sınanır.
+
+Sınırı aşan sentetik loglarda ölçülen en yüksek bellek (Windows, tek çekirdek):
+
+| Log | Kayıt | Boyut | Sınırsız | Şimdi |
+|---|---|---|---|---|
+| Tek kalıp, her kayıtta başka bir kelime | 2 000 000 | 132 MB | 933 MB | 379 MB |
+| Her kelimesi yeni | 1 000 000 | 77 MB | 841 MB | 610 MB |
+| Her kayıtta başka bir istisna sınıfı | 700 000 | 83 MB | 1 026 MB | 529 MB |
+
+Hesap yaklaşıktır: gerçek bellek yedekle birlikte denenen yedi log türünde en çok 612 MB oldu.
+Kayıt sütunları (kayıt başına 2–3 bayt) sınıra dahil değildir: atılsalardı sayılar yanlış olurdu.
+
 Dev satırlara ve kayıtlara karşı sınırlar:
 
 - Bir satırın en fazla 256 MB'ı okunur.

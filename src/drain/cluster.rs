@@ -229,6 +229,71 @@ impl Cluster {
         changed
     }
 
+    /// Makes the pattern cover everything the pattern of `other` covers; they have the same number of
+    /// tokens. True if it changed.
+    ///
+    /// `origin`: a message both cover. *Proof* that the result covers `other`, position by position:
+    /// where `other` has a wildcard, this pattern gets one, with only the edges both have. Where
+    /// `other` has a token, it is the one of `origin`; this pattern covers `origin`, so here it has the
+    /// same token or a wildcard whose edges that token has. ∎
+    pub(super) fn widen(&mut self, other: &Cluster) -> bool {
+        // The edges of `other`: what it shows around each of its wildcards
+        let around: Vec<(Wildcard, &str)> = other
+            .wildcards()
+            .map(|wildcard| {
+                let own = other
+                    .edges
+                    .iter()
+                    .find(|e| e.index as usize == wildcard.index);
+                (
+                    wildcard,
+                    own.map_or("", |e| other.token_text((e.start, e.end))),
+                )
+            })
+            .collect();
+        let mut changed = false;
+        let mut kept: Vec<Edges> = Vec::with_capacity(self.edges.len());
+        for (wildcard, token) in around {
+            let index = wildcard.index as u32;
+            let span = &mut self.spans[wildcard.index];
+            let old = if *span == WILDCARD_SPAN {
+                self.edges
+                    .iter()
+                    .find(|edges| edges.index == index)
+                    .copied()
+            } else {
+                changed = true;
+                let (start, end) = std::mem::replace(span, WILDCARD_SPAN);
+                let (prefix, suffix) = (end - start, end - start);
+                Some(Edges {
+                    index,
+                    start,
+                    end,
+                    prefix,
+                    suffix,
+                })
+            };
+            let Some(mut edges) = old else { continue };
+            // Nothing of `token` between its edges is constant
+            edges.prefix = edges.prefix.min(wildcard.prefix as u32);
+            edges.suffix = edges.suffix.min(wildcard.suffix as u32);
+            let own = &self.origin[edges.start as usize..edges.end as usize];
+            edges.narrow(own, token);
+            if edges.prefix + edges.suffix > 0 {
+                kept.push(edges);
+            }
+        }
+        // The wildcards only this pattern has keep their edges
+        kept.extend(
+            self.edges
+                .iter()
+                .filter(|edges| other.spans[edges.index as usize] != WILDCARD_SPAN),
+        );
+        kept.sort_unstable_by_key(|edges| edges.index);
+        self.edges = kept.into();
+        changed
+    }
+
     /// The pattern as a reader sees it: `text` with the constant text around the wildcards.
     /// `user=<*>`, `'<*>',`
     #[cfg(test)]

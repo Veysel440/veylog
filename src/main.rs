@@ -5,6 +5,7 @@ mod accuracy_parity;
 #[cfg(test)]
 mod accuracy_source_formats;
 mod ani_artis;
+mod butce;
 mod columns;
 mod datetime;
 mod depo;
@@ -674,6 +675,7 @@ fn depo_ayarlari(
         konum_turu: rapor.konum_turu,
         maskeler: rapor.maskeler.clone(),
         guvenli: rapor.guvenli,
+        bellek_siniri: rapor.bellek_siniri,
     })
 }
 

@@ -185,8 +185,11 @@ bir iştir.
   yazılmaz.
 - Hafıza dosyası bir `--maskele` kuralının desenini değil 64 bitlik özetini taşır. Özet deseni
   göstermez, ama tahmin edilen bir desenin o olup olmadığı denenebilir.
-- Her farklı mesaj yaklaşık 1,2 KB bellek tutar ve bunun bir üst sınırı yoktur. Her kaydı başka
-  bir mesaj olan, bunun için yazılmış çok büyük bir log belleği doldurabilir.
+- Farklı mesajlar için ayrılan bellek 512 MB'la sınırlıdır (ayrıntı:
+  [bellek sınırı](nasil-calisir.md#bellek-sınırı)). Olağan bir log buna yaklaşmaz; sınır yüz
+  binlerce birbirinden farklı mesajda aşılır. O zaman rapor bunu söyler: kayıt, seviye ve zaman
+  sayıları tam kalır, ama sonra gelen mesajların değerleri listelenmez ve hiçbir yere sığmayan
+  kayıtlar tek bir `<DIGER>` satırında toplanır. O satırda birbirinden farklı hatalar vardır.
 - Kullanıcının maskeleri (`--maskele`) mesajlara uygulanır; bir yer tutucunun içine uygulanmaz.
   Çok geniş bir desen farklı hataları tek kalıpta birleştirir.
 - `--son` ve yalnızca saat verilmiş filtre sınırları için log iki kez okunur: önce en yeni

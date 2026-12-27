@@ -22,6 +22,11 @@ All notable changes to this project are documented in this file. The format is b
   (`<FILE-1>`, `<CLASS-1>`). What this guarantees, with proofs, and what it does not is in
   `src/safe.rs`. JSON has `"safe": true` only then. Cannot be used with `--memory`, `--watch` or
   `--tui`.
+- A limit on memory: a log in which every record is different could fill it. What is kept of the
+  messages now stops at 512 MB. Past it a new message of a known pattern is only counted there, new
+  errors open rows from a reserve, and what does not fit is counted in one `<OTHER>` row. The
+  counts of records, levels and times stay exact, and every format says that the limit was
+  reached; JSON has `patterns.memory_limit` only then. Other reports do not change.
 - Accuracy Lab: `loghub_scores` measures GA, FGA, PA and FTA on Loghub data that you download
   yourself. On the 14 sets of 2,000 records the averages are 0.857, 0.830, 0.716 and 0.662
   (`docs/accuracy-lab.md`, with what goes wrong).

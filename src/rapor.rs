@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_duration_full};
-use crate::depo::{AltGrup, Depo, DilimSayilari};
+use crate::depo::{AltGrup, Depo, DilimSayilari, EksikKayitlar};
 use crate::drain::{Settings, Wildcard};
 use crate::filtre::Filtre;
 use crate::hafiza::HafizaOzeti;
@@ -158,6 +158,9 @@ pub struct RaporAyarlari {
     pub maskeler: Arc<[CustomMask]>,
     /// Paylaşılabilir rapor (`--guvenli`): logdan yalnızca listedeki kelimeler (`mask::safe`).
     pub guvenli: bool,
+    /// Deponun bellek sınırı, bayt olarak; None ise varsayılanı (`butce`). Seçeneği yoktur,
+    /// testler küçültür.
+    pub bellek_siniri: Option<usize>,
 }
 
 impl Default for RaporAyarlari {
@@ -174,6 +177,7 @@ impl Default for RaporAyarlari {
             konum_turu: KonumTuru::default(),
             maskeler: Arc::default(),
             guvenli: false,
+            bellek_siniri: None,
         }
     }
 }
@@ -287,6 +291,10 @@ pub struct KalipAnalizi {
     pub ham_mesaj_yaklasik: bool,
     /// Maskelemeden sonra kaç farklı mesaj kaldı?
     pub maskeli_mesaj_sayisi: usize,
+    /// `maskeli_mesaj_sayisi` tahmin mi? Yalnızca bellek sınırına ulaşıldıysa olabilir.
+    pub maskeli_mesaj_yaklasik: bool,
+    /// Bellek sınırına ulaşıldıysa eksik saklanan kayıtlar.
+    pub eksikler: Option<EksikKayitlar>,
     /// Drain kaç kalıp buldu? Parmak izi bir kalıbı birden çok satıra bölebilir.
     pub kalip_sayisi: usize,
     /// Ayarlardaki sıralamaya göre dizilmiş satırlar.
@@ -374,7 +382,8 @@ impl<'d> Grup<'d> {
         self.seviye = self.seviye.max(alt_grup.seviye());
         self.ilk = self.ilk.min(alt_grup.ilk());
         self.son = self.son.max(alt_grup.son());
-        if jokerler.is_empty() {
+        // Eksik alt grubun kendi değerleri saklanmadı
+        if jokerler.is_empty() || alt_grup.eksik() {
             return;
         }
         // Maskeli mesaj kalıpla aynı sayıda belirteçtir (Drain yalnızca aynı uzunluktakileri
@@ -442,6 +451,8 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                     .degerler
                     .iter()
                     .zip(&jokerler[grup.kume])
+                    // Değerlerinin hiçbiri saklanmamış konum listelenmez
+                    .filter(|(sayac, _)| !sayac.adetler.is_empty())
                     .map(|(sayac, joker)| sayac.ozetle(joker.index + 1))
                     .collect(),
             }
@@ -464,6 +475,8 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
         ham_mesaj_sayisi: depo.ham_mesajlar().count(),
         ham_mesaj_yaklasik: depo.ham_mesajlar().is_approximate(),
         maskeli_mesaj_sayisi: depo.maskeli_mesaj_sayisi(),
+        maskeli_mesaj_yaklasik: depo.maskeli_mesaj_yaklasik(),
+        eksikler: depo.eksikler(),
         kalip_sayisi: kumeler.len(),
         satirlar: sirali,
         alt_grup_satiri: alt_grup_grubu.iter().map(|&grup| yeri[grup]).collect(),
@@ -773,25 +786,29 @@ impl Ozet {
     /// Farklı mesaj sayısı bir tahminse önünde ≈ yazar.
     pub fn kalip_cumlesi(&self) -> String {
         let analiz = &self.analiz;
-        let yaklasik = if analiz.ham_mesaj_yaklasik { "≈" } else { "" };
+        let isaret = |yaklasik| if yaklasik { "≈" } else { "" };
+        let yaklasik = isaret(analiz.ham_mesaj_yaklasik);
+        let maskeli = format!(
+            "{}{}",
+            isaret(analiz.maskeli_mesaj_yaklasik),
+            analiz.maskeli_mesaj_sayisi
+        );
         let esik = ondalik(self.ayarlar.drain.similarity_threshold);
         match lang::current() {
             Lang::Tr => format!(
-                "{yaklasik}{} farklı mesaj → maskeleyince {} → Drain ile {} kalıp (eşik {esik}) → parmak iziyle {} grup",
+                "{yaklasik}{} farklı mesaj → maskeleyince {maskeli} → Drain ile {} kalıp (eşik {esik}) → parmak iziyle {} grup",
                 analiz.ham_mesaj_sayisi,
-                analiz.maskeli_mesaj_sayisi,
                 analiz.kalip_sayisi,
                 analiz.satirlar.len()
             ),
             Lang::En => format!(
-                "{yaklasik}{} → {} after masking → {} (threshold {esik}) → {} by fingerprint",
+                "{yaklasik}{} → {maskeli} after masking → {} (threshold {esik}) → {} by fingerprint",
                 lang::counted(
                     analiz.ham_mesaj_sayisi,
                     "",
                     "distinct message",
                     "distinct messages"
                 ),
-                analiz.maskeli_mesaj_sayisi,
                 lang::counted(analiz.kalip_sayisi, "", "Drain pattern", "Drain patterns"),
                 lang::counted(analiz.satirlar.len(), "", "group", "groups")
             ),
@@ -804,6 +821,36 @@ pub fn guvenli_aciklamasi() -> &'static str {
     lang::pick(
         "yalnızca bilinen kelimeler; öteki her şey <*>, dosya ve sınıflar numaralı",
         "only known words; everything else is <*>, files and classes are numbered",
+    )
+}
+
+/// Bellek sınırına ulaşıldığında raporun başındaki açıklama.
+pub fn bellek_aciklamasi(eksikler: &EksikKayitlar) -> String {
+    let EksikKayitlar { degersiz, diger } = *eksikler;
+    let mut parcalar = Vec::new();
+    if degersiz > 0 {
+        parcalar.push(match lang::current() {
+            Lang::Tr => format!("{degersiz} kaydın değerleri listelenmedi"),
+            Lang::En => format!(
+                "the values of {} are not listed",
+                lang::counted(degersiz, "", "record", "records")
+            ),
+        });
+    }
+    if diger > 0 {
+        parcalar.push(match lang::current() {
+            Lang::Tr => format!("{diger} kayıt <DIGER> satırında"),
+            Lang::En => format!(
+                "{} in the <OTHER> row",
+                lang::counted(diger, "", "record", "records")
+            ),
+        });
+    }
+    format!(
+        "{}: {}; {}",
+        lang::pick("ulaşıldı", "reached"),
+        parcalar.join(", "),
+        lang::pick("kayıt sayıları tamdır", "the record counts are exact")
     )
 }
 
@@ -842,6 +889,14 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             "{}{}",
             etiket("Güvenli", "Safe"),
             guvenli_aciklamasi()
+        )?;
+    }
+    if let Some(eksikler) = &ozet.analiz.eksikler {
+        writeln!(
+            cikti,
+            "{}{}",
+            etiket("Bellek sınırı", "Memory limit"),
+            bellek_aciklamasi(eksikler)
         )?;
     }
     if let Some((en_eski, en_yeni)) = &ozet.zaman_araligi {
@@ -3460,6 +3515,83 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
     }
 
     #[test]
+    fn bellek_siniri_her_bicimde_aciklanir() {
+        // Bir sel, sonra hiçbir kalıba uymayan ve yedeği de bitiren mesajlar
+        let ad = |sira: usize| -> String {
+            [sira / 676, sira / 26, sira]
+                .iter()
+                .map(|basamak| char::from(b'a' + (basamak % 26) as u8))
+                .collect()
+        };
+        let mut metin = String::new();
+        for sira in 0..900 {
+            let mesaj = match sira {
+                0..600 => format!("Bilinmeyen kullanıcı: {}", ad(sira)),
+                _ => format!("{} ", ad(sira)).repeat(sira - 550),
+            };
+            metin.push_str(&format!(
+                "[2026-10-24 10:{:02}:{:02}] local.ERROR: {}\n",
+                sira / 60,
+                sira % 60,
+                mesaj.trim_end()
+            ));
+        }
+        let ayarlar = RaporAyarlari {
+            bellek_siniri: Some(200_000),
+            ani_artis: Some(1),
+            ..RaporAyarlari::default()
+        };
+        let ozet = Ozet::metinden("ornek.log", &metin, &ayarlar).unwrap();
+        let eksikler = ozet.analiz.eksikler.unwrap();
+        assert!(eksikler.degersiz > 0 && eksikler.diger > 0, "{eksikler:?}");
+        let toplam: usize = ozet.analiz.satirlar.iter().map(|satir| satir.adet).sum();
+        assert_eq!(toplam, 900);
+        assert_eq!(ozet.analiz.maskeli_mesaj_sayisi, 900);
+
+        // Değerler yalnızca saklanan mesajlardan sayılır
+        let sel = (ozet.analiz.satirlar.iter())
+            .find(|satir| satir.kalip == "Bilinmeyen kullanıcı: <*>")
+            .unwrap();
+        assert_eq!(sel.adet, 600);
+        let [degisken] = &sel.degiskenler[..] else {
+            panic!("tek joker: {:?}", sel.degiskenler);
+        };
+        let listelenen = degisken.degerler.len() + degisken.baska;
+        assert_eq!(listelenen, 600 - eksikler.degersiz);
+
+        let yazilan = |yaz: &dyn Fn(&mut Vec<u8>) -> io::Result<()>| {
+            let mut cikti = Vec::new();
+            yaz(&mut cikti).unwrap();
+            String::from_utf8(cikti).unwrap()
+        };
+        let aciklama = format!(
+            "ulaşıldı: {} kaydın değerleri listelenmedi, {} kayıt <DIGER> satırında; \
+             kayıt sayıları tamdır",
+            eksikler.degersiz, eksikler.diger
+        );
+        let duz = yazilan(&|cikti| metin_yaz(cikti, &ozet));
+        assert!(
+            duz.contains(&format!("  Bellek sınırı : {aciklama}\n")),
+            "{duz}"
+        );
+        let markdown = yazilan(&|cikti| crate::markdown::yaz(cikti, &ozet));
+        let beklenen = aciklama.replace("<DIGER>", "`<DIGER>`");
+        assert!(markdown.contains(&format!("- **Bellek sınırı:** {beklenen}\n")));
+        let html = yazilan(&|cikti| crate::html::yaz(cikti, &ozet));
+        assert!(html.contains(&aciklama.replace('<', "&lt;").replace('>', "&gt;")));
+        let json = yazilan(&|cikti| crate::json::yaz(cikti, &ozet));
+        assert!(json.contains("\"memory_limit\""));
+        assert!(json.contains(&format!("\"values_not_listed\": {}", eksikler.degersiz)));
+        assert!(json.contains("\"<OTHER>\""));
+
+        // Sınıra ulaşılmadıysa hiçbiri yazmaz
+        let ozet = Ozet::metinden("ornek.log", &metin, &RaporAyarlari::default()).unwrap();
+        assert_eq!(ozet.analiz.eksikler, None);
+        assert!(!yazilan(&|cikti| metin_yaz(cikti, &ozet)).contains("Bellek sınırı"));
+        assert!(!yazilan(&|cikti| crate::json::yaz(cikti, &ozet)).contains("memory_limit"));
+    }
+
+    #[test]
     fn tahmin_olan_farkli_mesaj_sayisi_isaretlenir() {
         let mut ozet = Ozet::metinden("ornek.log", ORNEK_LOG, &RaporAyarlari::default()).unwrap();
         assert!(ozet.kalip_cumlesi().starts_with("45 farklı mesaj → "));
@@ -3556,6 +3688,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
                 konum_turu: ayarlar.konum_turu,
                 maskeler: ayarlar.maskeler.clone(),
                 guvenli: ayarlar.guvenli,
+                bellek_siniri: ayarlar.bellek_siniri,
             };
             let mut depo = Depo::doldur(depo_ayarlari, log_metni.as_bytes()).unwrap();
             let mut kaynak = YenidenOkuyucu::new(

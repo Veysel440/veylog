@@ -2219,3 +2219,52 @@ fn the_most_promising_candidate_comes_first() {
         .collect();
     assert_eq!(order, expected);
 }
+
+/// `widen`: the pattern covers what the other pattern covers, with the text both have around a
+/// wildcard and nothing more. The messages were joined to the other cluster without an ID.
+#[test]
+fn a_widened_pattern_covers_the_other_one() {
+    let pattern = |messages: &[&str]| {
+        let mut clusterer = Clusterer::new(Settings::default());
+        let id = clusterer.add(0, &std::rc::Rc::from(messages[0]));
+        for message in &messages[1..] {
+            assert_eq!(clusterer.find(message), Some(id));
+            clusterer.join(id, message);
+        }
+        assert_eq!(clusterer.clusters().len(), 1);
+        clusterer.clusters()[0].clone()
+    };
+    let shared = "order user=anna, paid via=card, in shop one today";
+    for (own, other, expected) in [
+        // Nothing to carry over
+        (vec![shared], vec![shared], shared),
+        // Constant here, a wildcard there
+        (
+            vec![shared],
+            vec![shared, "order user=bob, paid via=card, in shop one today"],
+            "order user=<*>, paid via=card, in shop one today",
+        ),
+        // Wildcards in both: only the edges both have
+        (
+            vec![shared, "order user=anton, paid via=card, in shop one today"],
+            vec![shared, "order user=anna; paid via=card, in shop one today"],
+            "order user=<*> paid via=card, in shop one today",
+        ),
+        // A wildcard only here stays
+        (
+            vec![shared, "order user=anna, paid via=cash, in shop one today"],
+            vec![shared, "order user=anna, paid via=card, in shop two today"],
+            "order user=anna, paid via=<*>, in shop <*> today",
+        ),
+    ] {
+        let mut widened = pattern(&own);
+        let other = pattern(&other);
+        assert_eq!(
+            widened.widen(&other),
+            widened.wildcards().count() > pattern(&own).wildcards().count()
+        );
+        assert_eq!(widened.shown(), expected);
+        assert!(!widened.widen(&other), "a second time changes nothing");
+        assert_eq!(widened.shown(), expected);
+    }
+}

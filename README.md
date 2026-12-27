@@ -756,8 +756,8 @@ in [How it works](docs/nasil-calisir.md) and
 
 Measured on a two-core cloud virtual machine with a `--release` build; the time is the best of
 several runs and the memory is the peak resident set size (GNU `time`). The file is streamed
-line by line, so memory grows with the number and length of distinct messages, not with the
-size of the file:
+line by line, so memory grows with the number and length of distinct messages (what is kept of
+them is limited to 512 MB; the counts stay exact past it), not with the size of the file:
 
 | Log | Size | Time | Memory |
 |---|---|---|---|
@@ -865,6 +865,7 @@ src/
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
 ├── time_format.rs   --time-format: reads times written with a PHP date() format
 ├── depo.rs          what the summary needs from each record, collected while reading: subgroups, columns, roots
+├── butce.rs         the memory limit: an estimate of the size of everything the store keeps
 ├── columns.rs       record times and subgroups, compressed with delta and LEB128 encoding
 ├── distinct.rs      distinct message counter: exact, HyperLogLog for many distinct values
 ├── json_okuyucu.rs  dependency-free JSON reader for Monolog's JSON lines
