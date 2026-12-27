@@ -12,6 +12,7 @@
 //! patterns are found much more accurately.
 
 use std::borrow::Cow;
+use std::net::Ipv6Addr;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
@@ -40,7 +41,8 @@ struct Rule {
 /// "10.0.3.12" would be masked as numbers split apart, not as an IP address.
 ///
 /// The last rule, single numbers, is written by hand (`Numbers`): almost every message has a
-/// number, and the search is simple.
+/// number, and the search is simple. IPv6 addresses are found by hand too (`mask_ipv6`), right
+/// before `IPV4`, because one can end with an IPv4 address (`::ffff:192.0.2.1`).
 ///
 /// Word boundaries (`(?-u:\b)`) and digits (`[0-9]`) are ASCII: a Unicode word boundary makes the
 /// regex crate switch from its fast engine to a much slower one at every non-ASCII byte; masking
@@ -66,11 +68,7 @@ struct Rule {
 ///
 /// The domain of an email address ends with a part that starts with a letter (`.test`,
 /// `.com.tr`): `laravel/framework@11.9.2` is a package version.
-///
-/// Addresses written as a list (`X-Forwarded-For: 10.0.0.1, 10.0.0.2`) become one `<IP>`: how
-/// many proxies a request went through is part of the variable, not of the event. This rule
-/// works on what the rule above it left, so it has the same sign.
-static RULES: [Rule; 9] = [
+static RULES: [Rule; 7] = [
     Rule {
         sign: URL,
         pattern: LazyLock::new(|| compile(r#"https?://[^\s)"'<>`]+"#)),
@@ -121,19 +119,28 @@ static RULES: [Rule; 9] = [
         placeholder: "<TIME>",
         not_followed_by: None,
     },
-    Rule {
-        sign: IP,
-        pattern: LazyLock::new(|| compile(r"(?-u:\b)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?-u:\b)")),
-        placeholder: "<IP>",
-        not_followed_by: None,
-    },
-    Rule {
-        sign: IP,
-        pattern: LazyLock::new(|| compile(r"<IP>(?:, ?<IP>)+")),
-        placeholder: "<IP>",
-        not_followed_by: None,
-    },
 ];
+
+/// Applied after `RULES` and the IPv6 addresses.
+static IPV4: Rule = Rule {
+    sign: IP,
+    pattern: LazyLock::new(|| compile(r"(?-u:\b)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?-u:\b)")),
+    placeholder: IP_PLACEHOLDER,
+    not_followed_by: None,
+};
+
+/// Addresses written as a list (`X-Forwarded-For: 10.0.0.1, 2001:db8::1`) become one `<IP>`: how
+/// many proxies a request went through is part of the variable, not of the event. Applied last, to
+/// what is left of the addresses of both versions.
+static IP_LIST: Rule = Rule {
+    sign: IP | IPV6,
+    pattern: LazyLock::new(|| compile(r"<IP>(?:, ?<IP>)+")),
+    placeholder: IP_PLACEHOLDER,
+    not_followed_by: None,
+};
+
+/// The placeholder of an IP address of either version.
+const IP_PLACEHOLDER: &str = "<IP>";
 
 /// The placeholder of a single number.
 const NUMBER_PLACEHOLDER: &str = "<NUM>";
@@ -154,6 +161,7 @@ const UUID: u16 = 1 << 5;
 const TIME: u16 = 1 << 6;
 const IP: u16 = 1 << 7;
 const NUMBER: u16 = 1 << 8;
+const IPV6: u16 = 1 << 9;
 
 /// Which rules could match the message, found in one pass over its bytes. A sign is a short run
 /// of characters every match of the rule contains: `://` for a URL, `@` for an email address.
@@ -167,12 +175,18 @@ fn signs(message: &str) -> u16 {
     let bytes = message.as_bytes();
     let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
     let mut found = 0;
+    let mut colons = 0;
     for (i, &byte) in bytes.iter().enumerate() {
         // The byte before, if there is one
         let before = i.checked_sub(1).map(|i| bytes[i]);
         match byte {
             b'0'..=b'9' => found |= NUMBER,
             b':' => {
+                // An IPv6 address has `::`, or at least six colons (`1:2:3:4:5:6:192.0.2.1`)
+                colons += 1;
+                if colons == 6 || bytes.get(i + 1) == Some(&b':') {
+                    found |= IPV6;
+                }
                 if bytes[i..].starts_with(b"://") {
                     found |= URL;
                 }
@@ -204,6 +218,84 @@ fn signs(message: &str) -> u16 {
         }
     }
     found
+}
+
+fn is_word_byte(byte: &u8) -> bool {
+    byte.is_ascii_alphanumeric() || *byte == b'_'
+}
+
+/// The text with its IPv6 addresses replaced; None if it has none. The zone goes with the address
+/// (`fe80::1%eth0`); brackets, a port (`[::1]:6379`) and a prefix length (`2001:db8::/32`) stay,
+/// as they do with IPv4.
+fn mask_ipv6(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let in_address = |byte: &u8| byte.is_ascii_hexdigit() || matches!(byte, b':' | b'.');
+    let mut replaced = String::new();
+    // `last`: up to where the text was copied; `from`: where to go on looking
+    let (mut last, mut from) = (0, 0);
+    while let Some(colon) = bytes[from..].iter().position(|&byte| byte == b':') {
+        let colon = from + colon;
+        let before = bytes[from..colon].iter().rev();
+        let start = colon - before.take_while(|&byte| in_address(byte)).count();
+        let after = bytes[colon..].iter();
+        from = colon + after.take_while(|&byte| in_address(byte)).count();
+        if let Some(address) = ipv6_in(text, start..from) {
+            replaced.push_str(&text[last..address.start]);
+            replaced.push_str(IP_PLACEHOLDER);
+            last = zone_end(bytes, address.end);
+            from = from.max(last);
+        }
+    }
+    (last > 0).then(|| replaced + &text[last..])
+}
+
+/// The IPv6 address in a longest possible run of hexadecimal digits, `:` and `.`, without the
+/// punctuation around it (`Host fe80::1: timeout`).
+///
+/// The standard library decides what an address is. The rest keeps PHP names out, because `::`
+/// between hexadecimal letters is one to it (`Cafe::add()`): an address has a decimal digit, is
+/// not part of a longer word or name (`User::fade`, `5::float`) and is not called. So `dead::beef`
+/// is left as it is, and `A1::b2` without parentheses is taken for an address.
+fn ipv6_in(text: &str, run: Range<usize>) -> Option<Range<usize>> {
+    let bytes = text.as_bytes();
+    let Range { mut start, mut end } = run;
+    let double = |i: usize| bytes.get(i..i + 2) == Some(b"::");
+    if start > 0 && (is_word_byte(&bytes[start - 1]) || matches!(bytes[start - 1], b'\\' | b'$')) {
+        // The run starts inside a word: `node:fe80::1`, but not `Node::fade1`
+        start += bytes[start..end].iter().position(|&byte| byte == b':')?;
+        if double(start) {
+            return None;
+        }
+    }
+    while start < end && (bytes[start] == b'.' || bytes[start] == b':' && !double(start)) {
+        start += 1;
+    }
+    while start < end
+        && (bytes[end - 1] == b'.' || bytes[end - 1] == b':' && !(end > 1 && double(end - 2)))
+    {
+        end -= 1;
+    }
+    let address = &text[start..end];
+    let next = bytes.get(end);
+    if next.is_some_and(|byte| is_word_byte(byte) || matches!(byte, b'(' | b'$'))
+        || !address.bytes().any(|byte| byte.is_ascii_digit())
+        // `Step 5:: done`; as a network it is written with its prefix length (`fe80::/10`)
+        || address.find(':') == Some(address.len().wrapping_sub(2)) && next != Some(&b'/')
+    {
+        return None;
+    }
+    address.parse::<Ipv6Addr>().ok().map(|_| start..end)
+}
+
+/// Where the zone of an address that ends at `end` ends (`%eth0`); `end` if it has none.
+fn zone_end(bytes: &[u8], end: usize) -> usize {
+    let Some(zone) = bytes[end..].strip_prefix(b"%") else {
+        return end;
+    };
+    match zone.iter().take_while(|&byte| is_word_byte(byte)).count() {
+        0 => end,
+        length => end + 1 + length,
+    }
 }
 
 /// The single numbers in a text, from left to right: `(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)`.
@@ -239,9 +331,7 @@ impl<'a> Numbers<'a> {
 
     /// Is the byte at `i` part of an ASCII word?
     fn is_word(&self, i: usize) -> bool {
-        self.bytes
-            .get(i)
-            .is_some_and(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        self.bytes.get(i).is_some_and(is_word_byte)
     }
 }
 
@@ -550,25 +640,41 @@ impl Masker {
 /// Applies the rules in order; the ones whose sign is not among `signs` are skipped.
 fn apply(mut result: Cow<'_, str>, signs: u16) -> Cow<'_, str> {
     for rule in RULES.iter().filter(|rule| signs & rule.sign != 0) {
-        let replaced = match rule.not_followed_by {
-            None => rule.pattern.replace_all(&result, rule.placeholder),
-            Some(forbidden) => {
-                let text: &str = &result;
-                rule.pattern.replace_all(text, |captures: &Captures<'_>| {
-                    let matched = captures.get(0).expect("group 0 is the whole match");
-                    let mut replacement = String::new();
-                    if text[matched.end()..].chars().next().is_some_and(forbidden) {
-                        replacement.push_str(matched.as_str());
-                    } else {
-                        captures.expand(rule.placeholder, &mut replacement);
-                    }
-                    replacement
-                })
-            }
-        };
-        if let Cow::Owned(replaced) = replaced {
-            result = Cow::Owned(replaced);
+        result = apply_rule(result, rule);
+    }
+    if signs & IPV6 != 0
+        && let Some(replaced) = mask_ipv6(&result)
+    {
+        result = Cow::Owned(replaced);
+    }
+    if signs & IPV4.sign != 0 {
+        result = apply_rule(result, &IPV4);
+    }
+    if signs & IP_LIST.sign != 0 {
+        result = apply_rule(result, &IP_LIST);
+    }
+    result
+}
+
+fn apply_rule<'a>(mut result: Cow<'a, str>, rule: &Rule) -> Cow<'a, str> {
+    let replaced = match rule.not_followed_by {
+        None => rule.pattern.replace_all(&result, rule.placeholder),
+        Some(forbidden) => {
+            let text: &str = &result;
+            rule.pattern.replace_all(text, |captures: &Captures<'_>| {
+                let matched = captures.get(0).expect("group 0 is the whole match");
+                let mut replacement = String::new();
+                if text[matched.end()..].chars().next().is_some_and(forbidden) {
+                    replacement.push_str(matched.as_str());
+                } else {
+                    captures.expand(rule.placeholder, &mut replacement);
+                }
+                replacement
+            })
         }
+    };
+    if let Cow::Owned(replaced) = replaced {
+        result = Cow::Owned(replaced);
     }
     result
 }
@@ -683,7 +789,7 @@ mod tests {
     /// misses and neighbouring matches are all common.
     #[test]
     fn skipping_rules_does_not_change_the_result() {
-        const PIECES: [&str; 64] = [
+        const PIECES: [&str; 72] = [
             "http://",
             "https://",
             "://",
@@ -748,6 +854,14 @@ mod tests {
             "error 28",
             "\n",
             "🚀",
+            "::",
+            "::1",
+            "fe80:",
+            ":db8",
+            "1:2:3:4:5:6:",
+            "%eth0",
+            "Cafe::add",
+            "$",
         ];
         // xorshift: the same messages on every run
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
@@ -758,7 +872,7 @@ mod tests {
             (state >> 33) as usize % limit
         };
         for _ in 0..40_000 {
-            let message: String = (0..1 + next(14)).map(|_| PIECES[next(64)]).collect();
+            let message: String = (0..1 + next(14)).map(|_| PIECES[next(72)]).collect();
             assert_eq!(mask(&message), mask_slowly(&message), "{message:?}");
         }
     }
@@ -811,6 +925,9 @@ mod tests {
         assert_eq!(mask("For: 10.0.0.1, 10.0.0.2,10.0.0.3 ok"), "For: <IP> ok");
         assert_eq!(mask("10.0.0.1 10.0.0.2"), "<IP> <IP>");
         assert_eq!(mask("10.0.0.1:80,10.0.0.2:80"), "<IP>:<NUM>,<IP>:<NUM>");
+        // Of either version, also mixed
+        assert_eq!(mask("For: 2001:db8::1, fe80::2 ok"), "For: <IP> ok");
+        assert_eq!(mask("For: 10.0.0.1, 2001:db8::1,::1 ok"), "For: <IP> ok");
     }
 
     #[test]
@@ -830,6 +947,104 @@ mod tests {
             mask("Connection refused [tcp://10.0.3.12:6379]"),
             "Connection refused [tcp://<IP>:<NUM>]"
         );
+    }
+
+    #[test]
+    fn ipv6_addresses_are_masked() {
+        for (message, expected) in [
+            ("Login from ::1", "Login from <IP>"),
+            ("Login from fe80::1", "Login from <IP>"),
+            ("Login from 2001:db8:85a3::8a2e:370:7334", "Login from <IP>"),
+            (
+                "Login from 2001:0DB8:85a3:0000:0000:8a2e:0370:7334",
+                "Login from <IP>",
+            ),
+            ("Peer ::ffff:192.0.2.128 lost", "Peer <IP> lost"),
+            ("Peer 1:2:3:4:5:6:192.0.2.1 lost", "Peer <IP> lost"),
+            // The port, the brackets and the prefix length stay, as with IPv4
+            (
+                "Connection refused [tcp://[2001:db8::a1]:6379]",
+                "Connection refused [tcp://[<IP>]:<NUM>]",
+            ),
+            ("Blocked 2001:db8::/32", "Blocked <IP>/<NUM>"),
+            ("Blocked fe80::/10", "Blocked <IP>/<NUM>"),
+            // The zone does not
+            ("Peer fe80::a1:b%eth0 lost", "Peer <IP> lost"),
+            // Punctuation around it
+            ("Host fe80::1: timeout", "Host <IP>: timeout"),
+            ("Host 2001:db8::1.", "Host <IP>."),
+            ("Host 2001:db8::1... fe80::2", "Host <IP>... <IP>"),
+            ("(::1, '::2') \"::3\"", "(<IP>, '<IP>') \"<IP>\""),
+            ("client_ip:2001:db8::1 blocked", "client_ip:<IP> blocked"),
+            ("node:fe80::1 down", "node:<IP> down"),
+            ("ip=::1;port=5", "ip=<IP>;port=<NUM>"),
+            ("Bağlantı “fe80::1” koptu", "Bağlantı “<IP>” koptu"),
+            ("See https://[2001:db8::1]:8443/x", "See <URL>"),
+        ] {
+            assert_eq!(mask(message), expected, "{message}");
+        }
+    }
+
+    /// `::` is PHP's too, and hexadecimal digits make words.
+    #[test]
+    fn what_only_looks_like_an_ipv6_address_is_not_masked_as_one() {
+        for (message, expected) in [
+            ("App\\Models\\User::fade()", "App\\Models\\User::fade()"),
+            ("Cafe::add() failed", "Cafe::add() failed"),
+            ("Cache::add failed", "Cache::add failed"),
+            ("Node::fade1 failed", "Node::fade1 failed"),
+            ("A1::b2() failed", "A1::b2() failed"),
+            ("\\A1::b2 failed", "\\A1::b2 failed"),
+            ("A1::$b2 failed", "A1::$b2 failed"),
+            ("$a1::b2 failed", "$a1::b2 failed"),
+            ("dead::beef", "dead::beef"),
+            ("a :: b ::", "a :: b ::"),
+            (
+                "select 5::int, 5::float, '1'::date",
+                "select <NUM>::int, <NUM>::float, '<NUM>'::date",
+            ),
+            ("Step 5:: done", "Step <NUM>:: done"),
+            ("Took 10:00:02", "Took <NUM>:<NUM>:<NUM>"),
+            ("MAC 00:1A:2B:3C:4D:5E", "MAC <NUM>:1A:2B:3C:4D:5E"),
+            // Too many groups, and `::` twice
+            (
+                "1:2:3:4:5:6:7:8:9",
+                "<NUM>:<NUM>:<NUM>:<NUM>:<NUM>:<NUM>:<NUM>:<NUM>:<NUM>",
+            ),
+            ("1::2::3", "<NUM>::<NUM>::<NUM>"),
+        ] {
+            assert_eq!(mask(message), expected, "{message}");
+        }
+    }
+
+    /// Every address the standard library writes is found, whatever its groups are.
+    #[test]
+    fn any_ipv6_address_is_masked() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..20_000 {
+            let (mut groups, zeros) = ([0_u16; 8], next());
+            for (i, group) in groups.iter_mut().enumerate() {
+                if zeros >> i & 1 == 0 {
+                    *group = (next() >> 16) as u16 >> (next() % 16);
+                }
+            }
+            let address = Ipv6Addr::from(groups).to_string();
+            // Without a digit it could be a PHP name, and `5::` a number
+            if !address.bytes().any(|byte| byte.is_ascii_digit()) || groups[1..] == [0; 7] {
+                continue;
+            }
+            assert_eq!(
+                mask(&format!("from {address}, to [{address}]:80")),
+                "from <IP>, to [<IP>]:<NUM>",
+                "{address}"
+            );
+        }
     }
 
     #[test]

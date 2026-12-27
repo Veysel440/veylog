@@ -156,6 +156,11 @@ All notable changes to this project are documented in this file. The format is b
   for longer before it counts as cut. A complete record quoted in a plain line of a JSON log
   counts as a record too, since it cannot be told from one glued to that line. Logs without such
   lines give the same report.
+- IPv6 addresses are masked as `<IP>`, like IPv4 addresses. Before, only their groups of decimal
+  digits were (`2001:db8::8a2e:370:7334` → `<NUM>:db8::8a2e:<NUM>:<NUM>`), so the rest of an
+  address could stay in the pattern of a shared report, and a pattern with several addresses had
+  `<*>` in their place, with the brackets and the port (`tcp://[::1]:6379`) lost in it. Names
+  with PHP's `::` are not taken for addresses. Patterns of messages with IPv6 addresses change.
 - Characters that change how text is displayed without being control characters reached the
   terminal and Markdown unchanged: bidirectional overrides and isolates (U+202A–U+202E,
   U+2066–U+2069, U+200E, U+200F, U+061C), the zero-width space (U+200B), the word joiner

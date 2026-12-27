@@ -23,7 +23,7 @@ JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer 
 | `<PATH>` | `<YOL>` | dosya yolu |
 | `<EMAIL>` | `<EPOSTA>` | e-posta adresi |
 | `<TIME>` | `<ZAMAN>` | tarih ve saat |
-| `<URL>`, `<UUID>`, `<IP>` | aynı | adres, UUID, IP adresi |
+| `<URL>`, `<UUID>`, `<IP>` | aynı | adres, UUID, IP adresi (IPv4, IPv6) |
 
 Canlı izlemede (`--izle`) yalnızca metin biçimi vardır. Her çizim, olağan metin raporunun
 başına bir durum satırı eklenmiş halidir:

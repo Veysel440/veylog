@@ -267,6 +267,10 @@ boşlukta, kapanan parantezde, tırnakta, ters tırnakta ve açılı ayraçta bi
 yazdığı ters tırnak maskeye katılmaz. E-posta adresinin alan adı harfle başlayan bir parçayla
 biter: `laravel/framework@11.9.2` bir paket sürümüdür, e-posta değildir.
 
+IPv6 adresleri de `<IP>` olur (`2001:db8::1`, `::ffff:192.0.2.1`, `fe80::1%eth0`); köşeli
+parantez, port ve ağ uzunluğu yerinde kalır: `[::1]:6379` → `[<IP>]:<SAYI>`. PHP'nin `::`
+işareti adres sanılmaz: `Cafe::add()` olduğu gibi kalır.
+
 Sayı, IP, UUID ve zaman bir kelimenin parçası değilse maskelenir: `oauth2` olduğu gibi kalır.
 Kelime sınırları ASCII'dir: ASCII olmayan bir harfe yapışık rakam (`Sipariş5`, `4üncü`)
 maskelenir. Unicode kelime sınırı daha doğru olurdu ama düzenli ifade kütüphanesinin hızlı
