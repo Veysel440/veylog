@@ -216,8 +216,9 @@ class Kosu:
         slower program from one that only landed on other addresses."""
         isler = self.plan.get("talimat", [])
         if isler and not shutil.which("valgrind"):
-            subprocess.run(["sudo", "apt-get", "install", "-y", "-qq", "valgrind"], check=True,
-                           stdout=subprocess.DEVNULL, timeout=self.kalan())
+            for komut in (["update", "-qq"], ["install", "-y", "-qq", "valgrind"]):
+                subprocess.run(["sudo", "apt-get", *komut], check=True,
+                               stdout=subprocess.DEVNULL, timeout=self.kalan())
         yol = f"{CALISMA}/talimat.log"
         for is_ in isler:
             with open(yol, "wb") as dosya:
@@ -385,8 +386,8 @@ class Kosu:
         durum, hata = "COMPLETED", None
         try:
             self.derle()
-            self.hacim()
             self.talimat()
+            self.hacim()
             self.dogruluk()
             self.testler()
         except (SureDoldu, subprocess.TimeoutExpired):
