@@ -81,3 +81,12 @@ test("başka bir görevin kopyalanmış sonucu reddedilir", () => {
   const ilk = dogrula(gorev, dosyala(gecerli()), plan);
   assert.throws(() => dogrula(gorev, dosyala(gecerli()), plan, { eski: { sonuc_ozeti: ilk.ozet } }), /kopyası/);
 });
+
+test("talimat sayımı profilde varsa istenir ve denetlenir", () => {
+  const sayimli = { ...plan, talimat: [{ tur: "olagan", mb: 20 }] };
+  const dene = (talimat) => { const g = gecerli(); g.sonuc.talimat = talimat; return dogrula(gorev, dosyala(g), sayimli); };
+  const [taban, test_] = [4e9, 4.1e9].map((sayi, i) => ({ surum: ["taban", "test"][i], tur: "olagan", mb: 20, sayi }));
+  assert.ok(karsilastir(dene([taban, test_])).some((s) => s.includes("+2.5%")));
+  assert.throws(() => dene([taban]), /eksik ya da fazla/);
+  assert.throws(() => dene([taban, { ...test_, sayi: 5 }]), /talimat/);
+});

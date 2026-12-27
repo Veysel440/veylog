@@ -56,6 +56,7 @@ function guncelle(yol, id, alanlar) {
 
 const HACIM = { surum: "s", tur: "s", mb: "n", kaynak: "s", tekrar: "n", uretim_sn: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", bellek_egrisi: "e", bayt: "n", kayit: "n", mb_sn: "n", kayit_sn: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const DOGRULUK = { surum: "s", senaryo: "s", sel_kaydi: "n", kayit: "n", bozuk_satir: "n", nadir: "n", bicim: "s", korunan: "n", kaybolan: "n", precision: "n?", recall: "n", f1: "n", yanlis_pozitif_orani: "n", yanlis_negatif_orani: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
+const TALIMAT = { surum: "s", tur: "s", mb: "n", sayi: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
 const ORTAM = { sema: "n", run_id: "s", yer: "s", sistem: "s", dagitim: "s", islemci: "s", cekirdek: "n", ram_mb: "n", rustc: "s", derleme_sn: "d", tohum: "n", mantiksal_butce_mb: "n" };
 
@@ -98,17 +99,20 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   iste(sonuc.run_id === gorev.run_id && ortam.run_id === gorev.run_id, "dosyaların run_id'si farklı");
   iste(ortam.yer === gorev.yer, "beklenen uzak makinede çalışmadı");
   iste(ortam.sistem === "Linux x86_64" && ortam.cekirdek >= 2 && ortam.ram_mb >= 4000, "ortam uygun değil");
-  for (const ad of ["hacim", "dogruluk", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
+  sonuc.talimat ??= []; // sayımdan önceki betiklerin sonuçlarında yoktur
+  for (const ad of ["hacim", "talimat", "dogruluk", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
 
   // Beklenen ölçümlerin hepsi, birer kez
   const beklenen = new Set();
   for (const surum of ["taban", "test"]) {
     for (const h of plan.hacim) for (const k of h.kaynak) for (let t = 1; t <= h.tekrar; t++) beklenen.add(["h", surum, h.tur, h.mb, k, t].join("|"));
+    for (const t of plan.talimat ?? []) beklenen.add(["i", surum, t.tur, t.mb].join("|"));
     for (const d of plan.dogruluk) for (const s of d.senaryo) for (const n of d.nadir) for (const b of d.bicim) beklenen.add(["d", surum, s, n, b].join("|"));
   }
   for (const t of plan.testler) beklenen.add(`t|${t}`);
   const gelen = [
     ...sonuc.hacim.map((h) => ["h", h?.surum, h?.tur, h?.mb, h?.kaynak, h?.tekrar].join("|")),
+    ...sonuc.talimat.map((t) => ["i", t?.surum, t?.tur, t?.mb].join("|")),
     ...sonuc.dogruluk.map((d) => ["d", d?.surum, d?.senaryo, d?.nadir, d?.bicim].join("|")),
     ...sonuc.testler.map((t) => `t|${t?.ad}`),
   ];
@@ -125,6 +129,10 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     sema(d, DOGRULUK, "dogruluk");
     iste(d.korunan + d.kaybolan === d.nadir && yakin(d.recall, d.korunan / d.nadir, 0.001), "dogruluk: sayılar tutmuyor");
     iste(d.kayit === d.sel_kaydi + 2 * d.nadir, "dogruluk: kayıt sayısı tutmuyor");
+  }
+  for (const t of sonuc.talimat) {
+    sema(t, TALIMAT, "talimat");
+    iste(t.sayi > t.mb * 1e6, "talimat: sayı, veriden az");
   }
   for (const t of sonuc.testler) sema(t, TEST, "testler");
 
@@ -150,6 +158,10 @@ export function karsilastir({ sonuc, ortam }) {
       return `${biri(x)} → ${biri(z)} ${birim} (${yuzde(medyan(x), medyan(z))})`;
     };
     satirlar.push(`${a} MB, ${t.length} tekrar: süre ${yaz("sure_sn", "sn")}; CPU ${yaz("cpu_sn", "sn")}; tepe RSS ${yaz("tepe_rss_mb", "MB")}`);
+  }
+  for (const y of sonuc.talimat.filter((t) => t.surum === "test")) {
+    const t = sonuc.talimat.find((d) => d.surum === "taban" && d.tur === y.tur && d.mb === y.mb);
+    satirlar.push(`${y.tur} ${y.mb} MB: talimat ${t.sayi} → ${y.sayi} (${yuzde(t.sayi, y.sayi)})`);
   }
   for (const y of sonuc.dogruluk.filter((d) => d.surum === "test")) {
     const t = sonuc.dogruluk.find((d) => d.surum === "taban" && d.senaryo === y.senaryo && d.nadir === y.nadir && d.bicim === y.bicim);

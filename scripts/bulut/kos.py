@@ -150,7 +150,7 @@ class Kosu:
         self.basladi = simdi()
         self.son = time.monotonic() + self.plan["sure_dk"] * 60
         self.programlar = {}
-        self.sonuc = {"hacim": [], "dogruluk": [], "testler": []}
+        self.sonuc = {"hacim": [], "talimat": [], "dogruluk": [], "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -210,6 +210,27 @@ class Kosu:
                                           if k != "bellek_egrisi"}), flush=True)
                 if kaynak == "disk":
                     os.remove(yol)
+
+    def talimat(self):
+        """Instructions executed, counted by valgrind: unlike time, the same on every run. Tells a
+        slower program from one that only landed on other addresses."""
+        isler = self.plan.get("talimat", [])
+        if isler and not shutil.which("valgrind"):
+            subprocess.run(["sudo", "apt-get", "install", "-y", "-qq", "valgrind"], check=True,
+                           stdout=subprocess.DEVNULL, timeout=self.kalan())
+        yol = f"{CALISMA}/talimat.log"
+        for is_ in isler:
+            with open(yol, "wb") as dosya:
+                self.uretec("hacim", is_["tur"], is_["mb"] * MB, TOHUM, cikti=dosya).communicate()
+            for surum, program in self.programlar.items():
+                cikti = subprocess.run(
+                    ["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null", program,
+                     "--format", "json", "--all", yol], check=True, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE, text=True, timeout=self.kalan()).stderr
+                sayi = int(re.search(r"Collected\s*:\s*(\d+)", cikti)[1])
+                self.sonuc["talimat"].append({"surum": surum, **is_, "sayi": sayi})
+                print(json.dumps(self.sonuc["talimat"][-1]), flush=True)
+            os.remove(yol)
 
     def bir_hacim(self, surum, args, kaynak, yol, gercek):
         rapor = f"{CALISMA}/rapor.json"
@@ -346,6 +367,8 @@ class Kosu:
                     for a in ("sure_sn", "mb_sn", "tepe_rss_mb")]
             satirlar.append(f"| {tur} | {mb} | {kaynak} | {surum} | {orta[0]:.2f} | "
                             f"{orta[1]:.1f} | {orta[2]:.1f} |")
+        for t in self.sonuc["talimat"]:
+            satirlar += ["", f"- {t['tur']} {t['mb']} MB, {t['surum']}: {t['sayi']} talimat"]
         if self.sonuc["dogruluk"]:
             satirlar += ["", "| Senaryo | Nadir | Biçim | Sürüm | Korunan |",
                          "|---|---:|---|---|---:|"]
@@ -363,6 +386,7 @@ class Kosu:
         try:
             self.derle()
             self.hacim()
+            self.talimat()
             self.dogruluk()
             self.testler()
         except (SureDoldu, subprocess.TimeoutExpired):

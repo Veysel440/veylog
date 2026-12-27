@@ -31,6 +31,16 @@
     "dogruluk": [],
     "testler": []
   },
+  "hiz": {
+    "sure_dk": 60,
+    "hacim": [
+      { "tur": "olagan", "mb": 500, "tekrar": 9, "kaynak": ["disk", "akis"] },
+      { "tur": "sel", "mb": 500, "tekrar": 5, "kaynak": ["disk"] }
+    ],
+    "talimat": [{ "tur": "olagan", "mb": 20 }, { "tur": "sel", "mb": 20 }],
+    "dogruluk": [],
+    "testler": []
+  },
   "dogruluk": {
     "sure_dk": 110,
     "hacim": [],
