@@ -1202,7 +1202,10 @@ Sınırı aşan sentetik loglarda ölçülen en yüksek bellek (Windows, tek çe
 | Her kelimesi yeni | 1 000 000 | 77 MB | 841 MB | 610 MB |
 | Her kayıtta başka bir istisna sınıfı | 700 000 | 83 MB | 1 026 MB | 529 MB |
 
-Hesap yaklaşıktır: gerçek bellek yedekle birlikte denenen yedi log türünde en çok 612 MB oldu.
+Hesap yaklaşıktır: gerçek bellek yedekle birlikte bu log türlerinde en çok 612 MB oldu. En yükseği,
+her kaydı başka bir istisna olan ve kalıbı neredeyse bütünüyle jokerden oluşan bir logda ölçüldü:
+200 000 kayıtta 675 MB (Linux, `--format json --all`). O logda her istisna kendi satırını açar, satır
+da her joker için bir değer listesi tutar.
 Kayıt sütunları (kayıt başına 2–3 bayt) sınıra dahil değildir: atılsalardı sayılar yanlış olurdu.
 
 Dev satırlara ve kayıtlara karşı sınırlar:
