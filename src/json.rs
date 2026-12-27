@@ -209,6 +209,16 @@ fn ozet_json(ozet: &Ozet) -> Json {
             ]),
         ));
     }
+    // Yalnızca karışık bir satır varsa
+    if let Some(karisiklar) = analiz.karisiklar() {
+        kaliplar.push((
+            "mixed",
+            Json::Nesne(vec![
+                ("rows", Json::Sayi(karisiklar.satir)),
+                ("records", Json::Sayi(karisiklar.kayit)),
+            ]),
+        ));
+    }
     // Yalnızca kural verildiyse; normal raporun biçimi değişmez
     if !ozet.ayarlar.maskeler.is_empty() {
         let kurallar = ozet.ayarlar.maskeler.iter();
@@ -453,7 +463,7 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
         None => Json::Yok,
     };
 
-    vec![
+    let mut alanlar = vec![
         ("count", Json::Sayi(satir.adet)),
         ("level", metin(satir.seviye.ad())),
         ("first", zaman(satir.ilk)),
@@ -462,7 +472,11 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
         ("sample", metin(&satir.ornek)),
         ("variables", degiskenler_json(satir)),
         ("exception", istisna),
-    ]
+    ];
+    if satir.karisik {
+        alanlar.push(("mixed", Json::Mantiksal(true)));
+    }
+    alanlar
 }
 
 /// Kalıptaki `<*>` konumlarının değerleri: her konum için sırası (1'den), en sık değerler

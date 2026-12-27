@@ -68,7 +68,8 @@ bir iştir.
   olur. Her seviyenin ayrı bir payı ve taşma kümesi vardır, bu yüzden bir INFO seli nadir bir
   CRITICAL hatayı yutmaz. Aynı seviyedeki bir selin içinde kalan ya da bir yaprakta seviyesinin
   payını (ERROR için 500, CRITICAL ve üstü için 1 000 küme) aşan nadir hatalar ise yine taşma
-  kümesine düşer: sayılırlar, kendi satırları olmaz.
+  kümesine düşer: sayılırlar, kendi satırları olmaz. Rapor böyle satırları
+  [karışık](nasil-calisir.md#karışık-satırlar) diye işaretler.
 
 ## Parmak izi
 

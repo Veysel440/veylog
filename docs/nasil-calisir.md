@@ -566,6 +566,13 @@ Esnek eşik kapalıyken bilinen farklar, gerçek loglarda görülmeyen girdilerd
 rakamı Unicode'a göre tanır (`²`, `٣`), belirteçleri Python'un `split()`'iyle böler (`\x1c`
 gibi ayırıcılar da boşluk sayılır) ve mesajda yazılı bir `<*>`'ı joker sayar.
 
+#### Karışık satırlar
+
+Taşma kümesindeki mesajların ortak yanı neredeyse yalnızca uzunluklarıdır. Tek bir satır gibi
+görünürler ama aynı hata olmayabilirler. Rapor bunu gizlemez: başında kaç kaydın kaç satırda
+toplandığını, satırın kendisinde de karışık olduğunu yazar. Kümede tek bir mesaj varsa satır karışık
+sayılmaz. Hangi mesajların toplandığı logda aranabilir; örnek ve en sık değerler satırda durur.
+
 ### Kategorik konumlar
 
 Yüz farklı değer sınırı sıradan kelimeler içindir. Oysa kısa mesajlardaki değişkenlerin
@@ -1069,7 +1076,7 @@ Her kayıttan özet için gerekenler bir depoya alınır:
 | Alt gruplar: maskeli mesajı, Drain kümesi, istisnası (konumun gösterilen satırıyla) ve seviyesi aynı olan kayıtlar; her birinin kayıt sayısı, ilk kaydının mesajı, ilk ve son zamanı, en geç kaydının sırası | farklı alt grup başına | Kalıp tablosu |
 | Her farklı maskeli mesaj, bir kez; Drain'in o mesaj için son bulduğu küme | farklı mesaj başına | Drain |
 | Drain'in kalıpları: kümeyi açan maskeli mesajın metni (yukarıdakiyle paylaşılır) ve belirteçlerinin yerleri | kalıbın belirteci başına 8 bayt | Kalıp tablosu |
-| Kayıt sütunları: her kaydın zamanı ve alt grubu | kayıt başına 2–3 bayt | Karşılaştırma, ani artışlar |
+| Kayıt sütunları: her kaydın zamanı ve alt grubu | kayıt başına 1–3 bayt | İkinci tur, karşılaştırma, ani artışlar |
 | Seyrek dizin: her 1024 kayıtta bir kaydın dosyadaki yeri | 1024 kayıtta 8 bayt | Bir kaydın mesajını yeniden okumak |
 | Parmak izleri, proje kökleri, kökü bekleyen istisnalar | farklı istisna başına | Konum sütunu |
 | Farklı ham mesaj sayısı | en fazla 4–8 MB, sonra 64 KB | "45 farklı mesaj" |
@@ -1126,13 +1133,22 @@ aynı maskeli mesajlı ilk kaydın mesajı olur.
 0.1.0'la karşılaştırmada (60 log ve sıraya bağlılığı, ikinci turu ve bölünmeyi sınayan 228
 rastgele log; dosyadan, standart girdiden ve süreç ikamesiyle) bütün tablolar aynı çıktı.
 
-**Kayıt sütunları.** Karşılaştırma ve ani artışlar her kaydın zamanını ve hangi kalıp
-satırına düştüğünü bilmelidir: kayıt başına iki sayı. Düz tutulsalar 12 bayt ederdi; sütunlar
+**Kayıt sütunları.** İkinci tur, karşılaştırma ve ani artışlar her kaydın zamanını ve hangi
+alt gruba düştüğünü bilmelidir: kayıt başına iki sayı. Düz tutulsalar 12 bayt ederdi; sütunlar
 onları değişken uzunluklu tamsayılar (LEB128) olarak yazar. Zaman bir önceki kaydın
 zamanından farkı olarak yazılır (delta kodlaması): kayıtlar çoğunlukla zaman sırasıyla
 yazıldığı için fark birkaç saniyedir ve tek bayta sığar. Fark eksi de olabilir (aynı anda
 yazan iki işlem); zigzag kodlaması küçük eksi sayıları küçük artı sayılara çevirir (0 → 0,
-−1 → 1, 1 → 2, −2 → 3). Alt grubun numarası ilk 128 alt grupta tek bayttır.
+−1 → 1, 1 → 2, −2 → 3).
+
+Fark 0 ise hiç yazılmaz: alt grup numarasının en düşük biti farkın yazılıp yazılmadığını
+söyler. Sütunlar yalnızca büyük loglarda yer tutar, onlarda da saniyeye çok kayıt düşer;
+aynı saniyedeki bir kayıt ilk 64 alt grupta tek bayttır. Bunun bedeli seyrek loglarda ödenir:
+yeni bir saniyede 64–127 numaralı bir alt grubun kaydı 2 yerine 3 bayttır.
+
+Sütunlar 1 MB'lık parçalarda tutulur. Tek bir dizi dolunca iki katı büyüklükte bir diziye
+kopyalanırdı ve kopyalama sürerken ikisi de bellekte olurdu. İkinci tur sütunları yeniden
+yazarken de okunan parçalar bırakılır.
 
 **Örneği yeniden okumak.** Bir ani artışın örneği, artışın ilk kaydının mesajıdır. O kayıt
 bir alt grubun ilk kaydıysa mesajı depodadır; değilse dosyadan yeniden okunur: seyrek
@@ -1206,7 +1222,7 @@ Hesap yaklaşıktır: gerçek bellek yedekle birlikte bu log türlerinde en çok
 her kaydı başka bir istisna olan ve kalıbı neredeyse bütünüyle jokerden oluşan bir logda ölçüldü:
 200 000 kayıtta 675 MB (Linux, `--format json --all`). O logda her istisna kendi satırını açar, satır
 da her joker için bir değer listesi tutar.
-Kayıt sütunları (kayıt başına 2–3 bayt) sınıra dahil değildir: atılsalardı sayılar yanlış olurdu.
+Kayıt sütunları (kayıt başına 1–3 bayt) sınıra dahil değildir: atılsalardı sayılar yanlış olurdu.
 
 Dev satırlara ve kayıtlara karşı sınırlar:
 

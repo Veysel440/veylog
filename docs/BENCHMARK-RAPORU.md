@@ -139,6 +139,32 @@ ulaşınca selin fazlası kendi satırı yerine `<OTHER>` satırında sayılır.
 
 Hata PR 20 ile geldi, düzeltmesi PR 21 ile birleşti.
 
+## Sonraki değişiklik: kayıt sütunları ve gizli veri ön elemesi
+
+PR 23, `main` (`99abdde`) ile karşılaştırıldı. "Sütunlar" (`41d8529`): aynı saniyedeki kayıtta zaman farkı
+yazılmaz, sütunlar 1 MB'lık parçalardadır. "Son" (`fc7ff05`): ek olarak gizli veri araması yalnızca gizli veri
+taşıyabilecek mesajlarda yapılır; önceki eleme sıradan mesajları da geçiriyordu.
+
+| Log | Kaynak | Tekrar | Sürüm | `main` (sn) | Yeni (sn) | Fark | Tepe bellek |
+|---|---|---:|---|---|---|---:|---|
+| Olağan 500 MB | disk | 9 | Sütunlar | 3,24 [3,23–3,26] | 3,20 [3,19–3,23] | −%1,2 | 19,3 → 12,7 MB |
+| Olağan 500 MB | disk | 9 | Son | 3,26 [3,24–3,26] | 2,94 [2,94–2,95] | −%9,6 | 19,4 → 12,8 MB |
+| Olağan 500 MB | akış | 9 | Son | 4,17 [4,13–4,19] | 3,88 [3,86–3,94] | −%7,0 | 19,3 → 12,7 MB |
+| Sel 500 MB | disk | 5 | Son | 3,85 [3,84–3,87] | 3,50 [3,49–3,52] | −%9,0 | 231 → 228 MB |
+| Olağan 100 GB | akış | 1 | Sütunlar | 944 | 938 | −%0,7 | 1.846 → 1.372 MB |
+
+- Talimat sayısı (20 MB, son sürüm): olağan logda −%8,0, selde −%7,1.
+- 100 GB'ta kayıt başına 2,1 yerine 1,6 bayt düşüyor. Bellek hâlâ kayıt sayısıyla doğrusal büyür. Üreteç
+  saniyede ortalama 4 kayıt yazar; saniyesine daha çok kayıt düşen bir logda kazanç daha büyük olmalıdır
+  (ölçülmedi).
+- Kalıp ve kayıt sayıları iki sürümde aynıdır.
+- **Biriken yavaşlama.** 17 Aralık'taki `2566837` ile 500 MB'lık olağan logda (disk, EPYC 9V74) sütunlu ilk
+  sürüm (`0c2917a`) %26,6 yavaştı: 2,84 → 3,59 saniye, talimat +%29,8. Arada gizli veri maskeleme, bellek
+  sınırı ve yeni gruplama kuralları geldi. Ön eleme bunun yalnızca bir kısmını geri alır.
+- Görevler: `hiz-202612271950-d40ed0`, `hiz-202612272010-ddccbd`, `hacim-100-202612271950-1e1f47`,
+  `hiz-202612271940-d13a37` (son madde; eski yerel `main` dalı yüzünden yanlış tabanla başlamıştı, araç
+  düzeltildi). Aynı nedenle `hacim-100-202612271940-837d7d` iptal edildi.
+
 ## Yapılmayan ve tamamlanmayan testler
 
 - `hiz-202612271830-78ffe0`: uzak makinede valgrind kurulamadığı için başarısız oldu. Sonucu kabul edilmedi,
@@ -157,5 +183,5 @@ Bunlar hedef ya da fikirdir, ölçülmedi:
 
 - **Aynı seviyedeki nadir hata.** Seviye yetmediğinde istisna sınıfı ya da ilk kez görülme zamanı ayırt edici
   olabilir. Ayrı bir tasarım ister.
-- **Kayıt sütunlarının parçalı saklanması** (araştırma raporundaki üçüncü öneri): 100 GB'ta belleğin
-  neredeyse tamamı bu sütunlardır, tepe değeri düşürebilir. Uygulanmadı; bu rapordaki sürümlerde yoktur.
+- **Kayıt sütunlarına gerçek bir üst sınır.** PR 23 kayıt başına düşen yeri azaltır ama büyümeyi durdurmaz.
+- **Kalan yavaşlama.** 17 Aralık sürümüne göre farkın hangi adımdan geldiği talimat sayısıyla aranabilir.

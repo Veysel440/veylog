@@ -30,6 +30,9 @@ All notable changes to this project are documented in this file. The format is b
 - Accuracy Lab: `loghub_scores` measures GA, FGA, PA and FTA on Loghub data that you download
   yourself. On the 14 sets of 2,000 records the averages are 0.857, 0.830, 0.716 and 0.662
   (`docs/accuracy-lab.md`, with what goes wrong).
+- Rows that hold messages which may be unrelated say so. When there are too many different messages,
+  the ones that no longer get a pattern of their own are put together in one row; until now that row
+  looked like a single error. JSON has `patterns.mixed` and `"mixed": true` on the row only then.
 
 ### Security
 
@@ -53,6 +56,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Less memory for logs with very many records. The time and the group that are kept for each
+  record take one byte instead of two when the record is in the same second as the one before it,
+  which is most records of a large log. They are kept in chunks of 1 MB, so growing no longer
+  copies them. No report changes.
 - Rare severe errors keep their own rows inside a flood of other messages. In a full Drain leaf
   each level now has a guaranteed share and an overflow cluster of its own, and the memory reserve
   opens in steps: INFO can fill a quarter of it, WARNING half, ERROR three quarters, CRITICAL and

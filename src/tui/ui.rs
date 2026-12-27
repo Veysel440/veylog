@@ -22,7 +22,7 @@ use crate::datetime::DateTime;
 use crate::izle::aralik_yaz;
 use crate::kayit::Seviye;
 use crate::lang;
-use crate::rapor::{KalipSatiri, Siralama, degerler_metni, gorunur, zaman_goster};
+use crate::rapor::{KalipSatiri, Siralama, degerler_metni, gorunur, karisik_notu, zaman_goster};
 
 /// From this width on the details are beside the list.
 const WIDE: u16 = 110;
@@ -265,6 +265,10 @@ fn counts(frame: &mut Frame, area: Rect, app: &App) {
     if summary.analiz.eksikler.is_some() {
         let text = lang::pick("Bellek sınırına ulaşıldı", "Memory limit reached");
         parts.push((2, text.to_owned()));
+    }
+    if let Some(mixed) = summary.analiz.karisiklar() {
+        let label = lang::pick("Karışık satır:", "Mixed rows:");
+        parts.push((2, format!("{label} {}", mixed.satir)));
     }
     let total = summary.analiz.satirlar.len();
     parts.push((
@@ -696,6 +700,9 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
     field(first, &format!("{}{zone}", row.ilk), Style::new());
     field(last, &format!("{}{zone}", row.son), Style::new());
     field(pattern, &pattern_text(row), Style::new());
+    if row.karisik {
+        field("", karisik_notu(), BOLD);
+    }
 
     if app.sample_shown {
         field(

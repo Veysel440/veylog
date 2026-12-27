@@ -96,7 +96,8 @@ const MIXED_LENGTH: usize = 20;
 const MIXED_CHANGES: usize = 4;
 /// The shortest hexadecimal secret: 128 bits, the length of an MD5.
 const HEX_LENGTH: usize = 32;
-/// The shortest run of digits hidden in a sample: a card number has 14 to 19.
+/// The shortest run of digits hidden in a sample: a card number has 14 to 19. Shorter than each of
+/// the other runs that are secrets (`possible`).
 const CARD_LENGTH: usize = 14;
 /// How far back the name before a separator is looked for; longer than each of `NAMES`.
 const NAME_LIMIT: usize = 32;
@@ -143,19 +144,46 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
 }
 
 /// Could the text have a secret at all? Nearly every message has none, and this is much cheaper
-/// than `mask`: every secret follows a `=` or a `:`, or is in a run of at least `KEY_LENGTH - 1`
-/// letters and digits. Only every `STEP`th byte is looked at for the runs: a run of
-/// `2 * STEP - 1` bytes contains two of them in a row.
+/// than `mask`: every secret follows a `=` or a `:`, is or begins with a run of at least
+/// `CARD_LENGTH` letters and digits, or follows the word `Bearer` or `Basic`.
 pub fn possible(text: &str) -> bool {
-    text.bytes().any(|byte| matches!(byte, b'=' | b':')) || {
-        const STEP: usize = 8;
-        let bytes = text.as_bytes();
-        let mut before = false;
-        bytes.iter().step_by(STEP).any(|&byte| {
-            let inside = is_run_byte(byte);
-            std::mem::replace(&mut before, inside) && inside
-        })
+    let bytes = text.as_bytes();
+    let Some((_, before_last)) = bytes.split_last() else {
+        return false;
+    };
+    // Without an early exit and over two slices of the same length, so that the compiler turns the
+    // loop into vector instructions. A separator at the very end has no value after it.
+    // `scheme`: the first two letters of `Bearer` or `Basic`
+    let (mut separator, mut scheme) = (0, 0);
+    for (&byte, &next) in before_last.iter().zip(&bytes[1..]) {
+        separator |= u8::from(byte == b'=') | u8::from(byte == b':');
+        scheme |= u8::from(byte | 0x20 == b'b')
+            & (u8::from(next | 0x20 == b'e') | u8::from(next | 0x20 == b'a'));
     }
+    separator != 0 || has_long_run(bytes) || scheme != 0 && has_scheme(bytes)
+}
+
+/// Is there a run of at least `CARD_LENGTH` of the characters keys are written with? A window of that
+/// length is looked at from its end: whatever does not belong to a run ends every window it is in, so
+/// the next one starts right after it. Words are skipped without looking at all of their letters.
+fn has_long_run(bytes: &[u8]) -> bool {
+    let mut start = 0;
+    while let Some(window) = bytes.get(start..start + CARD_LENGTH) {
+        match window.iter().rposition(|&byte| !is_run_byte(byte)) {
+            Some(last) => start += last + 1,
+            None => return true,
+        }
+    }
+    false
+}
+
+/// Does `Bearer` or `Basic` stand anywhere, with a space after it?
+fn has_scheme(bytes: &[u8]) -> bool {
+    let starts = |i: usize, name: &[u8]| {
+        (bytes.get(i..i + name.len())).is_some_and(|word| word.eq_ignore_ascii_case(name))
+    };
+    (0..bytes.len())
+        .any(|i| bytes[i] | 0x20 == b'b' && (starts(i, b"bearer ") || starts(i, b"basic ")))
 }
 
 /// What the pass does at a byte. A table, because it is asked for every byte of every message.
@@ -518,6 +546,49 @@ mod tests {
             if length < 5 {
                 texts = longer;
             }
+        }
+    }
+
+    #[test]
+    fn a_text_with_a_secret_is_always_possible() {
+        // Every kind of secret at every offset, so that no position of a run is missed
+        let secrets = [
+            "30569309025904",
+            "4111111111111111",
+            "TR330006100519786457841326",
+            "eyJhbGciOiJIUzI1",
+            "Bearer abc12345",
+            "BASIC dXNlcjpw",
+            "password=hunter2",
+            "\"token\":\"ab\"",
+            "mysql://app:pw@db",
+            "0123456789abcdef0123456789abcdef",
+        ];
+        for secret in secrets {
+            for before in 0..40 {
+                for after in ["", " ", " son"] {
+                    let text = format!(
+                        "{} {secret}{after}",
+                        "x ".repeat(before / 2) + &"y"[before % 2..]
+                    );
+                    assert!(mask(&text, Target::Sample).is_some(), "{text}");
+                    assert!(possible(&text), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_ordinary_sentence_is_not_possible() {
+        // Otherwise every message would go through `mask`
+        for text in [
+            "Zamanlanmis gorev basladi ve on iki saniyede tamamlandi",
+            "The payment provider answered 503 after 3674 ms for order 519797",
+            "Siparis olusturuldu urun stokta bulunamadi 42 sure 160 ms",
+            "The database was rebuilt because the backup is basically broken",
+        ] {
+            assert_eq!(mask(text, Target::Sample), None);
+            assert!(!possible(text), "{text}");
         }
     }
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { dogrula, karsilastir } from "./bulut.mjs";
+import { dogrula, karsilastir, surumBul } from "./bulut.mjs";
 
 const plan = JSON.parse(readFileSync(new URL("./profiller.json", import.meta.url), "utf8")).duman;
 const gorev = { run_id: "duman-202612271200-abcdef", depo: "Veysel440/veylog", profil: "duman", test_sha: "a".repeat(40), taban_sha: "b".repeat(40), betik_sha: "c".repeat(40), kayit_zamani: "2026-12-27T12:00:00Z", yer: "github-actions" };
@@ -89,4 +89,18 @@ test("talimat sayımı profilde varsa istenir ve denetlenir", () => {
   assert.ok(karsilastir(dene([taban, test_])).some((s) => s.includes("+2.5%")));
   assert.throws(() => dene([taban]), /eksik ya da fazla/);
   assert.throws(() => dene([taban, { ...test_, sayi: 5 }]), /talimat/);
+});
+
+test("dal adı GitHub'daki sürüme çözülür, eski yerel dal kullanılmaz", () => {
+  const sahte = (refler, ileri = "0") => (komut, ...args) => {
+    if (komut === "rev-list") return `${ileri}\n`;
+    const sha = refler[args.at(-1).replace("^{commit}", "")];
+    if (!sha) throw new Error("yok");
+    return `${sha}\n`;
+  };
+  const main = { "refs/remotes/origin/main": "yeni", "refs/heads/main": "eski", main: "eski" };
+  assert.equal(surumBul("main", sahte(main)), "yeni");
+  assert.throws(() => surumBul("main", sahte(main, "2")), /gönderilmemiş/);
+  assert.equal(surumBul("a1b2c3", sahte({ a1b2c3: "tam" })), "tam");
+  assert.throws(() => surumBul("yok", sahte({})), /bilinmeyen/);
 });

@@ -11,7 +11,8 @@
 //!   Drain sıraya bağlıdır, aynı mesaj logun farklı yerlerinde farklı kümelere katılabilir. Bir
 //!   mesajın tekrarlarında ağaç değişmediyse önceki sonuç kullanılır; arama yapılmaz.
 //! - **Kayıt sütunları.** Her kaydın zamanı ve alt grubu, sıkıştırılmış olarak (`columns`
-//!   modülü): kayıt başına çoğunlukla 2–3 bayt. Karşılaştırma ve ani artış bunlarla hesaplanır.
+//!   modülü): kayıt başına çoğunlukla 1–3 bayt. İkinci tur, karşılaştırma ve ani artış bunları
+//!   okur.
 //! - **Seyrek dizin.** Her `DIZIN_ARALIGI` kayıtta bir kaydın girdideki konumu: bir kaydın
 //!   mesajı sonradan gerekirse girdinin yalnızca o kısmı yeniden okunur.
 //! - **İstisnalar.** Parmak izleri ve projelerin kökleri. Kökü kendi yollarında olmayan bir
@@ -46,6 +47,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead};
+use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -645,7 +647,8 @@ impl Depo {
         let mut alt_gruplar: Vec<AltGrup> = Vec::new();
         let mut sirasi: HashMap<AltGrupAnahtari, u32> = HashMap::new();
         let mut columns = RecordColumns::default();
-        for (sira, (saniye, eski_no)) in self.columns.iter().enumerate() {
+        // Okunan parçalar bırakılır: eski ve yeni sütunlar aynı anda bütün olarak bellekte olmaz
+        for (sira, (saniye, eski_no)) in mem::take(&mut self.columns).drain().enumerate() {
             let eski = &self.alt_gruplar[eski_no as usize];
             let maskeli = eski.anahtar.maskeli;
             let kume = match sira.cmp(&kaldigi.sira) {
@@ -732,6 +735,12 @@ impl Depo {
     /// Drain kümeleri, açılış sırasıyla; kalıpları son halleriyle.
     pub fn kumeler(&self) -> &[Cluster] {
         self.kumeleyici.clusters()
+    }
+
+    /// Küme, yaprağı dolduğu için kendi kümesi açılamayan mesajların toplandığı küme mi
+    /// (`Clusterer::is_overflow`)?
+    pub fn tasma_kumesi(&self, kume: usize) -> bool {
+        self.kumeleyici.is_overflow(kume)
     }
 
     /// Satır sayıları (okuma bitince).
