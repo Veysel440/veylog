@@ -20,6 +20,12 @@ use regex::{Captures, Regex, RegexBuilder};
 
 use crate::semantic;
 
+// With its path, so that the test programs that include this file by its path find it too
+#[path = "safe.rs"]
+pub mod safe;
+#[path = "secrets.rs"]
+mod secrets;
+
 /// A masking rule: every part that matches the pattern is replaced with the placeholder.
 struct Rule {
     /// Without this sign in the message the pattern cannot match, and the rule is skipped
@@ -120,6 +126,9 @@ static RULES: [Rule; 7] = [
         not_followed_by: None,
     },
 ];
+
+/// How many of `RULES` are for URLs and paths: secrets are looked for right after them (`apply`).
+const PATH_RULES: usize = 4;
 
 /// Applied after `RULES` and the IPv6 addresses.
 static IPV4: Rule = Rule {
@@ -575,9 +584,30 @@ impl CustomMask {
         })
     }
 
-    /// The rule as text: `ORDER=SP-[0-9]+`.
+    /// The rule as text: `ORDER=SP-[0-9]+`. No report has it (`identity`).
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The name of the rule: `ORDER`.
+    pub fn name(&self) -> &str {
+        self.placeholder.trim_matches(['<', '>'])
+    }
+
+    /// The name and a digest of the whole rule, `ORDER#0f5c…`: tells two rules apart without
+    /// saying what the pattern is, which can be a customer's name. Where it is written it stays the
+    /// same from one version to the next, so the digest is FNV-1a and not the standard library's.
+    /// It keeps the pattern out of sight, not out of reach: whoever guesses it can check the guess.
+    pub fn identity(&self) -> String {
+        let digest = self
+            .text
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |digest, byte| {
+                (digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        format!("{}#{digest:016x}", self.name())
     }
 
     /// Replaces the matches. A match inside a placeholder of an earlier rule is left:
@@ -607,19 +637,23 @@ impl CustomMask {
 
 /// Is the range inside a placeholder (`<EMAIL>`), without at least one of its brackets?
 fn in_placeholder(text: &str, range: Range<usize>) -> bool {
-    let name = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
-    let matched = &text[range.clone()];
-    let start = matched.strip_prefix('<').map(|_| range.start);
-    let start = start.or_else(|| {
-        let before = text[..range.start].trim_end_matches(name);
-        before.ends_with('<').then(|| before.len() - 1)
-    });
-    let Some(start) = start else {
-        return false;
+    let name = |byte: &&u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || **byte == b'_';
+    // A placeholder's name is not longer: with thousands of matches in one long run of digits,
+    // looking further would read the run again for each of them
+    const LIMIT: usize = CustomMask::NAME_LIMIT + 1;
+    let bytes = text.as_bytes();
+    let start = if bytes[range.start] == b'<' {
+        range.start
+    } else {
+        let before = bytes[..range.start].iter().rev().take(LIMIT);
+        match (range.start - before.take_while(name).count()).checked_sub(1) {
+            Some(start) if bytes[start] == b'<' => start,
+            _ => return false,
+        }
     };
-    let inside = &text[start + 1..];
-    let end = start + 1 + (inside.len() - inside.trim_start_matches(name).len());
-    let is_placeholder = end > start + 1 && text[end..].starts_with('>');
+    let inside = bytes[start + 1..].iter().take(LIMIT);
+    let end = start + 1 + inside.take_while(name).count();
+    let is_placeholder = end > start + 1 && bytes.get(end) == Some(&b'>');
     is_placeholder && range != (start..end + 1) && range.end <= end + 1
 }
 
@@ -629,17 +663,63 @@ fn in_placeholder(text: &str, range: Range<usize>) -> bool {
 pub struct Masker {
     pub detect: semantic::Detect,
     pub custom: Arc<[CustomMask]>,
+    /// Only the closed vocabulary (`--safe`): what is not on the list is `<*>`, in the patterns
+    /// and in the samples (`safe`).
+    pub safe: bool,
 }
 
 impl Masker {
     pub fn mask<'t>(&self, message: &'t str) -> Cow<'t, str> {
-        mask_all(message, self.detect, &self.custom)
+        let masked = mask_all(message, self.detect, &self.custom);
+        if self.safe {
+            return Cow::Owned(safe::redact(&masked, |name| self.has_custom(name)));
+        }
+        masked
+    }
+
+    /// Has the user a rule with this name?
+    fn has_custom(&self, name: &str) -> bool {
+        self.custom.iter().any(|rule| rule.name() == name)
+    }
+
+    /// The message as it is shown next to its pattern, as a sample. A sample keeps the variables,
+    /// because they are what it is for; the secrets and whatever the user masks are replaced.
+    /// In a safe report nothing outside the vocabulary may appear, so there it is the masked message.
+    pub fn sample<'t>(&self, message: &'t str) -> Cow<'t, str> {
+        if self.safe {
+            return self.mask(message);
+        }
+        let mut result = Cow::Borrowed(message);
+        if secrets::possible(message)
+            && let Some(replaced) = secrets::mask(message, secrets::Target::Sample)
+        {
+            result = Cow::Owned(replaced);
+        }
+        for rule in self.custom.iter() {
+            if let Cow::Owned(replaced) = rule.apply(&result) {
+                result = Cow::Owned(replaced);
+            }
+        }
+        result
     }
 }
 
 /// Applies the rules in order; the ones whose sign is not among `signs` are skipped.
+///
+/// Secrets are looked for between the paths and the email addresses: a URL with a token in it is
+/// still one `<URL>`, but the `hunter2@db.example.com` of a connection address must not become an
+/// `<EMAIL>` first, which would leave the start of a password with an `@` in it.
 fn apply(mut result: Cow<'_, str>, signs: u16) -> Cow<'_, str> {
-    for rule in RULES.iter().filter(|rule| signs & rule.sign != 0) {
+    let (paths, rest) = RULES.split_at(PATH_RULES);
+    for rule in paths.iter().filter(|rule| signs & rule.sign != 0) {
+        result = apply_rule(result, rule);
+    }
+    if secrets::possible(&result)
+        && let Some(replaced) = secrets::mask(&result, secrets::Target::Pattern)
+    {
+        result = Cow::Owned(replaced);
+    }
+    for rule in rest.iter().filter(|rule| signs & rule.sign != 0) {
         result = apply_rule(result, rule);
     }
     if signs & IPV6 != 0
@@ -1301,6 +1381,41 @@ mod tests {
         assert_eq!(
             mask("Retrying transaction after SQLSTATE[40001] (1213) attempt 1 of 3"),
             "Retrying transaction after SQLSTATE[<NUM>] (<NUM>) attempt <NUM> of <NUM>"
+        );
+    }
+
+    /// A match is left alone only when it is in a placeholder; a long run of the characters
+    /// placeholders are named with is not one, however far away its brackets are.
+    #[test]
+    fn placeholders_are_recognized_up_to_the_longest_name() {
+        let rule = CustomMask::parse("X=[0-9A-Z]{4}").unwrap();
+        assert_eq!(rule.apply("<EMAIL> ABCD <SECRET>"), "<EMAIL> <X> <SECRET>");
+        let longest = format!("<{}>", "N".repeat(CustomMask::NAME_LIMIT));
+        assert_eq!(rule.apply(&longest), longest);
+        let run = format!("<{}>", "7".repeat(400));
+        assert_eq!(rule.apply(&run), format!("<{}>", "<X>".repeat(100)));
+    }
+
+    /// Secrets and the user's rules are replaced in the sample; what the sample is for stays.
+    #[test]
+    fn the_sample_keeps_values_but_no_secrets() {
+        let masker = Masker {
+            custom: Arc::from([CustomMask::parse("CUSTOMER=Acme\\w*").unwrap()]),
+            ..Masker::default()
+        };
+        assert_eq!(
+            masker.sample("AcmeShop order 381 from 10.0.0.7: https://h.test/?token=x1 failed"),
+            "<CUSTOMER> order 381 from 10.0.0.7: https://h.test/?token=<SECRET> failed"
+        );
+        assert!(matches!(masker.sample("order 381"), Cow::Borrowed(_)));
+        // The address is one placeholder in the pattern, with its secret
+        assert_eq!(
+            masker.mask("GET https://h.test/?token=x1&password=y failed"),
+            "GET <URL> failed"
+        );
+        assert_eq!(
+            masker.mask("connect mysql://app:hunter2@db.example.com/x"),
+            "connect mysql://<SECRET>@db.example.com/x"
         );
     }
 }

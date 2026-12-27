@@ -156,6 +156,8 @@ pub struct RaporAyarlari {
     pub konum_turu: KonumTuru,
     /// Kullanıcının maskeleme kuralları (`--maskele`), verildikleri sırada.
     pub maskeler: Arc<[CustomMask]>,
+    /// Paylaşılabilir rapor (`--guvenli`): logdan yalnızca listedeki kelimeler (`mask::safe`).
+    pub guvenli: bool,
 }
 
 impl Default for RaporAyarlari {
@@ -171,6 +173,7 @@ impl Default for RaporAyarlari {
             satir_bicimi: SatirBicimi::default(),
             konum_turu: KonumTuru::default(),
             maskeler: Arc::default(),
+            guvenli: false,
         }
     }
 }
@@ -180,6 +183,9 @@ impl Default for RaporAyarlari {
 pub struct KalipSatiri {
     /// Kalıbın son hali: "Zamanlanmış görev başladı: <*>"
     pub kalip: String,
+    /// Kalıptaki jokerlerin başladıkları baytlar. Mesajda yazılı bir `<*>` kalıpta aynı görünür
+    /// ama burada yoktur.
+    pub jokerler: Vec<usize>,
     pub adet: usize,
     /// Satırdaki kayıtların en önemli seviyesi.
     pub seviye: Seviye,
@@ -421,20 +427,24 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
     // Kalıp metni yeni mesajlar geldikçe değiştiği için bütün mesajlar kümelendikten sonra alınır
     let satirlar: Vec<KalipSatiri> = gruplar
         .iter()
-        .map(|grup| KalipSatiri {
-            kalip: kumeler[grup.kume].shown(),
-            adet: grup.adet,
-            seviye: grup.seviye,
-            ilk: grup.ilk,
-            son: grup.son,
-            ornek: grup.ornek.to_owned(),
-            parmak_izi: grup.parmak_izi.cloned(),
-            degiskenler: grup
-                .degerler
-                .iter()
-                .zip(&jokerler[grup.kume])
-                .map(|(sayac, joker)| sayac.ozetle(joker.index + 1))
-                .collect(),
+        .map(|grup| {
+            let (kalip, joker_yerleri) = kumeler[grup.kume].shown_with_wildcards();
+            KalipSatiri {
+                kalip,
+                jokerler: joker_yerleri,
+                adet: grup.adet,
+                seviye: grup.seviye,
+                ilk: grup.ilk,
+                son: grup.son,
+                ornek: grup.ornek.to_owned(),
+                parmak_izi: grup.parmak_izi.cloned(),
+                degiskenler: grup
+                    .degerler
+                    .iter()
+                    .zip(&jokerler[grup.kume])
+                    .map(|(sayac, joker)| sayac.ozetle(joker.index + 1))
+                    .collect(),
+            }
         })
         .collect();
     let mut sira: Vec<usize> = (0..satirlar.len()).collect();
@@ -789,6 +799,14 @@ impl Ozet {
     }
 }
 
+/// Güvenli raporun başındaki açıklama: `<*>`ın ve numaralı adların ne olduğu.
+pub fn guvenli_aciklamasi() -> &'static str {
+    lang::pick(
+        "yalnızca bilinen kelimeler; öteki her şey <*>, dosya ve sınıflar numaralı",
+        "only known words; everything else is <*>, files and classes are numbered",
+    )
+}
+
 /// Özeti terminal için düz metin olarak yazar: ekrana (stdout) ya da testlerde bir bayt dizisine.
 ///
 /// Logdan ve dosya adından gelen her metin `gorunur`dan geçer. Sayılar, seviye adları ve
@@ -817,6 +835,14 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     )?;
     if let Some(filtre) = &ozet.filtre {
         writeln!(cikti, "{}{}", etiket("Filtre", "Filter"), filtre.aciklama())?;
+    }
+    if ozet.ayarlar.guvenli {
+        writeln!(
+            cikti,
+            "{}{}",
+            etiket("Güvenli", "Safe"),
+            guvenli_aciklamasi()
+        )?;
     }
     if let Some((en_eski, en_yeni)) = &ozet.zaman_araligi {
         writeln!(
@@ -1547,19 +1573,16 @@ pub fn kisalt(metin: &str, sinir: usize) -> String {
 /// - U+0080–U+009F (C1 kontrol karakterleri): sembolleri yoktur, `\u{9b}` diye yazılır. VTE
 ///   tabanlı terminaller, kitty ve WezTerm bunları da komut olarak okur.
 ///
-/// - Görünmez biçim karakterleri ([`gorunmez_bicim_mi`]): yazı yönünü değiştirenler ve sıfır
-///   genişlikli boşluklar. Bunlar da `\u{202e}` diye yazılır.
+/// - Görünmez karakterler ([`gorunmezler`]): yazı yönünü değiştirenler, sıfır genişlikli
+///   boşluklar, etiket karakterleri... Bunlar da `\u{202e}` diye yazılır.
 ///
-/// Metinde kontrol karakteri yoksa (neredeyse her zaman) kopya oluşturulmaz: `Cow::Borrowed`.
+/// Metinde böyle bir karakter yoksa (neredeyse her zaman) kopya oluşturulmaz: `Cow::Borrowed`.
 pub fn gorunur(metin: &str) -> Cow<'_, str> {
-    if !metin
-        .chars()
-        .any(|harf| harf.is_control() || gorunmez_bicim_mi(harf))
-    {
+    if !gorunmezler(metin).any(|(harf, gorunmez)| gorunmez || harf.is_control()) {
         return Cow::Borrowed(metin);
     }
     let mut sonuc = String::with_capacity(metin.len());
-    for harf in metin.chars() {
+    for (harf, gorunmez) in gorunmezler(metin) {
         match harf {
             '\u{0}'..='\u{1f}' => {
                 let sembol = char::from_u32(0x2400 + u32::from(harf))
@@ -1569,39 +1592,128 @@ pub fn gorunur(metin: &str) -> Cow<'_, str> {
             '\u{7f}' => sonuc.push('␡'),
             // Geriye kalan kontrol karakterleri C1'dir
             kontrol if kontrol.is_control() => sonuc.extend(kontrol.escape_unicode()),
-            bicim if gorunmez_bicim_mi(bicim) => sonuc.extend(bicim.escape_unicode()),
+            bicim if gorunmez => sonuc.extend(bicim.escape_unicode()),
             diger => sonuc.push(diger),
         }
     }
     Cow::Owned(sonuc)
 }
 
-/// Ekranda görünmeyen ama yazının nasıl görüneceğini değiştiren karakterler mi?
+/// Metnin harfleri, her biri kaçılması gereken görünmez bir karakter olup olmadığıyla. Metin,
+/// Markdown, HTML ve arayüz (`gorunur`) ile JSON aynı kararı buradan alır; kontrol karakterleri
+/// bu kararın dışındadır, her biçim onları kendisi yazar.
+///
+/// Karar karakterindir ([`gorunmez_bicim_mi`]), tek istisnası U+FE0F'dir (emoji biçimi seçici).
+/// Dürüst loglarda emojinin ardından sık görülür (`⚠️` = U+26A0 U+FE0F) ve orada bir işi vardır:
+/// simgeyi renkli gösterir. Bu yüzden bir emojinin hemen ardında ve bir tuş dizisinde (`1️⃣` =
+/// `1` U+FE0F U+20E3) olduğu gibi kalır. Bir harfin ya da başka bir seçicinin ardında hiçbir şey
+/// değiştirmez, yalnızca iki farklı metni aynı gösterir (`admin` ve `admin` U+FE0F): kaçılır.
+pub fn gorunmezler(metin: &str) -> impl Iterator<Item = (char, bool)> {
+    let mut harfler = metin.chars().peekable();
+    let mut onceki = None;
+    std::iter::from_fn(move || {
+        let harf = harfler.next()?;
+        let gorunmez = gorunmez_bicim_mi(harf)
+            && !(harf == '\u{fe0f}'
+                && match onceki {
+                    Some('0'..='9' | '#' | '*') => harfler.peek() == Some(&'\u{20e3}'),
+                    Some(onceki) => aralikta_mi(&EMOJILER, onceki),
+                    None => false,
+                });
+        onceki = Some(harf);
+        Some((harf, gorunmez))
+    })
+}
+
+/// Ekranda görünmeyen ya da çevresindeki yazının görünüşünü değiştiren bir karakter mi?
 ///
 /// Kontrol karakteri sayılmazlar (`char::is_control` false döner), terminal de onları komut
-/// olarak okumaz; ama metnin görünüşünü logu yazanın isteğine göre değiştirirler
-/// ([CVE-2021-42574](https://trojansource.codes), "Trojan Source"):
+/// olarak okumaz; ama metnin görünüşünü logu yazanın isteğine göre değiştirir ya da içinde
+/// görünmeyen bir şey taşırlar:
 ///
-/// - Yön denetimi: U+202E (RLO) ardından gelen yazıyı sağdan sola çevirir; bir mesaj ekranda
-///   başka bir mesaj gibi okunabilir. U+061C, U+200E–U+200F, U+202A–U+202E, U+2066–U+2069.
-/// - Sıfır genişlikli boşluk (U+200B), kelime birleştirici (U+2060) ve metnin ortasındaki BOM
-///   (U+FEFF): iki farklı metni ekranda aynı gösterir.
+/// - Yön denetimi (U+202E, U+2066...) ardından gelen yazıyı ters çevirir; bir mesaj ekranda
+///   başka bir mesaj gibi okunabilir ([CVE-2021-42574](https://trojansource.codes), "Trojan
+///   Source").
+/// - Genişliği olmayanlar (U+200B, U+00AD, U+2063) ve boş görünen dolgu harfleri (U+3164,
+///   U+115F, U+FFA0) iki farklı metni ekranda aynı gösterir.
+/// - Etiket karakterleri (U+E0000–U+E007F) ve biçim seçiciler görünmeyen bir metnin tamamını
+///   taşıyabilir; raporu okuyan bir program ya da dil modeli onu görür, insan görmez.
+/// - U+2028 ve U+2029 bazı yerlerde satır sonudur: tek satırı ikiye böler.
 ///
-/// U+200C ve U+200D (ZWNJ, ZWJ) kaçılmaz: Farsça ve Hint yazılarında harf biçimini, emojide
-/// birleşik simgeyi belirlerler ve metnin yönünü değiştirmezler.
+/// U+200C ve U+200D (ZWNJ, ZWJ) sayılmaz: Farsça ve Hint yazılarında harf biçimini, emojide
+/// birleşik simgeyi (👩‍💻) belirlerler ve metnin yönünü değiştirmezler. U+FE0F sayılır, ama
+/// emojinin ardında kaçılmaz: metni yazarken [`gorunmezler`] kullanılır.
 pub fn gorunmez_bicim_mi(harf: char) -> bool {
-    matches!(
-        harf,
-        '\u{061c}'
-            | '\u{200b}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{feff}'
-    )
+    // Harflerin çoğu ASCII'dir, tabloya bakılmaz
+    !harf.is_ascii() && aralikta_mi(&GORUNMEZLER, harf)
 }
+
+/// Harf, sıralı ve çakışmayan aralıkların (uçlar dahil) birinde mi?
+fn aralikta_mi(araliklar: &[(char, char)], harf: char) -> bool {
+    let sira = araliklar.partition_point(|&(_, son)| son < harf);
+    araliklar.get(sira).is_some_and(|&(bas, _)| bas <= harf)
+}
+
+/// Unicode 16.0'ın Biçim (`Cf`) genel kategorisi ve `Default_Ignorable_Code_Point` özelliği,
+/// artı U+2028 ve U+2029 (`Zl`, `Zp`), eksi U+200C ve U+200D. Özellik, ileride atanacak
+/// görünmez karakterler için ayrılmış yerleri de (U+2065, U+FFF0–U+FFF8, U+E0000–U+E0FFF)
+/// içerir. Bir test tabloyu regex kütüphanesinin Unicode tablolarıyla karşılaştırır.
+const GORUNMEZLER: [(char, char); 26] = [
+    ('\u{ad}', '\u{ad}'),       // isteğe bağlı kısa çizgi
+    ('\u{34f}', '\u{34f}'),     // birleştirici
+    ('\u{600}', '\u{605}'),     // Arapça sayı işaretleri
+    ('\u{61c}', '\u{61c}'),     // Arapça yön işareti
+    ('\u{6dd}', '\u{6dd}'),     // Arapça ayet sonu
+    ('\u{70f}', '\u{70f}'),     // Süryanice kısaltma işareti
+    ('\u{890}', '\u{891}'),     // Arapça para işaretleri
+    ('\u{8e2}', '\u{8e2}'),     // Arapça ayet sonu
+    ('\u{115f}', '\u{1160}'),   // Hangul dolguları
+    ('\u{17b4}', '\u{17b5}'),   // Kmer iç ünlüleri
+    ('\u{180b}', '\u{180f}'),   // Moğolca biçim seçiciler ve ünlü ayırıcı
+    ('\u{200b}', '\u{200b}'),   // sıfır genişlikli boşluk
+    ('\u{200e}', '\u{200f}'),   // yön işaretleri
+    ('\u{2028}', '\u{202e}'),   // satır ve paragraf ayırıcı, yön gömme ve ezme
+    ('\u{2060}', '\u{206f}'),   // kelime birleştirici, görünmez işleçler, yön yalıtma
+    ('\u{3164}', '\u{3164}'),   // Hangul dolgusu
+    ('\u{fe00}', '\u{fe0f}'),   // biçim seçiciler
+    ('\u{feff}', '\u{feff}'),   // BOM
+    ('\u{ffa0}', '\u{ffa0}'),   // yarım genişlikli Hangul dolgusu
+    ('\u{fff0}', '\u{fffb}'),   // ayrılmış yerler, satır arası notlar
+    ('\u{110bd}', '\u{110bd}'), // Kaithi sayı işareti
+    ('\u{110cd}', '\u{110cd}'), // Kaithi sayı işareti (üstte)
+    ('\u{13430}', '\u{1343f}'), // hiyeroglif düzen denetimleri
+    ('\u{1bca0}', '\u{1bca3}'), // stenografi biçim denetimleri
+    ('\u{1d173}', '\u{1d17a}'), // nota biçim denetimleri
+    ('\u{e0000}', '\u{e0fff}'), // etiketler, ek biçim seçiciler
+];
+
+/// U+FE0F'nin ardında olduğu gibi kaldığı karakterler: Unicode 16.0'ın `Emoji` özelliğindeki,
+/// ASCII dışındaki bütün karakterler. Emojilerin sık olduğu bloklar bütün olarak alınır;
+/// aradaki karakterler de görünen simgelerdir.
+const EMOJILER: [(char, char); 22] = [
+    ('\u{a9}', '\u{a9}'),
+    ('\u{ae}', '\u{ae}'),
+    ('\u{203c}', '\u{203c}'),
+    ('\u{2049}', '\u{2049}'),
+    ('\u{2122}', '\u{2122}'),
+    ('\u{2139}', '\u{2139}'),
+    ('\u{2194}', '\u{2199}'),
+    ('\u{21a9}', '\u{21aa}'),
+    ('\u{231a}', '\u{231b}'),
+    ('\u{2328}', '\u{2328}'),
+    ('\u{23cf}', '\u{23cf}'),
+    ('\u{23e9}', '\u{23fa}'),
+    ('\u{24c2}', '\u{24c2}'),
+    ('\u{25aa}', '\u{25fe}'),
+    ('\u{2600}', '\u{27bf}'),
+    ('\u{2934}', '\u{2935}'),
+    ('\u{2b05}', '\u{2b55}'),
+    ('\u{3030}', '\u{3030}'),
+    ('\u{303d}', '\u{303d}'),
+    ('\u{3297}', '\u{3297}'),
+    ('\u{3299}', '\u{3299}'),
+    ('\u{1f000}', '\u{1faff}'),
+];
 
 #[cfg(test)]
 mod testler {
@@ -1695,13 +1807,142 @@ mod testler {
             gorunur("👩\u{200d}💻 می\u{200c}خواهم"),
             Cow::Borrowed(_)
         ));
-        // Aralıkların hemen dışındakiler kaçılmaz
-        assert!(!gorunmez_bicim_mi('\u{2065}'));
-        assert!(!gorunmez_bicim_mi('\u{206a}'));
-        assert!(!gorunmez_bicim_mi('\u{2029}'));
-        assert!(gorunmez_bicim_mi('\u{202a}'));
-        assert!(gorunmez_bicim_mi('\u{202e}'));
-        assert!(!gorunmez_bicim_mi('\u{202f}'));
+        // Aralıkların uçları ve hemen dışındakiler
+        for (harf, gorunmez) in [
+            ('\u{2027}', false),
+            ('\u{2028}', true),
+            ('\u{202e}', true),
+            ('\u{202f}', false),
+            ('\u{205f}', false),
+            ('\u{2060}', true),
+            ('\u{206f}', true),
+            ('\u{2070}', false),
+            ('\u{dffff}', false),
+            ('\u{e0000}', true),
+            ('\u{e0fff}', true),
+            ('\u{e1000}', false),
+        ] {
+            assert_eq!(gorunmez_bicim_mi(harf), gorunmez, "{harf:?}");
+        }
+    }
+
+    #[test]
+    fn gorunmez_tablolari_unicode_ile_ayni() {
+        // regex kütüphanesinin tabloları Unicode 16.0'ındır
+        let ifade = |desen: &str| regex::Regex::new(desen).unwrap();
+        let gorunmez = ifade(r"[\p{Cf}\p{Default_Ignorable_Code_Point}\x{2028}\x{2029}]");
+        let emoji = ifade(r"[\p{Emoji}--\p{ASCII}]");
+        let mut tampon = [0; 4];
+        for harf in '\0'..=char::MAX {
+            let metin = harf.encode_utf8(&mut tampon);
+            assert_eq!(
+                gorunmez_bicim_mi(harf),
+                gorunmez.is_match(metin) && !matches!(harf, '\u{200c}' | '\u{200d}'),
+                "{harf:?}"
+            );
+            if emoji.is_match(metin) {
+                assert!(aralikta_mi(&EMOJILER, harf), "{harf:?}");
+            }
+            // Ardında U+FE0F'nin gizlenebileceği bir görünmez karakter emoji sayılmaz
+            assert!(!(aralikta_mi(&EMOJILER, harf) && gorunmez_bicim_mi(harf)));
+        }
+    }
+
+    #[test]
+    fn gorunmez_karakterler_kacilir() {
+        for harf in [
+            '\u{ad}',
+            '\u{34f}',
+            '\u{115f}',
+            '\u{1160}',
+            '\u{180e}',
+            '\u{2028}',
+            '\u{2029}',
+            '\u{2063}',
+            '\u{206a}',
+            '\u{206f}',
+            '\u{3164}',
+            '\u{fe00}',
+            '\u{fe0e}',
+            '\u{fe0f}',
+            '\u{ffa0}',
+            '\u{fff9}',
+            '\u{fffb}',
+            '\u{1d173}',
+            '\u{1d17a}',
+            '\u{e0001}',
+            '\u{e0041}',
+            '\u{e007f}',
+            '\u{e0100}',
+        ] {
+            assert_eq!(
+                gorunur(&format!("ad{harf}min")),
+                format!("ad\\u{{{:x}}}min", u32::from(harf))
+            );
+        }
+    }
+
+    #[test]
+    fn emoji_bicimi_secici_yalnizca_emojide_kalir() {
+        // Uyarı, bayrak ve kalp dizileri, tuş, saat, ok: olduğu gibi
+        for metin in [
+            "\u{26a0}\u{fe0f} Disk doluyor",
+            "\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}",
+            "\u{2764}\u{fe0f}\u{200d}\u{1f525}",
+            "\u{1f9d1}\u{1f3fd}\u{200d}\u{2695}\u{fe0f}",
+            "1\u{fe0f}\u{20e3} adım",
+            "\u{23f1}\u{fe0f} 3 sn \u{27a1}\u{fe0f} bitti \u{a9}\u{fe0f}",
+        ] {
+            assert!(matches!(gorunur(metin), Cow::Borrowed(_)), "{metin:?}");
+        }
+        // Harfin, rakamın, başka bir seçicinin ardında ya da metnin başında bir işi yoktur
+        assert_eq!(gorunur("admin\u{fe0f}"), "admin\\u{fe0f}");
+        assert_eq!(gorunur("5\u{fe0f} kayıt"), "5\\u{fe0f} kayıt");
+        assert_eq!(gorunur("\u{fe0f}x"), "\\u{fe0f}x");
+        assert_eq!(
+            gorunur("\u{26a0}\u{fe0f}\u{fe0f}\u{e0101}"),
+            "\u{26a0}\u{fe0f}\\u{fe0f}\\u{e0101}"
+        );
+    }
+
+    /// Her biçim görünmez karakterlerde aynı kararı verir: hiçbiri çıktıya ulaşmaz, emojinin
+    /// biçim seçicisi ve birleştiricisi ulaşır.
+    #[test]
+    fn hicbir_bicim_gorunmez_karakter_yazmaz() {
+        let gizli = "\u{ad}\u{2063}\u{206a}\u{3164}\u{fe0f}\u{fff9}\u{1d173}\u{e0041}\u{e007f}\u{115f}\u{ffa0}\u{34f}\u{2028}\u{2029}";
+        let log = format!(
+            "[2026-10-24 10:00:00] local.ERROR: \u{26a0}\u{fe0f} \u{1f469}\u{200d}\u{1f4bb} {gizli}7 {{\"exception\":\"[object] (Hata\u{3164}(code: 0): x at /var/www/magaza/app/A{gizli}.php:5)\"}}\n"
+        );
+        let ozet =
+            Ozet::metinden(&format!("ad{gizli}.log"), &log, &RaporAyarlari::default()).unwrap();
+        type Yazici = fn(&mut Vec<u8>, &Ozet) -> io::Result<()>;
+        let yazicilar: [(&str, Yazici); 4] = [
+            ("metin", |cikti, ozet| metin_yaz(cikti, ozet)),
+            ("markdown", |cikti, ozet| crate::markdown::yaz(cikti, ozet)),
+            ("html", |cikti, ozet| crate::html::yaz(cikti, ozet)),
+            ("json", |cikti, ozet| crate::json::yaz(cikti, ozet)),
+        ];
+        for (ad, yaz) in yazicilar {
+            let mut cikti = Vec::new();
+            yaz(&mut cikti, &ozet).unwrap();
+            let cikti = String::from_utf8(cikti).unwrap();
+            let kalan: Vec<char> = gorunmezler(&cikti)
+                .filter(|&(_, gorunmez)| gorunmez)
+                .map(|(harf, _)| harf)
+                .collect();
+            assert!(kalan.is_empty(), "{ad}: {kalan:?}");
+            assert!(
+                cikti.contains("\u{26a0}\u{fe0f} \u{1f469}\u{200d}\u{1f4bb}"),
+                "{ad}: {cikti}"
+            );
+            // Dosya adı, mesaj, yol ve sınıfta: atılmaz, yazılır
+            let kacis = if ad == "json" {
+                "\\u00ad\\u2063"
+            } else {
+                "\\u{ad}\\u{2063}"
+            };
+            assert!(cikti.matches(kacis).count() >= 3, "{ad}: {cikti}");
+        }
     }
 
     #[test]
@@ -3314,6 +3555,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
                 satir_bicimi: ayarlar.satir_bicimi.clone(),
                 konum_turu: ayarlar.konum_turu,
                 maskeler: ayarlar.maskeler.clone(),
+                guvenli: ayarlar.guvenli,
             };
             let mut depo = Depo::doldur(depo_ayarlari, log_metni.as_bytes()).unwrap();
             let mut kaynak = YenidenOkuyucu::new(

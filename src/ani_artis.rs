@@ -30,6 +30,7 @@
 //! okunamazsa (girdi bu arada değiştiyse) kaydın alt grubunun örneği yazılır: maskeli mesajı,
 //! seviyesi ve istisnası aynı olan ilk kaydın mesajı.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::io;
@@ -285,7 +286,7 @@ impl AniArtislar {
     }
 }
 
-/// Kayıtların maskelenmemiş mesajları; kayıtlar (sıra numarası, alt grup) olarak verilir. Kayıt
+/// Kayıtların örnek olarak gösterilecek mesajları (`Masker::sample`); kayıtlar (sıra numarası, alt grup) olarak verilir. Kayıt
 /// bir alt grubun ilk kaydıysa mesajı depodadır; değilse girdiden yeniden okunur. Bulunamayan
 /// kayıt sonuçta yer almaz.
 fn mesajlari_bul(
@@ -315,6 +316,12 @@ fn mesajlari_bul(
     } else {
         ornekler.mesajlar(&okunacaklar)?
     };
+    // Girdiden okunanlar ham mesajlardır; depodakiler saklanırken maskelendi
+    for mesaj in mesajlar.values_mut() {
+        if let Cow::Owned(maskeli) = depo.maskeleyici().sample(mesaj) {
+            *mesaj = maskeli;
+        }
+    }
     for (kayit, _) in kayitlar {
         if let Some(mesaj) = depodakiler.get(kayit) {
             mesajlar.insert(*kayit, (*mesaj).to_owned());

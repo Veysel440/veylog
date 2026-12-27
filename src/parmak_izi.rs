@@ -99,6 +99,7 @@ use crate::istisna_metni::IstisnaMetni;
 use crate::json_okuyucu::{Deger, metni_coz};
 use crate::kayit::Kayit;
 use crate::lang;
+use crate::mask::safe;
 use crate::metin::bol;
 
 /// Her isteğin ya da komutun geçtiği giriş dosyaları. Yığın izinin en dibinde hep bunlar
@@ -390,6 +391,42 @@ impl ParmakIzi {
     }
 }
 
+/// Güvenli rapor (`--guvenli`) için parmak izlerinin adları yerine numaralar: `<CLASS-1>`,
+/// `<FILE-1>`. Hangi kayıtların aynı sınıftan ve aynı yerden olduğu kalır, adları kalmaz; her
+/// uygulamada aynı olan sınıflar (`safe::is_common_class`) adlarıyla yazılır. Eşit parmak izleri
+/// eşit, farklıları farklı kalır.
+#[derive(Debug, Default)]
+pub struct Adsizlastirici {
+    siniflar: HashMap<String, usize>,
+    yerler: HashMap<Yer, usize>,
+}
+
+impl Adsizlastirici {
+    /// Parmak izinin numaralı hali. Bir ad ilk kez görülüyorsa sıradaki numarayı alır. Fonksiyon
+    /// ve satır yazılmaz: numara zaten ikisini de belirtir.
+    pub fn uygula(&mut self, iz: &ParmakIzi) -> ParmakIzi {
+        let sinif = if safe::is_common_class(&iz.sinif) {
+            iz.sinif.clone()
+        } else {
+            let siradaki = self.siniflar.len() + 1;
+            let no = *self.siniflar.entry(iz.sinif.clone()).or_insert(siradaki);
+            format!("<CLASS-{no}>")
+        };
+        let konum = iz.konum.as_ref().map(|yer| {
+            let siradaki = self.yerler.len() + 1;
+            let no = *self.yerler.entry(yer.clone()).or_insert(siradaki);
+            Yer {
+                dosya: format!("<FILE-{no}>"),
+                uye: None,
+                metot: Gosterilen(None),
+                kimlik_satiri: None,
+                satir: Gosterilen(None),
+            }
+        });
+        ParmakIzi { sinif, konum }
+    }
+}
+
 /// Raporda gösterilen hali: `app/Services/SepetHesaplayici.php:88, toplam() (ErrorException)`
 impl fmt::Display for ParmakIzi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -568,7 +605,8 @@ impl<'k> Istisna<'k> {
         let mut bulunan: Option<&'b str> = None;
         for aday in &self.adaylar {
             let dosya: &str = &aday.konum.dosya;
-            for (konum, ayrac) in dosya.match_indices(['/', '\\']) {
+            let ayraclar = dosya.match_indices(['/', '\\']);
+            for (konum, ayrac) in ayraclar.take_while(|&(konum, _)| konum < KOK_BOYU_SINIRI) {
                 let Some(kok) = kokler.get(&dosya[..konum + ayrac.len()]) else {
                     continue;
                 };
@@ -698,6 +736,10 @@ impl MetotHaritasi {
             let (Some(metot), Some(satir)) = (aday.metot.as_deref(), aday.konum.satir) else {
                 continue;
             };
+            // Öğrenilen ad, o satırdaki her hataya kopyalanır (`tamamla`)
+            if metot.len() > METOT_ADI_SINIRI {
+                continue;
+            }
             let Some(dosya) = uygulama_yolu(&aday.konum.dosya, kok) else {
                 continue;
             };
@@ -1123,7 +1165,14 @@ fn kapsayan<'k>(
         Fonksiyon::Adli(ad) => Some(ad),
         Fonksiyon::EnUst => None,
         Fonksiyon::Closure { sinif, sahibi } => {
-            let sahibi = sahibi.as_deref().or_else(|| disaridaki.and_then(sahip_adi));
+            // Dıştakinin adı içteki her closure'ın adına kopyalanır; sınır olmasa bir kaydın
+            // yığın izi, boyunun karesi kadar bellek tutabilirdi
+            let distaki = || {
+                disaridaki
+                    .and_then(sahip_adi)
+                    .filter(|ad| ad.len() <= METOT_ADI_SINIRI)
+            };
+            let sahibi = sahibi.as_deref().or_else(distaki);
             Some(Cow::Owned(closure_adi(&sinif, sahibi)))
         }
     }
@@ -1209,6 +1258,14 @@ fn uye_adi(ad: &str) -> &str {
         .max()
         .map_or(ad, |konum| &ad[konum..])
 }
+
+/// Başka bir yerin adına kopyalanan bir fonksiyon adı en çok bu kadar bayttır; daha uzunu
+/// bilinmiyor sayılır. PHP'de adların sınırı yoktur, ama gerçek adlar bundan çok kısadır.
+const METOT_ADI_SINIRI: usize = 512;
+
+/// Başka bir kayıtta bulunan proje kökü, yolun en çok bu kadar baytlık başında aranır
+/// (`bilinen_kok`). Sınır olmasa yalnızca ayraçtan oluşan uzun bir yolun her başı okunurdu.
+const KOK_BOYU_SINIRI: usize = 1024;
 
 /// Metinde `{closure`'ın başladığı yer. Önce `{` karakteri aranır: alt dizgi aramaktan ucuzdur
 /// ve yığın izinin uygulama satırlarının her birinde çağrılır.
@@ -2343,6 +2400,30 @@ Stack trace:
 #5 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Routing/ControllerDispatcher.php(46): App\\Http\\Controllers\\SiparisController->iptal()
 #6 {main}
 "} "#;
+
+    /// Uzun bir ad, içinde tanımlanan closure'ların her birine kopyalanmaz: yoksa 200 KB'lık bir
+    /// kayıt gigabaytlarca bellek isterdi.
+    #[test]
+    fn cok_uzun_metot_adi_closure_lara_kopyalanmaz() {
+        let uzun = "a".repeat(METOT_ADI_SINIRI + 1);
+        let kayit = |ad: &str| {
+            CLOSURE_ICINDE.replace(
+                "SiparisServisi->olustur()",
+                &format!("SiparisServisi->{ad}()"),
+            )
+        };
+        assert_eq!(
+            iz(&kayit(&uzun)).unwrap().metot(),
+            Some(r"App\Services\SiparisServisi->{closure}")
+        );
+        let sinirda = &uzun[1..];
+        assert_eq!(
+            iz(&kayit(sinirda)).unwrap().metot(),
+            Some(&*format!(
+                r"App\Services\SiparisServisi->{{closure:{sinirda}()}}"
+            ))
+        );
+    }
 
     #[test]
     fn closure_tanimlandigi_fonksiyonla_ayrilir() {

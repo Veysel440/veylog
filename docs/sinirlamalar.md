@@ -56,6 +56,13 @@ bir iştir.
   mesajda görülür.
 - Mesajın kendisi ` {"` ile başlayan ve ardından kelime gelmeyen bir JSON içeriyorsa
   (`Yanıt: {"durum":"ok"}`) o JSON bağlam sayılır ve kalıba girmez.
+- Liste biçimindeki bağlam (`Log::info('Giriş', ['ali'])`) yalnızca ardından bir ek
+  yazılmışsa tanınır ([kural](nasil-calisir.md#kayıtlara-ayırma)): `Giriş ["ali"] []`.
+  Laravel'in varsayılan biçimlendiricisi boş eki yazmaz; `Giriş ["ali"]` mesajın kendisi de
+  olabileceği için liste mesajda kalır ve içindeki değerler kalıba girebilir. Bağlama liste
+  yerine anahtarlı bir dizi vermek (`['ad' => 'ali']`) bunu önler. Listedeki bir istisnanın
+  satır sonunda yarım kalan metni de mesajda kalır. Tersine, eki yazılmayan bir biçimde
+  `values ["a"] []` gibi bir mesajın listesi bağlam sayılır.
 - Bir Drain yaprağında 1 000 küme olunca ([değişken konumlar](nasil-calisir.md#değişken-konumlar))
   hiçbir kümeye benzemeyen yeni mesajlar tek bir taşma kümesinde toplanır; kalıbı çoğu konumda
   `<*>` olur.
@@ -170,6 +177,16 @@ bir iştir.
 - Birden çok dosyada (`veylog "laravel-*.log"`) desen yalnızca dosya adında olabilir, klasör adında
   olamaz; sıkıştırılmış dosyalar açılmaz (`zcat ... | veylog -`). Dosyalar bütün olarak
   sıralanır: iki sunucunun aynı saatlerdeki logları kayıt kayıt iç içe geçirilmez.
+- Gizli veriler biçimlerinden ya da önlerindeki addan tanınır
+  ([kurallar](nasil-calisir.md#gizli-veriler)); sıradan bir kelimeye benzeyen bir parola kalır.
+  Tersine, `session_id = 4056` gibi zararsız bir değer de `<GIZLI>` olur.
+- `--guvenli` okunabilirlikten verir: listede olmayan her kelime `<*>` olduğu için yalnızca
+  uygulamaya özgü kelimelerle ayrılan iki hata tek satırda birleşebilir. Fonksiyon ve satır da
+  yazılmaz.
+- Hafıza dosyası bir `--maskele` kuralının desenini değil 64 bitlik özetini taşır. Özet deseni
+  göstermez, ama tahmin edilen bir desenin o olup olmadığı denenebilir.
+- Her farklı mesaj yaklaşık 1,2 KB bellek tutar ve bunun bir üst sınırı yoktur. Her kaydı başka
+  bir mesaj olan, bunun için yazılmış çok büyük bir log belleği doldurabilir.
 - Kullanıcının maskeleri (`--maskele`) mesajlara uygulanır; bir yer tutucunun içine uygulanmaz.
   Çok geniş bir desen farklı hataları tek kalıpta birleştirir.
 - `--son` ve yalnızca saat verilmiş filtre sınırları için log iki kez okunur: önce en yeni
@@ -235,6 +252,14 @@ bir iştir.
   maskeler değişirse kalıplar da değişebilir ve bilinen bir hata ilk kez görülmüş sayılabilir;
   veylog bunu uyarıyla söyler. En fazla 50 000 grup saklanır, aşılırsa en uzun süredir
   görülmeyenler atılır.
+- Hafızayla karşılaştırmanın işi sınırlıdır (100 milyon belirteç). Satırlarının çoğu hafızadaki
+  grupların çoğuna benzeyen, bunun için yazılmış bir log sınıra ulaşabilir; o zaman sınıra takılan
+  satırların yalnızca birebir aynı kalıbı aranır. Bilinen bir hata ilk kez görülmüş sayılabilir,
+  yeni bir hata bu yüzden bilinen sayılmaz.
+- Hafıza seviyeyi kimlikten saymaz: INFO olarak bilinen bir kalıp CRITICAL olarak gelirse ilk kez
+  görülmüş sayılmaz.
+- Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
+  tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
 - Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.
 - Ani artışlarda olağan seviye bütün log için tektir; günlük döngü hesaba katılmaz. Gündüz
   sıklaşan bir kalıbın yoğun saatleri, özellikle uzun dilimlerde, artış gibi görünebilir. Bu
@@ -279,6 +304,12 @@ bir iştir.
   işlemciyi meşgul eder (Crossterm 0.29'un okuma döngüsü). Ctrl+C, hata ve panikte terminal
   kendiliğinden eski haline döner.
 - Yazı yönünü değiştiren ve görünmeyen Unicode karakterleri (ör. U+202E, "Trojan Source")
-  `\u{202e}` biçiminde yazılır. ZWJ ve ZWNJ (U+200D, U+200C) olduğu gibi kalır: emojilerde ve
-  Farsça gibi yazılarda gereklidirler. Görünmedikleri için yalnızca bunlarla ayrılan iki mesaj
-  raporda aynı görünebilir.
+  bütün biçimlerde kaçılır ([hangileri](nasil-calisir.md#terminal-güvenliği)). ZWJ ve ZWNJ
+  (U+200D, U+200C) olduğu gibi kalır: emojilerde ve Farsça gibi yazılarda gereklidirler.
+  Görünmedikleri için yalnızca bunlarla ayrılan iki mesaj raporda aynı görünebilir. Bir
+  emojinin ardındaki U+FE0F de olduğu gibi kalır.
+- Kaçılan karakterlerden bazılarının dürüst metinde de işi vardır; orada da `\u{…}` diye
+  yazılırlar: isteğe bağlı kısa çizgi (U+00AD), Moğolca ve Japonca biçim seçiciler, İngiltere,
+  İskoçya ve Galler bayraklarının etiket karakterleri, Arapça sayı ve ayet işaretleri
+  (U+0600–U+0605, U+06DD; bunlar görünür, ama Unicode'da öteki biçim karakterleriyle aynı
+  kategoridedir). Boşluk gibi görünen karakterler (U+00A0, U+2800) kaçılmaz.

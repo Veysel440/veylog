@@ -14,7 +14,7 @@ use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_AZ_MAD, EN_DUSUK_S
 use crate::datetime::DateTime;
 use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere};
-use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmez_bicim_mi};
+use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler};
 
 /// Bir JSON değeri. Nesnelerde alanlar eklendikleri sırayla yazılır.
 #[derive(Debug, Clone, PartialEq)]
@@ -90,12 +90,14 @@ fn girinti_yaz(cikti: &mut impl Write, derinlik: usize) -> io::Result<()> {
 /// DEL (U+007F) ve C1 kontrol karakterleri (U+0080–U+009F) de kaçılır. Zorunlu değildir, RFC
 /// her karakterin kaçılmasına izin verir; böylece JSON doğrudan terminale yazıldığında da
 /// (`veylog --bicim json dosya.log`) içinde terminalin komut sayacağı tek karakter kalmaz.
-/// Yazının yönünü değiştiren ve sıfır genişlikli karakterler de aynı nedenle kaçılır
-/// ([`gorunmez_bicim_mi`]); kaçılan karakter JSON okunduğunda aynen geri gelir.
-/// Türkçe harfler ve diğer bütün karakterler UTF-8 olarak olduğu gibi yazılır.
+/// Yazının yönünü değiştiren ve görünmeyen karakterler de öteki biçimlerdeki kararla kaçılır
+/// ([`gorunmezler`]); kaçılan karakter JSON okunduğunda aynen geri gelir. `\u` UTF-16 birimi
+/// yazar: U+FFFF'in üstündekiler (etiket karakterleri) bir vekil (surrogate) çiftidir,
+/// U+E0041 → `\udb40\udc41`. Türkçe harfler ve diğer bütün karakterler UTF-8 olarak olduğu
+/// gibi yazılır.
 fn metin_yaz(cikti: &mut impl Write, metin: &str) -> io::Result<()> {
     write!(cikti, "\"")?;
-    for harf in metin.chars() {
+    for (harf, gorunmez) in gorunmezler(metin) {
         match harf {
             '"' => write!(cikti, "\\\"")?,
             '\\' => write!(cikti, "\\\\")?,
@@ -104,10 +106,11 @@ fn metin_yaz(cikti: &mut impl Write, metin: &str) -> io::Result<()> {
             '\t' => write!(cikti, "\\t")?,
             '\u{08}' => write!(cikti, "\\b")?,
             '\u{0C}' => write!(cikti, "\\f")?,
-            // `is_control` (U+0000–U+001F, U+007F, U+0080–U+009F) ve yön ile sıfır genişlik
-            // karakterleri
-            kontrol if kontrol.is_control() || gorunmez_bicim_mi(kontrol) => {
-                write!(cikti, "\\u{:04x}", u32::from(kontrol))?;
+            // `is_control` (U+0000–U+001F, U+007F, U+0080–U+009F) ve görünmez karakterler
+            gizli if gorunmez || gizli.is_control() => {
+                for birim in gizli.encode_utf16(&mut [0; 2]) {
+                    write!(cikti, "\\u{birim:04x}")?;
+                }
             }
             diger => write!(cikti, "{diger}")?,
         }
@@ -167,6 +170,9 @@ fn ozet_json(ozet: &Ozet) -> Json {
         });
         alanlar.push(("files", Json::Dizi(dosyalar.collect())));
     }
+    if ozet.ayarlar.guvenli {
+        alanlar.push(("safe", Json::Mantiksal(true)));
+    }
     // Filtre yalnızca verildiyse yazılır; normal raporun biçimi değişmez
     if let Some(filtre) = &ozet.filtre {
         alanlar.push(("filter", filtre_json(filtre)));
@@ -192,7 +198,8 @@ fn ozet_json(ozet: &Ozet) -> Json {
     // Yalnızca kural verildiyse; normal raporun biçimi değişmez
     if !ozet.ayarlar.maskeler.is_empty() {
         let kurallar = ozet.ayarlar.maskeler.iter();
-        let kurallar = kurallar.map(|kural| metin(kural.text())).collect();
+        // Yalnızca adları: desen bir müşterinin adı olabilir, rapor ise paylaşılır
+        let kurallar = kurallar.map(|kural| metin(kural.name())).collect();
         kaliplar.push(("masks", Json::Dizi(kurallar)));
     }
     alanlar.extend([
@@ -524,6 +531,12 @@ mod testler {
             yazi(&metin("a\u{202e}b\u{200b}c\u{feff}👩\u{200d}💻")),
             "\"a\\u202eb\\u200bc\\ufeff👩\u{200d}💻\""
         );
+        // Görünmez karakterler de; U+FFFF'in üstündekiler vekil çiftiyle. U+FE0F emojinin
+        // ardında olduğu gibi kalır
+        assert_eq!(
+            yazi(&metin("a\u{ad}\u{2028}\u{e0041}\u{1d173}\u{fe0f}⚠\u{fe0f}")),
+            "\"a\\u00ad\\u2028\\udb40\\udc41\\ud834\\udd73\\ufe0f⚠\u{fe0f}\""
+        );
     }
 
     #[test]
@@ -538,6 +551,7 @@ mod testler {
             "Ünlü harfler: ğüşıöçĞÜŞİÖÇ",
             "emoji 🚀 ve U+2028 \u{2028} ayıracı",
             "yön \u{202e}ters\u{202c} ve \u{2066}yalıtım\u{2069}\u{200b}",
+            "gizli \u{e0001}\u{e0041}\u{e007f}\u{e0100}\u{1d17a}\u{ad}\u{3164}\u{fe0f} ⚠\u{fe0f}",
             r"App\Jobs\FaturaGonder",
         ] {
             let okunan: String = serde_json::from_str(&yazi(&metin(zor))).unwrap();

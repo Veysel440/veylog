@@ -10,7 +10,7 @@
 //!   çevrilir: harfler olduğu gibi aranır, `%datetime%` zamanı, `%level_name%` ya da `%level%`
 //!   seviyeyi, `%channel%` kanalı yakalar, mesajdan önceki öteki yer tutucular (`%extra.ip%`)
 //!   herhangi bir metne uyar. `%message%`'dan sonrası mesajın parçası sayılır: bağlam
-//!   Laravel'in biçimindeki gibi mesajın sonundan ayrılır (` {"` ile başlar), `%extra%` ise
+//!   Laravel'in biçimindeki gibi mesajın sonundan ayrılır (`mesaji_ayir`), `%extra%` ise
 //!   mesajda kalır.
 //! - **Adlandırılmış grupları olan bir düzenli ifade**: `zaman` ve `mesaj` grupları gerekir,
 //!   `seviye`, `baglam` ve `kanal` isteğe bağlıdır (İngilizce adları da olur: `time`,
@@ -354,18 +354,24 @@ pub enum Tanima<'a> {
 /// `BAGLAM_ADAYI` aday denenir: her deneme adayın JSON'unu baştan okur, iç içe yüzlerce aday
 /// taşıyan bir satır böylece yavaşlatamaz.
 ///
+/// Bağlam bir liste de olabilir: `Log::info('Giriş', ['ali'])` → `Giriş ["ali"] []`. O yalnızca
+/// `liste_baglami`nın kuralıyla tanınır. Ondan önce kesin bir nesne varsa bağlam odur.
+///
 /// Monolog'un `%context% %extra%` biçiminde boş bağlam ve ek `[]` diye yazılır (Laravel'in
 /// varsayılan biçimlendiricisi onları hiç yazmaz, `formatter_with` ile kurulan yazar):
 /// `Kuyruk dolu [] []`. Mesajın sonundaki bu `[]`'lar atılır; yoksa aynı mesaj bağlamlı ve
 /// bağlamsız halleriyle iki kalıba bölünürdü. Baştaki ve sondaki boşluklar atılır.
 pub fn mesaji_ayir(metin: &str) -> (&str, &str) {
+    let liste = liste_baglami(metin);
     // En çok benzeyen ilk aday: benzerlik ve konumu
     let mut secilen: Option<(Benzerlik, usize)> = None;
     // ` {"`'lerin yerleri, `{`'den bulunur: tek bir harfi aramak daha ucuzdur
     let adaylar = metin
         .match_indices('{')
         .filter(|&(konum, _)| metin[..konum].ends_with(' ') && metin[konum + 1..].starts_with('"'))
-        .map(|(konum, _)| konum - 1);
+        .map(|(konum, _)| konum - 1)
+        // Listeden sonrası onun içi ya da ekidir
+        .take_while(|&konum| liste.is_none_or(|liste| konum < liste));
     for konum in adaylar.take(BAGLAM_ADAYI) {
         let benzerlik = baglam_mi(&metin[konum + 1..]);
         if benzerlik > secilen.map_or(Benzerlik::Degil, |(onceki, _)| onceki) {
@@ -375,6 +381,11 @@ pub fn mesaji_ayir(metin: &str) -> (&str, &str) {
             break;
         }
     }
+    if let Some(liste) = liste
+        && secilen.is_none_or(|(benzerlik, _)| benzerlik < Benzerlik::Kesin)
+    {
+        secilen = Some((Benzerlik::Kesin, liste));
+    }
     let (mesaj, baglam) = match secilen.map(|(_, konum)| konum) {
         Some(konum) => metin.split_at(konum),
         None => (metin, ""),
@@ -383,8 +394,61 @@ pub fn mesaji_ayir(metin: &str) -> (&str, &str) {
     (bos_ekleri_at(mesaj.trim_end()).trim_start(), baglam.trim())
 }
 
-/// `mesaji_ayir`'ın denediği en fazla aday sayısı.
+/// `mesaji_ayir`'ın denediği en fazla aday sayısı; listeler ayrıca sayılır.
 const BAGLAM_ADAYI: usize = 32;
+
+/// Metnin sonundaki liste biçimindeki bağlam: önündeki boşluğun yeri. Yoksa None.
+///
+/// Köşeli parantez dürüst mesajlarda da olağandır (`Undefined index [foo]`, `values [1, 2]`,
+/// `İş [12] bitti`), bu yüzden bir liste ancak Monolog'un yazdığı biçimde, yani ` BAĞLAM EK`
+/// ikilisinin ilk yarısı olarak bağlam sayılır:
+///
+/// 1. ` [` ile başlayan tam ve geçerli bir JSON dizisidir; ardından tek bir JSON parçası gelir
+///    ve metin onunla biter. Ek ya boştur (`[]`) ya da bir nesne: `["ali"] []`,
+///    `["ali"] {"uid":"ab"}`.
+/// 2. Ek `[]` ise listede en az bir metin, sayı ya da nesne vardır (iç içe listelerde de
+///    aranır). `[]`, `[null]`, `[[]]` gibi listeler kullanıcıdan gelen bir değer taşımaz.
+/// 3. Ek bir nesneyse listede en az bir metin ya da nesne vardır: `Sipariş [12] {"id":5}`
+///    satırında `[12]` neredeyse her zaman mesajın, nesne bağlamındır. Sayılar maskelendiği
+///    için bu listeyi mesajda bırakmak kalıba bir değer sızdırmaz.
+/// 4. Ek bir nesneyse satır boşlukla bitmez. Laravel'in varsayılan biçimlendiricisi boş eki
+///    yazmaz ama önündeki boşluğu yazar; sondaki boşluk son parçanın ek değil bağlam olduğunu
+///    söyler: `İzinli ["GET"] {"id":5} ` satırında `["GET"]` mesajdadır.
+///
+/// Tek başına duran bir liste belirsizdir, mesajda kalır: `values [1,2]` bir mesaj da olabilir,
+/// varsayılan biçimlendiriciyle yazılmış bir `Log::info('values', [1, 2])` da. İki listeyle
+/// biten bir metin (`["a"] ["b"]`) de kalır: Monolog eke liste yazmaz. Üç parça da kalır: ikisi
+/// de boşken Monolog `["a"] [] []` yazar, liste o zaman mesajındır.
+///
+/// Adaylar sondan başa denenir ve en fazla `BAGLAM_ADAYI` tanedir; ikinci parçaya kadar uzanan
+/// tek bir aday vardır.
+fn liste_baglami(metin: &str) -> Option<usize> {
+    let dolu = metin.trim_end();
+    let ek_bos = dolu.ends_with(" []");
+    if !ek_bos && (!dolu.ends_with('}') || metin.ends_with(' ')) {
+        return None;
+    }
+    dolu.rmatch_indices(" [")
+        .map(|(konum, _)| konum)
+        .take(BAGLAM_ADAYI)
+        .find(|&konum| {
+            let aday = &dolu[konum + 1..];
+            let Onek::Tam(son) = json_okuyucu::onek(aday) else {
+                return false;
+            };
+            let (liste, ek) = (&aday[..son], aday[son..].trim_start());
+            // Geçerli bir JSON'da bu baytlar yalnızca bir metin, nesne ya da sayı varsa olur
+            let deger_var = liste.contains(|harf: char| {
+                matches!(harf, '"' | '{') || (ek_bos && harf.is_ascii_digit())
+            });
+            deger_var
+                && if ek_bos {
+                    ek == "[]"
+                } else {
+                    ek.starts_with('{') && json_okuyucu::onek(ek) == Onek::Tam(ek.len())
+                }
+        })
+}
 
 /// `{` ile başlayan bir metnin Monolog'un bağlamına benzerliği; azdan çoğa sıralı.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -631,6 +695,7 @@ fn yer_tutucu_mu(ad: &str) -> bool {
 #[cfg(test)]
 mod testler {
     use super::*;
+    use crate::rapor::{Ozet, RaporAyarlari};
 
     fn bicim(desen: &str) -> SatirBicimi {
         SatirBicimi::new(Some(desen), None).unwrap()
@@ -973,6 +1038,146 @@ mod testler {
         ] {
             assert_eq!(mesaji_ayir(metin), (mesaj, baglam), "{metin}");
         }
+    }
+
+    #[test]
+    fn liste_baglam_taninir() {
+        for (metin, mesaj, baglam) in [
+            (r#" Giriş ["ali"] []"#, "Giriş", r#"["ali"] []"#),
+            (r#" Giriş ["ali",5] [] "#, "Giriş", r#"["ali",5] []"#),
+            (
+                r#" Giriş ["ali", "veli"] {"uid":"ab"}"#,
+                "Giriş",
+                r#"["ali", "veli"] {"uid":"ab"}"#,
+            ),
+            (" Puan [1,2] []", "Puan", "[1,2] []"),
+            // Nesne listesi: içindeki ` {"` bağlamın başı sanılmaz
+            (
+                r#" Sepet [{"ad":"kalem"}, {"ad":"defter"}] []"#,
+                "Sepet",
+                r#"[{"ad":"kalem"}, {"ad":"defter"}] []"#,
+            ),
+            // İç içe liste, listedeki metinde parantezler ve kaçışlar
+            (r#" Adlar [["ali"]] []"#, "Adlar", r#"[["ali"]] []"#),
+            (
+                r#" Not ["a [\"b\"] [] {\"c\":1} []"] []"#,
+                "Not",
+                r#"["a [\"b\"] [] {\"c\":1} []"] []"#,
+            ),
+            // Mesaj boş; mesajda da parantez ya da ardından kelime gelen bir JSON var
+            (r#" ["ali"] []"#, "", r#"["ali"] []"#),
+            (
+                r#" İş [12] bitti ["ali"] []"#,
+                "İş [12] bitti",
+                r#"["ali"] []"#,
+            ),
+            (
+                r#" Ödeme {"tutar":50} onaylandı ["ali"] []"#,
+                r#"Ödeme {"tutar":50} onaylandı"#,
+                r#"["ali"] []"#,
+            ),
+            // Zayıf ve olası bir nesneden kesin bir liste iyidir
+            (
+                r#" Şablon {"x" bozuk ["ali"] []"#,
+                r#"Şablon {"x" bozuk"#,
+                r#"["ali"] []"#,
+            ),
+            // Listeden önce başlayan bir nesne ise listeden iyidir: ek liste, yarım bir istisna
+            (r#" A {"b":1} ["c"]"#, "A", r#"{"b":1} ["c"]"#),
+            (
+                r#" Hata {"exception":"[object] (X(code: 0): Tanımsız [1] []"#,
+                "Hata",
+                r#"{"exception":"[object] (X(code: 0): Tanımsız [1] []"#,
+            ),
+        ] {
+            assert_eq!(mesaji_ayir(metin), (mesaj, baglam), "{metin}");
+        }
+    }
+
+    #[test]
+    fn listedeki_deger_kaliba_girmez_kayit_sayisi_degismez() {
+        let log = r#"[2026-10-24 10:00:00] local.INFO: Giriş ["ali"] []
+[2026-10-24 10:00:01] local.INFO: Giriş ["veli"] {"uid":"ab"}
+[2026-10-24 10:00:02] local.INFO: ["ali"] []
+[2026-10-24 10:00:03] local.INFO: Undefined index [foo] [] []
+[2026-10-24 10:00:04] local.ERROR: Hata ["[object] (LogicException(code: 0): x at /var/www/magaza/app/A.php:5)"] []
+"#;
+        let ozet = Ozet::metinden("a.log", log, &RaporAyarlari::default()).unwrap();
+        assert_eq!((ozet.satir_sayisi, ozet.kayit_sayisi), (5, 5));
+        let kaliplar: Vec<(&str, usize)> = ozet
+            .analiz
+            .satirlar
+            .iter()
+            .map(|satir| (satir.kalip.as_str(), satir.adet))
+            .collect();
+        assert_eq!(
+            kaliplar,
+            [
+                ("Hata", 1),
+                ("Giriş", 2),
+                ("", 1),
+                ("Undefined index [foo]", 1)
+            ]
+        );
+        // İstisna bağlamda aranır; listedeki de bulunur
+        let parmak_izi = ozet.analiz.satirlar[0].parmak_izi.as_ref().unwrap();
+        assert_eq!(parmak_izi.kisa_sinif(), "LogicException");
+    }
+
+    #[test]
+    fn mesajdaki_liste_kesilmez() {
+        for (metin, mesaj, baglam) in [
+            // JSON olmayan parantezler, boş ek ve bağlamla da
+            (" Undefined index [foo]", "Undefined index [foo]", ""),
+            (" Undefined index [foo] [] []", "Undefined index [foo]", ""),
+            (" Allowed: [GET, POST] [] []", "Allowed: [GET, POST]", ""),
+            (
+                r#" Allowed: [GET, POST] {"id":5}"#,
+                "Allowed: [GET, POST]",
+                r#"{"id":5}"#,
+            ),
+            // Tek bir liste belirsizdir
+            (" values [1, 2]", "values [1, 2]", ""),
+            (r#" values ["a"]"#, r#"values ["a"]"#, ""),
+            (r#" values ["a"] "#, r#"values ["a"]"#, ""),
+            // Bağlam ve ek boş: liste mesajındır
+            (r#" values ["a"] [] []"#, r#"values ["a"]"#, ""),
+            (
+                r#" values ["a"] {"id":5} []"#,
+                r#"values ["a"]"#,
+                r#"{"id":5} []"#,
+            ),
+            // Laravel'in varsayılan biçimi: sondaki boşluk boş ekin yeridir, nesne bağlamdır
+            (
+                r#" İzinli ["GET"] {"id":5} "#,
+                r#"İzinli ["GET"]"#,
+                r#"{"id":5}"#,
+            ),
+            // Sayılı etiket ve bağlam, iki etiket
+            (r#" Sipariş [12] {"id":5}"#, "Sipariş [12]", r#"{"id":5}"#),
+            (" Parti [5] [120]", "Parti [5] [120]", ""),
+            (r#" Parti ["a"] ["b"]"#, r#"Parti ["a"] ["b"]"#, ""),
+            // Değer taşımayan listeler; önünde boşluk olmayan ve bozuk olanlar
+            (" Liste [null,true] []", "Liste [null,true]", ""),
+            (" Liste [[]] []", "Liste [[]]", ""),
+            (r#" Liste:["a"] []"#, r#"Liste:["a"]"#, ""),
+            (r#" Liste ["a",] []"#, r#"Liste ["a",]"#, ""),
+            (r#" Liste ["a"] son []"#, r#"Liste ["a"] son"#, ""),
+        ] {
+            assert_eq!(mesaji_ayir(metin), (mesaj, baglam), "{metin}");
+        }
+    }
+
+    #[test]
+    fn cok_parantezli_satir_yavaslatmaz() {
+        // İç içe her aday metnin sonuna kadar okunur; bu yüzden yalnızca sondaki
+        // `BAGLAM_ADAYI` tanesine bakılır. En dıştaki liste onların arasında değildir
+        let kuyruk = "1,".repeat(200_000);
+        let metin = format!("{}{kuyruk}1{} []", " [1,".repeat(100), "]".repeat(100));
+        assert_eq!(mesaji_ayir(&metin).1, "");
+        // JSON olmayan parantezler listenin bulunmasını engellemez
+        let uzun = format!(" Liste {}[\"ali\"] []", "[a] ".repeat(200_000));
+        assert_eq!(mesaji_ayir(&uzun).1, r#"["ali"] []"#);
     }
 
     #[test]

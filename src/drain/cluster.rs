@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::shape::{opened_inside, token_core};
+use super::shape::{Brackets, token_core};
 use super::{WILDCARD, WILDCARD_DISPLAY};
 use crate::semantic::CodeKind;
 
@@ -63,7 +63,7 @@ impl Edges {
 /// Letters are never split off: `SendInvoice` and `SendEmail` have nothing in common, `user=a`
 /// and `user=b` have the key. A closing bracket or quote stays with the value when it was opened
 /// there: `handle()` and `run()` do not become `<*>)`.
-fn common_edges(a: &str, b: &str, prefix: usize, suffix: usize) -> (usize, usize) {
+pub(super) fn common_edges(a: &str, b: &str, prefix: usize, suffix: usize) -> (usize, usize) {
     let (x, y) = (a.as_bytes(), b.as_bytes());
     let same = x
         .iter()
@@ -81,13 +81,19 @@ fn common_edges(a: &str, b: &str, prefix: usize, suffix: usize) -> (usize, usize
         .take(suffix.min(rest))
         .take_while(|&(x, y)| x == y && closes(*x))
         .count();
-    while suffix > 0 {
-        let closer = x[x.len() - suffix];
-        let opened = |token: &[u8]| opened_inside(&token[prefix..token.len() - suffix], closer);
-        if !opened(x) && !opened(y) {
-            break;
+    if suffix > 0 {
+        // Between the edges; both get the same byte whenever the edge at the end gets shorter
+        let mut inside = [x, y].map(|token| Brackets::of(&token[prefix..token.len() - suffix]));
+        while suffix > 0 {
+            let closer = x[x.len() - suffix];
+            if !inside.iter().any(|token| token.opened(closer)) {
+                break;
+            }
+            for token in &mut inside {
+                token.add(closer);
+            }
+            suffix -= 1;
         }
-        suffix -= 1;
     }
     (prefix, suffix)
 }
@@ -225,9 +231,17 @@ impl Cluster {
 
     /// The pattern as a reader sees it: `text` with the constant text around the wildcards.
     /// `user=<*>`, `'<*>',`
+    #[cfg(test)]
     pub fn shown(&self) -> String {
+        self.shown_with_wildcards().0
+    }
+
+    /// The pattern as a reader sees it (`user=<*>`, `'<*>',`), and where in that text each
+    /// wildcard starts, in bytes: a `<*>` written in the message looks the same but is not one.
+    pub fn shown_with_wildcards(&self) -> (String, Vec<usize>) {
         let mut edges = self.edges.iter().peekable();
         let mut shown = String::new();
+        let mut wildcards = Vec::new();
         for (i, token) in self.tokens().enumerate() {
             if i > 0 {
                 shown.push(' ');
@@ -245,10 +259,11 @@ impl Cluster {
                 )
             });
             shown.push_str(prefix);
+            wildcards.push(shown.len());
             shown.push_str(WILDCARD_DISPLAY);
             shown.push_str(suffix);
         }
-        shown
+        (shown, wildcards)
     }
 
     /// The wildcards of the pattern in order. A `<*>` written in the message is not one.

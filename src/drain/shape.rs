@@ -109,27 +109,70 @@ impl Shape {
 /// `handle(),` → `handle()`.
 pub(super) fn token_core(token: &str) -> &str {
     let mut stripped = token.trim_start_matches(['(', '[', '{']);
+    // Counted once, at the first closing bracket, and kept up to date from then on
+    let mut brackets: Option<Brackets> = None;
     while let Some(&last) = stripped.as_bytes().last()
         && matches!(last, b')' | b']' | b'}' | b',' | b';' | b':' | b'.')
     {
         let value = &stripped[..stripped.len() - 1];
-        if opened_inside(value.as_bytes(), last) {
-            break;
+        if matches!(last, b')' | b']' | b'}') {
+            let brackets = match &mut brackets {
+                Some(brackets) => {
+                    brackets.remove(last);
+                    brackets
+                }
+                None => brackets.insert(Brackets::of(value.as_bytes())),
+            };
+            if brackets.opened(last) {
+                break;
+            }
         }
         stripped = value;
     }
     if stripped.is_empty() { token } else { stripped }
 }
 
-/// Was the bracket or the quote that `closer` closes opened in `value` and not closed there?
-pub(super) fn opened_inside(value: &[u8], closer: u8) -> bool {
-    let count = |byte: u8| value.iter().filter(|&&one| one == byte).count();
-    match closer {
-        b')' => count(b'(') > count(b')'),
-        b']' => count(b'[') > count(b']'),
-        b'}' => count(b'{') > count(b'}'),
-        b'"' | b'\'' | b'`' => count(closer) % 2 == 1,
-        _ => false,
+/// How many of each bracket and quote a text has. The text can grow or shrink by a byte without
+/// being read again: whoever strips a token from its end would otherwise count the whole token
+/// for every bracket, and a token of 64 KB of brackets would take a second.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Brackets([u32; 9]);
+
+impl Brackets {
+    pub(super) fn of(text: &[u8]) -> Brackets {
+        let mut brackets = Brackets::default();
+        for &byte in text {
+            brackets.add(byte);
+        }
+        brackets
+    }
+
+    fn place(byte: u8) -> Option<usize> {
+        // `opened` relies on a closing bracket being right after its opening one
+        b"()[]{}\"'`".iter().position(|&one| one == byte)
+    }
+
+    /// The text got this byte.
+    pub(super) fn add(&mut self, byte: u8) {
+        if let Some(place) = Self::place(byte) {
+            self.0[place] += 1;
+        }
+    }
+
+    /// The text lost this byte, which was in it.
+    fn remove(&mut self, byte: u8) {
+        if let Some(place) = Self::place(byte) {
+            self.0[place] -= 1;
+        }
+    }
+
+    /// Was the bracket or the quote that `closer` closes opened in the text and not closed there?
+    pub(super) fn opened(&self, closer: u8) -> bool {
+        match (closer, Self::place(closer)) {
+            (b')' | b']' | b'}', Some(place)) => self.0[place - 1] > self.0[place],
+            (b'"' | b'\'' | b'`', Some(place)) => self.0[place] % 2 == 1,
+            _ => false,
+        }
     }
 }
 
