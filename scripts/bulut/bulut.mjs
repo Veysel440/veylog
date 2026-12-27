@@ -271,6 +271,11 @@ const komutlar = {
     iste(gorev, `kayıtlı görev yok: ${id}`);
     if (gorev.degerlendirildi) { console.log(`${id} zaten değerlendirildi (${gorev.degerlendirildi}); yeniden işlenmedi`); process.exit(3); }
     getir();
+    // Süren bir görev reddedilmez: sonucu gelince değerlendirilir
+    if (["QUEUED", "RUNNING"].includes(gorev.durum) && [undefined, "RUNNING"].includes(uzakDurum(id))) {
+      console.log(`${id} henüz bitmedi; kaydı değişmedi`);
+      process.exit(4);
+    }
     let kosu;
     if (gorev.yer === "github-actions") kosu = actionsKosusu(id);
     const adlar = ["status.json", "results.json", "environment.json", "summary.md"];

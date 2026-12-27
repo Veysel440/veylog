@@ -309,7 +309,7 @@ class Kosu:
                 capture_output=True, text=True, timeout=self.kalan())
             sayilar = re.findall(r"test result: \w+\. (\d+) passed; (\d+) failed", sonuc.stdout)
             self.sonuc["testler"].append({
-                "ad": ad, "gecti": sonuc.returncode == 0 and bool(sayilar),
+                "ad": ad, "gecti": sonuc.returncode == 0 and any(int(g) for g, _ in sayilar),
                 "gecen": sum(int(g) for g, _ in sayilar), "kalan": sum(int(k) for _, k in sayilar),
                 "sure_sn": round(time.monotonic() - bas, 1),
                 "kalan_adlar": re.findall(r"^test (\S+) \.\.\. FAILED$", sonuc.stdout, re.M)[:20]})
