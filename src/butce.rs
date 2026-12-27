@@ -60,9 +60,11 @@ pub fn istisna_payi(boy: usize) -> usize {
 }
 
 /// Bir alt grup. `ornek`: kendi örneğinin boyu; maskeli mesajla paylaşıyorsa 0. `istisna`:
-/// istisnası varsa boyu; o zaman kendi satırını açabilir, kalıp ve örnek o satıra kopyalanır.
-pub fn alt_grup_payi(ornek: usize, istisna: Option<usize>, maskeli: usize) -> usize {
-    400 + ornek + istisna.map_or(0, |boy| 400 + 2 * boy + maskeli + ornek.max(maskeli))
+/// istisnası varsa boyu; o zaman kendi satırını açabilir, kalıp ve örnek o satıra kopyalanır,
+/// kalıptaki `joker` konumun her biri için de bir değer listesi tutulur.
+pub fn alt_grup_payi(ornek: usize, istisna: Option<usize>, maskeli: usize, joker: usize) -> usize {
+    let satir = |boy| 400 + 2 * boy + maskeli + ornek.max(maskeli) + 300 * joker;
+    400 + ornek + istisna.map_or(0, satir)
 }
 
 /// Harcanan bellek ve sınırı.

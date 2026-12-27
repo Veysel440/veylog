@@ -963,7 +963,10 @@ impl Depo {
                     IstisnaNo::Taslak(no) => Some(self.taslaklar[no as usize].boy()),
                 };
                 let ornek_boyu = if kendi_ornegi { ornek.len() } else { 0 };
-                let pay = butce::alt_grup_payi(ornek_boyu, istisna_boyu, maskeli.len());
+                let joker = self.kumeleyici.clusters()[kume as usize]
+                    .wildcards()
+                    .count();
+                let pay = butce::alt_grup_payi(ornek_boyu, istisna_boyu, maskeli.len(), joker);
                 if !self.butce.sigar(pay, kayit.seviye()) {
                     return None;
                 }
@@ -2210,6 +2213,42 @@ mod testler {
                 }
             }
         }
+    }
+
+    #[test]
+    fn istisna_satirlarinin_deger_listeleri_butceye_girer() {
+        // Her kayıt başka bir istisnadır ve kendi satırını açar; satırların kalıbı ortaktır. Her
+        // satır, kalıptaki yedi jokerin her biri için bir değer listesi tutar
+        let kelime = |sayi: usize| -> String {
+            (0..5)
+                .map(|i| char::from(b'a' + (sayi / 26usize.pow(i) % 26) as u8))
+                .collect()
+        };
+        let mut metin = String::new();
+        for i in 0..3_000 {
+            metin += "[2026-10-24 10:00:00] local.INFO: olay";
+            for j in 0..7 {
+                metin += &format!(" {}", kelime(i * 7 + j));
+            }
+            metin += &format!(
+                " {{\"exception\":\"[object] (App\\\\Hata{}(code: 0): x at /var/www/app/A.php:12)\n\
+                 [stacktrace]\n#0 {{main}}\n\"}} \n",
+                kelime(i)
+            );
+        }
+        let sinir = 4_000_000;
+        let depo = sinirli(&metin, sinir, false);
+        assert!(depo.eksikler().is_some_and(|eksik| eksik.diger > 0));
+        let jokerler: Vec<usize> = (depo.kumeler().iter())
+            .map(|kume| kume.wildcards().count())
+            .collect();
+        assert_eq!(jokerler[0], 7);
+        let listeler: usize = (depo.alt_gruplar().iter())
+            .map(|alt| jokerler[alt.anahtar.kume as usize])
+            .sum();
+        // Listeler dışında bir satır en az 1000 bayttır
+        let boy = depo.alt_gruplar().len() * 1_000 + listeler * 300;
+        assert!(boy < sinir + sinir / 8, "{boy} bayt");
     }
 
     #[test]
