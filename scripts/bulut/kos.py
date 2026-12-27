@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""Runs one cloud test and publishes its results (docs/CLOUD-TEST-MIMARISI.md).
+
+    python3 kos.py RUN_ID PROFIL TEST_SHA TABAN_SHA
+
+Runs only on a remote Linux machine. Builds both commits with the same toolchain, measures them
+in turn on the same synthetic input, and pushes only measurements to the `bulut-sonuclari`
+branch: first results.json, environment.json and summary.md, then status.json, which holds the
+hashes of the others. Without a status.json saying COMPLETED there is no result.
+"""
+import datetime
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import threading
+import time
+
+BURASI = os.path.dirname(os.path.abspath(__file__))
+DAL = "bulut-sonuclari"
+DEPO = "Veysel440/veylog"
+TOHUM = 20261227
+MB = 1_000_000
+CALISMA = "/tmp/veylog-bulut"
+
+
+class SureDoldu(Exception):
+    pass
+
+
+def simdi():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def git(*args, girdi=None, ortam=None):
+    return subprocess.run(
+        ["git", *args], input=girdi, check=True, capture_output=True, text=True,
+        env={**os.environ, **(ortam or {})}).stdout.strip()
+
+
+def yayinla(run_id, dosyalar, mesaj):
+    """Adds the files under RUN_ID on the results branch, without touching the working tree."""
+    for deneme in range(6):
+        try:
+            try:
+                git("fetch", "-q", "origin", f"+refs/heads/{DAL}:refs/remotes/origin/{DAL}")
+                ust = git("rev-parse", f"refs/remotes/origin/{DAL}")
+            except subprocess.CalledProcessError:
+                ust = None
+            dizin = {"GIT_INDEX_FILE": os.path.join(CALISMA, "sonuc-dizini")}
+            if os.path.exists(dizin["GIT_INDEX_FILE"]):
+                os.remove(dizin["GIT_INDEX_FILE"])
+            git("read-tree", *([ust] if ust else ["--empty"]), ortam=dizin)
+            for ad, metin in dosyalar.items():
+                nesne = git("hash-object", "-w", "--stdin", girdi=metin)
+                git("update-index", "--add", "--cacheinfo", f"100644,{nesne},{run_id}/{ad}",
+                    ortam=dizin)
+            agac = git("write-tree", ortam=dizin)
+            commit = git("commit-tree", agac, *(["-p", ust] if ust else []), "-m", mesaj)
+            git("push", "-q", "origin", f"{commit}:refs/heads/{DAL}")
+            return
+        except subprocess.CalledProcessError as hata:
+            print(f"yayin denemesi {deneme + 1}: {hata.stderr.strip()[-300:]}", flush=True)
+            if deneme == 5:
+                raise
+            time.sleep(2 ** deneme * 2)
+
+
+def json_metni(veri):
+    return json.dumps(veri, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+
+
+class Olcum:
+    """A veylog process: time, CPU, peak memory and how the memory grew."""
+
+    def __init__(self, program, secenekler, girdi, cikti):
+        self.egri = []
+        self.hwm_kb = 0
+        self.bas = time.monotonic()
+        self.surec = subprocess.Popen(
+            [program, *secenekler], stdin=girdi, stdout=cikti, stderr=subprocess.DEVNULL)
+        self.bitti = threading.Event()
+        self.izleyen = threading.Thread(target=self._izle, daemon=True)
+        self.izleyen.start()
+
+    def _izle(self):
+        # The peak is the kernel's own (VmHWM), so a jump between two readings is not lost;
+        # only what happens in the last 20 ms can be
+        yol = f"/proc/{self.surec.pid}/status"
+        while not self.bitti.wait(0.02):
+            try:
+                with open(yol) as dosya:
+                    metin = dosya.read()
+            except OSError:
+                return
+            hwm = re.search(r"VmHWM:\s+(\d+)", metin)
+            rss = re.search(r"VmRSS:\s+(\d+)", metin)
+            if hwm and rss:
+                self.hwm_kb = max(self.hwm_kb, int(hwm[1]))
+                self.egri.append((time.monotonic() - self.bas, int(rss[1])))
+                if len(self.egri) > 4000:
+                    self.egri = self.egri[::2]
+
+    def bekle(self, sinir_sn):
+        """The figures once the process ends; `SureDoldu` if it takes longer than this."""
+        while True:
+            pid, durum, kaynak = os.wait4(self.surec.pid, os.WNOHANG)
+            if pid:
+                break
+            if time.monotonic() - self.bas > sinir_sn:
+                self.surec.kill()
+                os.wait4(self.surec.pid, 0)
+                self.surec.returncode = -9
+                self.bitti.set()
+                raise SureDoldu()
+            time.sleep(0.01)
+        sure = time.monotonic() - self.bas
+        self.surec.returncode = os.waitstatus_to_exitcode(durum)
+        self.bitti.set()
+        self.izleyen.join()
+        if self.surec.returncode != 0:
+            raise RuntimeError(f"veylog {self.surec.returncode} koduyla bitti")
+        adim = max(1, len(self.egri) // 40)
+        return {
+            "sure_sn": round(sure, 4),
+            "cpu_sn": round(kaynak.ru_utime + kaynak.ru_stime, 4),
+            "tepe_rss_mb": round(self.hwm_kb * 1024 / MB, 2),
+            "bellek_egrisi": [[round(t, 2), round(kb * 1024 / MB, 1)]
+                              for t, kb in self.egri[::adim]],
+        }
+
+
+class Kosu:
+    def __init__(self, run_id, profil, test, taban):
+        self.run_id, self.profil = run_id, profil
+        self.surumler = {"taban": taban, "test": test}
+        with open(os.path.join(BURASI, "profiller.json")) as dosya:
+            self.plan = json.load(dosya)[profil]
+        self.betik_sha = git("rev-parse", "HEAD")
+        # The results commits carry the project's own author, not the machine's default identity
+        ad, posta = git("log", "-1", "--format=%an%n%ae", self.betik_sha).split("\n")
+        for rol in ("AUTHOR", "COMMITTER"):
+            os.environ[f"GIT_{rol}_NAME"], os.environ[f"GIT_{rol}_EMAIL"] = ad, posta
+        self.basladi = simdi()
+        self.son = time.monotonic() + self.plan["sure_dk"] * 60
+        self.programlar = {}
+        self.sonuc = {"hacim": [], "dogruluk": [], "testler": []}
+        self.derleme = {}
+
+    def kalan(self):
+        kalan = self.son - time.monotonic()
+        if kalan <= 0:
+            raise SureDoldu()
+        return kalan
+
+    def durum(self, durum, **ek):
+        return {
+            "sema": 1, "run_id": self.run_id, "depo": DEPO, "profil": self.profil,
+            "test_sha": self.surumler["test"], "taban_sha": self.surumler["taban"],
+            "betik_sha": self.betik_sha, "basladi": self.basladi, "durum": durum, **ek}
+
+    def derle(self):
+        subprocess.run(["rustc", "-O", "--edition", "2024", f"{BURASI}/uretec.rs", "-o",
+                        f"{CALISMA}/uretec"], check=True)
+        for ad, sha in self.surumler.items():
+            git("fetch", "-q", "origin", sha)
+            kaynak = f"{CALISMA}/{ad}"
+            git("worktree", "add", "-f", "--detach", kaynak, sha)
+            bas = time.monotonic()
+            subprocess.run(["cargo", "build", "--release", "--locked", "--quiet"], cwd=kaynak,
+                           check=True, timeout=self.kalan())
+            self.derleme[ad] = round(time.monotonic() - bas, 1)
+            self.programlar[ad] = f"{CALISMA}/veylog-{ad}"
+            shutil.copy(f"{kaynak}/target/release/veylog", self.programlar[ad])
+
+    def uretec(self, *args, cikti):
+        return subprocess.Popen([f"{CALISMA}/uretec", *map(str, args)], stdout=cikti,
+                                stderr=subprocess.PIPE, text=True)
+
+    def hacim(self):
+        for is_ in self.plan["hacim"]:
+            args = ("hacim", is_["tur"], is_["mb"] * MB, TOHUM)
+            # What the generator costs on its own
+            bas = time.monotonic()
+            gercek = json.loads(self.uretec(*args, cikti=subprocess.DEVNULL).communicate()[1])
+            uretim = round(time.monotonic() - bas, 4)
+            for kaynak in is_["kaynak"]:
+                yol = f"{CALISMA}/hacim.log"
+                if kaynak == "disk":
+                    if shutil.disk_usage(CALISMA).free < 3 * is_["mb"] * MB:
+                        raise RuntimeError("diskte yeterli yer yok")
+                    with open(yol, "wb") as dosya:
+                        self.uretec(*args, cikti=dosya).communicate()
+                for tekrar in range(is_["tekrar"]):
+                    # In turns, and the other one first each time: drift hits both alike
+                    sira = ["taban", "test"][:: 1 if tekrar % 2 == 0 else -1]
+                    for surum in sira:
+                        self.sonuc["hacim"].append({
+                            "surum": surum, "tur": is_["tur"], "mb": is_["mb"],
+                            "kaynak": kaynak, "tekrar": tekrar + 1, "uretim_sn": uretim,
+                            **self.bir_hacim(surum, args, kaynak, yol, gercek)})
+                        print(json.dumps({k: v for k, v in self.sonuc["hacim"][-1].items()
+                                          if k != "bellek_egrisi"}), flush=True)
+                if kaynak == "disk":
+                    os.remove(yol)
+
+    def bir_hacim(self, surum, args, kaynak, yol, gercek):
+        rapor = f"{CALISMA}/rapor.json"
+        with open(rapor, "wb") as cikti:
+            if kaynak == "akis":
+                uretec = self.uretec(*args, cikti=subprocess.PIPE)
+                olcum = Olcum(self.programlar[surum], ["--format", "json", "--all", "-"],
+                              uretec.stdout, cikti)
+                uretec.stdout.close()
+                try:
+                    olculen = olcum.bekle(self.kalan())
+                finally:
+                    uretec.kill()
+                    uretec.communicate()
+            else:
+                olculen = Olcum(self.programlar[surum], ["--format", "json", "--all", yol],
+                                subprocess.DEVNULL, cikti).bekle(self.kalan())
+        kalip = self.rapor_oku(rapor, gercek["records"])
+        return {
+            **olculen, "bayt": gercek["bytes"], "kayit": gercek["records"],
+            "mb_sn": round(gercek["bytes"] / MB / olculen["sure_sn"], 2),
+            "kayit_sn": round(gercek["records"] / olculen["sure_sn"]), **kalip}
+
+    @staticmethod
+    def rapor_oku(yol, beklenen_kayit):
+        with open(yol, encoding="utf-8") as dosya:
+            rapor = json.load(dosya)
+        satirlar = rapor["patterns"]["rows"]
+        if rapor["records"] != beklenen_kayit:
+            raise RuntimeError(f"kayıt sayısı tutmuyor: {rapor['records']} / {beklenen_kayit}")
+        if sum(satir["count"] for satir in satirlar) != beklenen_kayit:
+            raise RuntimeError("satırların toplamı kayıt sayısını tutmuyor")
+        sinir = rapor["patterns"].get("memory_limit")
+        joker = [s for s in satirlar if re.fullmatch(r"(<\*>\s*)+", s["pattern"])]
+        return {
+            "satir": len(satirlar), "drain_kalibi": rapor["patterns"]["drain_patterns"],
+            "joker_satiri": len(joker), "joker_kaydi": sum(s["count"] for s in joker),
+            "sinira_ulasti": sinir is not None,
+            "diger_kaydi": sinir["other"] if sinir else 0,
+            "degersiz_kayit": sinir["values_not_listed"] if sinir else 0}
+
+    def dogruluk(self):
+        for is_ in self.plan["dogruluk"]:
+            for senaryo in is_["senaryo"]:
+                for nadir in is_["nadir"]:
+                    for bicim in is_["bicim"]:
+                        self.bir_dogruluk(senaryo, is_["sel"], nadir, bicim)
+
+    def bir_dogruluk(self, senaryo, sel, nadir, bicim):
+        yol, rapor = f"{CALISMA}/dogruluk.log", f"{CALISMA}/rapor.json"
+        with open(yol, "wb") as dosya:
+            gercek = json.loads(self.uretec(
+                "dogruluk", senaryo, sel, nadir, bicim, TOHUM, cikti=dosya).communicate()[1])
+        for surum, program in self.programlar.items():
+            with open(rapor, "wb") as cikti:
+                olculen = Olcum(program, ["--format", "json", "--all", yol],
+                                subprocess.DEVNULL, cikti).bekle(self.kalan())
+            olculen.pop("bellek_egrisi")
+            kalip = self.rapor_oku(rapor, gercek["records"])
+            with open(rapor, encoding="utf-8") as dosya:
+                satirlar = json.load(dosya)["patterns"]["rows"]
+            # A rare pattern is kept if exactly one row carries its name and counts its records
+            adlar = {}
+            for satir in satirlar:
+                ad = satir["pattern"].split(" ", 1)[0]
+                if ad.startswith("nadir"):
+                    adlar.setdefault(ad, []).append(satir["count"])
+            tutulan = sum(1 for sayilar in adlar.values() if sayilar == [gercek["rare_count"]])
+            nadir_satiri = sum(map(len, adlar.values()))
+            fazla = sum(max(0, sum(s) - gercek["rare_count"]) for s in adlar.values())
+            kesinlik = tutulan / nadir_satiri if nadir_satiri else None
+            duyarlilik = tutulan / nadir
+            f1 = 2 * tutulan / (nadir_satiri + nadir)
+            self.sonuc["dogruluk"].append({
+                "surum": surum, "senaryo": senaryo, "sel_kaydi": gercek["flood"],
+                "kayit": gercek["records"], "bozuk_satir": gercek["broken"], "nadir": nadir,
+                "bicim": bicim, "korunan": tutulan, "kaybolan": nadir - tutulan,
+                "precision": None if kesinlik is None else round(kesinlik, 5),
+                "recall": round(duyarlilik, 5), "f1": round(f1, 5),
+                "yanlis_pozitif_orani": round(fazla / gercek["flood"], 7),
+                "yanlis_negatif_orani": round(1 - duyarlilik, 5), **olculen, **kalip})
+            print(json.dumps(self.sonuc["dogruluk"][-1]), flush=True)
+        os.remove(yol)
+
+    def testler(self):
+        komutlar = {
+            "birim": ["--bin", "veylog", "--test", "accuracy", "--test", "cli", "--test", "html",
+                      "--test", "safe"],
+            "laboratuvar": ["--release", "--test", "accuracy_lab"],
+            "tam-dogruluk": ["--release", "--test", "accuracy_lab", "full_profile", "--",
+                             "--ignored", "--exact", "--nocapture"],
+        }
+        for ad in self.plan["testler"]:
+            bas = time.monotonic()
+            sonuc = subprocess.run(
+                ["cargo", "test", "--locked", *komutlar[ad]], cwd=f"{CALISMA}/test",
+                capture_output=True, text=True, timeout=self.kalan())
+            sayilar = re.findall(r"test result: \w+\. (\d+) passed; (\d+) failed", sonuc.stdout)
+            self.sonuc["testler"].append({
+                "ad": ad, "gecti": sonuc.returncode == 0 and bool(sayilar),
+                "gecen": sum(int(g) for g, _ in sayilar), "kalan": sum(int(k) for _, k in sayilar),
+                "sure_sn": round(time.monotonic() - bas, 1),
+                "kalan_adlar": re.findall(r"^test (\S+) \.\.\. FAILED$", sonuc.stdout, re.M)[:20]})
+            print(json.dumps(self.sonuc["testler"][-1]), flush=True)
+
+    def ortam(self):
+        def oku(yol, kalip):
+            with open(yol) as dosya:
+                eslesme = re.search(kalip, dosya.read(), re.M)
+            return eslesme[1].strip() if eslesme else "bilinmiyor"
+        return {
+            "uzak": os.environ.get("CLAUDE_CODE_REMOTE") == "true",
+            "sistem": f"{platform.system()} {platform.machine()}",
+            "dagitim": oku("/etc/os-release", r'^PRETTY_NAME="?([^"\n]*)'),
+            "islemci": oku("/proc/cpuinfo", r"^model name\s*:\s*(.*)$"),
+            "cekirdek": os.cpu_count(),
+            "ram_mb": round(int(oku("/proc/meminfo", r"^MemTotal:\s*(\d+)")) * 1024 / MB),
+            "rustc": subprocess.run(["rustc", "--version"], capture_output=True,
+                                    text=True).stdout.strip(),
+            "derleme_sn": self.derleme, "tohum": TOHUM, "mantiksal_butce_mb": 536.87}
+
+    def ozet(self):
+        satirlar = [f"# {self.run_id}", "", f"Profil: {self.profil}", ""]
+        gruplar = {}
+        for h in self.sonuc["hacim"]:
+            gruplar.setdefault((h["tur"], h["mb"], h["kaynak"], h["surum"]), []).append(h)
+        if gruplar:
+            satirlar += ["| Log | MB | Kaynak | Sürüm | Süre (sn, medyan) | MB/sn | Tepe RSS (MB) |",
+                         "|---|---:|---|---|---:|---:|---:|"]
+        for (tur, mb, kaynak, surum), hepsi in gruplar.items():
+            orta = [statistics.median(h[a] for h in hepsi)
+                    for a in ("sure_sn", "mb_sn", "tepe_rss_mb")]
+            satirlar.append(f"| {tur} | {mb} | {kaynak} | {surum} | {orta[0]:.2f} | "
+                            f"{orta[1]:.1f} | {orta[2]:.1f} |")
+        if self.sonuc["dogruluk"]:
+            satirlar += ["", "| Senaryo | Nadir | Biçim | Sürüm | Korunan |",
+                         "|---|---:|---|---|---:|"]
+        for d in self.sonuc["dogruluk"]:
+            satirlar.append(f"| {d['senaryo']} | {d['nadir']} | {d['bicim']} | {d['surum']} | "
+                            f"{d['korunan']} |")
+        for t in self.sonuc["testler"]:
+            satirlar += ["", f"- {t['ad']}: {t['gecen']} geçti, {t['kalan']} kaldı"]
+        return "\n".join(satirlar) + "\n"
+
+    def kos(self):
+        yayinla(self.run_id, {"status.json": json_metni(self.durum("RUNNING"))},
+                f"Start {self.run_id}")
+        durum, hata = "COMPLETED", None
+        try:
+            self.derle()
+            self.hacim()
+            self.dogruluk()
+            self.testler()
+        except (SureDoldu, subprocess.TimeoutExpired):
+            durum, hata = "TIMED_OUT", "süre sınırı doldu"
+        except Exception as istisna:  # her hata sonuç dosyasına yazılmalı
+            durum, hata = "FAILED", f"{type(istisna).__name__}: {istisna}"[:300]
+        dosyalar = {
+            "results.json": json_metni({"sema": 1, "run_id": self.run_id, **self.sonuc}),
+            "environment.json": json_metni({"sema": 1, "run_id": self.run_id, **self.ortam()}),
+            "summary.md": self.ozet()}
+        yayinla(self.run_id, dosyalar, f"Add the results of {self.run_id}")
+        ozetler = {ad: hashlib.sha256(metin.encode()).hexdigest()
+                   for ad, metin in dosyalar.items()}
+        yayinla(self.run_id, {"status.json": json_metni(self.durum(
+            durum, bitti=simdi(), hata=hata, dosyalar=ozetler))}, f"Finish {self.run_id}")
+        print(f"BITTI {self.run_id} {durum} {hata or ''}", flush=True)
+        return durum == "COMPLETED"
+
+
+def main():
+    if len(sys.argv) != 5:
+        sys.exit(__doc__)
+    run_id, profil, test, taban = sys.argv[1:]
+    if platform.system() != "Linux":
+        sys.exit("Bu betik yalnızca uzak Linux makinesinde çalışır.")
+    if not re.fullmatch(r"[a-z0-9-]{8,60}", run_id):
+        sys.exit("RUN_ID geçersiz")
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (test, taban)):
+        sys.exit("SHA'lar 40 haneli olmalı")
+    if not re.search(r"[/:]Veysel440/veylog(\.git)?/?$", git("remote", "get-url", "origin"), re.I):
+        sys.exit("Bu depo Veylog değil")
+    shutil.rmtree(CALISMA, ignore_errors=True)
+    os.makedirs(CALISMA)
+    git("worktree", "prune")
+    try:
+        basarili = Kosu(run_id, profil, test, taban).kos()
+    finally:
+        shutil.rmtree(CALISMA, ignore_errors=True)
+        git("worktree", "prune")
+    sys.exit(0 if basarili else 1)
+
+
+if __name__ == "__main__":
+    main()

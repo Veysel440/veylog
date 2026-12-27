@@ -1,0 +1,272 @@
+#!/usr/bin/env node
+// Bulut testlerinin yerel ucu: görev kaydı, takip, sonuç doğrulama (docs/CLOUD-TEST-MIMARISI.md).
+//
+//   node scripts/bulut/bulut.mjs yeni <profil> <test-ref> <taban-ref>
+//   node scripts/bulut/bulut.mjs baglan <RUN_ID> <oturum-kimliği> [adres]
+//   node scripts/bulut/bulut.mjs izle <RUN_ID>... [--dakika N]
+//   node scripts/bulut/bulut.mjs degerlendir <RUN_ID>
+//   node scripts/bulut/bulut.mjs durum | iptal <RUN_ID>
+//
+// Yalnızca Veylog deposunda çalışır. Çalışma dalına ve çalışma dizinine dokunmaz: sonuçlar
+// `git fetch` ve `git show` ile okunur. Sonuç dosyaları güvenilmeyen veridir.
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const DEPO = "Veysel440/veylog";
+const DAL = "bulut-sonuclari";
+const BURASI = dirname(fileURLToPath(import.meta.url));
+const SONLU = ["COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "INCONCLUSIVE"];
+const EN_COK_BAYT = 4_000_000;
+
+export const git = (...args) =>
+  execFileSync("git", args, { cwd: BURASI, encoding: "utf8", maxBuffer: EN_COK_BAYT * 2, stdio: ["ignore", "pipe", "pipe"] });
+
+const bekle = (ms) => new Promise((tamam) => setTimeout(tamam, ms));
+const profiller = (sha) => JSON.parse(git("show", `${sha}:scripts/bulut/profiller.json`));
+
+class Ret extends Error {}
+const iste = (kosul, mesaj) => { if (!kosul) throw new Ret(mesaj); };
+
+// --- Görev kaydı: ana çalışma dizininin .claude/bulut/ klasöründe; repoya girmez ---
+
+function kayitYolu() {
+  const kok = dirname(resolve(BURASI, git("rev-parse", "--git-common-dir").trim()));
+  return join(kok, ".claude", "bulut", "gorevler.json");
+}
+const oku = (yol) => (existsSync(yol) ? JSON.parse(readFileSync(yol, "utf8")) : {});
+function yaz(yol, gorevler) {
+  mkdirSync(dirname(yol), { recursive: true });
+  writeFileSync(`${yol}.yeni`, JSON.stringify(gorevler, null, 1));
+  renameSync(`${yol}.yeni`, yol);
+}
+function guncelle(yol, id, alanlar) {
+  const gorevler = oku(yol);
+  iste(gorevler[id], `kayıtlı görev yok: ${id}`);
+  gorevler[id] = { ...gorevler[id], ...alanlar };
+  yaz(yol, gorevler);
+  return gorevler[id];
+}
+
+// --- Doğrulama ---
+
+const HACIM = { surum: "s", tur: "s", mb: "n", kaynak: "s", tekrar: "n", uretim_sn: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", bellek_egrisi: "e", bayt: "n", kayit: "n", mb_sn: "n", kayit_sn: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
+const DOGRULUK = { surum: "s", senaryo: "s", sel_kaydi: "n", kayit: "n", bozuk_satir: "n", nadir: "n", bicim: "s", korunan: "n", kaybolan: "n", precision: "n?", recall: "n", f1: "n", yanlis_pozitif_orani: "n", yanlis_negatif_orani: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
+const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
+const ORTAM = { sema: "n", run_id: "s", uzak: "b", sistem: "s", dagitim: "s", islemci: "s", cekirdek: "n", ram_mb: "n", rustc: "s", derleme_sn: "d", tohum: "n", mantiksal_butce_mb: "n" };
+
+const sayi = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x < 1e15;
+const metin = (x) => typeof x === "string" && x.length <= 200 && !/[\u0000-\u001f]/.test(x);
+const TURLER = {
+  n: sayi, "n?": (x) => x === null || sayi(x), s: metin, b: (x) => typeof x === "boolean",
+  e: (x) => Array.isArray(x) && x.length <= 100 && x.every((p) => Array.isArray(p) && p.length === 2 && p.every(sayi)),
+  l: (x) => Array.isArray(x) && x.length <= 20 && x.every(metin),
+  d: (x) => x && typeof x === "object" && Object.keys(x).length <= 2 && Object.values(x).every(sayi),
+};
+function sema(nesne, alanlar, yer) {
+  iste(nesne && typeof nesne === "object" && !Array.isArray(nesne), `${yer}: nesne değil`);
+  const fazla = Object.keys(nesne).filter((ad) => !(ad in alanlar));
+  iste(!fazla.length, `${yer}: beklenmeyen alan (${fazla.length})`);
+  for (const [ad, tur] of Object.entries(alanlar)) iste(TURLER[tur](nesne[ad]), `${yer}: ${ad} eksik ya da geçersiz`);
+}
+const yakin = (a, b, pay) => Math.abs(a - b) <= pay * Math.max(Math.abs(a), Math.abs(b), 1e-9);
+
+/** Bir görevin sonucu kabul edilir mi? Kabul edilmezse `Ret` atar. `dosyalar`: ham metinler. */
+export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
+  const ayristir = (ad) => {
+    iste(typeof dosyalar[ad] === "string", `${ad} yok`);
+    iste(Buffer.byteLength(dosyalar[ad]) <= EN_COK_BAYT, `${ad} çok büyük`);
+    try { return JSON.parse(dosyalar[ad]); } catch { throw new Ret(`${ad} geçerli JSON değil`); }
+  };
+  const durum = ayristir("status.json");
+  iste(durum.sema === 1, "bilinmeyen şema");
+  for (const ad of ["run_id", "depo", "profil", "test_sha", "taban_sha", "betik_sha"])
+    iste(durum[ad] === gorev[ad], `${ad} beklenen değil`);
+  iste(durum.durum === "COMPLETED", `tamamlanmadı: ${SONLU.includes(durum.durum) ? durum.durum : "bitmemiş"}`);
+  const [bas, son] = [Date.parse(durum.basladi), Date.parse(durum.bitti)];
+  iste(son >= bas && bas >= Date.parse(gorev.kayit_zamani) - 600_000, "zamanlar tutarsız ya da sonuç eski");
+  for (const ad of ["results.json", "environment.json", "summary.md"]) {
+    iste(typeof dosyalar[ad] === "string", `${ad} yok`);
+    iste(createHash("sha256").update(dosyalar[ad]).digest("hex") === durum.dosyalar?.[ad], `${ad} özeti tutmuyor`);
+  }
+  const sonuc = ayristir("results.json"), ortam = ayristir("environment.json");
+  sema(ortam, ORTAM, "environment.json");
+  iste(sonuc.run_id === gorev.run_id && ortam.run_id === gorev.run_id, "dosyaların run_id'si farklı");
+  iste(ortam.sistem === "Linux x86_64" && ortam.cekirdek >= 2 && ortam.ram_mb >= 4000, "ortam uygun değil");
+  for (const ad of ["hacim", "dogruluk", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
+
+  // Beklenen ölçümlerin hepsi, birer kez
+  const beklenen = new Set();
+  for (const surum of ["taban", "test"]) {
+    for (const h of plan.hacim) for (const k of h.kaynak) for (let t = 1; t <= h.tekrar; t++) beklenen.add(["h", surum, h.tur, h.mb, k, t].join("|"));
+    for (const d of plan.dogruluk) for (const s of d.senaryo) for (const n of d.nadir) for (const b of d.bicim) beklenen.add(["d", surum, s, n, b].join("|"));
+  }
+  for (const t of plan.testler) beklenen.add(`t|${t}`);
+  const gelen = [
+    ...sonuc.hacim.map((h) => ["h", h?.surum, h?.tur, h?.mb, h?.kaynak, h?.tekrar].join("|")),
+    ...sonuc.dogruluk.map((d) => ["d", d?.surum, d?.senaryo, d?.nadir, d?.bicim].join("|")),
+    ...sonuc.testler.map((t) => `t|${t?.ad}`),
+  ];
+  iste(new Set(gelen).size === gelen.length, "aynı ölçüm iki kez var");
+  iste(gelen.length === beklenen.size && gelen.every((g) => beklenen.has(g)), `ölçümler eksik ya da fazla: ${gelen.length} / ${beklenen.size}`);
+
+  for (const h of sonuc.hacim) {
+    sema(h, HACIM, "hacim");
+    iste(h.bayt >= h.mb * 1e6 && h.bayt < h.mb * 1e6 + 1e5, "hacim: bayt sayısı profile uymuyor");
+    iste(h.sure_sn > 0 && yakin(h.mb_sn, h.bayt / 1e6 / h.sure_sn, 0.02) && yakin(h.kayit_sn, h.kayit / h.sure_sn, 0.02), "hacim: hız, süre ve boyutla tutmuyor");
+    iste(h.tepe_rss_mb > 1 && h.tepe_rss_mb < ortam.ram_mb, "hacim: bellek birimi yanlış olabilir");
+  }
+  for (const d of sonuc.dogruluk) {
+    sema(d, DOGRULUK, "dogruluk");
+    iste(d.korunan + d.kaybolan === d.nadir && yakin(d.recall, d.korunan / d.nadir, 0.001), "dogruluk: sayılar tutmuyor");
+    iste(d.kayit === d.sel_kaydi + 2 * d.nadir, "dogruluk: kayıt sayısı tutmuyor");
+  }
+  for (const t of sonuc.testler) sema(t, TEST, "testler");
+
+  const ozet = createHash("sha256").update(dosyalar["results.json"].replaceAll(gorev.run_id, "")).digest("hex");
+  for (const [id, eski] of Object.entries(gorevler))
+    iste(id === gorev.run_id || eski.sonuc_ozeti !== ozet, "başka bir görevin sonucunun kopyası");
+  return { durum, sonuc, ortam, ozet };
+}
+
+const medyan = (a) => { const s = [...a].sort((x, y) => x - y), o = s.length >> 1; return s.length % 2 ? s[o] : (s[o - 1] + s[o]) / 2; };
+const yuzde = (eski, yeni) => `${yeni >= eski ? "+" : ""}${(((yeni - eski) / eski) * 100).toFixed(1)}%`;
+
+/** Taban ile test sürümünün karşılaştırması, yazdırılacak satırlar halinde. */
+export function karsilastir({ sonuc, ortam }) {
+  const satirlar = [`Ortam: ${ortam.islemci}, ${ortam.cekirdek} çekirdek, ${ortam.ram_mb} MB RAM, ${ortam.rustc}`];
+  const anahtarlar = new Set(sonuc.hacim.map((h) => [h.tur, h.mb, h.kaynak].join(" ")));
+  for (const a of anahtarlar) {
+    const grup = (surum) => sonuc.hacim.filter((h) => h.surum === surum && [h.tur, h.mb, h.kaynak].join(" ") === a);
+    const [t, y] = [grup("taban"), grup("test")];
+    const yaz = (alan, birim) => {
+      const [x, z] = [t, y].map((g) => g.map((h) => h[alan]));
+      const biri = (d) => `${medyan(d).toFixed(2)} [${Math.min(...d).toFixed(2)}–${Math.max(...d).toFixed(2)}]`;
+      return `${biri(x)} → ${biri(z)} ${birim} (${yuzde(medyan(x), medyan(z))})`;
+    };
+    satirlar.push(`${a} MB, ${t.length} tekrar: süre ${yaz("sure_sn", "sn")}; CPU ${yaz("cpu_sn", "sn")}; tepe RSS ${yaz("tepe_rss_mb", "MB")}`);
+  }
+  for (const y of sonuc.dogruluk.filter((d) => d.surum === "test")) {
+    const t = sonuc.dogruluk.find((d) => d.surum === "taban" && d.senaryo === y.senaryo && d.nadir === y.nadir && d.bicim === y.bicim);
+    satirlar.push(`${y.korunan < t.korunan ? "GERİLEME " : ""}${y.senaryo} ${y.bicim} ${y.nadir} nadir: korunan ${t.korunan} → ${y.korunan}; F1 ${t.f1.toFixed(3)} → ${y.f1.toFixed(3)}; DIGER ${t.diger_kaydi} → ${y.diger_kaydi}; joker ${t.joker_kaydi} → ${y.joker_kaydi}; süre ${t.sure_sn.toFixed(2)} → ${y.sure_sn.toFixed(2)} sn; RSS ${t.tepe_rss_mb.toFixed(0)} → ${y.tepe_rss_mb.toFixed(0)} MB`);
+  }
+  for (const t of sonuc.testler) satirlar.push(`${t.gecti ? "" : "KALDI "}${t.ad}: ${t.gecen} geçti, ${t.kalan} kaldı (${t.sure_sn} sn)`);
+  return satirlar;
+}
+
+// --- Komutlar ---
+
+const uzakDal = () => git("ls-remote", "origin", `refs/heads/${DAL}`).split(/\s/)[0];
+const getir = () => git("fetch", "-q", "origin", `+refs/heads/${DAL}:refs/remotes/origin/${DAL}`);
+function dosya(id, ad) {
+  try { return git("show", `refs/remotes/origin/${DAL}:${id}/${ad}`); } catch { return undefined; }
+}
+function uzakDurum(id) {
+  try {
+    const { run_id, durum } = JSON.parse(dosya(id, "status.json"));
+    return run_id === id && ["RUNNING", ...SONLU].includes(durum) ? durum : "BOZUK";
+  } catch { return undefined; }
+}
+
+const komutlar = {
+  yeni(yol, [profil, testRef, tabanRef]) {
+    const sha = (ref) => git("rev-parse", "--verify", `${ref}^{commit}`).trim();
+    const uzakta = (s) => iste(git("branch", "-r", "--contains", s).trim(), `${s.slice(0, 8)} GitHub'da yok: önce gönder`);
+    git("fetch", "-q", "origin");
+    const [test_sha, taban_sha, betik_sha] = [sha(testRef), sha(tabanRef), sha("HEAD")];
+    [test_sha, taban_sha, betik_sha].forEach(uzakta);
+    iste(!git("status", "--porcelain", "--", ".").trim(), "scripts/bulut içinde commit edilmemiş değişiklik var");
+    iste(profiller(betik_sha)[profil], `bilinmeyen profil: ${profil}`);
+    const zaman = new Date();
+    const run_id = `${profil}-${zaman.toISOString().slice(0, 16).replace(/[-:T]/g, "")}-${randomBytes(3).toString("hex")}`;
+    const gorevler = oku(yol);
+    gorevler[run_id] = { run_id, depo: DEPO, profil, test_sha, taban_sha, betik_sha, kayit_zamani: zaman.toISOString(), durum: "QUEUED", oturum: null, adres: null, sonuc_yeri: `${DAL}:${run_id}/`, hata: null, deneme: 0, degerlendirildi: null, sonuc_ozeti: null };
+    yaz(yol, gorevler);
+    console.log(`RUN_ID ${run_id}`);
+    console.log(`git fetch -q origin ${betik_sha} && git checkout -q --detach ${betik_sha} && python3 scripts/bulut/kos.py ${run_id} ${profil} ${test_sha} ${taban_sha}`);
+  },
+  baglan(yol, [id, oturum, adres]) {
+    const { deneme } = guncelle(yol, id, {});
+    guncelle(yol, id, { oturum, adres: adres ?? null, deneme: deneme + 1 });
+  },
+  iptal(yol, [id]) { guncelle(yol, id, { durum: "CANCELLED" }); },
+  durum(yol) {
+    const gorevler = Object.values(oku(yol));
+    if (!gorevler.length) console.log("Kayıtlı bulut görevi yok.");
+    for (const g of gorevler)
+      console.log(`${g.run_id}  ${g.durum}  ${g.degerlendirildi ? "değerlendirildi" : SONLU.includes(g.durum) && g.durum !== "COMPLETED" ? "kapandı" : "DEĞERLENDİRİLMEDİ"}  oturum ${g.oturum ?? "-"}  ${g.hata ?? ""}`);
+  },
+  async izle(yol, args) {
+    const yer = args.indexOf("--dakika");
+    const dakika = yer < 0 ? 180 : Number(args[yer + 1]);
+    const kalan = new Set(yer < 0 ? args : args.slice(0, yer));
+    const aralik = Number(process.env.VEYLOG_BULUT_ARALIK_SN ?? 150) * 1000;
+    iste(kalan.size && dakika > 0 && dakika <= 360, "kullanım: izle <RUN_ID>... [--dakika 1-360]");
+    const gorevler = oku(yol);
+    for (const id of kalan) iste(gorevler[id], `kayıtlı görev yok: ${id}`);
+    const son = Date.now() + dakika * 60_000;
+    let gorulen = "", hata = 0;
+    while (kalan.size && Date.now() < son) {
+      try {
+        // Dal değişmediyse hiçbir şey indirilmez
+        const uc = uzakDal();
+        if (uc && uc !== gorulen) {
+          getir();
+          gorulen = uc;
+          for (const id of [...kalan]) {
+            const durum = uzakDurum(id);
+            if (!durum || durum === oku(yol)[id].durum) continue;
+            if (durum === "BOZUK") { guncelle(yol, id, { durum: "INCONCLUSIVE", hata: "status.json bozuk" }); }
+            else guncelle(yol, id, { durum });
+            console.log(`${id} ${durum}`);
+            if (durum !== "RUNNING") kalan.delete(id);
+          }
+        }
+        hata = 0;
+      } catch (e) {
+        if (e instanceof Ret) throw e;
+        if (++hata >= 6) { console.log(`AĞ HATASI: ${hata} denemede sonuç dalı okunamadı; durum bilinmiyor`); process.exit(2); }
+      }
+      if (kalan.size) await bekle(Math.min(aralik * 2 ** hata, 900_000, Math.max(0, son - Date.now())));
+    }
+    for (const id of kalan) {
+      guncelle(yol, id, { durum: "INCONCLUSIVE", hata: `${dakika} dakikada sonuç gelmedi` });
+      console.log(`${id} INCONCLUSIVE ${dakika} dakikada sonuç gelmedi`);
+    }
+    console.log("TAKİP BİTTİ");
+  },
+  degerlendir(yol, [id]) {
+    const gorevler = oku(yol), gorev = gorevler[id];
+    iste(gorev, `kayıtlı görev yok: ${id}`);
+    if (gorev.degerlendirildi) { console.log(`${id} zaten değerlendirildi (${gorev.degerlendirildi}); yeniden işlenmedi`); process.exit(3); }
+    getir();
+    const adlar = ["status.json", "results.json", "environment.json", "summary.md"];
+    try {
+      const kabul = dogrula(gorev, Object.fromEntries(adlar.map((ad) => [ad, dosya(id, ad)])), profiller(gorev.betik_sha)[gorev.profil], gorevler);
+      guncelle(yol, id, { durum: "COMPLETED", hata: null, basladi: kabul.durum.basladi, bitti: kabul.durum.bitti, degerlendirildi: new Date().toISOString(), sonuc_ozeti: kabul.ozet });
+      console.log(`${id} KABUL EDİLDİ`);
+      for (const satir of karsilastir(kabul)) console.log(satir);
+    } catch (e) {
+      if (!(e instanceof Ret)) throw e;
+      const durum = ["FAILED", "TIMED_OUT", "CANCELLED"].includes(gorev.durum) ? gorev.durum : "INCONCLUSIVE";
+      guncelle(yol, id, { durum, hata: e.message });
+      console.log(`${id} REDDEDİLDİ: ${e.message}`);
+      process.exit(1);
+    }
+  },
+};
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    iste(new RegExp(`[/:]${DEPO}(\\.git)?/?$`, "i").test(git("remote", "get-url", "origin").trim()), "Bu depo Veylog değil; hiçbir şey yapılmadı.");
+    const [komut, ...args] = process.argv.slice(2);
+    iste(Object.hasOwn(komutlar, komut ?? ""), `komutlar: ${Object.keys(komutlar).join(", ")}`);
+    await komutlar[komut](process.env.VEYLOG_BULUT_KAYIT ?? kayitYolu(), args);
+  } catch (e) {
+    if (!(e instanceof Ret)) throw e;
+    console.error(e.message);
+    process.exit(1);
+  }
+}
