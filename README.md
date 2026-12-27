@@ -118,8 +118,8 @@ in Turkish; the report around them is in English.
   message stays hidden until you ask for it
   ([keys and limits](#interactive-interface)).
 - **HTML report.** `--format html` writes the report as one file that opens in a browser without
-  a network connection: search, level filter, sortable columns and details; light and dark
-  theme; phones and print. Sample messages and stack traces are left out of it
+  a network connection: search, filters, a time range, sortable columns and details to copy;
+  dark and light theme; phones and print. Sample messages and stack traces are left out of it
   ([what is in the file](#html-report)).
 - **Four output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
   for GitHub issues and pull requests, HTML for the browser.
@@ -352,16 +352,11 @@ same message comes from two places; a search finds both, and the details tell th
  VEYLOG  ornekler/laravel.log                                STATIC  Sort: severity
  File: 59 records  Shown: 2 / 24 groups  Search: null  Last record: 18:31:07
 ━[Patterns]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▛▜   Count  Level      Last      First → last  Pattern
-▚▞       1  ERROR      09:47:12  ·◆··········  Attempt to read property "ad" on null
-▞▚ >     1  ERROR      13:18:20  ·····◆······  Attempt to read property "ad" on null
-▟▙
-▀▀
-╋╋
-▘▗
-▗▘
-▘▗
-━━
+    Count  Level      Last      08:59   18:31  Pattern
+▌       1  ERROR      09:47:12  ·●···········  Attempt to read property "ad" on null
+▌ >     1  ERROR      13:18:20  ·····●·······  Attempt to read property "ad" on null
+
+
 
 ─ Details ──────────────────────────────────────────────────────────────────────────
  Records    1
@@ -390,9 +385,9 @@ same message comes from two places; a search finds both, and the details tell th
 | `?` | Keyboard help |
 | `q`, `Ctrl+C` | Quit. While typing a search `q` is a letter; `Ctrl+C` always quits |
 
-The screen is woven from the report. The edge on the left is the share of every level among all
-records. The thread of a row goes from its first record to its last (`◆`: one moment); it does not
-show how the records are spread between them. A narrow terminal has neither.
+Every row starts with an edge, in a color where the group is at WARNING or above. Its track goes from the first record of the
+group to the last (`●`: one moment), under the hours at both ends of the scale;
+it does not show how the records are spread between them. A narrow terminal has neither.
 
 The panel the keys act on has its name in brackets under a heavy line (`━[Details]━`); the selected
 row keeps its `>` in both panels. Colors only repeat what the text says, and your terminal's own
@@ -622,23 +617,31 @@ veylog --format html --spikes 5 --fail-on spike laravel.log > spikes.html   # st
 Open the file with a browser. It is a static summary of one moment, not a live page, and it
 needs nothing else: style and script are inside, no address is contacted, and its content
 security policy allows only those two parts. Without JavaScript the whole report can still be
-read; only search, filter, order and the theme choice are missing.
+read; only search, filters, order, copying and the theme choice are missing.
 
-- **Layout.** The page is woven like a kilim, and each part of it is a number of the report. The
-  border is the share of every level. Every group has a thread from its first record to its last,
-  thicker with more records; `--compare` draws one line across all of them. From 1200 px on the
-  details of the selected group stay on the left while you scroll, search and sort; on a smaller
-  screen and on paper they are in the group's own row.
+- **Layout.** The page is a quiet desk in three columns. At the top are the totals, the first groups to look
+  at and a timeline: a lane for every level with its share of the records, and in it every group as
+  a number where it was first seen, with a line to its last record. Press a group or a number to go
+  to it. Below is the list, with the message of every group first. A level always has a
+  word, a shape and a soft color. `--compare` draws one line across the timeline and all rows and marks
+  the groups that are new, increased or gone. From 1200 px on the details of the selected group
+  stay beside the list while you scroll, search and sort; on a smaller screen and on paper they are
+  in the group's own row. The page is dark; it can be made light or follow the
+  system.
+- **Tools.** Press levels, `New`, `Increased` or `Gone` to see only those groups, and move the two
+  handles above the timeline to choose a time. `Copy` puts the selected group on the clipboard as
+  text for a chat or an issue. On a wide screen the search and the filters stay beside the list.
+  `Ctrl K` searches, `↑` and `↓` go from group to group.
 - **What is in it.** The numbers of the other formats, for the same options: `--top` (10 by
   default) and `--all` decide which rows are written, and the page says when some were left
-  out. Search looks only at the rows in the file. The level filter of the page picks groups by
+  out. Search looks only at the rows in the file. The level buttons of the page pick groups by
   their highest level exactly; `--level` selects records at that level *and above*.
 - **What is not in it.** Sample messages, the values behind `<*>`, stack traces, the directory of
   the log and directories outside the project (`/home/ali/app/Cart.php` becomes `…/Cart.php`).
 - **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers and
   the like, but it is not anonymization: a name or a company in a message that occurs with one
   value only stays in the pattern.
-- **Size.** About 47 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 20 MB
+- **Size.** About 70 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 19 MB
   and opens in about three seconds; the page lists 500 groups at a time and searches all of them.
 
 ## How it works
@@ -834,9 +837,10 @@ src/
 ├── markdown.rs      Markdown output
 └── html/            HTML output
     ├── mod.rs       the document, written piece by piece
+    ├── chart.rs     the timeline: hours, lanes of the levels, numbers and lines of the groups
     ├── escape.rs    escaping of text from the log
-    ├── report.js    search, filter, order and theme of the page
-    └── style.css    light and dark theme, small screens, print
+    ├── report.js    search, filters, order, copying and theme of the page
+    └── style.css    dark and light theme, small screens, print
 tests/cli.rs         end-to-end tests that run the compiled binary
 tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
 tests/tui.rs         the interface in a real (pseudo) terminal, on Unix

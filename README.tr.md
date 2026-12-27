@@ -113,8 +113,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   `--izle` ile ekran logu izler. Maskelenmemiş örnek mesaj siz isteyene kadar gizlidir
   ([tuşlar ve sınırlar](#etkileşimli-arayüz)).
 - **HTML rapor.** `--bicim html` raporu tarayıcıda internetsiz açılan tek bir dosya olarak
-  yazar: arama, seviye filtresi, sıralanabilen sütunlar ve ayrıntılar; açık ve koyu tema;
-  telefon ve baskı. Örnek mesajlar ve yığın izleri dosyaya konmaz
+  yazar: arama, filtreler, zaman aralığı, sıralanabilen sütunlar ve kopyalanabilen ayrıntılar;
+  koyu ve açık tema; telefon ve baskı. Örnek mesajlar ve yığın izleri dosyaya konmaz
   ([dosyada ne var](#html-rapor)).
 - **Dört çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub
   issue'larına yapıştırmak için Markdown, tarayıcı için HTML.
@@ -381,16 +381,11 @@ ayırıyor:
  VEYLOG  ornekler/laravel.log                                 SABİT  Sıralama: önem
  Dosya: 59 kayıt  Görünen: 2 / 24 grup  Arama: null  Son kayıt: 18:31:07
 ━[Kalıplar]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▛▜   Adet  Seviye     Son       İlk → son      Kalıp
-▚▞      1  ERROR      09:47:12  ·◆···········  Attempt to read property "ad" on null
-▞▚ >    1  ERROR      13:18:20  ·····◆·······  Attempt to read property "ad" on null
-▟▙
-▀▀
-╋╋
-▘▗
-▗▘
-▘▗
-━━
+    Adet  Seviye     Son       08:59   18:31  Kalıp
+▌      1  ERROR      09:47:12  ·●···········  Attempt to read property "ad" on null
+▌ >    1  ERROR      13:18:20  ·····●·······  Attempt to read property "ad" on null
+
+
 
 ─ Ayrıntı ──────────────────────────────────────────────────────────────────────────
  Kayıt      1
@@ -419,9 +414,9 @@ ayırıyor:
 | `?` | Klavye yardımı |
 | `q`, `Ctrl+C` | Çık. Arama yazılırken `q` harftir; `Ctrl+C` her zaman çıkar |
 
-Ekran rapordan dokunur. Soldaki kenar, her seviyenin bütün kayıtlar içindeki payıdır. Satırdaki
-iplik grubun ilk kaydından son kaydına uzanır (`◆`: tek bir an); aradaki dağılımı göstermez. Dar
-terminalde ikisi de yoktur.
+Her satır bir kenarla başlar; WARNING ve üstü gruplarda kenar renklidir. Satırdaki çizgi,
+sütun başlığındaki iki saatin altında, grubun ilk kaydından son kaydına uzanır (`●`: tek bir an);
+aradaki dağılımı göstermez. Dar terminalde ikisi de yoktur.
 
 Tuşların çalıştığı panelin adı kalın çizginin üstünde köşeli ayraç içindedir (`━[Ayrıntı]━`);
 seçili satırın `>` işareti iki panelde de kalır. Renkler yalnızca metnin söylediğini yineler,
@@ -579,23 +574,30 @@ veylog --dil tr --bicim html --ani-artis 5 --hata-ver ani-artis laravel.log > ar
 Dosyayı tarayıcıyla açın. Rapor canlı bir sayfa değil, logun bir andaki özetidir ve başka hiçbir
 şeye ihtiyacı yoktur: stil ve betik dosyanın içindedir, hiçbir adrese bağlanmaz, içerik
 güvenlik politikası yalnızca bu iki parçaya izin verir. JavaScript kapalıyken de raporun tümü
-okunur; yalnızca arama, filtre, sıralama ve tema seçimi olmaz.
+okunur; yalnızca arama, filtreler, sıralama, kopyalama ve tema seçimi olmaz.
 
-- **Düzen.** Sayfa kilim gibi dokunur ve her parçası raporun bir sayısıdır. Kenar, seviyelerin
-  payıdır. Her grubun ilk kaydından son kaydına uzanan bir ipliği vardır; kayıt arttıkça
-  kalınlaşır. `--karsilastir` hepsini kesen tek bir çizgi çizer. 1200 pikselden geniş ekranda
-  seçili grubun ayrıntısı, siz kaydırırken, ararken ve sıralarken solda kalır; küçük ekranda ve
-  kâğıtta grubun kendi satırındadır.
+- **Düzen.** Sayfa üç sütunlu, sakin bir çalışma masasıdır. Üstte toplamlar, ilk bakılacak gruplar ve zaman çizelgesi
+  durur. Çizelgede her seviyenin bir şeridi vardır; kayıtlardaki payı adının altında, her grup ise
+  ilk görüldüğü anda bir sayı olarak yazar, çizgi son kayda uzanır. Bir gruba ya da sayıya basınca
+  listede oraya gidersiniz. Altta grupların listesi vardır; önce mesaj okunur. Seviye her yerde
+  sözcük, şekil ve yumuşak bir renkle birlikte gösterilir. `--karsilastir` çizelgeyi ve listeyi kesen tek bir
+  çizgi çizer; yeni, artan ve kaybolan grupları işaretler. 1200 pikselden geniş ekranda seçili
+  grubun ayrıntısı, siz kaydırırken, ararken ve sıralarken listenin yanında kalır; küçük ekranda ve
+  kâğıtta grubun kendi satırındadır. Sayfa koyudur; açık yapılabilir ya da sisteme uydurulabilir.
+- **Araçlar.** Seviyelere, `Yeni`, `Artan` ya da `Kaybolan` düğmesine basınca yalnızca o gruplar
+  kalır; çizelgenin üstündeki iki tutamak zaman seçer. `Kopyala` seçili grubu sohbete ya da issue'ya
+  yapıştırılacak metin olarak panoya alır. Geniş ekranda arama ve filtreler listenin yanında kalır.
+  `Ctrl K` arar, `↑` ve `↓` gruplar arasında gezer.
 - **İçinde ne var.** Aynı seçeneklerle öteki biçimlerin verdiği sayılar. Hangi satırların
   yazılacağını `--ilk` (varsayılan 10) ve `--hepsi` belirler; dışarıda kalan varsa sayfa söyler.
-  Arama yalnızca dosyadaki satırlara bakar. Sayfadaki seviye filtresi grubu en yüksek
+  Arama yalnızca dosyadaki satırlara bakar. Sayfadaki seviye düğmeleri grubu en yüksek
   seviyesiyle birebir seçer; `--seviye` ise o seviye *ve üstündeki* kayıtları seçer.
 - **İçinde ne yok.** Örnek mesajlar, `<*>` yerine gelen değerler, yığın izleri, logun klasörü ve
   proje dışındaki klasörler (`/home/ali/app/Cart.php` yerine `…/Cart.php`).
 - **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı gibi değerleri değiştirir ama
   anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı kalıpta
   kalır.
-- **Boyut.** Varsayılan 10 satırla yaklaşık 47 KB. 20.000 gruplu bir rapor (`--hepsi`) 20 MB
+- **Boyut.** Varsayılan 10 satırla yaklaşık 70 KB. 20.000 gruplu bir rapor (`--hepsi`) 19 MB
   tutar ve yaklaşık üç saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
 
 ## Nasıl çalışır
@@ -776,9 +778,10 @@ src/
 ├── markdown.rs      Markdown çıktısı
 └── html/            HTML çıktısı
     ├── mod.rs       belge; parça parça yazılır
+    ├── chart.rs     zaman çizelgesi: saatler, seviye şeritleri, grupların sayıları ve çizgileri
     ├── escape.rs    logdan gelen metnin kaçırılması
-    ├── report.js    sayfadaki arama, filtre, sıralama ve tema
-    └── style.css    açık ve koyu tema, dar ekran, baskı
+    ├── report.js    sayfadaki arama, filtreler, sıralama, kopyalama ve tema
+    └── style.css    koyu ve açık tema, dar ekran, baskı
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
 tests/html.rs        HTML rapor: sayıları, yapısı ve içinde olmaması gerekenler
 tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te

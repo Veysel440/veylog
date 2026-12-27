@@ -13,15 +13,16 @@
 //!
 //! The document is written piece by piece, it is never whole in memory.
 
+mod chart;
 mod escape;
-mod weave;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io::{self, Write};
 
 use crate::ani_artis::AniArtislar;
 use crate::datetime::{DateTime, format_duration};
-use crate::karsilastirma::Karsilastirma;
+use crate::karsilastirma::{Degisim, Karsilastirma};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
@@ -29,16 +30,19 @@ use crate::rapor::{
     KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi, ani_artis_basligi,
     artis_yaz, karsilastirma_basligi, karsilastirma_bolumleri, ondalik, ondalik_kisa, zaman_goster,
 };
+use chart::Scale;
 use escape::{pattern, text, untrusted};
-use weave::{Loom, stitched};
 
 const STYLE: &str = include_str!("style.css");
 const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "PyQGIAnO51uLd8KxxNa5Ty9EhQxKA66Iq+BeDEiYF9k=";
-const SCRIPT_HASH: &str = "IeZf1reREoZ4A/4WD091z9zLPsqqYyOirPAYGQ5WHKM=";
+const STYLE_HASH: &str = "/7hErQUqNvha83gP2Av9a0OJFpmaGDKhT7J//gCR4F0=";
+const SCRIPT_HASH: &str = "kBgrOFscS2UzkGT8ZDCe4rZTmsDA7OIQWkoqw29mxpY=";
+
+/// Groups named at the top of the page.
+const FIRST: usize = 3;
 
 /// Writes the report as an HTML document. `--top` and `--sort` apply here too.
 pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
@@ -60,18 +64,15 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         lang::current().code(),
         untrusted(source)
     )?;
-    weave::write_motifs(cikti)?;
-    weave::write_border(cikti, ozet)?;
-    write_header(cikti, ozet, source)?;
+    let scale = Scale::new(ozet);
+    write_header(cikti, ozet, source, &scale)?;
     writeln!(cikti, "<main>")?;
-    let times = ozet.zaman_gosterimi();
-    let loom = Loom::new(ozet);
-    write_groups(cikti, ozet, times, &loom)?;
+    write_groups(cikti, ozet, &scale)?;
     if let Some(comparison) = &ozet.karsilastirma {
-        write_comparison(cikti, ozet, comparison, times, &loom)?;
+        write_comparison(cikti, ozet, comparison, &scale)?;
     }
     if let Some(spikes) = &ozet.ani_artislar {
-        write_spikes(cikti, ozet, spikes, times, &loom)?;
+        write_spikes(cikti, ozet, spikes, &scale)?;
     }
     writeln!(cikti, "</main>")?;
     write_footer(cikti, ozet)?;
@@ -85,23 +86,51 @@ fn source_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-fn write_header(cikti: &mut impl Write, ozet: &Ozet, source: &str) -> io::Result<()> {
+fn write_header(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    source: &str,
+    scale: &Scale,
+) -> io::Result<()> {
     writeln!(
         cikti,
         r#"<header>
 <div class="top">
-<p class="brand">{}<span class="unseen">VEYLOG</span></p>
-<label class="needs-js" hidden>{}<select id="theme" autocomplete="off"><option value="auto">{}</option><option value="light">{}</option><option value="dark">{}</option></select></label>
-</div>
+<p class="brand">veylog</p>
+<div class="title">
 <h1>{}</h1>
 <dl class="facts">"#,
-        stitched("VEYLOG"),
-        text(pick("Tema", "Theme")),
-        text(pick("Sistem", "System")),
-        text(pick("Açık", "Light")),
-        text(pick("Koyu", "Dark")),
         untrusted(source),
     )?;
+    write_facts(cikti, ozet)?;
+    writeln!(
+        cikti,
+        r#"</dl>
+</div>
+<label class="needs-js" hidden>{}<select id="theme" autocomplete="off"><option value="dark">{}</option><option value="light">{}</option><option value="auto">{}</option></select></label>
+</div>"#,
+        text(pick("Tema", "Theme")),
+        text(pick("Koyu", "Dark")),
+        text(pick("Açık", "Light")),
+        text(pick("Sistem", "System")),
+    )?;
+    write_overview(cikti, ozet, scale)?;
+    writeln!(
+        cikti,
+        "<p class=\"sharing\">{} {}</p>\n</header>",
+        text(pick(
+            "Sabit rapor: logun bir andaki özeti.",
+            "Static report: the log at one moment.",
+        )),
+        text(pick(
+            "Paylaşmadan önce kalıpları ve dosya adlarını kontrol edin: kişisel ya da kurumsal bilgi içerebilirler.",
+            "Check the patterns and file names before you share this report: they can contain personal or company information.",
+        ))
+    )
+}
+
+/// What the whole report is about: its time, and what was left out of it.
+fn write_facts(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     if let Some((oldest, newest)) = ozet.zaman_araligi {
         let end = if oldest.same_day(newest) {
             zaman_goster(newest, ZamanGosterimi::Saat)
@@ -122,30 +151,34 @@ fn write_header(cikti: &mut impl Write, ozet: &Ozet, source: &str) -> io::Result
     if let Some(filter) = &ozet.filtre {
         write_fact(cikti, pick("Filtre", "Filter"), filter.aciklama())?;
     }
-    writeln!(cikti, "</dl>")?;
-    write_overview(cikti, ozet)?;
+    Ok(())
+}
+
+/// The place for the details of one group beside the list; empty and hidden until the script
+/// fills it.
+fn write_panel(cikti: &mut impl Write) -> io::Result<()> {
     // On a wide screen the script shows the details of one group here, from the group's own row
     writeln!(
         cikti,
-        "<aside id=\"panel\" aria-labelledby=\"panel-title\" hidden>\n<h2 id=\"panel-title\">{}</h2>\n<p id=\"panel-empty\">{}</p>\n<div id=\"panel-body\" aria-live=\"polite\"></div>\n</aside>",
+        "<aside id=\"panel\" aria-labelledby=\"panel-title\" hidden>\n<div class=\"actions\"><h2 id=\"panel-title\">{}</h2><button id=\"previous\" type=\"button\" aria-label=\"{}\">{}</button><button id=\"next\" type=\"button\" aria-label=\"{}\">{}</button><button class=\"copy\" type=\"button\">{}<span>{}</span><span role=\"status\" hidden>{}</span></button></div>\n<p id=\"panel-empty\">{}</p>\n<div id=\"panel-body\" aria-live=\"polite\"></div>\n</aside>",
         text(pick("Seçili grup", "Selected group")),
+        text(pick("Önceki grup", "Previous group")),
+        icon("M3.5 10 8 5.5l4.5 4.5"),
+        text(pick("Sonraki grup", "Next group")),
+        icon("M3.5 6 8 10.5 12.5 6"),
+        icon("M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3"),
+        text(pick("Kopyala", "Copy")),
+        text(pick("Kopyalandı", "Copied")),
         text(pick(
             "Seçili grup yok. Ayrıntısını görmek için listeden bir kalıp seçin.",
             "No group is selected. Choose a pattern in the list to see its details."
         )),
-    )?;
-    writeln!(
-        cikti,
-        "<p class=\"sharing\">{} {}</p>\n</header>",
-        text(pick(
-            "Sabit rapor: logun bir andaki özeti.",
-            "Static report: the log at one moment.",
-        )),
-        text(pick(
-            "Paylaşmadan önce kalıpları ve dosya adlarını kontrol edin: kişisel ya da kurumsal bilgi içerebilirler.",
-            "Check the patterns and file names before you share this report: they can contain personal or company information.",
-        ))
     )
+}
+
+/// A sign drawn with one line, for a button that has a name too.
+fn icon(path: &str) -> String {
+    format!(r#"<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="{path}"/></svg>"#)
 }
 
 fn write_fact<'a>(
@@ -161,8 +194,8 @@ fn write_fact<'a>(
     )
 }
 
-/// The totals, the levels and what the comparison and the spikes found.
-fn write_overview(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
+/// The totals, what the comparison and the spikes found, where to start, and the timeline.
+fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Result<()> {
     let records = |lowest: Seviye| -> usize {
         let levels = ozet.seviyeler.iter();
         levels
@@ -193,43 +226,17 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     let severe = pick("ERROR ve üstü", "ERROR and above");
     totals.push((severe, records(Seviye::Error), String::new()));
     totals.push((pick("Gruplar", "Groups"), groups.len(), in_report));
-    writeln!(cikti, "<div class=\"overview\">\n<dl class=\"totals\">")?;
+    writeln!(cikti, "<dl class=\"totals\">")?;
     for (name, count, note) in totals {
-        write!(
-            cikti,
-            "<div><dt>{}</dt><dd>{}<span class=\"unseen\">{count}</span>",
-            text(name),
-            stitched(&count.to_string())
-        )?;
+        write!(cikti, "<div><dt>{}</dt><dd>{count}", text(name))?;
         if !note.is_empty() {
             write!(cikti, "<span class=\"small\">{}</span>", text(note))?;
         }
         writeln!(cikti, "</dd></div>")?;
     }
-    writeln!(
-        cikti,
-        "</dl>\n<section aria-labelledby=\"levels\">\n<h2 id=\"levels\">{}</h2>",
-        text(pick("Seviye dağılımı", "Records by level"))
-    )?;
-    if ozet.seviyeler.iter().all(|(_, count)| *count == 0) {
-        writeln!(cikti, "<p>{}</p>", text(pick("Kayıt yok.", "No records.")))?;
-    } else {
-        // The key of the woven border, with its numbers
-        writeln!(cikti, "<dl class=\"levels\">")?;
-        for &(level, count) in &ozet.seviyeler {
-            writeln!(
-                cikti,
-                r#"<div><dt><svg class="sample" aria-hidden="true"><rect width="100%" height="100%" fill="url(#t-{})"/></svg>{}</dt><dd>{count}</dd></div>"#,
-                level_class(level),
-                level.ad(),
-            )?;
-        }
-        writeln!(cikti, "</dl>")?;
-    }
-    writeln!(cikti, "</section>")?;
-
+    writeln!(cikti, "</dl>")?;
     if ozet.karsilastirma.is_some() || ozet.ani_artislar.is_some() {
-        writeln!(cikti, "<div>")?;
+        writeln!(cikti, "<div class=\"news\">")?;
         if let Some(comparison) = &ozet.karsilastirma {
             writeln!(
                 cikti,
@@ -237,11 +244,7 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
                 text(pick("Karşılaştırma", "Comparison")),
                 comparison.nokta
             )?;
-            for (name, changes) in [
-                (pick("Yeni", "New"), &comparison.yeni),
-                (pick("Artan", "Increased"), &comparison.artan),
-                (pick("Kaybolan", "Gone"), &comparison.kaybolan),
-            ] {
+            for (name, changes) in changes_of(comparison) {
                 writeln!(cikti, "<dt>{}</dt><dd>{}</dd>", text(name), changes.len())?;
             }
             writeln!(
@@ -266,19 +269,99 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         }
         writeln!(cikti, "</div>")?;
     }
-    writeln!(cikti, "</div>")
+    write_first(cikti, ozet)?;
+    writeln!(
+        cikti,
+        "<section class=\"map\" aria-labelledby=\"levels\">\n<h2 id=\"levels\">{}</h2>",
+        text(pick("Seviyeler ve zaman", "Levels and time"))
+    )?;
+    if ozet.seviyeler.iter().all(|(_, count)| *count == 0) {
+        writeln!(cikti, "<p>{}</p>", text(pick("Kayıt yok.", "No records.")))?;
+    } else {
+        scale.write_chart(cikti, ozet)?;
+        writeln!(
+            cikti,
+            "<p class=\"hint\">{}{}</p>",
+            text(pick(
+                "Her sayı bir gruptaki kayıt sayısıdır ve grubun ilk görüldüğü anda durur. Çizgi son kayda uzanır, aradaki dağılımı göstermez. Gruba gitmek için sayıya basın; bir zaman seçmek için üstteki iki tutamağı kaydırın.",
+                "Each number counts the records of one group and stands where the group was first seen. The line goes to the last record and does not show how they are spread. Press a number to go to its group; move the two handles above to choose a time."
+            )),
+            text(if ozet.disarida_kalan(groups) > 0 {
+                pick(
+                    " Yalnızca rapora eklenen gruplar çizildi.",
+                    " Only the groups in this report are drawn.",
+                )
+            } else {
+                ""
+            })
+        )?;
+    }
+    writeln!(cikti, "</section>")
 }
 
-fn write_groups(
-    cikti: &mut impl Write,
-    ozet: &Ozet,
-    times: ZamanGosterimi,
-    loom: &Loom,
-) -> io::Result<()> {
+/// What to read first: how many severe records there are, and the first groups of the report.
+fn write_first(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
+    let rows = ozet.gosterilecek_satirlar();
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let title = match ozet.ayarlar.siralama {
+        Siralama::Onem => pick("Önce bunlara bakın", "Start here"),
+        Siralama::Adet => pick("En sık görülenler", "Most frequent"),
+        Siralama::Yeni => pick("En yeniler", "Newest"),
+    };
+    let severe = |level: &Seviye| *level >= Seviye::Error;
+    let levels = ozet.seviyeler.iter().filter(|(level, _)| severe(level));
+    let records: usize = levels.map(|(_, count)| count).sum();
+    // Every severe record is in a group whose highest level is severe
+    let groups = ozet.analiz.satirlar.iter();
+    let groups = groups.filter(|row| severe(&row.seviye)).count();
+    let lead = match lang::current() {
+        Lang::Tr if records == 0 => "ERROR ya da daha ağır kayıt yok.".to_owned(),
+        Lang::En if records == 0 => "No record is at ERROR or above.".to_owned(),
+        Lang::Tr => format!("ERROR ve üstü {records} kayıt {groups} grupta toplanıyor."),
+        Lang::En => format!(
+            "{} at ERROR or above, in {}.",
+            lang::counted(records, "", "record", "records"),
+            lang::counted(groups, "", "group", "groups")
+        ),
+    };
+    writeln!(
+        cikti,
+        "<section class=\"first\" aria-labelledby=\"first\">\n<h2 id=\"first\">{}</h2>\n<p class=\"lead\">{}</p>\n<ol>",
+        text(title),
+        text(lead)
+    )?;
+    for (at, row) in rows.iter().take(FIRST).enumerate() {
+        write!(
+            cikti,
+            "<li class=\"{0}\"><a href=\"#g{at}\"><span class=\"level {0}\"><span>{1}</span></span> <span class=\"times\">{2}</span> <span class=\"message\">{3}</span>",
+            level_class(row.seviye),
+            row.seviye.ad(),
+            text(lang::counted(row.adet, "kayıt", "record", "records")),
+            marked(&row.kalip)
+        )?;
+        if let Some(file) = row.parmak_izi.as_ref().and_then(shown_file) {
+            write!(cikti, " <span class=\"place\">{}</span>", breakable(&file))?;
+        }
+        writeln!(cikti, "</a></li>")?;
+    }
+    writeln!(cikti, "</ol>\n</section>")
+}
+
+fn changes_of(comparison: &Karsilastirma) -> [(&'static str, &[Degisim]); 3] {
+    [
+        (pick("Yeni", "New"), &comparison.yeni),
+        (pick("Artan", "Increased"), &comparison.artan),
+        (pick("Kaybolan", "Gone"), &comparison.kaybolan),
+    ]
+}
+
+fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Result<()> {
     let rows = ozet.gosterilecek_satirlar();
     writeln!(
         cikti,
-        "<section class=\"section\" aria-labelledby=\"groups\">\n<div class=\"heading\">\n<h2 id=\"groups\">{}</h2>",
+        "<section class=\"board\" aria-labelledby=\"groups\">\n<div class=\"deck\">\n<div class=\"heading\">\n<h2 id=\"groups\">{}</h2>",
         text(pick("Hata grupları", "Groups"))
     )?;
     if rows.is_empty() {
@@ -297,7 +380,7 @@ fn write_groups(
         };
         return writeln!(
             cikti,
-            "</div>\n<p class=\"empty\">{}</p>\n</section>",
+            "</div>\n</div>\n<p class=\"empty\">{}</p>\n</section>",
             text(reason)
         );
     }
@@ -313,12 +396,23 @@ fn write_groups(
             Lang::En => format!("Showing {counter} groups"),
         }
     )?;
+    // The place of a group in the report → what the comparison says about it
+    let mut changes = HashMap::new();
+    if let Some(comparison) = &ozet.karsilastirma {
+        for (kind, (name, list)) in changes_of(comparison).into_iter().enumerate() {
+            let list = list.iter().filter(|change| change.satir < rows.len());
+            changes.extend(list.map(|change| (change.satir, (kind, name))));
+        }
+    }
+    write_search(cikti)?;
+    writeln!(cikti, "</div>")?;
+    write_filters(cikti, rows, &changes)?;
+    writeln!(cikti, "<div class=\"list\">")?;
     write_left_out(cikti, ozet, &ozet.analiz.satirlar)?;
-    write_tools(cikti, rows)?;
 
     writeln!(
         cikti,
-        "<div class=\"split\" id=\"split\">\n<div class=\"scroll\"><table class=\"rows\" id=\"group-table\" aria-labelledby=\"groups\">\n<thead><tr>"
+        "<div class=\"scroll\"><table class=\"rows\" id=\"group-table\" aria-labelledby=\"groups\">\n<thead><tr>"
     )?;
     let sorted_by = match ozet.ayarlar.siralama {
         Siralama::Onem => "level",
@@ -330,7 +424,6 @@ fn write_groups(
         ("level", "", pick("Seviye", "Level")),
         ("", "", pick("Kalıp", "Pattern")),
         ("first", "", pick("İlk", "First")),
-        ("", " class=\"lane\"", pick("Zaman", "Time")),
         ("last", "", pick("Son", "Last")),
     ] {
         write!(cikti, "<th scope=\"col\"{class}")?;
@@ -343,33 +436,52 @@ fn write_groups(
         write!(cikti, ">{}</th>", text(name))?;
     }
     writeln!(cikti, "</tr></thead>\n<tbody>")?;
-    for row in rows {
+    for (at, row) in rows.iter().enumerate() {
+        let change = match changes.get(&at) {
+            Some((kind, _)) => format!(" data-change=\"{kind}\""),
+            None => String::new(),
+        };
         // Numbers the program made; nothing of the log is in an attribute
         writeln!(
             cikti,
-            "<tr data-count=\"{}\" data-level=\"{}\" data-first=\"{}\" data-last=\"{}\">",
+            "<tr id=\"g{at}\" data-count=\"{}\" data-level=\"{}\" data-first=\"{}\" data-last=\"{}\"{change}>",
             row.adet,
             row.seviye as u8,
             time_key(row.ilk),
             time_key(row.son),
         )?;
-        writeln!(cikti, "<td class=\"n\">{}</td>", row.adet)?;
+        writeln!(
+            cikti,
+            "<td class=\"n total {}\">{}</td>",
+            level_class(row.seviye),
+            row.adet
+        )?;
         write_cells(
             cikti,
             row,
             row.seviye,
             row.adet,
             (row.ilk, row.son),
-            times,
-            loom,
+            changes.get(&at).map_or("", |(_, name)| name),
+            scale,
         )?;
     }
     writeln!(
         cikti,
-        "</tbody></table></div>\n</div>\n<p class=\"hint\">{}{}</p>\n<p class=\"empty\" id=\"no-match\" hidden>{}</p>\n<p class=\"more\" id=\"more\" hidden>{} <b id=\"rest\"></b> <button type=\"button\">{}</button></p>\n</section>",
+        "</tbody></table></div>\n<p class=\"empty\" id=\"no-match\" hidden>{}</p>\n<p class=\"more\" id=\"more\" hidden>{} <b id=\"rest\"></b> <button type=\"button\">{}</button></p>\n<p class=\"hint\">{}{}</p>",
         text(pick(
-            "Zaman sütunundaki iplik grubun ilk kaydından son kaydına uzanır; aradaki dağılımı göstermez. Kayıt sayısı arttıkça kalınlaşır.",
-            "The thread in the Time column goes from the first record of the group to the last; it does not show how they are spread. More records make it thicker."
+            "Aramayla ve seçilen filtrelerle eşleşen grup yok. Birini değiştirin ya da hepsini sıfırlayın.",
+            "No group matches the search and the filters. Change one of them or reset all."
+        )),
+        // Drawing tens of thousands of rows at once takes seconds; the script shows 500 at a time
+        text(pick(
+            "Eşleşen ama listelenmeyen grup:",
+            "Matching groups not listed yet:"
+        )),
+        text(pick("500 grup daha göster", "Show 500 more")),
+        text(pick(
+            "Saatlerin üstündeki çizgi grubun ilk kaydından son kaydına uzanır; aradaki dağılımı göstermez. Kayıt sayısı arttıkça kalınlaşır.",
+            "The line above the times goes from the first record of the group to the last; it does not show how they are spread. More records make it thicker."
         )),
         text(if ozet.karsilastirma.is_some() {
             pick(
@@ -379,55 +491,93 @@ fn write_groups(
         } else {
             ""
         }),
-        text(pick(
-            "Aramayla ve seçilen seviyeyle eşleşen grup yok. Aramayı değiştirin ya da sıfırlayın.",
-            "No group matches the search and the level. Change the search or reset it."
-        )),
-        // Drawing tens of thousands of rows at once takes seconds; the script shows 500 at a time
-        text(pick(
-            "Eşleşen ama listelenmeyen grup:",
-            "Matching groups not listed yet:"
-        )),
-        text(pick("500 grup daha göster", "Show 500 more"))
+    )?;
+    write_tools_hint(cikti)?;
+    writeln!(cikti, "</div>")?;
+    write_panel(cikti)?;
+    writeln!(cikti, "</section>")
+}
+
+/// The search over the list; hidden until the script has started.
+fn write_search(cikti: &mut impl Write) -> io::Result<()> {
+    let what = pick(
+        "Kalıp, istisna, dosya ya da fonksiyon ara",
+        "Search patterns, exceptions, files and functions",
+    );
+    writeln!(
+        cikti,
+        r#"<label class="search needs-js" hidden>{}<span>{}</span><input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="{}"><kbd>Ctrl K</kbd></label>"#,
+        icon("M11 11l3.5 3.5M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0z"),
+        text(what),
+        text(what),
     )
 }
 
-/// Search, level and reset; hidden until the script has started.
-fn write_tools(cikti: &mut impl Write, rows: &[KalipSatiri]) -> io::Result<()> {
+/// The filters beside the list: the levels, what the comparison found, the time that is chosen on
+/// the timeline, and reset. Hidden until the script has started.
+fn write_filters(
+    cikti: &mut impl Write,
+    rows: &[KalipSatiri],
+    changes: &HashMap<usize, (usize, &str)>,
+) -> io::Result<()> {
     write!(
         cikti,
-        r#"<div class="tools needs-js" hidden>
-<label class="search">{}<input id="search" type="search" autocomplete="off" spellcheck="false"></label>
-<label>{}<select id="level" autocomplete="off"><option value="">{}</option>"#,
-        text(pick(
-            "Kalıp, istisna, dosya ya da fonksiyon ara",
-            "Search patterns, exceptions, files and functions"
-        )),
-        text(pick("Grubun seviyesi", "Level of the group")),
-        text(pick("Hepsi", "All")),
+        "<div class=\"rail needs-js\" hidden>\n<div class=\"chips\" role=\"group\" aria-label=\"{}\">\n<p>{}</p>",
+        text(pick("Filtreler", "Filters")),
+        text(pick("Seviye", "Level")),
     )?;
     // Only the levels in the table, the most severe first
     for level in Seviye::HEPSI.into_iter().rev() {
-        if rows.iter().any(|row| row.seviye == level) {
+        let count = rows.iter().filter(|row| row.seviye == level).count();
+        if count > 0 {
             write!(
                 cikti,
-                "<option value=\"{}\">{}</option>",
+                "<button class=\"level {}\" type=\"button\" data-level=\"{}\" aria-pressed=\"false\"><span>{}</span> <b>{count}</b></button>",
+                level_class(level),
                 level as u8,
                 level.ad()
             )?;
         }
     }
+    if !changes.is_empty() {
+        write!(
+            cikti,
+            "\n<p>{}</p>",
+            text(pick("Karşılaştırma", "Comparison"))
+        )?;
+    }
+    for kind in 0..3 {
+        let mut found = changes.values().filter(|(one, _)| *one == kind);
+        if let Some((_, name)) = found.next() {
+            write!(
+                cikti,
+                "<button type=\"button\" data-change=\"{kind}\" aria-pressed=\"false\"><span>{}</span> <b>{}</b></button>",
+                text(*name),
+                found.count() + 1
+            )?;
+        }
+    }
+    writeln!(
+        cikti,
+        "</div>\n<p id=\"chosen-time\" hidden>{} <b></b></p>\n<button id=\"reset\" type=\"button\" disabled>{}{}</button>\n</div>",
+        text(pick("Zaman", "Time")),
+        icon("M3 8a5 5 0 1 0 1.6-3.7M4.5 1.6v2.9h2.9"),
+        text(pick("Sıfırla", "Reset")),
+    )
+}
+
+/// What the search and the level of the page mean, next to `--level`.
+fn write_tools_hint(cikti: &mut impl Write) -> io::Result<()> {
     let option = lang::option_name("--seviye");
     writeln!(
         cikti,
-        "</select></label>\n<button id=\"reset\" type=\"button\">{}</button>\n</div>\n<p class=\"hint needs-js\" hidden>{}</p>",
-        text(pick("Sıfırla", "Reset")),
+        "<p class=\"hint needs-js\" hidden>{}</p>",
         text(match lang::current() {
             Lang::Tr => format!(
-                "Yalnızca bu rapordaki gruplarda arar. Seviye, grubun en yüksek seviyesiyle birebir eşleşir; komut satırındaki {option} ise o seviye ve üstündeki kayıtları seçer."
+                "Arama ve filtreler yalnızca bu rapordaki gruplara bakar. Seviye, grubun en yüksek seviyesiyle birebir eşleşir; komut satırındaki {option} ise o seviye ve üstündeki kayıtları seçer. Zaman seçilince ilk ve son kaydı arasında o zamana değen gruplar kalır. Klavye: Ctrl K arar, listede ↑ ve ↓ gruplar arasında gezer, Esc aramayı temizler."
             ),
             Lang::En => format!(
-                "Looks only at the groups in this report. The level matches a group's highest level exactly; {option} on the command line selects records at that level and above."
+                "The search and the filters look only at the groups in this report. A level matches a group's highest level exactly; {option} on the command line selects records at that level and above. A chosen time keeps the groups whose first and last record span a part of it. Keyboard: Ctrl K searches, ↑ and ↓ in the list go from group to group, Esc clears the search."
             ),
         })
     )
@@ -437,8 +587,7 @@ fn write_comparison(
     cikti: &mut impl Write,
     ozet: &Ozet,
     comparison: &Karsilastirma,
-    times: ZamanGosterimi,
-    loom: &Loom,
+    scale: &Scale,
 ) -> io::Result<()> {
     writeln!(
         cikti,
@@ -504,8 +653,8 @@ fn write_comparison(
                 row.seviye,
                 row.adet,
                 (row.ilk, row.son),
-                times,
-                loom,
+                "",
+                scale,
             )?;
         }
         writeln!(cikti, "</tbody></table></div>")?;
@@ -518,8 +667,7 @@ fn write_spikes(
     cikti: &mut impl Write,
     ozet: &Ozet,
     spikes: &AniArtislar,
-    times: ZamanGosterimi,
-    loom: &Loom,
+    scale: &Scale,
 ) -> io::Result<()> {
     let title = ani_artis_basligi(spikes);
     writeln!(
@@ -543,7 +691,7 @@ fn write_spikes(
                 spike.zirve_adet,
                 text(ondalik(spike.olagan)),
                 text(ondalik_kisa(spike.puan)),
-                text(ani_artis_aciklamasi(spike, times)),
+                text(ani_artis_aciklamasi(spike, scale.times)),
             )?;
             let row = &ozet.analiz.satirlar[spike.satir];
             let span = (spike.ilk, spike.son);
@@ -553,8 +701,8 @@ fn write_spikes(
                 spike.seviye,
                 spike.kayit_sayisi,
                 span,
-                times,
-                loom,
+                "",
+                scale,
             )?;
         }
         writeln!(cikti, "</tbody></table></div>")?;
@@ -585,8 +733,8 @@ fn open_table(cikti: &mut impl Write, title: &str, columns: &[(bool, &str)]) -> 
         text(title)
     )?;
     let common = pick(
-        ["Seviye", "Kalıp", "İlk", "Zaman", "Son"],
-        ["Level", "Pattern", "First", "Time", "Last"],
+        ["Seviye", "Kalıp", "İlk", "Son"],
+        ["Level", "Pattern", "First", "Last"],
     );
     let columns = columns.iter().copied();
     for (number, name) in columns.chain(common.map(|name| (false, name))) {
@@ -603,14 +751,15 @@ fn write_cells(
     level: Seviye,
     count: usize,
     (first, last): (DateTime, DateTime),
-    times: ZamanGosterimi,
-    loom: &Loom,
+    change: &str,
+    scale: &Scale,
 ) -> io::Result<()> {
     write!(
         cikti,
-        "<td>{}</td>\n<th scope=\"row\" class=\"pattern\"><details><summary><code class=\"find\">{}</code></summary>\n<dl class=\"detail\">",
-        level_label(level),
-        pattern(&row.kalip)
+        "<td class=\"level {}\"><span>{}</span></td>\n<th scope=\"row\" class=\"pattern\"><details><summary><code class=\"find\">{}</code></summary>\n<dl class=\"detail\">",
+        level_class(level),
+        level.ad(),
+        marked(&row.kalip)
     )?;
     let fingerprint = row.parmak_izi.as_ref();
     let file = fingerprint.and_then(shown_file);
@@ -649,21 +798,64 @@ fn write_cells(
         text(pick("İlk", "First")),
         text(pick("Son", "Last")),
     )?;
-    match &file {
-        Some(file) => write!(cikti, "<p class=\"place\">{}", breakable(file))?,
-        None => write!(cikti, "<p class=\"place none\">{}", text(no_place))?,
+    write!(cikti, "<div class=\"about\">")?;
+    if !change.is_empty() {
+        write!(cikti, "<p class=\"change\">{}</p>", text(change))?;
     }
-    writeln!(cikti, "</p></th>")?;
+    match &file {
+        Some(file) => write!(cikti, "<p class=\"place\">{}</p>", breakable(file))?,
+        None => write!(cikti, "<p class=\"place none\">{}</p>", text(no_place))?,
+    }
+    if let Some(fingerprint) = fingerprint {
+        let class = fingerprint.sinif();
+        let name = class.rsplit('\\').next().unwrap_or(&class);
+        write!(cikti, "<p class=\"kind\">{}</p>", untrusted(name))?;
+    }
+    writeln!(cikti, "</div></th>")?;
     let moment = |time: DateTime| {
+        // The day above the hour where both are written
         format!(
-            "<td><time datetime=\"{}\">{}</time></td>",
+            "<time datetime=\"{}\">{}</time>",
             time.to_string().replace(' ', "T"),
-            zaman_goster(time, times)
+            zaman_goster(time, scale.times).replace(' ', " <wbr>")
         )
     };
-    write!(cikti, "{}", moment(first))?;
-    loom.write_thread(cikti, level, count, first, last)?;
-    writeln!(cikti, "{}</tr>", moment(last))
+    write!(cikti, "<td class=\"from {}\">", level_class(level))?;
+    scale.write_track(cikti, count, first, last)?;
+    writeln!(
+        cikti,
+        "{}</td>\n<td class=\"to\">{}</td></tr>",
+        moment(first),
+        moment(last)
+    )
+}
+
+/// A pattern with its placeholders (`<NUM>`, `<*>`) set apart from the words of the message.
+fn marked(kalip: &str) -> String {
+    let whole = pattern(kalip).to_string();
+    let mut parts = whole.split("&lt;");
+    let mut marked = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        match part.split_once("&gt;") {
+            Some((name, rest))
+                if name == "*"
+                    || name.len() > 1
+                        && name
+                            .chars()
+                            .all(|c| c.is_uppercase() || "0123456789_-".contains(c)) =>
+            {
+                marked.push_str("<i>&lt;");
+                marked.push_str(name);
+                marked.push_str("&gt;</i>");
+                marked.push_str(rest);
+            }
+            _ => {
+                marked.push_str("&lt;");
+                marked.push_str(part);
+            }
+        }
+    }
+    marked
 }
 
 /// A long path or class breaks after one of its parts, not in the middle of a name.
@@ -708,14 +900,6 @@ fn write_left_out<T>(cikti: &mut impl Write, ozet: &Ozet, list: &[T]) -> io::Res
                 "{shown} of {total} rows are in this report. Use {all} to include all of them."
             ),
         })
-    )
-}
-
-fn level_label(level: Seviye) -> String {
-    format!(
-        "<span class=\"level {}\">{}</span>",
-        level_class(level),
-        level.ad()
     )
 }
 
@@ -781,6 +965,22 @@ mod tests {
             let summary = Ozet::metinden("a.log", &log, &RaporAyarlari::default()).unwrap();
             let fingerprint = summary.analiz.satirlar[0].parmak_izi.as_ref().unwrap();
             assert_eq!(shown_file(fingerprint).as_deref(), Some(shown), "{root}");
+        }
+    }
+
+    #[test]
+    fn placeholders_are_set_apart_from_the_message() {
+        let _language = lang::scoped(Lang::En);
+        for (pattern, html) in [
+            ("User <NUM> <*>", "User <i>&lt;NUM&gt;</i> <i>&lt;*&gt;</i>"),
+            ("<IP>:<NUM>", "<i>&lt;IP&gt;</i>:<i>&lt;NUM&gt;</i>"),
+            // Markup and comparisons in a message are only text
+            ("<b>x</b> <script>", "&lt;b&gt;x&lt;/b&gt; &lt;script&gt;"),
+            ("a < 3 && b > <", "a &lt; 3 &amp;&amp; b &gt; &lt;"),
+            ("<A <NUM>", "&lt;A <i>&lt;NUM&gt;</i>"),
+            ("<> <P>", "&lt;&gt; &lt;P&gt;"),
+        ] {
+            assert_eq!(marked(pattern), html);
         }
     }
 
