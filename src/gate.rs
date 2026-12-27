@@ -5,10 +5,12 @@
 //! veylog --fail-on error laravel.log                       # any ERROR or above record
 //! veylog --compare 15:00 --fail-on new,increased laravel.log
 //! veylog --last 1h --spikes 5 --fail-on spike,critical laravel.log
+//! veylog --memory veylog-memory.json --fail-on first-seen laravel.log
 //! ```
 //!
 //! A condition is a level (any record at that level or above), `new` and `increased` (rows of
-//! `--compare`) or `spike` (rows of `--spikes`). Several are separated by commas; the exit
+//! `--compare`), `spike` (rows of `--spikes`) or `first-seen` (rows that the memory of
+//! `--memory` does not know). Several are separated by commas; the exit
 //! code is [`EXIT_CODE`] if any of them holds. The report is the same as without the option.
 //! The conditions look at what the report covers: with filters (`--level`, `--last`...) only
 //! matching records count.
@@ -31,11 +33,18 @@ pub enum Condition {
     Increased,
     /// A spike (`--spikes`).
     Spike,
+    /// A group that no earlier report has seen (`--memory`).
+    FirstSeen,
 }
 
 impl Condition {
     /// The non-level conditions, for parsing and for the help text.
-    pub const OTHERS: [Condition; 3] = [Condition::New, Condition::Increased, Condition::Spike];
+    pub const OTHERS: [Condition; 4] = [
+        Condition::New,
+        Condition::Increased,
+        Condition::Spike,
+        Condition::FirstSeen,
+    ];
 
     /// Turkish name on the command line.
     fn turkish_name(self) -> &'static str {
@@ -44,6 +53,7 @@ impl Condition {
             Condition::New => "yeni",
             Condition::Increased => "artan",
             Condition::Spike => "ani-artis",
+            Condition::FirstSeen => "ilk-kez",
         }
     }
 
@@ -54,6 +64,7 @@ impl Condition {
             Condition::New => "new",
             Condition::Increased => "increased",
             Condition::Spike => "spike",
+            Condition::FirstSeen => "first-seen",
         }
     }
 
@@ -71,6 +82,7 @@ impl Condition {
             Condition::Level(_) => None,
             Condition::New | Condition::Increased => Some("--karsilastir"),
             Condition::Spike => Some("--ani-artis"),
+            Condition::FirstSeen => Some("--hafiza"),
         }
     }
 
@@ -121,6 +133,7 @@ pub fn evaluate(conditions: &[Condition], summary: &Ozet) -> Vec<Hit> {
                 .ani_artislar
                 .as_ref()
                 .map_or(0, |spikes| spikes.artislar.len()),
+            Condition::FirstSeen => summary.hafiza.as_ref().map_or(0, |m| m.ilk_kez.len()),
         };
         if count > 0 {
             hits.push(Hit { condition, count });
@@ -159,6 +172,12 @@ fn describe(Hit { condition, count }: Hit) -> String {
             "increased patterns",
         ),
         Condition::Spike => lang::counted(count, "ani artış", "spike", "spikes"),
+        Condition::FirstSeen => lang::counted(
+            count,
+            "ilk kez görülen grup",
+            "group seen for the first time",
+            "groups seen for the first time",
+        ),
     }
 }
 
@@ -195,6 +214,8 @@ mod tests {
         assert_eq!(Condition::parse("spike"), Some(Condition::Spike));
         assert_eq!(Condition::parse("spikes"), Some(Condition::Spike));
         assert_eq!(Condition::parse("ani-artis"), Some(Condition::Spike));
+        assert_eq!(Condition::parse("first-seen"), Some(Condition::FirstSeen));
+        assert_eq!(Condition::parse("ilk-kez"), Some(Condition::FirstSeen));
         assert_eq!(Condition::parse("gone"), None);
         assert_eq!(Condition::parse(""), None);
     }
@@ -235,14 +256,8 @@ mod tests {
         let summary = summary(&RaporAyarlari::default());
         let error = Condition::Level(Seviye::Error);
         assert_eq!(evaluate(&[error, error], &summary).len(), 1);
-        // Without --compare and --spikes there is nothing new, increased or spiking
-        assert!(
-            evaluate(
-                &[Condition::New, Condition::Increased, Condition::Spike],
-                &summary
-            )
-            .is_empty()
-        );
+        // Without --compare, --spikes and --memory none of the others can hold
+        assert!(evaluate(&Condition::OTHERS, &summary).is_empty());
     }
 
     #[test]

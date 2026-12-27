@@ -6,6 +6,60 @@ pub(super) fn has_digit(token: &str) -> bool {
     token.bytes().any(|byte| byte.is_ascii_digit())
 }
 
+/// The length of the placeholder `text` starts with (`<NUM>`, `<ORDER_ID>`), if it does: what
+/// masking, or a rule of the user, put in place of a value.
+fn placeholder_len(text: &str) -> Option<usize> {
+    let name = text.strip_prefix('<')?;
+    let len = name
+        .bytes()
+        .take_while(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || *byte == b'_')
+        .count();
+    (len > 0 && name.as_bytes().get(len) == Some(&b'>')).then_some(len + 2)
+}
+
+/// Is there a letter outside of the placeholders? `user=<NUM>` yes; `<NUM>`, `<IP>:<NUM>`, `=`
+/// no. A token without one says nothing about which event the message is.
+pub fn has_word(token: &str) -> bool {
+    let mut rest = token;
+    while let Some(c) = rest.chars().next() {
+        if let Some(len) = placeholder_len(rest) {
+            rest = &rest[len..];
+            continue;
+        }
+        if c.is_alphabetic() {
+            return true;
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    false
+}
+
+/// Is a part of the token a placeholder? `user=<NUM>`, `<IP>:<NUM>`
+pub(super) fn has_placeholder(token: &str) -> bool {
+    token
+        .match_indices('<')
+        .any(|(at, _)| placeholder_len(&token[at..]).is_some())
+}
+
+/// The HTTP method the token is, without the quotes and brackets around it: `"GET` → `GET`.
+///
+/// The methods are a closed set, and what a request does depends on them: two messages with
+/// different methods are different events, however alike the rest is (`similarity::compare`).
+pub(super) fn http_method(token: &str) -> Option<&str> {
+    // The longest with a few characters around it; most tokens stop here
+    if token.len() > 12 || !token.bytes().any(|byte| byte == b'T' || byte == b'D') {
+        return None;
+    }
+    let name = token
+        .trim_start_matches(['"', '\'', '`', '[', '('])
+        .trim_end_matches(['"', '\'', '`', ']', ')', ':', ',']);
+    matches!(
+        name,
+        "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
+    )
+    .then_some(name)
+}
+
 /// The shape of a token: is it a value that comes from code, or an ordinary word?
 ///
 /// Ordinary words (`Payment`, `received`) consist only of letters. The values that come from code
@@ -51,12 +105,32 @@ impl Shape {
 /// The token with the parts that come from the sentence stripped: the opening brackets at the
 /// start (`([{`) and the closing brackets and punctuation at the end (`)]},;:.`) are not part of
 /// the token. `[App\Jobs\X]` → `App\Jobs\X`, `(Ayşe,` → `Ayşe`. If nothing is left after
-/// stripping (`,`), the token itself.
-pub fn token_core(token: &str) -> &str {
-    let stripped = token
-        .trim_start_matches(['(', '[', '{'])
-        .trim_end_matches([')', ']', '}', ',', ';', ':', '.']);
+/// stripping (`,`), the token itself. A bracket that was opened in the token is part of it:
+/// `handle(),` → `handle()`.
+pub(super) fn token_core(token: &str) -> &str {
+    let mut stripped = token.trim_start_matches(['(', '[', '{']);
+    while let Some(&last) = stripped.as_bytes().last()
+        && matches!(last, b')' | b']' | b'}' | b',' | b';' | b':' | b'.')
+    {
+        let value = &stripped[..stripped.len() - 1];
+        if opened_inside(value.as_bytes(), last) {
+            break;
+        }
+        stripped = value;
+    }
     if stripped.is_empty() { token } else { stripped }
+}
+
+/// Was the bracket or the quote that `closer` closes opened in `value` and not closed there?
+pub(super) fn opened_inside(value: &[u8], closer: u8) -> bool {
+    let count = |byte: u8| value.iter().filter(|&&one| one == byte).count();
+    match closer {
+        b')' => count(b'(') > count(b')'),
+        b']' => count(b'[') > count(b']'),
+        b'}' => count(b'{') > count(b'}'),
+        b'"' | b'\'' | b'`' => count(closer) % 2 == 1,
+        _ => false,
+    }
 }
 
 /// The shape of the token (`token_shape`); with `json_objects`, a JSON object written without

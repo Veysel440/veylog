@@ -1,12 +1,14 @@
 //! Comparing a message with a cluster's pattern position by position.
 
+use std::collections::BinaryHeap;
+
 use super::Settings;
 use super::cluster::{Cluster, WILDCARD_SPAN};
-use super::shape::{Shape, has_digit, shape_of};
-use super::tree::{Position, token_mark};
+use super::shape::{Shape, has_digit, has_word, http_method, shape_of};
+use super::tree::{Marks, Position, token_mark};
 
 /// The result of comparing a pattern and a message position by position.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Comparison {
     /// The positions that are the same in the pattern and in the message. Wildcard positions do
     /// not count as equal; this is how the similarity in the paper (simSeq) is defined.
@@ -20,6 +22,11 @@ pub(super) struct Comparison {
     pub(super) variable_diffs: usize,
     /// The variable differences that are variable because of digits.
     pub(super) digit_diffs: usize,
+    /// The other differences at a position that is variable in the leaf.
+    pub(super) learned_diffs: usize,
+    /// Is one of the equal positions a word, not only a masked value or punctuation
+    /// (`shape::has_word`)?
+    pub(super) word: bool,
 }
 
 /// Compares the cluster's pattern with the message position by position. `positions`: the
@@ -38,8 +45,8 @@ pub(super) struct Comparison {
 /// the pattern's has one too.
 ///
 /// `None` when the comparison was given up early: the cluster can no longer pass the threshold,
-/// or can no longer reach `best_equal`, the number of equal positions of the best cluster found
-/// so far (`may_pass`). Such a cluster would not be chosen anyway; the result of a comparison that
+/// can no longer reach `best_equal`, the number of equal positions of the best cluster found so
+/// far (`may_pass`), or has another HTTP method at the same position. Such a cluster would not be chosen anyway; the result of a comparison that
 /// is carried to the end is the same as without early rejection.
 pub(super) fn compare(
     settings: &Settings,
@@ -55,6 +62,8 @@ pub(super) fn compare(
         wildcards: 0,
         variable_diffs: 0,
         digit_diffs: 0,
+        learned_diffs: 0,
+        word: false,
     };
     let len = tokens.len();
     for (i, (&span, &t)) in cluster.spans().iter().zip(tokens).enumerate() {
@@ -68,7 +77,15 @@ pub(super) fn compare(
             let p = ((span.1 - span.0) as usize == t.len()).then(|| cluster.token_text(span));
             if p == Some(t) {
                 result.equal += 1;
+                result.word = result.word || has_word(t);
                 continue;
+            }
+            // `GET` and `POST` are different events, not two values of a variable
+            if settings.flexible_threshold
+                && let Some(method) = http_method(t)
+                && http_method(cluster.token_text(span)).is_some_and(|other| other != method)
+            {
+                return None;
             }
             // Do the two different tokens have the same code-like shape? `ORDER_CREATED` and
             // `ORDER_FAILED` yes; `received` and `rejected` (ordinary words) and `ORDER_FAILED`
@@ -87,10 +104,13 @@ pub(super) fn compare(
                 (false, false)
             }
         };
+        let learned = positions.get(i).is_some_and(Position::is_variable);
         if digits {
             result.digit_diffs += 1;
+        } else if learned {
+            result.learned_diffs += 1;
         }
-        if digits || code || positions.get(i).is_some_and(Position::is_variable) {
+        if digits || code || learned {
             result.variable_diffs += 1;
         }
         // This position was not equal: the best the comparison can still end with got worse
@@ -122,9 +142,16 @@ pub(super) fn passes_threshold(settings: &Settings, result: &Comparison, len: us
     // Variable differences are most likely variables; the threshold relaxes by their share:
     // threshold × (n − variable differences) / n
     let relaxed = threshold * (n - result.variable_diffs as f64) / n;
-    // A merge that keeps none of the tokens only happens if every difference has a digit on
-    // both sides. With a threshold of 0 everything merges, as in classic Drain.
-    let foothold = result.equal > 0 || result.digit_diffs == len || threshold <= 0.0;
+    // What the messages have in common must be a word: `onExtend <NUM>` and `onStandUp <NUM>`
+    // share a masked value, and that says nothing about the event. Without a common word a merge
+    // only happens if every difference has a digit on both sides, or if the position is known to
+    // be variable in the leaf and at least the masked values are the same. With a threshold of 0
+    // everything merges, as in classic Drain.
+    let explained = result.equal + result.digit_diffs + result.learned_diffs == len;
+    let foothold = result.word
+        || (result.equal > 0 && explained)
+        || result.digit_diffs == len
+        || threshold <= 0.0;
     similarity >= relaxed && foothold
 }
 
@@ -170,13 +197,45 @@ pub(super) fn may_pass(
     best_similarity + MARGIN >= relaxed
 }
 
+/// A cluster of a leaf worth comparing with the message (`Probe::candidates`). The greatest is the
+/// most promising: the one with the most equal positions, then with the most wildcards, then the
+/// one opened first.
+///
+/// One number, so that putting many in order is cheap; from the top: `most_equal` (16 bits),
+/// `most_wildcards` (16 bits) and the row counted backwards (32 bits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Candidate(u64);
+
+impl Candidate {
+    pub(super) fn new(row: usize, most_equal: u16, most_wildcards: u16) -> Candidate {
+        // A leaf has far fewer clusters than 2³² (`LEAF_FACTOR`)
+        let row = u32::MAX - row as u32;
+        Candidate(u64::from(most_equal) << 48 | u64::from(most_wildcards) << 32 | u64::from(row))
+    }
+
+    /// Its place in `Node::cluster_ids`.
+    pub(super) fn row(self) -> usize {
+        (u32::MAX - self.0 as u32) as usize
+    }
+
+    /// At most this many positions are equal.
+    pub(super) fn most_equal(self) -> usize {
+        (self.0 >> 48) as usize
+    }
+
+    /// The number of wildcards in the pattern.
+    pub(super) fn most_wildcards(self) -> usize {
+        (self.0 >> 32) as u16 as usize
+    }
+}
+
 /// A message prepared to be told apart from many clusters quickly: for each token its mark
 /// (`token_mark`), and whether a difference at that position would count as variable.
 pub(super) struct Probe {
-    marks: Vec<u32>,
-    /// 1 if the token has a digit or a code-like shape, or the position is variable in the leaf:
-    /// whatever the pattern has there, no other difference is a variable one (`compare`).
-    variable: Vec<u32>,
+    marks: Vec<u16>,
+    /// Has the token a digit or a code-like shape, or is the position variable in the leaf?
+    /// Whatever the pattern has there, no other difference is a variable one (`compare`).
+    variable: Vec<bool>,
 }
 
 impl Probe {
@@ -192,47 +251,77 @@ impl Probe {
                 .iter()
                 .enumerate()
                 .map(|(i, token)| {
-                    u32::from(
-                        has_digit_at(message_digits, i, token)
-                            || positions.get(i).is_some_and(Position::is_variable)
-                            || shapes.shape(i).is_code(),
-                    )
+                    has_digit_at(message_digits, i, token)
+                        || positions.get(i).is_some_and(Position::is_variable)
+                        || shapes.shape(i).is_code()
                 })
                 .collect(),
         }
     }
 
-    /// Could the message join the cluster with these marks? `false` only when it certainly
-    /// cannot: `compare` and `passes_threshold` would reject it, or it has fewer equal positions
-    /// than the best cluster so far (`best_equal`). Looks only at the marks, so a full leaf is
-    /// searched several times faster.
+    /// The clusters of the leaf the message could join; the most promising (`Candidate`) is taken
+    /// out first. That is how the best one is chosen (`Drain::most_similar`), so usually the
+    /// first one is it, and the text of the others is never read: in a big log every such look
+    /// is a wait for the memory. In a full leaf there are dozens of candidates, so they are not
+    /// sorted: a heap gives the first one without putting the rest in order.
+    ///
+    /// A cluster is left out only when the message certainly cannot join it: `compare` and
+    /// `passes_threshold` would reject it. Looks only at the marks.
     ///
     /// Let E be the positions with equal marks and W the variable positions among the others; e
     /// and v are what `compare` would count. Equal tokens have equal marks, so e ≤ E; and each of
     /// the E − e positions whose marks are equal by chance adds at most one to v, so
     /// v ≤ W + (E − e). Passing needs e ≥ t·(n − v), hence E ≥ t·(n − W) + (1 − t)·(E − e), and
     /// with t ≤ 1 at least t·(n − W): what `may_pass` checks with nothing left to look at.
-    pub(super) fn could_join(
-        &self,
-        settings: &Settings,
-        cluster_marks: &[u32],
-        best_equal: Option<usize>,
-    ) -> bool {
-        let (mut equal, mut variable_diffs) = (0u32, 0u32);
-        for ((&mark, &own), &variable) in cluster_marks.iter().zip(&self.marks).zip(&self.variable)
+    pub(super) fn candidates(&self, settings: &Settings, marks: &Marks) -> BinaryHeap<Candidate> {
+        // For each row, the positions with equal marks, and the variable ones among them
+        let mut equal = vec![0_u16; marks.rows()];
+        let mut equal_variable = vec![0_u16; marks.rows()];
+        for ((column, &own), &variable) in
+            marks.columns().iter().zip(&self.marks).zip(&self.variable)
         {
-            let same = u32::from(mark == own);
-            equal += same;
-            variable_diffs += variable & (same ^ 1);
+            // Simple loops over whole columns: the compiler turns them into vector instructions
+            for (count, &mark) in equal.iter_mut().zip(column) {
+                *count += u16::from(mark == own);
+            }
+            if variable {
+                for (count, &mark) in equal_variable.iter_mut().zip(column) {
+                    *count += u16::from(mark == own);
+                }
+            }
         }
-        best_equal.is_none_or(|best| equal as usize >= best)
-            && may_pass(
-                settings,
-                equal as usize,
-                variable_diffs as usize,
-                0,
-                self.marks.len(),
-            )
+        let needed = self.needed(settings);
+        let variable = needed.len() - 1;
+        // With every variable position different, the fewest are needed
+        let fewest = needed[variable];
+        let found: Vec<Candidate> = equal
+            .iter()
+            .zip(&equal_variable)
+            .enumerate()
+            .filter(|&(_, (&equal, &equal_variable))| {
+                u32::from(equal) >= fewest
+                    && u32::from(equal) >= needed[variable - usize::from(equal_variable)]
+            })
+            .map(|(row, (&equal, _))| Candidate::new(row, equal, marks.wildcards(row)))
+            .collect();
+        found.into()
+    }
+
+    /// For each number of variable differences, from none to all the variable positions, the
+    /// fewest equal marks with which `may_pass` holds; one more than the positions if none do.
+    fn needed(&self, settings: &Settings) -> Vec<u32> {
+        let len = self.marks.len();
+        let variable = self.variable.iter().filter(|&&variable| variable).count();
+        let mut fewest = len + 1;
+        (0..=variable)
+            .map(|variable_diffs| {
+                // More variable differences never need more equal marks
+                while fewest > 0 && may_pass(settings, fewest - 1, variable_diffs, 0, len) {
+                    fewest -= 1;
+                }
+                fewest as u32
+            })
+            .collect()
     }
 }
 

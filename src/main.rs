@@ -12,6 +12,8 @@ mod distinct;
 mod drain;
 mod filtre;
 mod gate;
+mod girdiler;
+mod hafiza;
 mod html;
 mod istisna_metni;
 mod izle;
@@ -45,10 +47,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use depo::{Depo, DepoAyarlari};
 use filtre::FiltreHatasi;
+use hafiza::{Hafiza, HafizaHatasi};
 use komut_satiri::{Bicim, DIL_DEGISKENLERI, Komut, SecenekHatasi, Secenekler};
 use lang::Lang;
-use okuyucu::{Kopyalayan, OrnekIstegi, OrnekKaynagi, YenidenOkuyucu};
-use rapor::{Ozet, OzetHatasi, gorunur};
+use okuyucu::{Kopyalayan, OkumaSonucu, OrnekIstegi, OrnekKaynagi, YenidenOkuyucu};
+use rapor::{DosyaOzeti, Ozet, OzetHatasi, gorunur};
 
 /// Dosya adı yerine `-` verilince raporda gösterilen ad.
 fn standart_girdi_adi() -> &'static str {
@@ -69,7 +72,7 @@ fn main() {
     // programı çökertir. `skip(1)`: ilk argüman programın kendi adıdır.
     let argumanlar: Vec<OsString> = env::args_os().skip(1).collect();
     dil_sec(&argumanlar);
-    let secenekler = match komut_satiri::ayristir(argumanlar) {
+    let mut secenekler = match komut_satiri::ayristir(argumanlar) {
         Ok(Komut::Ozet(secenekler)) => *secenekler,
         Ok(Komut::Yardim) => {
             yazma_sonucunu_denetle(io::stdout().write_all(komut_satiri::yardim_metni().as_bytes()));
@@ -89,8 +92,23 @@ fn main() {
     if secenekler.arayuz && !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
         kullanim_hatasi(&SecenekHatasi::ArayuzTerminalIster);
     }
+    // Dosya adları: desenler genişletilir. Sonunda tek dosya kaldıysa her şey tek bir ad
+    // yazılmış gibidir
+    let adlar: Vec<PathBuf> = std::iter::once(&secenekler.dosya)
+        .chain(&secenekler.ek_dosyalar)
+        .cloned()
+        .collect();
+    let dosyalar = girdiler::coz(&adlar).unwrap_or_else(|hata| {
+        eprintln!("veylog: {hata}");
+        process::exit(1);
+    });
+    let cok_dosya = dosyalar.len() > 1;
+    if cok_dosya && secenekler.izleme.is_some() {
+        kullanim_hatasi(&SecenekHatasi::IzlemeTekDosyaIzler);
+    }
+    secenekler.dosya.clone_from(&dosyalar[0]);
     // `-` standart girdidir: `zcat laravel-2026-10-24.log.gz | veylog -`
-    let standart_girdi = secenekler.dosya.as_os_str() == "-";
+    let standart_girdi = !cok_dosya && secenekler.dosya.as_os_str() == "-";
     let yol = if standart_girdi {
         Path::new(standart_girdi_adi())
     } else {
@@ -98,7 +116,11 @@ fn main() {
     };
     // Yolun mesajlarda gösterilecek hali: geçersiz UTF-8 baytları �, kontrol karakterleri
     // sembol olur (Linux'ta bir dosya adı ESC de içerebilir)
-    let yol_metni = yol.display().to_string();
+    let yol_metni = if cok_dosya {
+        girdiler::basligi(&adlar, dosyalar.len(), lang::current())
+    } else {
+        yol.display().to_string()
+    };
     let gosterilen_yol = gorunur(&yol_metni);
 
     if let Some(izleme) = secenekler.izleme {
@@ -119,10 +141,29 @@ fn main() {
         return;
     }
 
-    let mut ozet = match ozet_cikar(&secenekler, standart_girdi, &yol_metni, &gosterilen_yol) {
+    // Hafıza logdan önce okunur: bozuksa büyük bir log boşuna özetlenmesin
+    let hafiza = secenekler.hafiza.as_ref().map(|secenek| {
+        Hafiza::ac(secenek).unwrap_or_else(|hata| hafiza_hatasi(&secenek.dosya, &hata))
+    });
+    if let Some(uyari) = hafiza
+        .as_ref()
+        .and_then(|hafiza| hafiza.ayar_uyarisi(&secenekler.rapor))
+    {
+        eprintln!("{uyari}");
+    }
+
+    let sonuc = if cok_dosya {
+        coklu_ozet_cikar(&secenekler, &dosyalar, &yol_metni, &gosterilen_yol)
+    } else {
+        ozet_cikar(&secenekler, standart_girdi, &yol_metni, &gosterilen_yol)
+    };
+    let mut ozet = match sonuc {
         Ok(ozet) => ozet,
         Err(hata) => hata_bildir(hata, &gosterilen_yol),
     };
+    ozet.hafiza = hafiza
+        .as_ref()
+        .map(|hafiza| hafiza.karsilastir(&ozet.analiz));
     // Dosya hataları ve uyarılar buraya kadar yazıldı. Arayüz ayrı bir ekranda açılır;
     // kapanınca uyarılar yerinde durur.
     if secenekler.arayuz {
@@ -133,6 +174,14 @@ fn main() {
     }
     if standart_girdi && secenekler.bicim == Bicim::Json {
         ozet.dosya = STANDART_GIRDI_JSON.to_owned();
+    }
+    if cok_dosya && secenekler.bicim == Bicim::Json {
+        ozet.dosya = girdiler::basligi(&adlar, dosyalar.len(), Lang::En);
+        for dosya in &mut ozet.dosyalar {
+            if dosya.ad == standart_girdi_adi() {
+                dosya.ad = STANDART_GIRDI_JSON.to_owned();
+            }
+        }
     }
 
     let mut cikti = BufWriter::new(io::stdout().lock());
@@ -145,6 +194,23 @@ fn main() {
     // Tamponda kalan son satırlar `flush` ile yazılır; varsa hatası da burada ortaya çıkar.
     // `and_then`: yazma başarılıysa flush'ı da dene, ilk hatayı döndür.
     yazma_sonucunu_denetle(yazildi.and_then(|()| cikti.flush()));
+
+    if ozet.hafiza.as_ref().is_some_and(|hafiza| hafiza.yeni_dosya)
+        && secenekler.hata_ver.contains(&gate::Condition::FirstSeen)
+        && let Some(hafiza) = &hafiza
+    {
+        eprintln!("{}", hafiza_yoktu_uyarisi(&hafiza.yolu()));
+    }
+    // Hafıza rapordan sonra güncellenir: rapor yazılamadıysa kullanıcı yeni hataları görmemiştir,
+    // sonraki çalıştırmada yine ilk kez sayılmalıdırlar
+    if let (Some(hafiza), Some(secenek)) = (hafiza, &secenekler.hafiza) {
+        let yolu = hafiza.yolu();
+        match hafiza.guncelle(&ozet.analiz, &ozet.ayarlar) {
+            Ok(0) => {}
+            Ok(atilan) => eprintln!("{}", hafiza_siniri_uyarisi(&yolu, atilan)),
+            Err(hata) => hafiza_hatasi(&secenek.dosya, &hata),
+        }
+    }
 
     // `--fail-on`: rapor yazıldıktan sonra; tutan koşullar standart hataya
     let tutanlar = gate::evaluate(&secenekler.hata_ver, &ozet);
@@ -168,6 +234,40 @@ fn kullanim_hatasi(hata: &SecenekHatasi) -> ! {
         )
     );
     process::exit(2);
+}
+
+/// Hafıza dosyası kullanılamadı: hatayı yazar ve 1 koduyla çıkar.
+fn hafiza_hatasi(yol: &Path, hata: &HafizaHatasi) -> ! {
+    let yol = yol.display().to_string();
+    eprintln!("veylog: {}: {hata}", gorunur(&yol));
+    process::exit(1);
+}
+
+/// `--fail-on first-seen` istendi ama hafıza dosyası yoktu: koşul denetlenemedi. CI'da
+/// önbellekten geri gelmeyen bir dosya sessizce "yeni hata yok" gibi görünmesin.
+fn hafiza_yoktu_uyarisi(gosterilen_yol: &str) -> String {
+    let kosul = gate::Condition::FirstSeen.shown_name();
+    match lang::current() {
+        Lang::Tr => format!(
+            "Uyarı: {gosterilen_yol} dosyası yoktu, yeni oluşturuluyor; bu çalıştırmada {kosul} koşulu tutmaz."
+        ),
+        Lang::En => format!(
+            "Warning: {gosterilen_yol} did not exist and is being created; the {kosul} condition cannot hold in this run."
+        ),
+    }
+}
+
+/// Hafıza dolduğu için eski gruplar atıldı.
+fn hafiza_siniri_uyarisi(gosterilen_yol: &str, atilan: usize) -> String {
+    match lang::current() {
+        Lang::Tr => format!(
+            "Uyarı: {gosterilen_yol} doldu; en uzun süredir görülmeyen {atilan} grup atıldı, yeniden görülürlerse ilk kez görülmüş sayılırlar."
+        ),
+        Lang::En => format!(
+            "Warning: {gosterilen_yol} is full; dropped the {} not seen for the longest time. If they come back they will count as first seen.",
+            lang::counted(atilan, "", "group", "groups")
+        ),
+    }
 }
 
 /// Arayüzün dilini seçer: `--lang` (`--dil`), yoksa `VEYLOG_LANG`, yoksa `VEYLOG_DIL`, yoksa
@@ -360,40 +460,26 @@ fn ozet_cikar(
             None
         }
     };
-    // Satır var ama hiçbiri bir kayıt başlatmıyor: dosya düz metin değildir (sıkıştırılmış,
-    // UTF-16) ya da, büyük olasılıkla, biçim uymuyor
-    let sayilar = depo.sayilar();
-    let mut kayit_yok = sayilar.kayit == 0 && sayilar.satir > 0;
-    let baska_tur = match &mut girdi {
-        Some(girdi) if kayit_yok => dosya_turu_uyarisi(girdi, gosterilen_yol),
-        _ => None,
-    };
-    if let Some(uyari) = baska_tur {
-        eprintln!("{uyari}");
-        kayit_yok = false;
-    } else if depo.gecersiz_utf8() {
-        eprintln!("{}", gecersiz_utf8_uyarisi(gosterilen_yol));
-    }
-    if kayit_yok {
-        eprintln!(
-            "{}",
-            kayit_yok_uyarisi(gosterilen_yol, &secenekler.rapor.satir_bicimi)
-        );
-    }
-    if sayilar.taninmayan_seviye > 0 {
-        eprintln!(
-            "{}",
-            taninmayan_seviye_uyarisi(gosterilen_yol, sayilar.taninmayan_seviye)
-        );
-    }
+    okuma_uyarilari(
+        OkumaSonucu {
+            sayilar: depo.sayilar(),
+            gecersiz_utf8: depo.gecersiz_utf8(),
+        },
+        girdi.as_mut(),
+        gosterilen_yol,
+        &secenekler.rapor.satir_bicimi,
+    );
 
     let dizin = depo.dizin().clone();
     let (filtre, dilim) = (depo.filtre().copied(), depo.saat_dilimi());
     let bicim = depo.satir_bicimi().clone();
+    let maskeleyici = depo.maskeleyici().clone();
     let mut kaynak: Box<dyn OrnekKaynagi + '_> = match (girdi, &kopya) {
-        (Some(girdi), _) => {
-            Box::new(YenidenOkuyucu::new(girdi, dizin, filtre, dilim).bicimle(bicim))
-        }
+        (Some(girdi), _) => Box::new(
+            YenidenOkuyucu::new(girdi, dizin, filtre, dilim)
+                .bicimle(bicim)
+                .maskeyle(maskeleyici),
+        ),
         (None, Some(gecici)) => {
             let mut dosya = gecici.dosya();
             dosya.seek(SeekFrom::Start(0)).map_err(Hata::Kopya)?;
@@ -404,7 +490,8 @@ fn ozet_cikar(
                     filtre,
                     dilim,
                 )
-                .bicimle(bicim),
+                .bicimle(bicim)
+                .maskeyle(maskeleyici),
             )
         }
         (None, None) => Box::new(OkunamazKaynak),
@@ -417,39 +504,155 @@ fn ozet_cikar(
     )
     .map_err(Hata::Ozet)?;
     if kaynak.degisti() {
-        match lang::current() {
-            Lang::Tr => eprintln!(
-                "Uyarı: {gosterilen_yol} özetlenirken değişti (ör. log döndürüldü); yeniden okunamayan örneklerin yerine aynı kalıpta aynı seviyedeki ilk kaydın mesajı yazıldı."
-            ),
-            Lang::En => eprintln!(
-                "Warning: {gosterilen_yol} changed while being summarized (e.g. the log was rotated); samples that could not be read again were replaced by the message of the first record with the same pattern and level."
-            ),
-        }
+        degisti_uyarisi(gosterilen_yol);
     }
     Ok(ozet)
 }
 
-/// Filtreyi logun sonuna göre çözer, girdiyi okuyup depoyu doldurur. `en_yeni`: ön taramada
-/// bulunan en yeni kaydın zamanı; filtre logun sonunu gerektirmiyorsa None.
+/// Birden çok dosyayı tek bir log gibi okur ve özetler (`girdiler`). Dosyaların her biri en
+/// fazla iki kez baştan sona okunur; örnekler için bir kısmı yeniden açılıp okunabilir.
+///
+/// Hangi dosyada olduğu bilinen bir hata burada, dosyanın adıyla bildirilir.
+fn coklu_ozet_cikar(
+    secenekler: &Secenekler,
+    dosyalar: &[PathBuf],
+    yol_metni: &str,
+    gosterilen_yol: &str,
+) -> Result<Ozet, Hata> {
+    let bicim = &secenekler.rapor.satir_bicimi;
+    let dilim = secenekler.rapor.saat_dilimi;
+    let girdiler = girdiler::hazirla(dosyalar, bicim, dilim)
+        .unwrap_or_else(|(hata, ad)| hata_bildir(hata, &gorunur(&ad)));
+    let ac = |girdi: &girdiler::Girdi| {
+        girdi
+            .ac()
+            .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)))
+    };
+    let mut en_yeni = None;
+    if secenekler.rapor.filtre.sonu_gerekir() {
+        let mut cevirici = datetime::ZoneConverter::new(dilim);
+        for girdi in &girdiler {
+            let bulunan = okuyucu::dosyadaki_en_yeni_zaman(ac(girdi), bicim, &mut cevirici)
+                .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)));
+            en_yeni = en_yeni.max(bulunan);
+        }
+    }
+    let mut depo = Depo::new(depo_ayarlari(secenekler, en_yeni)?);
+    let mut toplam = OkumaSonucu::default();
+    let mut paylar = Vec::with_capacity(girdiler.len());
+    for (no, girdi) in girdiler.iter().enumerate() {
+        if no > 0 {
+            depo.yeni_dosya();
+        }
+        let gosterilen_ad = gorunur(&girdi.ad);
+        let mut acik = ac(girdi);
+        let sonuc = okuyucu::oku(&mut acik, bicim, &mut depo)
+            .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gosterilen_ad));
+        okuma_uyarilari(sonuc, Some(&mut acik), &gosterilen_ad, bicim);
+        toplam.ekle(sonuc);
+        paylar.push(DosyaOzeti {
+            ad: girdi.ad.clone(),
+            sayilar: sonuc.sayilar,
+        });
+    }
+    depo.okuma_bitti(toplam);
+
+    let mut kaynak = YenidenOkuyucu::cok_dosyali(
+        |no| girdiler[no].ac(),
+        depo.dizin().clone(),
+        depo.filtre().copied(),
+        depo.saat_dilimi(),
+    )
+    .bicimle(bicim.clone())
+    .maskeyle(depo.maskeleyici().clone());
+    let mut ozet = Ozet::hesapla(
+        yol_metni.to_owned(),
+        &mut depo,
+        &secenekler.rapor,
+        &mut kaynak,
+    )
+    .map_err(Hata::Ozet)?;
+    if kaynak.degisti() {
+        degisti_uyarisi(gosterilen_yol);
+    }
+    ozet.dosyalar = paylar;
+    Ok(ozet)
+}
+
+/// Bir dosya okununca yazılan uyarılar: türü ya da biçimi uymuyor, geçersiz UTF-8 baytları ya
+/// da tanınmayan seviyeler var. `girdi`: yeniden okunabiliyorsa dosyanın kendisi.
+fn okuma_uyarilari(
+    sonuc: OkumaSonucu,
+    girdi: Option<&mut (impl Read + Seek)>,
+    gosterilen_yol: &str,
+    bicim: &satir_bicimi::SatirBicimi,
+) {
+    // Satır var ama hiçbiri bir kayıt başlatmıyor: dosya düz metin değildir (sıkıştırılmış,
+    // UTF-16) ya da, büyük olasılıkla, biçim uymuyor
+    let sayilar = sonuc.sayilar;
+    let mut kayit_yok = sayilar.kayit == 0 && sayilar.satir > 0;
+    let baska_tur = match girdi {
+        Some(girdi) if kayit_yok => dosya_turu_uyarisi(girdi, gosterilen_yol),
+        _ => None,
+    };
+    if let Some(uyari) = baska_tur {
+        eprintln!("{uyari}");
+        kayit_yok = false;
+    } else if sonuc.gecersiz_utf8 {
+        eprintln!("{}", gecersiz_utf8_uyarisi(gosterilen_yol));
+    }
+    if kayit_yok {
+        eprintln!("{}", kayit_yok_uyarisi(gosterilen_yol, bicim));
+    }
+    if sayilar.taninmayan_seviye > 0 {
+        eprintln!(
+            "{}",
+            taninmayan_seviye_uyarisi(gosterilen_yol, sayilar.taninmayan_seviye)
+        );
+    }
+}
+
+/// Örnekler yeniden okunurken girdinin değiştiği anlaşıldı.
+fn degisti_uyarisi(gosterilen_yol: &str) {
+    match lang::current() {
+        Lang::Tr => eprintln!(
+            "Uyarı: {gosterilen_yol} özetlenirken değişti (ör. log döndürüldü); yeniden okunamayan örneklerin yerine aynı kalıpta aynı seviyedeki ilk kaydın mesajı yazıldı."
+        ),
+        Lang::En => eprintln!(
+            "Warning: {gosterilen_yol} changed while being summarized (e.g. the log was rotated); samples that could not be read again were replaced by the message of the first record with the same pattern and level."
+        ),
+    }
+}
+
+/// Filtreyi logun sonuna göre çözer, girdiyi okuyup depoyu doldurur.
 fn depoyu_doldur(
     secenekler: &Secenekler,
     en_yeni: Option<datetime::DateTime>,
     girdi: impl io::BufRead,
 ) -> Result<Depo, Hata> {
+    Depo::doldur(depo_ayarlari(secenekler, en_yeni)?, girdi).map_err(Hata::Okuma)
+}
+
+/// Deponun ayarları. `en_yeni`: ön taramada bulunan en yeni kaydın zamanı; filtre logun
+/// sonunu gerektirmiyorsa None.
+fn depo_ayarlari(
+    secenekler: &Secenekler,
+    en_yeni: Option<datetime::DateTime>,
+) -> Result<DepoAyarlari, Hata> {
     let rapor = &secenekler.rapor;
     let filtre = if rapor.filtre.bos_mu() {
         None
     } else {
         Some(rapor.filtre.coz(en_yeni).map_err(Hata::Filtre)?)
     };
-    let ayarlar = DepoAyarlari {
+    Ok(DepoAyarlari {
         drain: rapor.drain.clone(),
         filtre,
         saat_dilimi: rapor.saat_dilimi,
         satir_bicimi: rapor.satir_bicimi.clone(),
         konum_turu: rapor.konum_turu,
-    };
-    Depo::doldur(ayarlar, girdi).map_err(Hata::Okuma)
+        maskeler: rapor.maskeler.clone(),
+    })
 }
 
 /// Kopyalanan girdinin kopyasını diske yazar; kopyalanırken bir hata olduysa onu döndürür.

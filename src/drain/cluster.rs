@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use super::shape::{opened_inside, token_core};
 use super::{WILDCARD, WILDCARD_DISPLAY};
 use crate::semantic::CodeKind;
 
@@ -24,8 +25,108 @@ pub struct Cluster {
     /// The places of the pattern's tokens in `origin` (start and end, in bytes); `WILDCARD_SPAN`
     /// for a wildcard. How it is shown: `text`.
     spans: Box<[(u32, u32)]>,
+    /// What stays constant around the wildcards (`Edges`), in the order of their positions; only
+    /// of the wildcards that have something constant around them.
+    edges: Box<[Edges]>,
     /// The number of messages that joined the cluster.
     pub count: usize,
+}
+
+/// The constant text around a wildcard: every message of the cluster has it at this position.
+/// `user=root,` and `user=guest,` differ only between `user=` and `,`.
+///
+/// It is for the reader (`Cluster::shown`): clustering compares whole tokens and never looks
+/// at it.
+#[derive(Debug, Clone, Copy)]
+struct Edges {
+    /// The position in the pattern.
+    index: u32,
+    /// The token of the opening message at this position, in `origin`.
+    start: u32,
+    end: u32,
+    /// How many bytes of it are constant at its start and at its end.
+    prefix: u32,
+    suffix: u32,
+}
+
+impl Edges {
+    /// Leaves only what `token` has too. `own`: the token of the opening message.
+    fn narrow(&mut self, own: &str, token: &str) {
+        let (prefix, suffix) = common_edges(own, token, self.prefix as usize, self.suffix as usize);
+        (self.prefix, self.suffix) = (prefix as u32, suffix as u32);
+    }
+}
+
+/// What two different tokens share at their start, up to a character that opens a value, and at
+/// their end, of the characters that close one; at most `prefix` and `suffix` bytes.
+///
+/// Letters are never split off: `SendInvoice` and `SendEmail` have nothing in common, `user=a`
+/// and `user=b` have the key. A closing bracket or quote stays with the value when it was opened
+/// there: `handle()` and `run()` do not become `<*>)`.
+fn common_edges(a: &str, b: &str, prefix: usize, suffix: usize) -> (usize, usize) {
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let same = x
+        .iter()
+        .zip(y)
+        .take(prefix)
+        .take_while(|(x, y)| x == y)
+        .count();
+    // These characters are ASCII: the cut is always between two characters
+    let prefix = x[..same]
+        .iter()
+        .rposition(|&byte| opens(byte))
+        .map_or(0, |at| at + 1);
+    let rest = x.len().min(y.len()) - prefix;
+    let mut suffix = (x.iter().rev().zip(y.iter().rev()))
+        .take(suffix.min(rest))
+        .take_while(|&(x, y)| x == y && closes(*x))
+        .count();
+    while suffix > 0 {
+        let closer = x[x.len() - suffix];
+        let opened = |token: &[u8]| opened_inside(&token[prefix..token.len() - suffix], closer);
+        if !opened(x) && !opened(y) {
+            break;
+        }
+        suffix -= 1;
+    }
+    (prefix, suffix)
+}
+
+/// Can a value start right after this character?
+fn opens(byte: u8) -> bool {
+    matches!(byte, b'=' | b'(' | b'[' | b'{' | b'"' | b'\'' | b'`')
+}
+
+/// Can a value end right before this character?
+fn closes(byte: u8) -> bool {
+    matches!(
+        byte,
+        b')' | b']' | b'}' | b',' | b';' | b':' | b'.' | b'"' | b'\'' | b'`'
+    )
+}
+
+/// A wildcard of a pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wildcard {
+    /// Its position in the pattern, from 0.
+    pub index: usize,
+    /// How many bytes every token at this position shares at its start and at its end.
+    prefix: usize,
+    suffix: usize,
+}
+
+impl Wildcard {
+    /// The variable part of `token`, the token a message of the cluster has at this position:
+    /// `root` of `user=root,` where the pattern shows `user=<*>,`. Brackets and punctuation
+    /// that come from the sentence are not part of it either (`token_core`). A token without
+    /// anything between the constant parts is its own value.
+    pub fn value<'t>(&self, token: &'t str) -> &'t str {
+        let end = token.len().saturating_sub(self.suffix);
+        match token.get(self.prefix..end) {
+            Some(value) if !value.is_empty() => token_core(value),
+            _ => token,
+        }
+    }
 }
 
 /// The place of a wildcard in a pattern: a range that is in no text.
@@ -42,6 +143,7 @@ impl Cluster {
                 .iter()
                 .map(|&(start, end)| (offset(start), offset(end)))
                 .collect(),
+            edges: Box::default(),
             count: 1,
         }
     }
@@ -82,27 +184,94 @@ impl Cluster {
     /// Turns the positions where the pattern differs from the message into wildcards. True if the
     /// pattern changed.
     pub(super) fn update(&mut self, tokens: &[&str]) -> bool {
+        for edges in &mut self.edges {
+            let own = &self.origin[edges.start as usize..edges.end as usize];
+            edges.narrow(own, tokens[edges.index as usize]);
+        }
+        let mut opened: Vec<Edges> = Vec::new();
         let mut changed = false;
-        for (span, t) in self.spans.iter_mut().zip(tokens) {
-            if *span != WILDCARD_SPAN && &self.origin[span.0 as usize..span.1 as usize] != *t {
+        for (i, (span, t)) in self.spans.iter_mut().zip(tokens).enumerate() {
+            if *span == WILDCARD_SPAN {
+                continue;
+            }
+            let (start, end) = *span;
+            let own = &self.origin[start as usize..end as usize];
+            if own != *t {
                 *span = WILDCARD_SPAN;
                 changed = true;
+                let mut edges = Edges {
+                    index: i as u32,
+                    start,
+                    end,
+                    prefix: end - start,
+                    suffix: end - start,
+                };
+                edges.narrow(own, t);
+                opened.push(edges);
             }
+        }
+        opened.retain(|edges| edges.prefix + edges.suffix > 0);
+        if !opened.is_empty() {
+            opened.extend(
+                self.edges
+                    .iter()
+                    .filter(|edges| edges.prefix + edges.suffix > 0),
+            );
+            opened.sort_unstable_by_key(|edges| edges.index);
+            self.edges = opened.into();
         }
         changed
     }
 
-    /// The indexes (from 0) of the wildcard positions in the pattern. A `<*>` written in the
-    /// message is not a wildcard.
-    pub fn wildcard_positions(&self) -> impl Iterator<Item = usize> + '_ {
+    /// The pattern as a reader sees it: `text` with the constant text around the wildcards.
+    /// `user=<*>`, `'<*>',`
+    pub fn shown(&self) -> String {
+        let mut edges = self.edges.iter().peekable();
+        let mut shown = String::new();
+        for (i, token) in self.tokens().enumerate() {
+            if i > 0 {
+                shown.push(' ');
+            }
+            if token != WILDCARD {
+                shown.push_str(token);
+                continue;
+            }
+            let own = edges.next_if(|edges| edges.index as usize == i);
+            let (prefix, suffix) = own.map_or(("", ""), |edges| {
+                let token = self.token_text((edges.start, edges.end));
+                (
+                    &token[..edges.prefix as usize],
+                    &token[token.len() - edges.suffix as usize..],
+                )
+            });
+            shown.push_str(prefix);
+            shown.push_str(WILDCARD_DISPLAY);
+            shown.push_str(suffix);
+        }
+        shown
+    }
+
+    /// The wildcards of the pattern in order. A `<*>` written in the message is not one.
+    pub fn wildcards(&self) -> impl Iterator<Item = Wildcard> + '_ {
+        let mut edges = self.edges.iter().peekable();
         self.spans
             .iter()
             .enumerate()
             .filter(|&(_, &span)| span == WILDCARD_SPAN)
-            .map(|(i, _)| i)
+            .map(move |(index, _)| {
+                let own = edges.next_if(|edges| edges.index as usize == index);
+                Wildcard {
+                    index,
+                    prefix: own.map_or(0, |edges| edges.prefix as usize),
+                    suffix: own.map_or(0, |edges| edges.suffix as usize),
+                }
+            })
     }
 
-    /// The readable form of the pattern: "Scheduled task started: <*>"
+    /// The pattern token by token: "Scheduled task started: <*>". A wildcard is the whole token.
+    /// This is what clustering compares and what the labels of the accuracy tests are written
+    /// in; the report shows `shown`.
+    #[allow(dead_code)]
     pub fn text(&self) -> String {
         let tokens: Vec<&str> = self
             .tokens()

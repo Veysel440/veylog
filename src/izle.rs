@@ -763,6 +763,7 @@ impl<'a> Izleyici<'a> {
             saat_dilimi: rapor.saat_dilimi,
             satir_bicimi: rapor.satir_bicimi.clone(),
             konum_turu: rapor.konum_turu,
+            maskeler: rapor.maskeler.clone(),
         });
         let mut uyarildi = Uyarilar::default();
         let mut uyarilar = Vec::new();
@@ -933,6 +934,7 @@ impl<'a> Izleyici<'a> {
         let dizin = self.depo.dizin().clone();
         let (filtre, dilim) = (self.depo.filtre().copied(), self.depo.saat_dilimi());
         let bicim = self.depo.satir_bicimi().clone();
+        let maskeleyici = self.depo.maskeleyici().clone();
         let yeniden_okuyucu = |dosya: File| {
             YenidenOkuyucu::new(
                 BufReader::with_capacity(TAMPON, dosya),
@@ -941,6 +943,7 @@ impl<'a> Izleyici<'a> {
                 dilim,
             )
             .bicimle(bicim)
+            .maskeyle(maskeleyici)
         };
         let mut kaynak: Box<dyn OrnekKaynagi> = match &self.yeniden {
             Yeniden::Dosya(yol) => match File::open(yol) {

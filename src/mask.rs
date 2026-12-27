@@ -13,9 +13,9 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
-use regex::{Captures, Regex};
+use regex::{Captures, Regex, RegexBuilder};
 
 use crate::semantic;
 
@@ -66,7 +66,11 @@ struct Rule {
 ///
 /// The domain of an email address ends with a part that starts with a letter (`.test`,
 /// `.com.tr`): `laravel/framework@11.9.2` is a package version.
-static RULES: [Rule; 8] = [
+///
+/// Addresses written as a list (`X-Forwarded-For: 10.0.0.1, 10.0.0.2`) become one `<IP>`: how
+/// many proxies a request went through is part of the variable, not of the event. This rule
+/// works on what the rule above it left, so it has the same sign.
+static RULES: [Rule; 9] = [
     Rule {
         sign: URL,
         pattern: LazyLock::new(|| compile(r#"https?://[^\s)"'<>`]+"#)),
@@ -120,6 +124,12 @@ static RULES: [Rule; 8] = [
     Rule {
         sign: IP,
         pattern: LazyLock::new(|| compile(r"(?-u:\b)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?-u:\b)")),
+        placeholder: "<IP>",
+        not_followed_by: None,
+    },
+    Rule {
+        sign: IP,
+        pattern: LazyLock::new(|| compile(r"<IP>(?:, ?<IP>)+")),
         placeholder: "<IP>",
         not_followed_by: None,
     },
@@ -198,6 +208,13 @@ fn signs(message: &str) -> u16 {
 
 /// The single numbers in a text, from left to right: `(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)`.
 /// `381`, `2.4.0`; not the digits in `oauth2` and `3d`, and of `1.2.3a` only `1.2`.
+///
+/// Two kinds of digits next to a letter or an underscore are numbers as well:
+///
+/// - A hexadecimal number, `0x7ffd4a`: `(?-u:\b)0[xX][0-9a-fA-F]+(?-u:\b)`.
+/// - The long number an identifier ends with, `blk_4029139044660806713`: after an underscore,
+///   `ID_DIGITS` digits or more. A shorter one can be part of a name (`utf8mb4_0900`,
+///   `2026_10_24_create_orders`).
 struct Numbers<'a> {
     bytes: &'a [u8],
     /// Where to go on looking.
@@ -239,7 +256,24 @@ impl Iterator for Numbers<'_> {
                     .position(|byte| byte.is_ascii_digit())?;
             let mut end = self.digits_end(start);
             self.from = end;
-            if (start > 0 && self.is_word(start - 1)) || self.is_word(end) {
+            let before = start.checked_sub(1);
+            if self.bytes[start..end] == *b"0"
+                && matches!(self.bytes.get(end), Some(b'x' | b'X'))
+                && before.is_none_or(|before| !self.is_word(before))
+            {
+                let digits = self.bytes[end + 1..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_hexdigit())
+                    .count();
+                if digits > 0 && !self.is_word(end + 1 + digits) {
+                    self.from = end + 1 + digits;
+                    return Some(start..self.from);
+                }
+            }
+            let inside_a_word = before.is_some_and(|before| {
+                self.is_word(before) && !(self.bytes[before] == b'_' && end - start >= ID_DIGITS)
+            });
+            if inside_a_word || self.is_word(end) {
                 continue;
             }
             // `.4` and `.0` of `2.4.0`, as long as a word does not start right after
@@ -256,6 +290,43 @@ impl Iterator for Numbers<'_> {
     }
 }
 
+/// An identifier's number has at least this many digits (`Numbers`).
+const ID_DIGITS: usize = 6;
+
+/// Where the number that starts at `start` begins with its minus sign. A `-` is a sign at the
+/// start of the text and after a character that a value can follow: `-5`, `delta=-5`,
+/// `blk_-5`. After anything else it joins two things: `2026-10-24`, `node-7`, `3-5`.
+fn with_sign(text: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    let Some(sign) = start.checked_sub(1).filter(|&sign| bytes[sign] == b'-') else {
+        return start;
+    };
+    let value_follows = |byte: u8| {
+        matches!(
+            byte,
+            b'\t'
+                ..=b'\r'
+                    | b' '
+                    | b'='
+                    | b'('
+                    | b'['
+                    | b'{'
+                    | b':'
+                    | b','
+                    | b';'
+                    | b'"'
+                    | b'\''
+                    | b'|'
+                    | b'_'
+        )
+    };
+    if sign == 0 || value_follows(bytes[sign - 1]) {
+        sign
+    } else {
+        start
+    }
+}
+
 /// Does the path go on after the extension: a folder separator or a letter that could be part of
 /// the extension. The ASCII letters and digits of the extension were already consumed by the
 /// pattern.
@@ -266,7 +337,9 @@ fn path_continues(letter: char) -> bool {
 /// Replaces the variable parts of the message with placeholders.
 ///
 /// If no rule matches, the message is not copied; it is returned as it is, borrowed
-/// (`Cow::Borrowed`).
+/// (`Cow::Borrowed`). The program masks through a `Masker`; this and the two functions below
+/// are for the tests and the benchmarks.
+#[allow(dead_code)]
 pub fn mask(message: &str) -> Cow<'_, str> {
     mask_with(message, false)
 }
@@ -280,6 +353,7 @@ pub fn mask(message: &str) -> Cow<'_, str> {
 /// numbers inside them can no longer look like codes, and the places found are places in the
 /// text the number rule works on. A number is left only if its match is exactly a code; nothing
 /// is inserted into the text. Without `semantic_codes`, the result is the same as before.
+#[allow(dead_code)]
 pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
     mask_semantic(
         message,
@@ -294,9 +368,22 @@ pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
 /// the structured context of Faz 02B (an access log's status, a numeric `status` or `error_code`
 /// in a JSON written with spaces), or both. A number is left only if its match is exactly one of
 /// them. With nothing asked for, the result is `mask`'s.
+#[allow(dead_code)]
 pub fn mask_semantic(message: &str, detect: semantic::Detect) -> Cow<'_, str> {
+    mask_all(message, detect, &[])
+}
+
+/// `mask_semantic` with the user's rules. They run between the built-in structures and the
+/// single numbers: after the structures, so that a URL or a path with an order code in it is
+/// still one `<URL>` or `<PATH>`; before the numbers, so that they see the digits.
+fn mask_all<'t>(message: &'t str, detect: semantic::Detect, custom: &[CustomMask]) -> Cow<'t, str> {
     let signs = signs(message);
-    let result = apply(Cow::Borrowed(message), signs);
+    let mut result = apply(Cow::Borrowed(message), signs);
+    for rule in custom {
+        if let Cow::Owned(replaced) = rule.apply(&result) {
+            result = Cow::Owned(replaced);
+        }
+    }
     // Without a digit there is neither a number nor a semantic code to keep
     if signs & NUMBER == 0 {
         return result;
@@ -317,20 +404,147 @@ pub fn mask_semantic(message: &str, detect: semantic::Detect) -> Cow<'_, str> {
     let mut codes = codes.iter().peekable();
     let mut last = 0;
     for number in numbers {
-        replaced.push_str(&text[last..number.start]);
         while codes
             .next_if(|code| code.span.end <= number.start)
             .is_some()
         {}
         if codes.peek().is_some_and(|code| code.span == number) {
-            replaced.push_str(&text[number.clone()]);
+            replaced.push_str(&text[last..number.end]);
         } else {
+            replaced.push_str(&text[last..with_sign(text, number.start)]);
             replaced.push_str(NUMBER_PLACEHOLDER);
         }
         last = number.end;
     }
     replaced.push_str(&text[last..]);
     Cow::Owned(replaced)
+}
+
+/// A rule of the user (`--mask ORDER=SP-[0-9]+`): what the pattern matches becomes `<ORDER>`.
+/// If the pattern has groups, only the text of the first group that matched is replaced:
+/// `ref=(\w+)` keeps `ref=`. The regex crate has no lookaround; the group does its work.
+#[derive(Debug, Clone)]
+pub struct CustomMask {
+    /// The rule as it is written, with the name in capitals: `ORDER=SP-[0-9]+`.
+    text: String,
+    placeholder: String,
+    pattern: Regex,
+}
+
+/// Two rules are equal if they are written the same.
+impl PartialEq for CustomMask {
+    fn eq(&self, other: &CustomMask) -> bool {
+        self.text == other.text
+    }
+}
+
+/// What is wrong with a rule of the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MaskError {
+    /// No `=` between a name and a pattern.
+    Form,
+    /// The name is not an ASCII letter followed by letters, digits and `_`, or is too long.
+    Name,
+    /// The pattern is not a regular expression; the reason is the regex crate's (English).
+    Pattern(String),
+    /// The pattern matches the empty text: it would match everywhere.
+    Empty,
+}
+
+impl CustomMask {
+    /// The longest name.
+    pub const NAME_LIMIT: usize = 32;
+
+    /// Reads `NAME=PATTERN`.
+    pub fn parse(text: &str) -> Result<CustomMask, MaskError> {
+        let (name, pattern) = text.split_once('=').ok_or(MaskError::Form)?;
+        let name = name.trim();
+        if name.len() > CustomMask::NAME_LIMIT
+            || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(MaskError::Name);
+        }
+        if pattern.is_empty() {
+            return Err(MaskError::Empty);
+        }
+        let compiled = RegexBuilder::new(pattern).build().map_err(|error| {
+            // The last line has the reason; the ones above draw the pattern
+            let error = error.to_string();
+            let reason = error.lines().last().unwrap_or_default().trim();
+            MaskError::Pattern(reason.strip_prefix("error: ").unwrap_or(reason).to_owned())
+        })?;
+        if compiled.is_match("") {
+            return Err(MaskError::Empty);
+        }
+        let name = name.to_ascii_uppercase();
+        Ok(CustomMask {
+            text: format!("{name}={pattern}"),
+            placeholder: format!("<{name}>"),
+            pattern: compiled,
+        })
+    }
+
+    /// The rule as text: `ORDER=SP-[0-9]+`.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Replaces the matches. A match inside a placeholder of an earlier rule is left:
+    /// `[A-Z]{5}` must not make `<<CODE>>` out of `<EMAIL>`.
+    fn apply<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let mut replaced = String::new();
+        let mut last = 0;
+        for captures in self.pattern.captures_iter(text) {
+            let mut groups = captures.iter();
+            let whole = groups.next().flatten().expect("group 0 is the whole match");
+            let found = groups.flatten().next().unwrap_or(whole);
+            // A group can be before a part that was replaced already only if it is empty
+            if found.is_empty() || in_placeholder(text, found.range()) {
+                continue;
+            }
+            replaced.push_str(&text[last..found.start()]);
+            replaced.push_str(&self.placeholder);
+            last = found.end();
+        }
+        if last == 0 {
+            return Cow::Borrowed(text);
+        }
+        replaced.push_str(&text[last..]);
+        Cow::Owned(replaced)
+    }
+}
+
+/// Is the range inside a placeholder (`<EMAIL>`), without at least one of its brackets?
+fn in_placeholder(text: &str, range: Range<usize>) -> bool {
+    let name = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+    let matched = &text[range.clone()];
+    let start = matched.strip_prefix('<').map(|_| range.start);
+    let start = start.or_else(|| {
+        let before = text[..range.start].trim_end_matches(name);
+        before.ends_with('<').then(|| before.len() - 1)
+    });
+    let Some(start) = start else {
+        return false;
+    };
+    let inside = &text[start + 1..];
+    let end = start + 1 + (inside.len() - inside.trim_start_matches(name).len());
+    let is_placeholder = end > start + 1 && text[end..].starts_with('>');
+    is_placeholder && range != (start..end + 1) && range.end <= end + 1
+}
+
+/// How the messages of a report are masked: the built-in rules, what the settings detect and
+/// the user's own rules.
+#[derive(Debug, Clone, Default)]
+pub struct Masker {
+    pub detect: semantic::Detect,
+    pub custom: Arc<[CustomMask]>,
+}
+
+impl Masker {
+    pub fn mask<'t>(&self, message: &'t str) -> Cow<'t, str> {
+        mask_all(message, self.detect, &self.custom)
+    }
 }
 
 /// Applies the rules in order; the ones whose sign is not among `signs` are skipped.
@@ -363,14 +577,105 @@ fn apply(mut result: Cow<'_, str>, signs: u16) -> Cow<'_, str> {
 mod tests {
     use super::*;
 
+    fn custom(rules: &[&str], message: &str) -> String {
+        let masker = Masker {
+            custom: rules
+                .iter()
+                .map(|rule| CustomMask::parse(rule).unwrap())
+                .collect(),
+            ..Masker::default()
+        };
+        masker.mask(message).into_owned()
+    }
+
+    #[test]
+    fn custom_rules_replace_their_matches() {
+        for (rules, message, expected) in [
+            (
+                &["ORDER=SP-[0-9A-F]+"][..],
+                "Order SP-10AF failed after 3 tries, see SP-2",
+                "Order <ORDER> failed after <NUM> tries, see <ORDER>",
+            ),
+            // The name is written in capitals; the pattern can have = in it
+            (&["ref=ref=(\\w+)"], "ref=ab12 ref=c", "ref=<REF> ref=<REF>"),
+            // The first group that matched
+            (
+                &["U=user (\\w+)|by (\\w+)"],
+                "user ali, by ayşe",
+                "user <U>, by <U>",
+            ),
+            // In the order they are given
+            (&["A=x[0-9]", "B=x[0-9]+"], "x12 y", "<A><NUM> y"),
+            // The structures come first, and stay whole
+            (
+                &["ORDER=SP-[0-9]+"],
+                "GET https://shop.test/orders/SP-12/items for SP-12",
+                "GET <URL> for <ORDER>",
+            ),
+            // A placeholder is not taken apart, but can be part of a match
+            (
+                &["CODE=[A-Z]{2,}"],
+                "ABC a@b.test 7",
+                "<CODE> <EMAIL> <NUM>",
+            ),
+            (&["A=x1", "B=[A-Z]"], "x1 Q", "<A> <B>"),
+            (&["WHO=by <EMAIL>"], "sent by a@b.test", "sent <WHO>"),
+            (&["Q='[^']*'"], "in 'a@b.test'", "in <Q>"),
+            (&["X=<EMAIL>"], "a@b.test", "<X>"),
+            // An empty match replaces nothing
+            (&["X=(z*)a"], "a za", "a <X>a"),
+            (&["X=yok"], "nothing here", "nothing here"),
+        ] {
+            assert_eq!(custom(rules, message), expected, "{rules:?}");
+        }
+        // Nothing replaced: the message is not copied
+        let masker = Masker {
+            custom: [CustomMask::parse("X=yok").unwrap()].into(),
+            ..Masker::default()
+        };
+        assert!(matches!(masker.mask("no match"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn custom_rules_are_checked() {
+        let rule = CustomMask::parse("order_1=a=b").unwrap();
+        assert_eq!(rule.text(), "ORDER_1=a=b");
+        for text in ["", "ORDER", "SP-[0-9]+"] {
+            assert_eq!(CustomMask::parse(text), Err(MaskError::Form), "{text}");
+        }
+        for name in ["", "1A", "_A", "A-B", "SİPARİŞ", "A B", &"A".repeat(33)] {
+            let text = format!("{name}=x");
+            assert_eq!(CustomMask::parse(&text), Err(MaskError::Name), "{name}");
+        }
+        for pattern in ["", "x*", "^", "$", "a|"] {
+            let text = format!("A={pattern}");
+            assert_eq!(CustomMask::parse(&text), Err(MaskError::Empty), "{pattern}");
+        }
+        assert_eq!(
+            CustomMask::parse("A=(x"),
+            Err(MaskError::Pattern("unclosed group".to_owned()))
+        );
+        // A pattern that would compile to gigabytes is refused, not compiled
+        assert!(matches!(
+            CustomMask::parse("A=(\\w{1000}){1000}"),
+            Err(MaskError::Pattern(_))
+        ));
+    }
+
     /// Masking without its two shortcuts: every rule runs on every message, and the numbers are
     /// found with the regular expression `Numbers` stands for.
     fn mask_slowly(message: &str) -> String {
-        static NUMBERS: LazyLock<Regex> =
-            LazyLock::new(|| compile(r"(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)"));
+        static NUMBERS: LazyLock<Regex> = LazyLock::new(|| {
+            compile(
+                r#"(?x-u)
+                    (?P<before> ^|[\t-\r\ =(\[{:,;"'|_]) - [0-9]+ (?:\.[0-9]+)* \b
+                    | (?P<id> _) [0-9]{6,} (?:\.[0-9]+)* \b
+                    | \b (?: 0[xX][0-9a-fA-F]+ | [0-9]+ (?:\.[0-9]+)* ) \b"#,
+            )
+        });
         let result = apply(Cow::Borrowed(message), u16::MAX);
         NUMBERS
-            .replace_all(&result, NUMBER_PLACEHOLDER)
+            .replace_all(&result, "${before}${id}<NUM>")
             .into_owned()
     }
 
@@ -466,6 +771,46 @@ mod tests {
             mask("Application version 2.4.0 deployed"),
             "Application version <NUM> deployed"
         );
+    }
+
+    #[test]
+    fn the_sign_is_part_of_the_number() {
+        assert_eq!(
+            mask("-5 delta=-5 (-5, -7)"),
+            "<NUM> delta=<NUM> (<NUM>, <NUM>)"
+        );
+        assert_eq!(mask("balance: -12.50 TL"), "balance: <NUM> TL");
+        // Two values of one variable: they must not become two texts
+        assert_eq!(mask("Received blk_-1608"), mask("Received blk_1608999136"));
+        // Here the character joins two things
+        assert_eq!(mask("node-7"), "node-<NUM>");
+        assert_eq!(mask("2026-10-24"), "<NUM>-<NUM>-<NUM>");
+        assert_eq!(mask("page 3-5"), "page <NUM>-<NUM>");
+        assert_eq!(mask("a--5"), "a--<NUM>");
+    }
+
+    #[test]
+    fn hexadecimal_numbers_and_long_ids_are_masked() {
+        assert_eq!(
+            mask("Segfault at 0x7ffd4a, code 0X1F"),
+            "Segfault at <NUM>, code <NUM>"
+        );
+        // Not a number: no digit after the x, a letter that is not hexadecimal, inside a word
+        assert_eq!(mask("0x 0xyz a0x12"), "0x 0xyz a0x12");
+        assert_eq!(mask("Import job_1537864556 done"), "Import job_<NUM> done");
+        // Short numbers can be part of a name
+        assert_eq!(mask("user_42 utf8mb4_0900"), "user_42 utf8mb4_0900");
+        assert_eq!(
+            mask("2026_10_24_000000_create_orders_table"),
+            "2026_10_24_000000_create_orders_table"
+        );
+    }
+
+    #[test]
+    fn a_list_of_addresses_is_one_variable() {
+        assert_eq!(mask("For: 10.0.0.1, 10.0.0.2,10.0.0.3 ok"), "For: <IP> ok");
+        assert_eq!(mask("10.0.0.1 10.0.0.2"), "<IP> <IP>");
+        assert_eq!(mask("10.0.0.1:80,10.0.0.2:80"), "<IP>:<NUM>,<IP>:<NUM>");
     }
 
     #[test]

@@ -367,6 +367,14 @@ impl ParmakIzi {
         self.konum.as_ref().map(ToString::to_string)
     }
 
+    /// Konumun kimliğe katılan parçaları: dosya, sınıfsız fonksiyon adı ve (konum satırla
+    /// belirleniyorsa) satır. İki parmak izi, sınıfları ve bu parçaları aynıysa eşittir. Hafıza
+    /// bunları saklar.
+    pub fn kimlik_yeri(&self) -> Option<(&str, Option<&str>, Option<u32>)> {
+        let konum = self.konum.as_ref()?;
+        Some((&konum.dosya, konum.uye.as_deref(), konum.kimlik_satiri))
+    }
+
     /// Gösterilen satır: konum satırla belirleniyorsa kimliğin parçası, fonksiyonla
     /// belirleniyorsa bir kaydın satırı.
     pub fn gosterilen_satir(&self) -> Option<u32> {

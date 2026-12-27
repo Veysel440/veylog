@@ -38,10 +38,12 @@
 //! kayıt sayısıyla yalnızca sütunlar büyür.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::columns::{ColumnsIter, RecordColumns};
 use crate::datetime::{DateTime, RecordZone, TimeZone, ZoneConverter};
@@ -49,7 +51,7 @@ use crate::distinct::DistinctCounter;
 use crate::drain::{self, Cluster, Clusterer};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
-use crate::mask::mask_semantic;
+use crate::mask::{CustomMask, Masker};
 use crate::okuyucu::{self, DIZIN_ARALIGI, OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::parmak_izi::{Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
@@ -180,6 +182,7 @@ pub struct DilimSayilari {
 /// Özetin deposu. Kayıtları `KayitAlici` olarak alır.
 #[derive(Debug)]
 pub struct Depo {
+    maskeleyici: Masker,
     kumeleyici: Clusterer,
     /// Filtre; None ise bütün kayıtlar alınır.
     filtre: Option<CozulmusFiltre>,
@@ -197,6 +200,8 @@ pub struct Depo {
     dizin: SeyrekDizin,
     /// Girdi baştan başladı (`yeni_girdi`): gelen ilk kaydın konumu da dizine yazılır.
     yeni_girdi: bool,
+    /// Okunmakta olan dosya, okunma sırasıyla kaçıncı.
+    dosya: usize,
     /// `Seviye`nin sırasıyla her seviyenin kayıt sayısı.
     seviye_sayilari: [usize; 8],
     /// Logun en eski ve en yeni kaydının zamanı.
@@ -304,7 +309,7 @@ impl KayitAlici for Depo {
         };
         self.columns.push(zaman.epoch_seconds(), no);
         if self.yeni_girdi || sira.is_multiple_of(DIZIN_ARALIGI) {
-            self.dizin.ekle(sira, kayit, bilgi);
+            self.dizin.ekle(sira, self.dosya, kayit, bilgi);
             self.yeni_girdi = false;
         }
     }
@@ -323,12 +328,32 @@ pub struct DepoAyarlari {
     pub satir_bicimi: SatirBicimi,
     /// Parmak izlerinin konumu neyle belirlenir (`--konum`).
     pub konum_turu: KonumTuru,
+    /// Kullanıcının maskeleme kuralları (`--maskele`).
+    pub maskeler: Arc<[CustomMask]>,
 }
+
+/// Yarıda kalan ikinci tur (`Depo::ikinci_tur`): `Depo::bolerek_kur` buradan sürer.
+struct Kaldigi {
+    kumeleyici: Clusterer,
+    /// Alt grubun numarası → `sira`dan önceki bütün kayıtlarının düştüğü küme. O ana kadar hiç
+    /// kaydı görülmediyse yok.
+    kumeler: Vec<Option<u32>>,
+    /// Alt grubunun öteki kayıtlarından başka bir kümeye düşen ilk kayıt; o da kümelendi.
+    sira: usize,
+    /// O kaydın kümesi.
+    kume: u32,
+}
+
+const KAYDI_VAR: &str = "her alt grubun en az bir kaydı var";
 
 impl Depo {
     /// Boş bir depo.
     pub fn new(ayarlar: DepoAyarlari) -> Depo {
         Depo {
+            maskeleyici: Masker {
+                detect: ayarlar.drain.detect(),
+                custom: ayarlar.maskeler,
+            },
             kumeleyici: Clusterer::new(ayarlar.drain),
             filtre: ayarlar.filtre,
             cevirici: ZoneConverter::new(ayarlar.saat_dilimi),
@@ -340,6 +365,7 @@ impl Depo {
             columns: RecordColumns::default(),
             dizin: SeyrekDizin::default(),
             yeni_girdi: false,
+            dosya: 0,
             seviye_sayilari: [0; 8],
             en_eski: None,
             en_yeni: None,
@@ -372,6 +398,11 @@ impl Depo {
     /// Kayıtları süzen filtre; yoksa None.
     pub fn filtre(&self) -> Option<&CozulmusFiltre> {
         self.filtre.as_ref()
+    }
+
+    /// Mesajları maskeleyen: girdiyi yeniden okuyan kaynak da aynı maskelemeyi yapmalıdır.
+    pub fn maskeleyici(&self) -> &Masker {
+        &self.maskeleyici
     }
 
     /// Satırların biçimi.
@@ -470,6 +501,7 @@ impl Depo {
             columns.push(saniye, no);
         }
         let depo = Depo {
+            maskeleyici: self.maskeleyici.clone(),
             kumeleyici: self.kumeleyici.clusters_only(),
             filtre: Some(filtre),
             cevirici: self.cevirici,
@@ -481,6 +513,7 @@ impl Depo {
             columns,
             dizin: SeyrekDizin::default(),
             yeni_girdi: false,
+            dosya: 0,
             seviye_sayilari,
             en_eski,
             en_yeni,
@@ -513,14 +546,22 @@ impl Depo {
     fn ikinci_tur(&mut self) {
         let mut kumeleyici = self.kumeleyici.second_pass();
         let mut kumeler: Vec<Option<u32>> = vec![None; self.alt_gruplar.len()];
-        for (_, no) in self.columns.iter() {
+        for (sira, (_, no)) in self.columns.iter().enumerate() {
             let maskeli = self.alt_gruplar[no as usize].anahtar.maskeli;
             let kume = numara(kumeleyici.add(maskeli as usize, &self.maskeliler[maskeli as usize]));
             match kumeler[no as usize] {
                 None => kumeler[no as usize] = Some(kume),
                 Some(onceki) if onceki == kume => {}
-                // Bölünen bir alt grup: tur baştan, alt grupları bölerek yapılır
-                Some(_) => return self.bolerek_kur(),
+                // Bölünen bir alt grup: tur, alt grupları bölerek sürer
+                Some(_) => {
+                    let kaldigi = Kaldigi {
+                        kumeleyici,
+                        kumeler,
+                        sira,
+                        kume,
+                    };
+                    return self.bolerek_kur(kaldigi);
+                }
             }
         }
         let anahtarlar: Vec<AltGrupAnahtari> = self
@@ -528,13 +569,20 @@ impl Depo {
             .iter()
             .zip(&kumeler)
             .map(|(alt, kume)| AltGrupAnahtari {
-                kume: kume.expect("her alt grubun en az bir kaydı var"),
+                kume: kume.expect(KAYDI_VAR),
                 ..alt.anahtar
             })
             .collect();
         let mut gorulen = HashSet::with_capacity(anahtarlar.len());
         if !anahtarlar.iter().all(|anahtar| gorulen.insert(*anahtar)) {
-            return self.bolerek_kur();
+            // Bütün kayıtlar kümelendi: yalnızca alt gruplar yeniden kurulur
+            let kaldigi = Kaldigi {
+                kumeleyici,
+                kumeler,
+                sira: self.columns.len(),
+                kume: 0,
+            };
+            return self.bolerek_kur(kaldigi);
         }
         for (alt, anahtar) in self.alt_gruplar.iter_mut().zip(anahtarlar) {
             alt.anahtar = anahtar;
@@ -547,17 +595,26 @@ impl Depo {
     ///
     /// Bölünen bir alt grubun parçası: ilk kaydı alt grubun ilk kaydı değilse mesajı depoda
     /// yoktur; örneği şimdilik alt grubunkidir (`ornek_kesin` false).
-    fn bolerek_kur(&mut self) {
-        let mut kumeleyici = self.kumeleyici.second_pass();
+    ///
+    /// `kaldigi`: turun şimdiye kadarki sonucu. O kayda kadar her alt grubun kayıtları tek bir
+    /// kümeye düşmüştür; onlar yeniden kümelenmez, tur kaldığı yerden sürer.
+    fn bolerek_kur(&mut self, kaldigi: Kaldigi) {
+        let mut kumeleyici = kaldigi.kumeleyici;
         let mut alt_gruplar: Vec<AltGrup> = Vec::new();
         let mut sirasi: HashMap<AltGrupAnahtari, u32> = HashMap::new();
         let mut columns = RecordColumns::default();
         for (sira, (saniye, eski_no)) in self.columns.iter().enumerate() {
             let eski = &self.alt_gruplar[eski_no as usize];
             let maskeli = eski.anahtar.maskeli;
-            let kume = kumeleyici.add(maskeli as usize, &self.maskeliler[maskeli as usize]);
+            let kume = match sira.cmp(&kaldigi.sira) {
+                Ordering::Less => kaldigi.kumeler[eski_no as usize].expect(KAYDI_VAR),
+                Ordering::Equal => kaldigi.kume,
+                Ordering::Greater => {
+                    numara(kumeleyici.add(maskeli as usize, &self.maskeliler[maskeli as usize]))
+                }
+            };
             let anahtar = AltGrupAnahtari {
-                kume: numara(kume),
+                kume,
                 ..eski.anahtar
             };
             let zaman = DateTime::from_epoch_seconds(saniye);
@@ -790,10 +847,17 @@ impl Depo {
         self.yeni_girdi = true
     }
 
+    /// Birden çok dosya okunurken sıradaki dosya başlıyor. `yeni_girdi`den farkı: önceki
+    /// dosyalar da yeniden okunabilir, dizin hangi kaydın hangi dosyada olduğunu saklar.
+    pub fn yeni_dosya(&mut self) {
+        self.yeni_girdi();
+        self.dosya += 1;
+    }
+
     /// Mesajı maskeler: maskeli mesajın numarası ve maskelemenin mesajı değiştirip
     /// değiştirmediği. Maskeli mesaj ilk kez görülüyorsa yeni bir numara verilir.
     fn maskeli_no(&mut self, mesaj: &str) -> (u32, bool) {
-        let maskeli = mask_semantic(mesaj, self.kumeleyici.settings().detect());
+        let maskeli = self.maskeleyici.mask(mesaj);
         let maskelendi = matches!(maskeli, Cow::Owned(_));
         if let Some(&no) = self.maskeli_sirasi.get(&*maskeli) {
             return (no, maskelendi);

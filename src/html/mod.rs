@@ -22,6 +22,7 @@ use std::io::{self, Write};
 
 use crate::ani_artis::AniArtislar;
 use crate::datetime::{DateTime, format_duration};
+use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{Degisim, Karsilastirma};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, pick};
@@ -39,7 +40,7 @@ const SCRIPT: &str = include_str!("report.js");
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
 const STYLE_HASH: &str = "/7hErQUqNvha83gP2Av9a0OJFpmaGDKhT7J//gCR4F0=";
-const SCRIPT_HASH: &str = "kBgrOFscS2UzkGT8ZDCe4rZTmsDA7OIQWkoqw29mxpY=";
+const SCRIPT_HASH: &str = "OkD4PInV4gRdU7XoI4mveKU4hlYUJl+UPm+IYl+umNg=";
 
 /// Groups named at the top of the page.
 const FIRST: usize = 3;
@@ -73,6 +74,12 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if let Some(spikes) = &ozet.ani_artislar {
         write_spikes(cikti, ozet, spikes, &scale)?;
+    }
+    if let Some(memory) = &ozet.hafiza {
+        write_memory(cikti, ozet, memory, &scale)?;
+    }
+    if !ozet.dosyalar.is_empty() {
+        write_files(cikti, ozet)?;
     }
     writeln!(cikti, "</main>")?;
     write_footer(cikti, ozet)?;
@@ -235,8 +242,22 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
         writeln!(cikti, "</dd></div>")?;
     }
     writeln!(cikti, "</dl>")?;
-    if ozet.karsilastirma.is_some() || ozet.ani_artislar.is_some() {
+    if ozet.karsilastirma.is_some() || ozet.ani_artislar.is_some() || ozet.hafiza.is_some() {
         writeln!(cikti, "<div class=\"news\">")?;
+        if let Some(memory) = &ozet.hafiza {
+            writeln!(
+                cikti,
+                "<h2>{}</h2>\n<dl class=\"changes\"><dt>{}</dt><dd>{}</dd></dl>\n<p class=\"jump\"><a href=\"#memory\">{}</a></p>",
+                text(pick("Hafıza", "Memory")),
+                text(pick("İlk kez", "First seen")),
+                if memory.yeni_dosya {
+                    text(pick("dosya yeni", "new file"))
+                } else {
+                    text(memory.ilk_kez.len().to_string())
+                },
+                text(pick("Hafızaya git", "Go to the memory"))
+            )?;
+        }
         if let Some(comparison) = &ozet.karsilastirma {
             writeln!(
                 cikti,
@@ -357,6 +378,12 @@ fn changes_of(comparison: &Karsilastirma) -> [(&'static str, &[Degisim]); 3] {
     ]
 }
 
+/// The place of a group in the report → its marks: their number in the page and their names.
+type Changes = HashMap<usize, Vec<(usize, &'static str)>>;
+
+/// The number of the memory's mark, after the three of `changes_of`.
+const FIRST_SEEN: usize = 3;
+
 fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Result<()> {
     let rows = ozet.gosterilecek_satirlar();
     writeln!(
@@ -396,12 +423,19 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Resul
             Lang::En => format!("Showing {counter} groups"),
         }
     )?;
-    // The place of a group in the report → what the comparison says about it
-    let mut changes = HashMap::new();
+    // The place of a group in the report → what the comparison and the memory say about it
+    let mut changes: Changes = HashMap::new();
     if let Some(comparison) = &ozet.karsilastirma {
         for (kind, (name, list)) in changes_of(comparison).into_iter().enumerate() {
-            let list = list.iter().filter(|change| change.satir < rows.len());
-            changes.extend(list.map(|change| (change.satir, (kind, name))));
+            for change in list.iter().filter(|change| change.satir < rows.len()) {
+                changes.entry(change.satir).or_default().push((kind, name));
+            }
+        }
+    }
+    if let Some(memory) = &ozet.hafiza {
+        let name = pick("İlk kez", "First seen");
+        for &at in memory.ilk_kez.iter().filter(|&&at| at < rows.len()) {
+            changes.entry(at).or_default().push((FIRST_SEEN, name));
         }
     }
     write_search(cikti)?;
@@ -437,9 +471,13 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Resul
     }
     writeln!(cikti, "</tr></thead>\n<tbody>")?;
     for (at, row) in rows.iter().enumerate() {
-        let change = match changes.get(&at) {
-            Some((kind, _)) => format!(" data-change=\"{kind}\""),
-            None => String::new(),
+        let marks = changes.get(&at).map_or(&[][..], Vec::as_slice);
+        let list = |of: fn(&(usize, &str)) -> String, between| {
+            marks.iter().map(of).collect::<Vec<_>>().join(between)
+        };
+        let change = match marks {
+            [] => String::new(),
+            _ => format!(" data-change=\"{}\"", list(|mark| mark.0.to_string(), " ")),
         };
         // Numbers the program made; nothing of the log is in an attribute
         writeln!(
@@ -462,7 +500,7 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Resul
             row.seviye,
             row.adet,
             (row.ilk, row.son),
-            changes.get(&at).map_or("", |(_, name)| name),
+            &list(|mark| mark.1.to_owned(), " · "),
             scale,
         )?;
     }
@@ -518,7 +556,7 @@ fn write_search(cikti: &mut impl Write) -> io::Result<()> {
 fn write_filters(
     cikti: &mut impl Write,
     rows: &[KalipSatiri],
-    changes: &HashMap<usize, (usize, &str)>,
+    changes: &Changes,
 ) -> io::Result<()> {
     write!(
         cikti,
@@ -539,16 +577,19 @@ fn write_filters(
             )?;
         }
     }
-    if !changes.is_empty() {
-        write!(
-            cikti,
-            "\n<p>{}</p>",
-            text(pick("Karşılaştırma", "Comparison"))
-        )?;
-    }
-    for kind in 0..3 {
-        let mut found = changes.values().filter(|(one, _)| *one == kind);
+    let mut heading = "";
+    for kind in 0..=FIRST_SEEN {
+        let mut found = changes.values().flatten().filter(|(one, _)| *one == kind);
         if let Some((_, name)) = found.next() {
+            let of = if kind == FIRST_SEEN {
+                pick("Hafıza", "Memory")
+            } else {
+                pick("Karşılaştırma", "Comparison")
+            };
+            if heading != of {
+                write!(cikti, "\n<p>{}</p>", text(of))?;
+                heading = of;
+            }
             write!(
                 cikti,
                 "<button type=\"button\" data-change=\"{kind}\" aria-pressed=\"false\"><span>{}</span> <b>{}</b></button>",
@@ -708,6 +749,75 @@ fn write_spikes(
         writeln!(cikti, "</tbody></table></div>")?;
     }
     writeln!(cikti, "</section>")
+}
+
+/// The groups that no earlier report has seen.
+fn write_memory(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    memory: &HafizaOzeti,
+    scale: &Scale,
+) -> io::Result<()> {
+    let groups = &ozet.analiz.satirlar;
+    let title = memory.basligi(source_name(&memory.dosya), groups.len());
+    writeln!(
+        cikti,
+        "<section class=\"section\" id=\"memory\" aria-labelledby=\"memory-title\">\n<h2 id=\"memory-title\">{}</h2>",
+        untrusted(&title)
+    )?;
+    if memory.yeni_dosya {
+        return writeln!(cikti, "</section>");
+    }
+    let title = HafizaOzeti::liste_basligi();
+    let count = match memory.ilk_kez.len() {
+        0 => pick("yok", "none").to_owned(),
+        count => count.to_string(),
+    };
+    writeln!(cikti, "<h3>{}: {count}</h3>", text(title))?;
+    if !memory.ilk_kez.is_empty() {
+        write_left_out(cikti, ozet, &memory.ilk_kez)?;
+        open_table(cikti, title, &[(true, pick("Adet", "Count"))])?;
+        for &at in ozet.sinirla(&memory.ilk_kez) {
+            let row = &groups[at];
+            writeln!(cikti, "<tr><td class=\"n\">{}</td>", row.adet)?;
+            let span = (row.ilk, row.son);
+            write_cells(cikti, row, row.seviye, row.adet, span, "", scale)?;
+        }
+        writeln!(cikti, "</tbody></table></div>")?;
+    }
+    writeln!(cikti, "</section>")
+}
+
+/// The files of the report, if there is more than one: their names without directories and
+/// their numbers of lines and records.
+fn write_files(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
+    let title = pick("Dosyalar", "Files");
+    writeln!(
+        cikti,
+        "<section class=\"section\" id=\"files\" aria-labelledby=\"files-title\">\n<h2 id=\"files-title\">{}: {}</h2>",
+        text(title),
+        ozet.dosyalar.len()
+    )?;
+    write_left_out(cikti, ozet, &ozet.dosyalar)?;
+    let [lines, records, file] = pick(["Satır", "Kayıt", "Dosya"], ["Lines", "Records", "File"]);
+    writeln!(
+        cikti,
+        "<div class=\"scroll\"><table class=\"rows\" aria-label=\"{}\">\n<thead><tr><th scope=\"col\" class=\"n\">{}</th><th scope=\"col\" class=\"n\">{}</th><th scope=\"col\">{}</th></tr></thead>\n<tbody>",
+        text(title),
+        text(lines),
+        text(records),
+        text(file)
+    )?;
+    for one in ozet.sinirla(&ozet.dosyalar) {
+        writeln!(
+            cikti,
+            "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td><th scope=\"row\" class=\"pattern\"><code>{}</code></th></tr>",
+            one.sayilar.satir,
+            one.sayilar.kayit,
+            untrusted(source_name(&one.ad))
+        )?;
+    }
+    writeln!(cikti, "</tbody></table></div>\n</section>")
 }
 
 fn write_footer(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {

@@ -51,7 +51,8 @@ seti veya baseline `REVIEWED` olmaz (kapı bunu denetler: `REVIEWED` bir baselin
 
 | Tarih | İnceleyen | Kapsam (dosya/grup/vaka) | Karar | Commit |
 |---|---|---|---|---|
-| 2026-12-12 | Veysel Tülü | v1: P01–P15; 149 grup (`accuracy-label-review.md`); 93 kritik vaka (`accuracy-critical-cases.md`). Second-pass ve source-formats setleri **kapsam dışı** | Toplu onay. P04 ve P12 koşullu, P13 B, diğerleri A. Veritabanı tanımlayıcıları için bağlama duyarlı politika: constraint adı kimlik, mesajdaki tablo/kolon değişken nesne. 148 grup ve 93 vaka olduğu gibi. D044 v1'de kalır (v1'in "boşluksuz JSON tek token" kuralı); olaya göre bölme bir v2 adayı. v1 etiketlerinde değişiklik yok | Bu kaydı ekleyen commit |
+| 2026-12-12 | Veysel Tülü | v1: P01–P15; 149 grup (`accuracy-label-review.md`); 93 kritik vaka (`accuracy-critical-cases.md`). Second-pass ve source-formats setleri **kapsam dışı** | Toplu onay. P04 ve P12 koşullu, P13 B, diğerleri A. Veritabanı tanımlayıcıları için bağlama duyarlı politika: constraint adı kimlik, mesajdaki tablo/kolon değişken nesne. 148 grup ve 93 vaka olduğu gibi. D044 v1'de kalır (v1'in "boşluksuz JSON tek token" kuralı); olaya göre bölme bir v2 adayı. v1 etiketlerinde değişiklik yok | `fdc5120` |
+| 2026-12-27 | Veysel Tülü | v1 baseline'ı: yalnızca motorun yeni sonucu, etiketler ve vakalar değil | Eski ve yeni sonucun karşılaştırma özetine bakılarak onaylandı. Tek gruplama farkı: `eval.http.access-post-201` artık `GET` isteklerinin kümesinde değil, kendi kümesinde (yanlış çift 502 → 438, tam doğru grup 40 → 41, F1 0,6954 → 0,7231; sekiz sırada da). Gerileme yok, development aynı | Bu kaydı ekleyen commit |
 
 ## v2 adayına geçiş (kabul edilirse)
 

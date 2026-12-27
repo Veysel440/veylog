@@ -29,8 +29,9 @@
 //!
 //! 1. The message is split into tokens at whitespace.
 //! 2. The number of tokens chooses the branch in the first layer of the tree.
-//! 3. The tree is descended by the first `prefix_depth` tokens. Tokens with a digit in them, and
-//!    new tokens arriving at a node that is full, go to the shared `<*>` branch.
+//! 3. The tree is descended by the first `prefix_depth` tokens. Tokens with a digit or a masked
+//!    value in them, and new tokens arriving at a node that is full, go to the shared `<*>`
+//!    branch.
 //! 4. The most similar cluster in the leaf reached is found. If the similarity passes the
 //!    threshold, the message joins that cluster; otherwise a new cluster is opened.
 //! 5. The positions where the joining message and the pattern differ become `<*>`.
@@ -66,9 +67,15 @@
 //! The relaxed threshold has two limits. Variable positions are not looked for in single-token
 //! messages: there the position is the message itself, and all one-word messages
 //! (`Unauthenticated.`, `payment.failed`) sit in the same leaf; more than a hundred different
-//! event names do not make them variable. And a merge that keeps none of the tokens only happens
-//! if every difference has a digit on both sides: two messages whose only foothold is a variable
-//! position do not merge.
+//! event names do not make them variable. And a merge needs a foothold: an equal token that is a
+//! word. A masked value or punctuation is not one, `onExtend <NUM>` and `onStandUp <NUM>` are
+//! different events. Without a common word, messages merge only if every difference has a digit on
+//! both sides, or if every difference has one or is at a variable position and at least one token
+//! is equal (`alice <NUM>` and `bob <NUM>`, after a hundred names).
+//!
+//! **HTTP methods.** Two messages with different methods at the same position never merge
+//! (`shape::http_method`): in an access log eight of ten tokens are equal, and `GET` and `DELETE`
+//! are still not the same event.
 //!
 //! The thresholds of the clusters can thus differ. A message joins the most similar of the
 //! clusters that pass their threshold: even if the most similar cluster does not pass, another one
@@ -78,7 +85,8 @@
 //! **Wildcard.** The wildcard in patterns is an internal marker that contains spaces. Tokens are
 //! split at whitespace, so it is never mistaken for a token: a `<*>` written in a message is an
 //! ordinary word, and identical messages merge. When a pattern is shown, the wildcard is written
-//! as `<*>`.
+//! as `<*>`, inside the text all its tokens share: `user=<*>,` (`Cluster::shown`). Clustering knows
+//! nothing of that text; for it a wildcard is a whole token.
 //!
 //! **Order and cache.** Drain depends on order: the same message can join one cluster at the start
 //! of the log and another cluster at the end (if a more similar cluster was opened in between).
@@ -104,20 +112,23 @@ mod similarity;
 mod tests;
 mod tree;
 
-pub use cluster::Cluster;
-pub use shape::token_core;
+pub use cluster::{Cluster, Wildcard};
+pub use shape::has_word;
 
 use cluster::{TokenCodes, token_bounds};
 use shape::has_digit;
 use similarity::{Probe, Shapes, compare, digit_bits, passes_threshold};
-use tree::{LeafPath, Node, PROBE_FROM, Position, branch_key, hash_token, pattern_marks};
+use tree::{
+    LeafPath, Marks, Node, PROBE_FROM, PROBE_TOKENS, Position, branch_key, hash_token,
+    pattern_marks,
+};
 
 /// The internal marker of a variable position in a pattern. It contains spaces, so it is never
 /// mistaken for a token of a message. How it is shown: `WILDCARD_DISPLAY`.
 const WILDCARD: &str = "< * >";
 
 /// How the wildcard is written when a pattern is shown: `Scheduled task started: <*>`
-const WILDCARD_DISPLAY: &str = "<*>";
+pub const WILDCARD_DISPLAY: &str = "<*>";
 
 /// Drain's settings.
 #[derive(Debug, Clone)]
@@ -357,11 +368,6 @@ impl Clusterer {
     pub fn clusters(&self) -> &[Cluster] {
         &self.drain.clusters
     }
-
-    /// The settings the clusterer was made with.
-    pub fn settings(&self) -> &Settings {
-        &self.drain.settings
-    }
 }
 
 /// Clusters messages in order, without the cache. Returns the clusters (in the order they were
@@ -551,13 +557,13 @@ impl Drain {
     /// The pattern of cluster `id` changed when the message joined it: the leaf's marks follow
     /// (`Node::marks`).
     fn refresh_marks(&mut self, id: usize, tokens: &[&str]) {
-        let marks: Vec<u32> = pattern_marks(&self.clusters[id]).collect();
+        let marks: Vec<u16> = pattern_marks(&self.clusters[id]).collect();
         if let Some(leaf) = self.leaf_mut(tokens)
             && !leaf.marks.is_empty()
             // In the order they were opened; the overflow cluster is not among them
             && let Ok(row) = leaf.cluster_ids.binary_search(&id)
         {
-            leaf.marks[row * marks.len()..][..marks.len()].copy_from_slice(&marks);
+            leaf.marks.set(row, &marks);
         }
     }
 
@@ -615,7 +621,13 @@ impl Drain {
             && self.settings.similarity_threshold > 0.0
         {
             let candidates = self.single_token_candidates(token);
-            self.most_similar(&candidates, &[], tokens, codes, &node.positions)
+            self.most_similar(
+                &candidates,
+                &Marks::default(),
+                tokens,
+                codes,
+                &node.positions,
+            )
         } else {
             self.most_similar(
                 &node.cluster_ids,
@@ -668,23 +680,35 @@ impl Drain {
     fn most_similar(
         &self,
         candidates: &[usize],
-        marks: &[u32],
+        marks: &Marks,
         tokens: &[&str],
         codes: &[(u32, crate::semantic::CodeKind)],
         positions: &[Position],
     ) -> Option<usize> {
+        // The best so far: its row and what it is chosen by
         let mut best: Option<(usize, (usize, usize))> = None;
         let mut shapes = Shapes::new(tokens, self.settings.structured_context);
         let digits = digit_bits(tokens);
-        let probe = (!marks.is_empty()).then(|| Probe::new(tokens, positions, &mut shapes, digits));
-        for (row, &id) in candidates.iter().enumerate() {
-            let best_equal = best.map(|(_, (equal, _))| equal);
-            if let Some(probe) = &probe {
-                let marks = &marks[row * tokens.len()..][..tokens.len()];
-                if !probe.could_join(&self.settings, marks, best_equal) {
-                    continue;
-                }
-            }
+        // Without marks, all of them in order
+        let mut in_order = 0..candidates.len();
+        let mut promising = (!marks.is_empty()).then(|| {
+            Probe::new(tokens, positions, &mut shapes, digits).candidates(&self.settings, marks)
+        });
+        while let Some(row) = match &mut promising {
+            None => in_order.next(),
+            Some(promising) => promising
+                .pop()
+                .map(|candidate| {
+                    let most = (candidate.most_equal(), candidate.most_wildcards());
+                    (candidate.row(), most)
+                })
+                // The most promising come first: neither this one nor those after it can win
+                .filter(|&(row, most)| {
+                    best.is_none_or(|(best_row, key)| (most, best_row) >= (key, row))
+                })
+                .map(|(row, _)| row),
+        } {
+            let id = candidates[row];
             if self.settings.detect().any() && !self.compatible(id, tokens, codes) {
                 continue;
             }
@@ -695,7 +719,7 @@ impl Drain {
                 positions,
                 &mut shapes,
                 digits,
-                best_equal,
+                best.map(|(_, (equal, _))| equal),
             ) else {
                 continue;
             };
@@ -703,11 +727,11 @@ impl Drain {
                 continue;
             }
             let key = (result.equal, result.wildcards);
-            if best.is_none_or(|(_, best_key)| key > best_key) {
-                best = Some((id, key));
+            if best.is_none_or(|(best_row, best_key)| (key, best_row) > (best_key, row)) {
+                best = Some((row, key));
             }
         }
-        best.map(|(id, _)| id)
+        best.map(|(row, _)| candidates[row])
     }
 
     /// Places the new cluster in the tree; creates the missing nodes on the way. With the flexible
@@ -731,7 +755,7 @@ impl Drain {
             node = node.children.entry(key).or_default();
         }
         node.cluster_ids.push(id);
-        if tokens.len() >= 2 && node.cluster_ids.len() > PROBE_FROM {
+        if (2..=PROBE_TOKENS).contains(&tokens.len()) && node.cluster_ids.len() > PROBE_FROM {
             // The first time, the patterns that came before too
             let missing = if node.marks.is_empty() {
                 &node.cluster_ids[..]
@@ -739,7 +763,7 @@ impl Drain {
                 &[id]
             };
             for &id in missing {
-                node.marks.extend(pattern_marks(&self.clusters[id]));
+                node.marks.push(&self.clusters[id]);
             }
         }
         // Variable positions are not looked for in single-token messages: there the position is

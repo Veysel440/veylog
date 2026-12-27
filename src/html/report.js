@@ -20,7 +20,7 @@
       element,
       index,
       level: element.dataset.level,
-      change: element.dataset.change,
+      changes: (element.dataset.change ?? "").split(" "),
       matches: true,
       keys: {
         count: Number(element.dataset.count),
@@ -318,7 +318,7 @@
       for (const row of order) {
         row.matches =
           (levels.length === 0 || levels.includes(row.level)) &&
-          (changes.length === 0 || changes.includes(row.change)) &&
+          (changes.length === 0 || row.changes.some((change) => changes.includes(change))) &&
           inTime(row) &&
           (query === "" || textOf(row).includes(query));
         if (row.matches) count += 1;

@@ -926,6 +926,73 @@ fn html_cannot_be_used_with_the_interface_or_watching() {
 }
 
 /// The readable text of the English page has no Turkish left in it. The log is English.
+/// The memory has a section, a number at the top, and a mark on the groups it does not know.
+#[test]
+fn the_memory_marks_the_groups_seen_for_the_first_time() {
+    let known = "[2026-10-24 10:00:00] local.ERROR: Disk full\n";
+    let first_seen = "[2026-10-24 11:00:00] local.ERROR: Payment <b>declined</b>\n";
+    let log = Log::new("memory", known);
+    let path = log.path();
+    let memory = log.0.join("memory.json");
+    let memory = memory.to_str().unwrap();
+    let page = html(&["--memory", memory, &path]);
+    let titles = texts(&elements(&page), "h2", "");
+    let title = "Memory (memory.json): new file, no earlier report to compare with; saving 1 group";
+    assert!(titles.iter().any(|one| one == title), "{titles:?}");
+
+    fs::write(&path, format!("{known}{first_seen}")).unwrap();
+    let args = ["--memory", memory, "--memory-read-only", &path];
+    let page = html(&args);
+    // The directory of the file is not in the page
+    assert!(!page.contains(log.0.to_str().unwrap()));
+    let all = elements(&page);
+    let marked: Vec<&Element> = all
+        .iter()
+        .filter(|one| one.name == "tr" && one.attribute("data-change").is_some())
+        .collect();
+    assert_eq!(marked.len(), 1);
+    assert_eq!(marked[0].attribute("data-change"), Some("3"));
+    assert!(marked[0].text.contains("Payment <b>declined</b>"));
+    assert_eq!(texts(&all, "p", "change"), ["First seen"]);
+    let button = all
+        .iter()
+        .find(|one| one.name == "button" && one.attribute("data-change") == Some("3"));
+    assert_eq!(button.unwrap().text, "First seen 1");
+
+    // A group can be both new in the comparison and unknown to the memory
+    let page = html(&[&["--compare", "10:30"][..], &args].concat());
+    let all = elements(&page);
+    let marks: Vec<&str> = all
+        .iter()
+        .filter(|one| one.name == "tr")
+        .filter_map(|one| one.attribute("data-change"))
+        .collect();
+    assert_eq!(marks, ["2", "0 3"]);
+    assert_eq!(texts(&all, "p", "change"), ["Gone", "New · First seen"]);
+}
+
+/// Several files: their names, without directories, are in a section of their own.
+#[test]
+fn several_files_are_listed() {
+    let log = Log::new("files", "[2026-10-24 10:00:00] local.ERROR: One\n");
+    let two = log.0.join("<b>2.log");
+    // Windows does not allow < in a name
+    let two = if cfg!(windows) {
+        log.0.join("2.log")
+    } else {
+        two
+    };
+    fs::write(&two, "[2026-10-23 10:00:00] local.ERROR: Two\nmore\n").unwrap();
+    let page = html(&[&log.path(), two.to_str().unwrap()]);
+    assert!(!page.contains(log.0.to_str().unwrap()));
+    let all = elements(&page);
+    assert_eq!(texts(&all, "h1", ""), ["2 files"]);
+    let names: Vec<String> = texts(&all, "th", "pattern");
+    let first = two.file_name().unwrap().to_str().unwrap();
+    assert_eq!(names[names.len() - 2..], [first, "app.log"]);
+    assert!(texts(&all, "h2", "").contains(&"Files: 2".to_owned()));
+}
+
 #[test]
 fn the_english_page_is_english() {
     let mut log = String::new();
