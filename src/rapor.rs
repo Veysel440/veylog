@@ -3714,16 +3714,16 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
              aynı hata olmayabilirler"
         );
         let not = karisik_notu();
-        let duz = yazilan(&ozet, |cikti, ozet| metin_yaz(cikti, ozet));
+        let duz = yazilan(&ozet, metin_yaz);
         assert!(duz.contains(&format!("  Karışık       : {aciklama}\n")));
         assert_eq!(duz.matches(&format!(" karışık: {not}\n")).count(), 1);
-        let markdown = yazilan(&ozet, |cikti, ozet| crate::markdown::yaz(cikti, ozet));
+        let markdown = yazilan(&ozet, crate::markdown::yaz);
         assert!(markdown.contains(&format!("- **Karışık:** {aciklama}\n")));
         assert_eq!(markdown.matches(&format!("*karışık:* {not}. ")).count(), 1);
-        let html = yazilan(&ozet, |cikti, ozet| crate::html::yaz(cikti, ozet));
+        let html = yazilan(&ozet, crate::html::yaz);
         assert!(html.contains(&aciklama));
         assert_eq!(html.matches(&format!("karışık: {not}<")).count(), 1);
-        let json = yazilan(&ozet, |cikti, ozet| crate::json::yaz(cikti, ozet));
+        let json = yazilan(&ozet, crate::json::yaz);
         let json: serde_json::Value = serde_json::from_str(&json).unwrap();
         let kaliplar = &json["patterns"];
         assert_eq!(kaliplar["mixed"]["rows"], 1);
@@ -3740,9 +3740,9 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
         for adet in [1_099, 1_100] {
             let ozet = Ozet::metinden("ornek.log", &sel(adet), &ayarlar).unwrap();
             assert_eq!(ozet.analiz.karisiklar(), None, "{adet}");
-            let duz = yazilan(&ozet, |cikti, ozet| metin_yaz(cikti, ozet));
+            let duz = yazilan(&ozet, metin_yaz);
             assert!(!duz.to_lowercase().contains("karışık"));
-            let json = yazilan(&ozet, |cikti, ozet| crate::json::yaz(cikti, ozet));
+            let json = yazilan(&ozet, crate::json::yaz);
             assert!(!json.contains("\"mixed\""));
         }
     }
