@@ -77,6 +77,58 @@ def json_metni(veri):
     return json.dumps(veri, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
 
 
+def callgrind_oku(satirlar, kok):
+    """Instructions of a callgrind file by source line, file and function, callees left out. Code
+    that was inlined counts for the file and line it was written in."""
+    adlar, dosya, islev, satir, cagri = {}, "?", "?", 0, False
+    beklenen = None
+    toplam = {"satirlar": {}, "dosyalar": {}, "islevler": {}}
+
+    def ad(tur, metin):
+        no, _, yazi = metin.partition(" ")
+        if not no.startswith("("):
+            return metin
+        if yazi:
+            adlar[tur, no] = yazi
+        return adlar.get((tur, no), "?")
+
+    def kisalt(yol):
+        if yol.startswith(kok + "/"):
+            return yol[len(kok) + 1:]
+        for kalip in (r"/registry/src/[^/]+/(.*)", r"/(library/.*)"):
+            if eslesme := re.search(kalip, yol):
+                return eslesme[1]
+        return os.path.basename(yol)
+
+    for ham in satirlar:
+        ham = ham.rstrip("\n")
+        if eslesme := re.match(r"(fl|fi|fe|fn|cfn|cfi|cfl|ob|cob)=(.*)", ham):
+            tur, metin = eslesme.groups()
+            yazi = ad({"n": "fn", "b": "ob"}.get(tur[-1], "fl"), metin)
+            if tur in ("fl", "fi", "fe"):
+                dosya = kisalt(yazi)
+            elif tur == "fn":
+                islev = yazi
+        elif ham.startswith("calls="):
+            cagri = True
+        elif ham.startswith("totals:"):
+            beklenen = int(ham.split()[1])
+        elif eslesme := re.match(r"([+-]?\d+|\*)(?: (\d+))?$", ham):
+            yer, sayi = eslesme[1], int(eslesme[2] or 0)
+            satir = satir if yer == "*" else satir + int(yer) if yer[0] in "+-" else int(yer)
+            if not cagri:
+                for tur, anahtar in (("satirlar", f"{dosya}:{satir}"), ("dosyalar", dosya),
+                                     ("islevler", islev)):
+                    toplam[tur][anahtar] = toplam[tur].get(anahtar, 0) + sayi
+            cagri = False
+    # The file has its own total: a line read wrongly would show here
+    if sum(toplam["satirlar"].values()) != beklenen:
+        raise RuntimeError("callgrind dosyasının toplamı tutmuyor")
+    return {tur: [[ad[-160:], sayi] for ad, sayi in
+                  sorted(hepsi.items(), key=lambda x: -x[1])[:90]]
+            for tur, hepsi in toplam.items()}
+
+
 class Olcum:
     """A veylog process: time, CPU, peak memory and how the memory grew."""
 
@@ -155,7 +207,7 @@ class Kosu:
         self.basladi = simdi()
         self.son = time.monotonic() + self.plan["sure_dk"] * 60
         self.programlar = {}
-        self.sonuc = {"hacim": [], "talimat": [], "dogruluk": [], "testler": []}
+        self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -179,8 +231,11 @@ class Kosu:
             kaynak = f"{CALISMA}/{ad}"
             git("worktree", "add", "-f", "--detach", kaynak, sha)
             bas = time.monotonic()
+            # Names and lines for `iz`; the code itself is the same
+            ek = {"CARGO_PROFILE_RELEASE_STRIP": "none",
+                  "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"} if self.plan.get("iz") else {}
             subprocess.run(["cargo", "build", "--release", "--locked", "--quiet"], cwd=kaynak,
-                           check=True, timeout=self.kalan())
+                           check=True, timeout=self.kalan(), env={**os.environ, **ek})
             self.derleme[ad] = round(time.monotonic() - bas, 1)
             self.programlar[ad] = f"{CALISMA}/veylog-{ad}"
             shutil.copy(f"{kaynak}/target/release/veylog", self.programlar[ad])
@@ -215,6 +270,23 @@ class Kosu:
                                           if k != "bellek_egrisi"}), flush=True)
                 if kaynak == "disk":
                     os.remove(yol)
+
+    def iz(self):
+        """Where the instructions go, by line, file and function."""
+        yol, cikti = f"{CALISMA}/iz.log", f"{CALISMA}/iz.callgrind"
+        for is_ in self.plan.get("iz", []):
+            with open(yol, "wb") as dosya:
+                self.uretec("hacim", is_["tur"], is_["mb"] * MB, TOHUM, cikti=dosya).communicate()
+            for surum, program in self.programlar.items():
+                subprocess.run(
+                    ["valgrind", "--tool=callgrind", f"--callgrind-out-file={cikti}", program,
+                     "--format", "json", "--all", yol], check=True, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=self.kalan())
+                with open(cikti, encoding="utf-8", errors="replace") as dosya:
+                    self.sonuc["iz"].append(
+                        {"surum": surum, **is_, **callgrind_oku(dosya, f"{CALISMA}/{surum}")})
+                os.remove(cikti)
+            os.remove(yol)
 
     def talimat(self):
         """Instructions executed, counted by valgrind: unlike time, the same on every run. Tells a
@@ -392,6 +464,7 @@ class Kosu:
         try:
             self.derle()
             self.talimat()
+            self.iz()
             self.hacim()
             self.dogruluk()
             self.testler()
