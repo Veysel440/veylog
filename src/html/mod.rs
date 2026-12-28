@@ -29,9 +29,9 @@ use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi, ani_artis_basligi,
-    artis_yaz, bellek_aciklamasi, guvenli_aciklamasi, karisik_aciklamasi, karisik_etiketi,
-    karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, ondalik, ondalik_kisa,
-    zaman_goster,
+    artis_yaz, bellek_aciklamasi, guven_metni, guvenli_aciklamasi, karisik_aciklamasi,
+    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, ondalik,
+    ondalik_kisa, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -743,11 +743,12 @@ fn write_spikes(
         for spike in ozet.sinirla(&spikes.artislar) {
             writeln!(
                 cikti,
-                "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"period\">{}</td>",
+                "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"period\">{}; {}</td>",
                 spike.zirve_adet,
                 text(ondalik(spike.olagan)),
                 text(ondalik_kisa(spike.puan)),
                 text(ani_artis_aciklamasi(spike, scale.times)),
+                text(guven_metni(spike.guven)),
             )?;
             let row = &ozet.analiz.satirlar[spike.satir];
             let span = (spike.ilk, spike.son);

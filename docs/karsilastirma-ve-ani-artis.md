@@ -167,10 +167,10 @@ seviyesinden sıçradığı anlar bulunur.
 ```text
 $ veylog --ani-artis 10 --ilk 3 ornekler/laravel.log
 ...
-Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1
+Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 güçlü)
   zirve  olağan  puan  seviye     ilk       son       kalıp
       6       0   4,0  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
-                                                      artış: 16:10–16:20 arası 6 kayıt
+                                                      artış: 16:10–16:20 arası 6 kayıt; güçlü
                                                       örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                                       konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 ```
@@ -252,6 +252,51 @@ Yalnızca sıçrayan dakikalar birleştirilseydi arıza "14:24" ve "14:27–14:2
 bölünürdü. Çift eşikle tek satır çıkar: `14:20–14:35 arası 15 dilimde 59 kayıt, zirve
 14:28–14:29`. Artışın puanı, zirve dilimin puanıdır.
 
+### Güçlü ve zayıf artışlar
+
+Puan, bir dilimi bütün logun medyanıyla karşılaştırır. Dakikada birkaç kayıt yazan bir kalıpta ya
+da inişi çıkışı bol bir trafikte olağan bir dakika da 3,5'i geçebilir. Bu artışlar atılmaz, ama
+**zayıf** diye işaretlenir. Bir artış ancak iki koşulu da sağlarsa **güçlüdür**:
+
+1. **Yakın geçmişinden belirgin biçimde ayrılıyor.** Taban, sıçrayan dilimden önceki bir saatin (en
+   az 12 dilimin) medyanıdır. Medyan 0 olabileceği için taban, kalıbın logdaki ortalamasının
+   yarısından (en çok 1) ve 1/120'den küçük alınmaz. Dilimin sayısı tabanın en az 2 katı olmalı ve
+   Poisson dağılımına göre o tabanla tesadüfen görülme ihtimali %1 / (dilim sayısı)'nın altında
+   kalmalıdır. Dilim sayısına bölmek (Bonferroni düzeltmesi) olasılığı bütün log için %1'de tutar:
+   1 440 dakikaya bakan biri, binde birlik bir dakikayı her gün görür. Artışın sıçrayan dilimlerinden
+   birinin koşulu sağlaması yeter. Önünde 10 dilim yoksa taban artıştan sonraki dilimlerdendir.
+   Sağlamıyorsa: `zayıf (yakın geçmişindeki düzeye yakın)`.
+2. **Kalıbın alışkanlığı değil.** Log 24 eşit parçaya bölünür (bir günlük logda saatler). Olağanı en
+   az onda yedisi kadar aşan başka bir artış en az 6 başka parçada varsa artış yineleniyordur:
+   `zayıf (sık yineleniyor)`. Saatte bir uyarılarını toplu yazan bir iş böyledir. Artışlar değil
+   parçalar sayıldığı için, bir saat boyunca kesilip yeniden başlayan tek bir olay kendini "sık"
+   göstermez. Önceki 6 parçada benzeri yoksa bu koşul aranmaz: bir dağıtımdan sonra başlayıp bütün
+   gün süren bir hatanın ilk artışı güçlü kalır.
+
+İkinci koşul kalıbın kendi geçmişine bakar; bu yüzden kayıtların birbirinden bağımsız gelmediği
+(Poisson'a uymayan) loglarda da yanlışların çoğunu yakalar. Araştırma raporunda önerilen negatif
+binom tabanı da denendi: saatlik işin artışlarının neredeyse hepsine "güçlü" dedi.
+
+Etiketler, sabitlerin seçiminde kullanılmamış yapay loglarda ölçüldü. Her logda beş kalıp ve bir
+gün vardır; kalıplardan birine 10 dakikalık bir olay eklenmiştir. Her satır 15 logdur:
+
+| Trafik | Dilim | Olay dışı artış (günde) | Bunlardan güçlü denen | Olayı güçlü denen log |
+|---|---:|---:|---:|---:|
+| Düzgün, dakikada 4 | 1 dk | 57,5 | 0,1 | 15 / 15 |
+| | 10 dk | 0,5 | 0 | 15 / 15 |
+| Gündüz artan | 1 dk | 25,1 | 0 | 15 / 15 |
+| | 10 dk | 4,3 | 0,5 | 15 / 15 |
+| Çok dalgalı | 1 dk | 301,9 | 6,5 | **10 / 15** |
+| | 10 dk | 3,4 | **2,9** | 15 / 15 |
+| Seyrek hata | 1 ve 10 dk | 0 | 0 | 15 / 15 |
+| Saatte bir toplu yazan iş | 1 dk | 119,9 | 0 | 15 / 15 |
+| | 10 dk | 119,5 | 0 | 15 / 15 |
+
+Kalın yazılanlar zayıf yanlarıdır. Çok dalgalı trafikte gerçek bir olay, kalıbın olağan
+sıçramalarından ayırt edilemeyip zayıf sayılabilir; "zayıf", "olay değil" demek değildir. Uzun
+dilimlerde ise bir günde yalnızca birkaç sıçrama olur ve bir alışkanlık olduğu görülemez. Gerçek bir
+Laravel logunda ölçülmedi.
+
 ### Yalnızca WARNING ve üstü
 
 INFO ve DEBUG kayıtları çoğu zaman trafikle birlikte gün içinde inip çıkar ve tek bir olağan
@@ -304,8 +349,9 @@ başlangıçtır.
 
 ### Sıra ve sınırlar
 
-- Puanı en yüksek artış başta gelir; puanlar eşitse önce başlayan. `--ilk` bu bölüme de
-  uygulanır.
+- Puanı en yüksek artış başta gelir; puanlar eşitse önce başlayan. Etiket sırayı değiştirmez.
+  `--ilk` bu bölüme de uygulanır: başlıktaki güçlü sayısı görünenlerden çoksa kalanlar `--hepsi`
+  iledir.
 - Olağan seviyeyi ölçmek için log en az 10 dilim sürmelidir. Daha kısaysa artış aranmaz ve
   bölüm bunu söyler; bu bir hata değildir, çıkış kodu 0'dır. Örnek logda `--ani-artis 120`:
   `Ani artışlar (WARNING ve üstü, 120 dakikalık 6 dilim): olağan seviyeyi ölçmek için en az 10 dilim gerekir`

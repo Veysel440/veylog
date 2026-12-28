@@ -104,6 +104,7 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Ani artışlar.** `--ani-artis 5` her kalıbın WARNING ve üstündeki kayıtlarını beşer
   dakikalık dilimlerde sayar ve olağan seviyesinden sıçradığı anları bulur. Olağan seviye
   medyanla, dalgalanma MAD ile ölçülür; aranan patlama kendi ölçüsünü bozmaz.
+  Her artış güçlü ya da zayıf diye etiketlenir.
 - **Canlı izleme.** `--izle` logu sonuna kadar okur, raporu yazar, sonra eklenen kayıtları
   okumaya devam eder ve yeni kayıt geldikçe raporu yeniden çizer; `--son 1sa` ile hep son bir
   saat görünür. Döndürülen log baştan okunur, `tail -f` ile gelen bir akış da izlenebilir.
@@ -511,16 +512,21 @@ kalıbın olağan seviyesinden sıçradığı anları kendisi bulur:
 ```text
 $ veylog --ani-artis 10 --ilk 3 ornekler/laravel.log
 ...
-Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1
+Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 güçlü)
   zirve  olağan  puan  seviye     ilk       son       kalıp
       6       0   4,0  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
-                                                      artış: 16:10–16:20 arası 6 kayıt
+                                                      artış: 16:10–16:20 arası 6 kayıt; güçlü
                                                       örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                                       konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 ```
 
 Ödeme zaman aşımı günün geri kalanında hiç görülmüyor; 16:10–16:20 diliminde 6 kez. Puan,
 Iglewicz ve Hoaglin'in değiştirilmiş z puanıdır: `0,6745 × (sayı − medyan) / MAD`.
+
+Hiçbir artış atılmaz, ama her birine bir etiket verilir. **Güçlü** bir artış, önündeki bir saate
+göre tesadüfle açıklanamaz ve kalıp logun her yanında böyle sıçramıyordur. Ötekiler **zayıftır** ve
+nedeni yazar: `yakın geçmişindeki düzeye yakın` ya da `sık yineleniyor` (uyarılarını saatte bir
+toplu yazan bir iş). `--hata-ver ani-artis` ikisini de sayar.
 
 ### Kategorik konumlar
 
@@ -793,7 +799,8 @@ src/
 ├── rapor.rs         özet ve kalıp tablosu; metin çıktısı, kontrol karakterlerinin temizlenmesi
 ├── karsilastirma.rs iki zaman aralığının karşılaştırılması
 ├── ani_artis.rs     dilimler, medyan ve MAD, değiştirilmiş z puanı, çift eşik
-├── stats.rs         binom dağılımının kuyruğu; seyrek dizilerde medyan ve MAD
+├── guven.rs         bir artışa ne kadar güvenilir: güçlü ya da zayıf, ve nedeni
+├── stats.rs         binom ve Poisson dağılımlarının kuyruğu; seyrek dizilerde medyan ve MAD
 ├── datetime.rs      tarih ve saat hesapları, saat dilimleri
 ├── json.rs          JSON çıktısı
 ├── markdown.rs      Markdown çıktısı

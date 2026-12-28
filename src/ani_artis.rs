@@ -16,6 +16,8 @@
 //! eşik kullanılır: artışı sıçrama başlatır, olağana dönüş bitirir. Böylece dakikada 5–8 kayıt
 //! yazan bir arıza, arada eşiğin altında kalan dakikalar yüzünden parçalara bölünmez.
 //!
+//! Her artışa bir güven etiketi verilir: güçlü ya da zayıf (`guven` modülü).
+//!
 //! Yalnızca WARNING ve üstündeki kayıtlar sayılır. INFO ve DEBUG kayıtları çoğu zaman trafikle
 //! birlikte gün içinde inip çıkar; tek bir olağan seviye bunu açıklayamaz ve yoğun saatlerin
 //! her dakikası sıçrama gibi görünür. Seviyeye kalıp satırının değil her kaydın kendisine
@@ -37,6 +39,7 @@ use std::io;
 
 use crate::datetime::DateTime;
 use crate::depo::Depo;
+use crate::guven::{self, Guven};
 use crate::kayit::Seviye;
 use crate::okuyucu::{OrnekIstegi, OrnekKaynagi};
 use crate::rapor::KalipAnalizi;
@@ -87,6 +90,7 @@ pub struct AniArtis {
     pub zirve_adet: usize,
     /// Zirve dilimin puanı; artışın en yüksek puanı.
     pub puan: f64,
+    pub guven: Guven,
 }
 
 /// Bütün logun ani artışları.
@@ -218,14 +222,19 @@ impl AniArtislar {
                 |adet: usize| CARPAN * (adet as f64 - olagan.median) / olagan.mad.max(EN_AZ_MAD);
             // Olağanın üstündeki dilimler: sayısı medyanı geçenler. Boş bir dilim olağanın
             // üstünde olamaz (0, medyanı geçemez); bu yüzden yalnızca dolulara bakılır.
-            let ustundekiler: Vec<&DoluDilim> = dolu
+            let ustundekiler: Vec<(usize, &DoluDilim)> = dolu
                 .iter()
-                .filter(|dilim| dilim.adet as f64 > olagan.median)
+                .enumerate()
+                .filter(|(_, dilim)| dilim.adet as f64 > olagan.median)
                 .collect();
+            let satirin_ilk_artisi = sonuc.artislar.len();
+            let mut sicramalar = Vec::new();
             // Olağanın üstündeki art arda dilimler bir gruptur: bir sonraki, bir öncekinin hemen
             // arkasındaki dilimse aynı gruba girer
-            for grup in ustundekiler.chunk_by(|onceki, sonraki| sonraki.numara == onceki.numara + 1)
+            for sirali_grup in ustundekiler
+                .chunk_by(|(_, onceki), (_, sonraki)| sonraki.numara == onceki.numara + 1)
             {
+                let grup: Vec<&DoluDilim> = sirali_grup.iter().map(|(_, dilim)| *dilim).collect();
                 // `max_by_key` eşitlikte sonuncuyu verir; ters çevrilmiş anahtarla `min_by_key`
                 // ilkini
                 let zirve = grup
@@ -238,6 +247,11 @@ impl AniArtislar {
                 }
                 let (ilk, son) = (grup[0], grup[grup.len() - 1]);
                 ornek_kayitlari.push((ilk.ilk_kayit, ilk.ilk_alt_grup));
+                sicramalar.push(guven::Sicrama {
+                    ilk: sirali_grup[0].0,
+                    son: sirali_grup[sirali_grup.len() - 1].0,
+                    fazla: zirve.adet as f64 - olagan.median,
+                });
                 sonuc.artislar.push(AniArtis {
                     satir: sira,
                     seviye: grup
@@ -259,7 +273,33 @@ impl AniArtislar {
                     zirve_bitis: dilim_basi(zirve.numara + 1),
                     zirve_adet: zirve.adet,
                     puan: puan(zirve.adet),
+                    // Etiketler satırın bütün artışları bilinince verilir
+                    guven: Guven::Guclu,
                 });
+            }
+            if sicramalar.is_empty() {
+                continue;
+            }
+            let satirin_dilimleri: Vec<guven::Dilim> = dolu
+                .iter()
+                .map(|dilim| guven::Dilim {
+                    // Log ilk dilimle başlar: fark eksi olamaz
+                    sira: usize::try_from(dilim.numara - ilk_dilim).unwrap_or(0),
+                    adet: dilim.adet,
+                })
+                .collect();
+            let etiketler = guven::etiketle(
+                dilim_dakika,
+                sonuc.dilim_sayisi,
+                &satirin_dilimleri,
+                &sicramalar,
+                |adet| puan(adet) > ESIK,
+            );
+            for (artis, guven) in sonuc.artislar[satirin_ilk_artisi..]
+                .iter_mut()
+                .zip(etiketler)
+            {
+                artis.guven = guven;
             }
         }
         let mesajlar = mesajlari_bul(&ornek_kayitlari, depo, ornekler)?;
@@ -278,6 +318,14 @@ impl AniArtislar {
                 .then(a.baslangic.cmp(&b.baslangic))
         });
         Ok(sonuc)
+    }
+
+    /// Güçlü artışların sayısı.
+    pub fn guclu_sayisi(&self) -> usize {
+        self.artislar
+            .iter()
+            .filter(|artis| artis.guven.guclu())
+            .count()
     }
 
     /// Log, olağan seviyeyi ölçmeye yetecek kadar dilim sürüyor mu?

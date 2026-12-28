@@ -274,7 +274,7 @@ fn karsilastirma_yaz(
 }
 
 /// Ani artış bölümü: başlık ve puanı en yüksek olan artışların tablosu. Zirve hücresinde zirve
-/// dilimin aralığı da yazar: `6 (16:10–16:20)`. Seviye, ilk, son ve örnek artışın
+/// dilimin aralığı da yazar: `6 (16:10–16:20)`; puan hücresinde güven: `4,0 (güçlü)`. Seviye, ilk, son ve örnek artışın
 /// kayıtlarındandır.
 fn ani_artis_yaz(
     cikti: &mut impl Write,
@@ -301,9 +301,18 @@ fn ani_artis_yaz(
             artis.zirve_adet,
             dilim_araligi(artis.zirve_baslangic, artis.zirve_bitis, gosterim)
         );
+        let puan = format!(
+            "{} ({})",
+            ondalik_kisa(artis.puan),
+            if artis.guven.guclu() {
+                lang::pick("güçlü", "strong")
+            } else {
+                lang::pick("zayıf", "weak")
+            }
+        );
         satir_yaz(
             cikti,
-            &[zirve, ondalik(artis.olagan), ondalik_kisa(artis.puan)],
+            &[zirve, ondalik(artis.olagan), puan],
             &ozet.analiz.satirlar[artis.satir],
             &Hucreler::artistan(artis),
             gosterim,
@@ -524,11 +533,11 @@ mod testler {
     fn ani_artis_tablosu() {
         // Zirve hücresinde zirve dilim de yazar; İlk ve Son artışın kayıtlarıdır
         let beklenen = r#"
-### Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1
+### Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 güçlü)
 
 | Zirve | Olağan | Puan | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---:|---|---|---|---|---|---|---|
-| 6 (16:10–16:20) | 0 | 4,0 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` |
+| 6 (16:10–16:20) | 0 | 4,0 (güçlü) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` |
 "#;
         let ani_artisli = |dakika| {
             let ayarlar = RaporAyarlari {
@@ -557,8 +566,8 @@ mod testler {
         let beklenen = r#"
 | Zirve | Olağan | Puan | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---:|---|---|---|---|---|---|---|
-| 9 (10:31–10:32) | 0 | 6,1 | ERROR | 10:30:30 | 10:32:36 | `Kuyruk dolu` |  |  |  |
-| 9 (10:45–10:46) | 2 | 4,7 | WARNING | 10:45:10 | 10:45:18 | `Yavaş istek` |  |  |  |
+| 9 (10:31–10:32) | 0 | 6,1 (güçlü) | ERROR | 10:30:30 | 10:32:36 | `Kuyruk dolu` |  |  |  |
+| 9 (10:45–10:46) | 2 | 4,7 (zayıf) | WARNING | 10:45:10 | 10:45:18 | `Yavaş istek` |  |  |  |
 
 … 1 satır daha; tümünü görmek için `--hepsi`
 "#;
@@ -631,9 +640,9 @@ mod testler {
         };
         let metin = markdown_ayarlarla(ORNEK_LOG, "ornekler/laravel.log", &ayarlar);
         assert!(metin.contains(
-            "\n### Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1\n\n| Peak | Usual | Score | Level | First | Last | Pattern | Sample | Values | Location |\n"
+            "\n### Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)\n\n| Peak | Usual | Score | Level | First | Last | Pattern | Sample | Values | Location |\n"
         ), "{metin}");
-        assert!(metin.contains("| 6 (16:10–16:20) | 0 | 4.0 | ERROR |"));
+        assert!(metin.contains("| 6 (16:10–16:20) | 0 | 4.0 (strong) | ERROR |"));
     }
 
     #[test]

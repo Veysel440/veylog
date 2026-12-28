@@ -299,6 +299,8 @@ veylog --bicim json --ani-artis 10 ornekler/laravel.log | jq '.spikes.rows[] | {
     "first": "2026-10-24 16:10:02",
     "last": "2026-10-24 16:16:02",
     "sample": "cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://api.odeme.test/v1/tahsilat",
+    "confidence": "strong",
+    "weak_reason": null,
     "peak": {
       "start": "2026-10-24 16:10:00",
       "end": "2026-10-24 16:20:00",
@@ -312,11 +314,14 @@ veylog --bicim json --ani-artis 10 ornekler/laravel.log | jq '.spikes.rows[] | {
 - `slice_minutes`, `min_level`, `min_slices`, `threshold`, `min_mad`: ayarlar ve eşikler.
 - `start`, `end`, `slices`: izlenen süre, ilk dilimin başından son dilimin sonuna. Logda kayıt
   yoksa `start` ve `end` `null`'dır.
-- `count` bütün artışların, `omitted` `--ilk` yüzünden yazılmayanların sayısıdır. `rows`,
+- `count` bütün artışların, `strong` güçlü olanların, `omitted` `--ilk` yüzünden yazılmayanların sayısıdır. `rows`,
   tablo satırının alanlarına ek olarak kalıbın olağan seviyesini (`usual`), `mad`'ını ve
   artışın kendisini (`spike`) taşır: dilim sınırları, dilim ve kayıt sayısı, artıştaki
   kayıtların en yüksek seviyesi, ilk ve son kayıt, ilk kaydın mesajı (`sample`), zirve dilim
-  ve puanı (`peak`). Satırın kendi `level`, `first`, `last` ve `sample` alanları bütün
+  ve puanı (`peak`). `confidence` artışın
+  [etiketidir](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar): `strong` ya da `weak`.
+  `weak_reason` zayıf bir artışta `recent_level` (yakın geçmişindeki düzeye yakın) ya da `repeats`
+  (sık yineleniyor), güçlüde `null`'dır. Satırın kendi `level`, `first`, `last` ve `sample` alanları bütün
   kalıbındır; artışta yalnızca WARNING ve üstündeki kayıtlar sayıldığı için ikisi farklı
   olabilir.
 
@@ -339,6 +344,9 @@ veylog --bicim json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 
 # CI adımı: logda ani artış varsa başarısız ol
 veylog --bicim json --ani-artis 5 laravel.log | jq -e '.spikes.count == 0'
+
+# Yalnızca güçlü artışlar için
+veylog --bicim json --ani-artis 5 laravel.log | jq -e '.spikes.strong == 0'
 ```
 
 ### Eski alan adları

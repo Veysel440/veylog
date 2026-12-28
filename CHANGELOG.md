@@ -8,6 +8,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Spikes are marked strong or weak. A strong one could hardly be chance given the hour before it, and
+  the pattern does not jump like that in many other parts of the log. No spike is left out, the order
+  is the same and `--fail-on spike` still counts all of them. JSON has `spikes.strong` (how many), and
+  `confidence` (`strong`, `weak`) and `weak_reason` (`recent_level`, `repeats` or null) in each
+  `spike`.
 - `--memory <file>` (`--hafiza`): remembers the error groups of earlier reports in a file and lists
   the ones seen for the first time, in every format. `--fail-on first-seen` (`--hata-ver ilk-kez`)
   exits with 3 when there is one, `--memory-read-only` leaves the file as it is. The file has

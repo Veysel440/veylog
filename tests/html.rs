@@ -573,11 +573,11 @@ fn the_spikes_have_the_measures_of_the_report() {
     assert_eq!(spikes.len(), 1);
     let found = elements(&html(&args));
     let periods = texts(&found, "td", "period");
-    assert_eq!(periods, ["6 records in 16:10–16:20"]);
+    assert_eq!(periods, ["6 records in 16:10–16:20; strong"]);
     let heading = found
         .iter()
         .find(|element| element.attribute("id") == Some("spikes-title"));
-    assert!(heading.unwrap().text.ends_with(": 1"));
+    assert!(heading.unwrap().text.ends_with(": 1 (1 strong)"));
     let row = found
         .iter()
         .rev()
