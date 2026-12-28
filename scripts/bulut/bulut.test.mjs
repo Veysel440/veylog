@@ -111,5 +111,6 @@ test("dal adı GitHub'daki sürüme çözülür, eski yerel dal kullanılmaz", (
   assert.equal(surumBul("main", sahte(main)), "yeni");
   assert.throws(() => surumBul("main", sahte(main, "2")), /gönderilmemiş/);
   assert.equal(surumBul("a1b2c3", sahte({ a1b2c3: "tam" })), "tam");
+  assert.equal(surumBul("HEAD", sahte({ "refs/remotes/origin/HEAD": "main", HEAD: "dal" })), "dal");
   assert.throws(() => surumBul("yok", sahte({})), /bilinmeyen/);
 });

@@ -210,7 +210,8 @@ function uzakDurum(id) {
 // ölçülürdü. Gönderilmemiş commit'i olan yerel bir dal reddedilir.
 export function surumBul(ref, g = git) {
   const coz = (ad) => { try { return g("rev-parse", "--verify", "-q", `${ad}^{commit}`).trim(); } catch { return null; } };
-  const [uzak, yerel] = [coz(`refs/remotes/origin/${ref}`), coz(`refs/heads/${ref}`)];
+  // `HEAD` bu dizinin commit'idir; `origin/HEAD` ise GitHub'ın varsayılan dalı
+  const [uzak, yerel] = ref === "HEAD" ? [] : [coz(`refs/remotes/origin/${ref}`), coz(`refs/heads/${ref}`)];
   if (uzak && yerel)
     iste(g("rev-list", "--count", `${uzak}..${yerel}`).trim() === "0", `${ref}: gönderilmemiş commit var, önce gönder`);
   const sha = uzak ?? coz(ref);
