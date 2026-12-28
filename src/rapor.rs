@@ -3101,7 +3101,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
         let (kayitlar, _) = crate::kayit::deneme::topla(metin);
         let maskeliler: Vec<String> = kayitlar
             .iter()
-            .map(|kayit| crate::mask::mask(&kayit.mesaj).into_owned())
+            .map(|kayit| crate::mask::mask_semantic(&kayit.mesaj, ayarlar.detect()).into_owned())
             .collect();
         let (kumeler, numaralar) = crate::drain::cluster(ayarlar, &maskeliler);
         let mut gruplar: Vec<BasvuruGrubu> = Vec::new();
@@ -4018,7 +4018,8 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
                 depo.filtre().copied(),
                 depo.saat_dilimi(),
             )
-            .bicimle(depo.satir_bicimi().clone());
+            .bicimle(depo.satir_bicimi().clone())
+            .maskeyle(depo.maskeleyici().clone());
             Ozet::hesapla(dosya.to_owned(), &mut depo, ayarlar, &mut kaynak)
         }
     }

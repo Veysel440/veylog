@@ -494,6 +494,9 @@ Gerekçe:
   - Bağlam yoğun iş yükünde maliyet yüksek: +%59 komut, +%20 peak RSS. Bu %10 bellek
     eşiğinin üstünde. Sıradan iş yüklerinde ise +%1–8 komut ve +%1–3 bellek.
 
+> **Güncelleme (27 Aralık 2026):** Aşağıdaki 1., 3. ve 5. engeller giderildi, 2. engel azaltıldı
+> (bkz. 02A raporu, §16). 4. ve 6. duruyor. Kullanıcının kararıyla ayarlar kapalı kalıyor.
+
 **Varsayılana geçiş engelleri** (hiçbiri bu pakette yapılmadı):
 
 1. 02A'nın maskeleme ayarı uyumsuzluğu (`okuyucu.rs:394`, `okuyucu.rs:699`, `rapor.rs:2510`).

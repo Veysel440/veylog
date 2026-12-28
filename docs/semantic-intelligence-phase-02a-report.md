@@ -515,6 +515,12 @@ Testle kapsanan kenar durumlar:
 
 ## 16. Riskler
 
+> **Güncelleme (27 Aralık 2026):** Maskeleme ayarı uyumsuzluğu ve `User 404 Not Found` yanlış
+> pozitifi giderildi. Bir konum 100'den fazla farklı kod alırsa artık korunmuyor. Hız maliyeti
+> azaldı ama sürüyor: ayarlar birlikte açıkken gerçekçi logda işlemci süresi yaklaşık %30 artıyor
+> (milyon kayıtta yarım saniye kadar). Kullanıcının kararıyla ayarlar kapalı kalıyor. Aşağıdaki
+> metin paketin yazıldığı günkü durumdur.
+
 - **Performans:** profil ile yapılan optimizasyondan sonra da deney kipinin maliyeti inceleme
   eşiğinin üstünde (realistic +%27, kodlu iş yükü +%51 komut; §12). Varsayılana geçiş bu
   maliyetin kabulünü ya da algılamanın yeniden tasarımını gerektiriyor.

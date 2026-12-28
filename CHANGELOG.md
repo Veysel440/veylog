@@ -141,6 +141,12 @@ All notable changes to this project are documented in this file. The format is b
   event. Measured with the Accuracy Lab (`structured_context_experiment`,
   `semantic_and_context_experiment`); the default engine, its output and the accepted baseline
   are unchanged.
+- Semantic codes and structured context, made ready to be turned on by default (they are still
+  off): a reason phrase makes only its own status a code (`Product 381 Not Found` had given every
+  product a pattern of its own); only HTTP statuses and SMTP replies in use count; an identifier
+  in a JSON event field is not an event; a position that takes more than 100 different codes is
+  variable; samples of messages with codes are found again in the file; and codes are looked for
+  only next to a number that could be one. The accuracy gains measured before stay the same.
 
 - `--tui` (`--arayuz`): browse the report with the keyboard instead of printing it, in English
   or Turkish. Search patterns, exceptions, files and functions while typing, change the order,

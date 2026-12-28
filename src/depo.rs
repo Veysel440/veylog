@@ -1320,6 +1320,12 @@ fn numara(sira: usize) -> u32 {
     u32::try_from(sira).expect("dört milyardan az farklı değer")
 }
 
+/// Testler için: mesajın varsayılan Drain ayarlarıyla maskeli hali, deponun yazacağı gibi.
+#[cfg(test)]
+pub fn varsayilan_maske(mesaj: &str) -> String {
+    crate::mask::mask_semantic(mesaj, drain::Settings::default().detect()).into_owned()
+}
+
 /// Testler için: metni okuyup varsayılan Drain ayarlarıyla depoya doldurur.
 #[cfg(test)]
 pub fn metinden(metin: &str) -> Depo {
@@ -1776,7 +1782,7 @@ mod testler {
             depo.filtre().copied(),
             depo.saat_dilimi(),
         );
-        let maskeli = crate::mask::mask(&bozuk(0)).into_owned();
+        let maskeli = varsayilan_maske(&bozuk(0));
         let istekler = [0, 1, DIZIN_ARALIGI].map(|sira| OrnekIstegi {
             sira,
             maskeli: &maskeli,
@@ -1786,6 +1792,58 @@ mod testler {
         assert!(!kaynak.degisti());
         for sira in [0, 1, DIZIN_ARALIGI] {
             assert_eq!(bulunan[&sira], bozuk(sira));
+        }
+    }
+
+    /// Kodlu mesajların örnekleri, kodlar korunsa da korunmasa da dosyadan yeniden bulunur:
+    /// yeniden okuma, deponun maskelediği gibi maskeler.
+    #[test]
+    fn kodlu_mesajlarin_ornekleri_yeniden_bulunur() {
+        let mesajlar = [
+            "HTTP request to https://api.test/v1/x returned status 404",
+            "HTTP request to https://api.test/v1/x returned status 500",
+            "SQLSTATE[HY000] [2002] Connection refused on try 7",
+            "cURL error 28: Operation timed out after 5001 milliseconds",
+            r#"203.0.113.5 "GET /api/v1/orders/15 HTTP/1.1" 404 112 4ms"#,
+            "User 404 not found",
+        ];
+        let metin: String = mesajlar
+            .iter()
+            .enumerate()
+            .map(|(i, mesaj)| format!("[2026-10-24 10:00:0{i}] local.ERROR: {mesaj}\n"))
+            .collect();
+        for (semantic_codes, structured_context) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let depo = metinden_ayarlarla(
+                &metin,
+                &drain::Settings {
+                    semantic_codes,
+                    structured_context,
+                    ..drain::Settings::default()
+                },
+            );
+            let istekler: Vec<OrnekIstegi<'_>> = depo
+                .alt_gruplar()
+                .iter()
+                .map(|alt| OrnekIstegi {
+                    sira: alt.ilk_kayit(),
+                    maskeli: depo.maskeli_mesaj(alt.maskeli()),
+                    seviye: Seviye::Error,
+                })
+                .collect();
+            let mut kaynak = okuyucu::YenidenOkuyucu::new(
+                std::io::Cursor::new(metin.as_bytes()),
+                depo.dizin().clone(),
+                None,
+                None,
+            )
+            .maskeyle(depo.maskeleyici().clone());
+            let bulunan = kaynak.mesajlar(&istekler).unwrap();
+            assert!(!kaynak.degisti(), "{semantic_codes} {structured_context}");
+            for istek in &istekler {
+                assert_eq!(bulunan[&istek.sira], mesajlar[istek.sira]);
+            }
         }
     }
 
@@ -1895,7 +1953,7 @@ mod testler {
             assert_eq!(depo.kayit_sayisi(), kayitlar.len());
             let maskeliler: Vec<String> = kayitlar
                 .iter()
-                .map(|kayit| crate::mask::mask(&kayit.mesaj).into_owned())
+                .map(|kayit| varsayilan_maske(&kayit.mesaj))
                 .collect();
             let istekler: Vec<OrnekIstegi<'_>> = kayitlar
                 .iter()

@@ -136,6 +136,24 @@ fn bench_mask(c: &mut Criterion) {
                 })
             },
         );
+        // With the structured context of Faz 02B too
+        group.bench_with_input(
+            BenchmarkId::new(name, "semantic_and_context"),
+            &messages,
+            |b, messages| {
+                let detect = semantic::Detect {
+                    codes: true,
+                    context: true,
+                };
+                b.iter(|| {
+                    let mut masked_len = 0;
+                    for (message, _) in messages {
+                        masked_len += mask::mask_semantic(black_box(message), detect).len();
+                    }
+                    masked_len
+                })
+            },
+        );
     }
     group.finish();
 }

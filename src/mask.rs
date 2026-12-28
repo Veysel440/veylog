@@ -519,7 +519,9 @@ fn mask_all<'t>(message: &'t str, detect: semantic::Detect, custom: &[CustomMask
     if signs & NUMBER == 0 {
         return result;
     }
-    let codes = if detect.any() {
+    let codes = if detect.any()
+        && Numbers::new(&result).any(|number| semantic::could_be_code(&result, &number))
+    {
         semantic::find_with(&result, detect)
     } else {
         Vec::new()
@@ -1357,6 +1359,104 @@ mod tests {
             ),
             "Client error: `POST <URL>` resulted in a `404 Not Found` response"
         );
+    }
+
+    /// The quick look at the numbers (`semantic::could_be_code`) skips no code: the result is the
+    /// same as looking for codes in every message.
+    #[test]
+    fn looking_for_codes_only_near_candidates_changes_nothing() {
+        const PIECES: [&str; 60] = [
+            "status",
+            "Status-Code",
+            "statuſ",
+            "ſtatus",
+            "code",
+            "HTTP",
+            "HTTP/1.1",
+            "HTTP/2",
+            "http",
+            "request",
+            "SQLSTATE",
+            "SQLSTATE[",
+            "SQLSTATE[HY000]",
+            "SQLSTATE[23000]",
+            "HY000",
+            "23000",
+            "Integrity constraint violation",
+            "General error",
+            "ERROR",
+            "error",
+            "cURL error",
+            "[curl",
+            "curl_errno",
+            "curlerrno",
+            "smtp",
+            "SMTP",
+            "mailer",
+            "reply",
+            "response",
+            "404",
+            "500",
+            "28",
+            "1062",
+            "550",
+            "5.1.1",
+            "4.7.0",
+            "250",
+            "381",
+            "9",
+            "Not Found",
+            "Bad Gateway",
+            "OK",
+            "Created",
+            "\"GET /x HTTP/1.1\"",
+            "\"status\"",
+            "\"error_code\"",
+            "\"event\"",
+            ":",
+            "=",
+            "\"",
+            "'",
+            "`",
+            "(",
+            ")",
+            "[",
+            "]",
+            "-",
+            "\u{a0}",
+            "\u{b}",
+            "İ",
+        ];
+        const GLUE: [&str; 8] = [" ", " ", " ", "", "", ": ", "  ", "\u{2003}"];
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as usize % limit
+        };
+        let detect = semantic::Detect {
+            codes: true,
+            context: true,
+        };
+        let mut kept = 0;
+        for _ in 0..60_000 {
+            let message: String = (0..1 + next(8))
+                .flat_map(|_| [PIECES[next(60)], GLUE[next(8)]])
+                .collect();
+            let text = apply(Cow::Borrowed(&message), signs(&message));
+            let codes = semantic::find_with(&text, detect);
+            for number in Numbers::new(&text) {
+                if codes.iter().any(|code| code.span == number) {
+                    kept += 1;
+                    assert!(
+                        semantic::could_be_code(&text, &number),
+                        "{text:?} {number:?}"
+                    );
+                }
+            }
+        }
+        assert!(kept > 5_000, "{kept}");
     }
 
     /// Numbers that are not codes are masked with semantic codes on too.

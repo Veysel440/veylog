@@ -174,6 +174,39 @@ fn codes_survive_the_second_pass() {
     assert_ne!(assignment[0], assignment[150]);
 }
 
+/// Where more than `max_children` values stand in the place of a code, they are values, not codes:
+/// one pattern, as without the setting, and not one for every value. Real codes at another
+/// position of the same messages stay apart.
+#[test]
+fn a_position_with_countless_codes_is_not_guarded() {
+    let settings = Settings {
+        structured_context: true,
+        ..semantic()
+    };
+    let owned: Vec<String> = (0..400)
+        .map(|i| {
+            let status = if i % 2 == 0 { 404 } else { 500 };
+            format!(
+                r#"HTTP {status} from hook {{"event": "{}", "n": 7}}"#,
+                super_name(i)
+            )
+        })
+        .collect();
+    let messages: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let (assignment, patterns) = run(&settings, &messages);
+    assert_eq!(
+        patterns,
+        [
+            r#"HTTP 404 from hook {"event": <*> "n": <NUM>}"#,
+            r#"HTTP 500 from hook {"event": <*> "n": <NUM>}"#,
+        ]
+    );
+    assert!(assignment.iter().enumerate().all(|(i, &c)| c == i % 2));
+    // Up to `max_children` of them are events
+    let (_, patterns) = run(&settings, &messages[..60]);
+    assert_eq!(patterns.len(), 60);
+}
+
 /// In a full leaf the messages that resemble no cluster go to an overflow cluster; with semantic
 /// codes, to the overflow cluster of their own codes.
 #[test]

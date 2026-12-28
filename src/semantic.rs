@@ -17,11 +17,11 @@
 //!
 //! | Kind | Context | Valid values |
 //! |---|---|---|
-//! | `HttpStatus` | `status code N`, `HTTP N`, `HTTP/1.1 N`, `HTTP status N`; `status N` in a message about HTTP (`http`, `request`, `response`, `api`, `endpoint`, `webhook`, `url`); `N Not Found` and the other reason phrases | 100–599 |
+//! | `HttpStatus` | `status code N`, `HTTP N`, `HTTP/1.1 N`, `HTTP status N`; `status N` in a message about HTTP (`http`, `request`, `response`, `api`, `endpoint`, `webhook`, `url`); a status with its own reason phrase (`502 Bad Gateway`), which for phrases other things have too (`404 Not Found`, `201 Created`) must stand on its own or be in a message about HTTP | the statuses in use |
 //! | `SqlState` | `SQLSTATE[X]`, `SQLSTATE X`, MySQL's `ERROR 1045 (X)` | five characters `0-9A-Z`: `23000`, `HY000`, `42P01` |
 //! | `DriverCode` | right after a SQLSTATE: `SQLSTATE[X]: Text: N`, `SQLSTATE[X] [N]`, `SQLSTATE[X] (N)`, `SQLSTATE[X] code N`; MySQL's `ERROR N (X)` | 1–5 digits |
 //! | `CurlError` | `cURL error N`, `[curl N]`, `curl_errno N` | 1–99 |
-//! | `SmtpStatus` | in a message about mail (`smtp`, `mailer`, `mail server`): `code N`, `code "N"`, `SMTP N`, `SMTP error N`, `N X.Y.Z` (with the enhanced status code, which is a `SmtpStatus` too) | 200–599 |
+//! | `SmtpStatus` | in a message about mail (`smtp`, `mailer`, `mail server`): `code N`, `code "N"`, `SMTP N`, `SMTP error N`, `N X.Y.Z` (with the enhanced status code, which is a `SmtpStatus` too) | the reply codes in use |
 //!
 //! A code must end at a word boundary and must not go on as a decimal (`status 404.5` is not a
 //! code). When two rules find overlapping text, the rule higher in the table above the HTTP rules
@@ -35,9 +35,9 @@
 //! it still matches at the ASCII word boundary.
 
 use std::ops::Range;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
-use regex::{Regex, RegexSet};
+use regex::Regex;
 
 /// The kind of a semantic code. Two codes of different kinds are never the same code, even with
 /// the same value (an HTTP 500 and an SMTP 500).
@@ -99,9 +99,22 @@ impl Code {
 struct Rule {
     kind: CodeKind,
     pattern: &'static str,
+    /// Every match has one of these: a message without them is not searched, and a rule no
+    /// message needs is never compiled. A word in lower case stands for letters of any case, one
+    /// with an upper case letter is looked for as it is.
+    words: &'static [&'static str],
     take: Take,
     context: Option<Context>,
     valid: fn(&str) -> bool,
+    /// `pattern`, compiled on first use.
+    regex: OnceLock<Regex>,
+}
+
+impl Rule {
+    fn regex(&self) -> &Regex {
+        self.regex
+            .get_or_init(|| Regex::new(self.pattern).expect("valid pattern"))
+    }
 }
 
 /// Where the code is in a match of its rule's pattern. Every pattern has the code in a fixed
@@ -178,12 +191,22 @@ static MAIL_CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?-u:\b)(?:smtp|mailer|mail\s+server)(?-u:\b)").expect("valid pattern")
 });
 
+/// A status that exists: the ones registered with IANA, and those of Laravel (419), nginx
+/// (444, 494–499) and Cloudflare (520–530). A number that only stands where a status could
+/// (`HTTP 381 items synced`) is a value.
 fn http_status(value: &str) -> bool {
-    value.parse::<u16>().is_ok_and(|v| (100..=599).contains(&v))
+    value.parse::<u16>().is_ok_and(|v| {
+        matches!(v, 100..=103 | 200..=208 | 226 | 300..=308 | 400..=426 | 428 | 429 | 431 | 444
+            | 451 | 494..=499 | 500..=508 | 510 | 511 | 520..=527 | 530)
+    })
 }
 
+/// A reply code of SMTP and its extensions.
 fn smtp_status(value: &str) -> bool {
-    value.parse::<u16>().is_ok_and(|v| (200..=599).contains(&v))
+    value.parse::<u16>().is_ok_and(|v| {
+        matches!(v, 211 | 214 | 220 | 221 | 235 | 250..=253 | 334 | 354 | 421 | 432 | 450..=455
+            | 458 | 459 | 500..=504 | 521 | 523 | 530 | 534 | 535 | 538 | 541 | 550..=556)
+    })
 }
 
 fn smtp_enhanced(value: &str) -> bool {
@@ -206,145 +229,255 @@ fn curl_error(value: &str) -> bool {
 }
 
 /// In order of precedence: when two rules find overlapping text, the earlier one wins.
-static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    vec![
-        // Mail first: `SMTP status 500` and `Expected response code "250"` are SMTP codes
-        Rule {
-            kind: CodeKind::SmtpStatus,
-            pattern: r#"(?:^|[\s"'(:\[])([2-5][0-9]{2})[\s-]([245]\.[0-9]{1,3}\.[0-9]{1,3})(?-u:\b)"#,
-            take: Take::FirstDigits(3),
-            context: Some(Context::Mail),
-            valid: smtp_status,
-        },
-        Rule {
-            kind: CodeKind::SmtpStatus,
-            pattern: r#"(?:^|[\s"'(:\[])[2-5][0-9]{2}[\s-]([245]\.[0-9]{1,3}\.[0-9]{1,3})(?-u:\b)"#,
-            take: Take::LastDigitsAndDots,
-            context: Some(Context::Mail),
-            valid: smtp_enhanced,
-        },
-        Rule {
-            kind: CodeKind::SmtpStatus,
-            pattern: r#"(?i)(?-u:\b)code[:=]?\s+"?([0-9]{3})(?-u:\b)"#,
-            take: Take::Last(3),
-            context: Some(Context::Mail),
-            valid: smtp_status,
-        },
-        Rule {
-            kind: CodeKind::SmtpStatus,
-            pattern: r"(?i)(?-u:\b)smtp(?:\s+(?:error|status|code|reply|response))?[:=]?\s+([0-9]{3})(?-u:\b)",
-            take: Take::Last(3),
-            context: None,
-            valid: smtp_status,
-        },
-        Rule {
-            kind: CodeKind::SqlState,
-            pattern: r"SQLSTATE\[([0-9A-Z]{5})\]",
-            take: Take::BeforeLast(5),
-            context: None,
-            valid: sql_state,
-        },
-        Rule {
-            kind: CodeKind::SqlState,
-            pattern: r"(?-u:\b)SQLSTATE[:=]?\s+([0-9A-Z]{5})(?-u:\b)",
-            take: Take::Last(5),
-            context: None,
-            valid: sql_state,
-        },
-        Rule {
-            kind: CodeKind::SqlState,
-            pattern: r"(?-u:\b)ERROR\s+[0-9]{4}\s+\(([0-9A-Z]{5})\)",
-            take: Take::BeforeLast(5),
-            context: None,
-            valid: sql_state,
-        },
-        Rule {
-            kind: CodeKind::DriverCode,
-            // `SQLSTATE[23000]: Integrity constraint violation: 1062`, `SQLSTATE[HY000]: General error: 1205`
-            pattern: r"SQLSTATE\[[0-9A-Z]{5}\]:\s[^:\[\]]{1,80}?:\s([0-9]{1,5})(?-u:\b)",
-            take: Take::LastDigits,
-            context: None,
-            valid: driver_code,
-        },
-        Rule {
-            kind: CodeKind::DriverCode,
-            // `SQLSTATE[HY000] [2002]`, `SQLSTATE[40001] (1213)`: two alternative groups
-            pattern: r"SQLSTATE\[[0-9A-Z]{5}\]\s+(?:\[([0-9]{1,5})\]|\(([0-9]{1,5})\))",
-            take: Take::DigitsBeforeLast,
-            context: None,
-            valid: driver_code,
-        },
-        Rule {
-            kind: CodeKind::DriverCode,
-            // `SQLSTATE[23000] code 1062`
-            pattern: r"(?i)SQLSTATE\[[0-9A-Z]{5}\]\s+(?:error\s+)?code[:=]?\s+([0-9]{1,5})(?-u:\b)",
-            take: Take::LastDigits,
-            context: None,
-            valid: driver_code,
-        },
-        Rule {
-            kind: CodeKind::DriverCode,
-            pattern: r"(?-u:\b)ERROR\s+([0-9]{4})\s+\([0-9A-Z]{5}\)",
-            take: Take::FirstDigits(4),
-            context: None,
-            valid: driver_code,
-        },
-        Rule {
-            kind: CodeKind::CurlError,
-            pattern: r"(?i)(?-u:\b)curl\s+error\s+([0-9]{1,3})(?-u:\b)",
-            take: Take::LastDigits,
-            context: None,
-            valid: curl_error,
-        },
-        Rule {
-            kind: CodeKind::CurlError,
-            pattern: r"(?i)\[curl\s+([0-9]{1,3})\]",
-            take: Take::DigitsBeforeLast,
-            context: None,
-            valid: curl_error,
-        },
-        Rule {
-            kind: CodeKind::CurlError,
-            pattern: r"(?i)(?-u:\b)curl_?errno[:=]?\s*([0-9]{1,3})(?-u:\b)",
-            take: Take::LastDigits,
-            context: None,
-            valid: curl_error,
-        },
-        Rule {
-            kind: CodeKind::HttpStatus,
-            pattern: r#"(?i)(?-u:\b)status[ _-]?code[:=]?\s*"?([0-9]{3})(?-u:\b)"#,
-            take: Take::Last(3),
-            context: None,
-            valid: http_status,
-        },
-        Rule {
-            kind: CodeKind::HttpStatus,
-            pattern: r"(?-u:\b)HTTP(?:/[0-9](?:\.[0-9])?)?\s+(?:status\s+)?([0-9]{3})(?-u:\b)",
-            take: Take::Last(3),
-            context: None,
-            valid: http_status,
-        },
-        Rule {
-            kind: CodeKind::HttpStatus,
-            pattern: r"(?i)(?-u:\b)status[:=]?\s+([0-9]{3})(?-u:\b)",
-            take: Take::Last(3),
-            context: Some(Context::Http),
-            valid: http_status,
-        },
-        Rule {
-            kind: CodeKind::HttpStatus,
-            // `404 Not Found` (case-sensitive: `User 404 not found` is not a status)
-            pattern: r"(?-u:\b)([1-5][0-9]{2})\s+(?:Continue|OK|Created|Accepted|No Content|Moved Permanently|Found|See Other|Not Modified|Bad Request|Unauthorized|Payment Required|Forbidden|Not Found|Method Not Allowed|Not Acceptable|Request Timeout|Conflict|Gone|Payload Too Large|Unprocessable (?:Entity|Content)|Too Many Requests|Internal Server Error|Not Implemented|Bad Gateway|Service Unavailable|Gateway Time-?out)(?-u:\b)",
-            take: Take::FirstDigits(3),
-            context: None,
-            valid: http_status,
-        },
-    ]
-});
+static RULES: [Rule; 20] = [
+    // Mail first: `SMTP status 500` and `Expected response code "250"` are SMTP codes
+    Rule {
+        kind: CodeKind::SmtpStatus,
+        pattern: r#"(?:^|[\s"'(:\[])([2-5][0-9]{2})[\s-]([245]\.[0-9]{1,3}\.[0-9]{1,3})(?-u:\b)"#,
+        words: &["2.", "4.", "5."],
+        take: Take::FirstDigits(3),
+        context: Some(Context::Mail),
+        valid: smtp_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::SmtpStatus,
+        pattern: r#"(?:^|[\s"'(:\[])[2-5][0-9]{2}[\s-]([245]\.[0-9]{1,3}\.[0-9]{1,3})(?-u:\b)"#,
+        words: &["2.", "4.", "5."],
+        take: Take::LastDigitsAndDots,
+        context: Some(Context::Mail),
+        valid: smtp_enhanced,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::SmtpStatus,
+        pattern: r#"(?i)(?-u:\b)code[:=]?\s+"?([0-9]{3})(?-u:\b)"#,
+        words: &["code"],
+        take: Take::Last(3),
+        context: Some(Context::Mail),
+        valid: smtp_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::SmtpStatus,
+        pattern: r"(?i)(?-u:\b)smtp(?:\s+(?:error|status|code|reply|response))?[:=]?\s+([0-9]{3})(?-u:\b)",
+        words: &["smtp"],
+        take: Take::Last(3),
+        context: None,
+        valid: smtp_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::SqlState,
+        pattern: r"SQLSTATE\[([0-9A-Z]{5})\]",
+        words: &["SQLSTATE["],
+        take: Take::BeforeLast(5),
+        context: None,
+        valid: sql_state,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::SqlState,
+        pattern: r"(?-u:\b)SQLSTATE[:=]?\s+([0-9A-Z]{5})(?-u:\b)",
+        words: &[
+            "SQLSTATE ",
+            "SQLSTATE:",
+            "SQLSTATE=",
+            "SQLSTATE\t",
+            "SQLSTATE\n",
+            "SQLSTATE\r",
+            "SQLSTATE\x0b",
+            "SQLSTATE\x0c",
+        ],
+        take: Take::Last(5),
+        context: None,
+        valid: sql_state,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::SqlState,
+        pattern: r"(?-u:\b)ERROR\s+[0-9]{4}\s+\(([0-9A-Z]{5})\)",
+        words: &["ERROR"],
+        take: Take::BeforeLast(5),
+        context: None,
+        valid: sql_state,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::DriverCode,
+        // `SQLSTATE[23000]: Integrity constraint violation: 1062`, `SQLSTATE[HY000]: General error: 1205`
+        pattern: r"SQLSTATE\[[0-9A-Z]{5}\]:\s[^:\[\]]{1,80}?:\s([0-9]{1,5})(?-u:\b)",
+        words: &["SQLSTATE["],
+        take: Take::LastDigits,
+        context: None,
+        valid: driver_code,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::DriverCode,
+        // `SQLSTATE[HY000] [2002]`, `SQLSTATE[40001] (1213)`: two alternative groups
+        pattern: r"SQLSTATE\[[0-9A-Z]{5}\]\s+(?:\[([0-9]{1,5})\]|\(([0-9]{1,5})\))",
+        words: &["SQLSTATE["],
+        take: Take::DigitsBeforeLast,
+        context: None,
+        valid: driver_code,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::DriverCode,
+        // `SQLSTATE[23000] code 1062`
+        pattern: r"(?i)SQLSTATE\[[0-9A-Z]{5}\]\s+(?:error\s+)?code[:=]?\s+([0-9]{1,5})(?-u:\b)",
+        words: &["code"],
+        take: Take::LastDigits,
+        context: None,
+        valid: driver_code,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::DriverCode,
+        pattern: r"(?-u:\b)ERROR\s+([0-9]{4})\s+\([0-9A-Z]{5}\)",
+        words: &["ERROR"],
+        take: Take::FirstDigits(4),
+        context: None,
+        valid: driver_code,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::CurlError,
+        pattern: r"(?i)(?-u:\b)curl\s+error\s+([0-9]{1,3})(?-u:\b)",
+        words: &["curl"],
+        take: Take::LastDigits,
+        context: None,
+        valid: curl_error,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::CurlError,
+        pattern: r"(?i)\[curl\s+([0-9]{1,3})\]",
+        words: &["[curl"],
+        take: Take::DigitsBeforeLast,
+        context: None,
+        valid: curl_error,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::CurlError,
+        pattern: r"(?i)(?-u:\b)curl_?errno[:=]?\s*([0-9]{1,3})(?-u:\b)",
+        words: &["curl"],
+        take: Take::LastDigits,
+        context: None,
+        valid: curl_error,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::HttpStatus,
+        pattern: r#"(?i)(?-u:\b)status[ _-]?code[:=]?\s*"?([0-9]{3})(?-u:\b)"#,
+        words: &["code"],
+        take: Take::Last(3),
+        context: None,
+        valid: http_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::HttpStatus,
+        pattern: r"(?-u:\b)HTTP(?:/[0-9](?:\.[0-9])?)?\s+(?:status\s+)?([0-9]{3})(?-u:\b)",
+        words: &["HTTP"],
+        take: Take::Last(3),
+        context: None,
+        valid: http_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::HttpStatus,
+        pattern: r"(?i)(?-u:\b)status[:=]?\s+([0-9]{3})(?-u:\b)",
+        words: &["status"],
+        take: Take::Last(3),
+        context: Some(Context::Http),
+        valid: http_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::HttpStatus,
+        // `502 Bad Gateway`: a reason phrase only HTTP uses, after its own status. Without the
+        // status, `Product 381 Not Found` would be an HTTP 381, and every product its own
+        // pattern
+        pattern: r"(?-u:\b)(?:(204)\s+No Content|(301)\s+Moved Permanently|(303)\s+See Other|(304)\s+Not Modified|(400)\s+Bad Request|(402)\s+Payment Required|(405)\s+Method Not Allowed|(406)\s+Not Acceptable|(408)\s+Request Timeout|(413)\s+Payload Too Large|(422)\s+Unprocessable (?:Entity|Content)|(429)\s+Too Many Requests|(500)\s+Internal Server Error|(501)\s+Not Implemented|(502)\s+Bad Gateway|(503)\s+Service Unavailable|(504)\s+Gateway Time-?out)(?-u:\b)",
+        words: &[
+            "No Content",
+            "Moved",
+            "See Other",
+            "Not Modified",
+            "Bad ",
+            "Payment",
+            "Not A",
+            "Request Timeout",
+            "Large",
+            "Unprocessable",
+            "Many",
+            "Server Error",
+            "Not Implemented",
+            "Unavailable",
+            "Gateway",
+        ],
+        take: Take::FirstDigits(3),
+        context: None,
+        valid: http_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::HttpStatus,
+        // `404 Not Found`: other things are found and created too (`User 404 Not Found`), so
+        // these phrases need a message about HTTP...
+        pattern: r"(?-u:\b)(?:(100)\s+Continue|(200)\s+OK|(201)\s+Created|(202)\s+Accepted|(302)\s+Found|(401)\s+Unauthorized|(403)\s+Forbidden|(404)\s+Not Found|(409)\s+Conflict|(410)\s+Gone)(?-u:\b)",
+        words: &[
+            "Continue",
+            "OK",
+            "Created",
+            "Accepted",
+            "Found",
+            "Unauthorized",
+            "Forbidden",
+            "Conflict",
+            "Gone",
+        ],
+        take: Take::FirstDigits(3),
+        context: Some(Context::Http),
+        valid: http_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::HttpStatus,
+        // ...or to stand on their own: at the start, in quotes, after a colon
+        pattern: r#"(?:^|["'`(\[:=]\s?)(?:(100)\s+Continue|(200)\s+OK|(201)\s+Created|(202)\s+Accepted|(302)\s+Found|(401)\s+Unauthorized|(403)\s+Forbidden|(404)\s+Not Found|(409)\s+Conflict|(410)\s+Gone)(?-u:\b)"#,
+        words: &[
+            "Continue",
+            "OK",
+            "Created",
+            "Accepted",
+            "Found",
+            "Unauthorized",
+            "Forbidden",
+            "Conflict",
+            "Gone",
+        ],
+        take: Take::FirstDigits(3),
+        context: None,
+        valid: http_status,
+        regex: OnceLock::new(),
+    },
+];
 
-/// Any value: the pattern says all there is to check.
-fn any_value(_: &str) -> bool {
-    true
+/// Does the value name an event, not one occurrence of it? An identifier has digits
+/// (`"event": "evt_1NabXy42"`, `"type": "order_381"`); kept, it would give every record a pattern
+/// of its own. A name has two at most (`oauth2`, `s3`), and then not letters of both cases, as
+/// random text has. `value` has its quotes.
+fn event_name(value: &str) -> bool {
+    let count = |of: fn(&u8) -> bool| value.bytes().filter(of).count();
+    match count(u8::is_ascii_digit) {
+        0 => true,
+        1 | 2 => count(u8::is_ascii_lowercase) == 0 || count(u8::is_ascii_uppercase) == 0,
+        _ => false,
+    }
 }
 
 /// The rules of the structured context (Faz 02B), in order of precedence. They come after the
@@ -356,44 +489,46 @@ fn any_value(_: &str) -> bool {
 /// so they never look inside it. The name of a key alone does not make a value an identity: the
 /// value must also look like a name (letters first, at most 64 characters) or, for `status` and
 /// `error_code`, like a code (1–5 digits).
-static CONTEXT_RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    vec![
-        Rule {
-            kind: CodeKind::HttpStatus,
-            // An access log line: `"GET /api/v1/orders/15 HTTP/1.1" 200 1532`. The status comes
-            // right after the request in quotes; the protocol version is not a code. The version
-            // is looked for both as written and masked (`HTTP/<NUM>`): the Drain guard looks for
-            // the codes in the masked message (`drain::Clusterer::token_codes`)
-            pattern: r#""(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) [^"\s]+ HTTP/(?:[0-9](?:\.[0-9])?|<NUM>)" ([1-5][0-9]{2})(?-u:\b)"#,
-            take: Take::Last(3),
-            context: None,
-            valid: http_status,
-        },
-        Rule {
-            kind: CodeKind::ContextField,
-            pattern: r#""(?:event|action|rule|type|status|error_code)"\s*:\s+("[A-Za-z][A-Za-z0-9_.:-]{0,63}")"#,
-            take: Take::LastQuoted,
-            context: None,
-            valid: any_value,
-        },
-        Rule {
-            kind: CodeKind::ContextField,
-            pattern: r#""(?:status|error_code)"\s*:\s+([0-9]{1,5})(?-u:\b)"#,
-            take: Take::LastDigits,
-            context: None,
-            valid: driver_code,
-        },
-    ]
-});
-
-struct Compiled {
-    /// Every rule needs one of these words (or a reason phrase): most messages have none, and
-    /// a search for literals is much faster than the set of all the patterns.
-    prefilter: Regex,
-    /// All the patterns at once: which rules can match at all (one pass over the text).
-    set: RegexSet,
-    patterns: Vec<Regex>,
-}
+static CONTEXT_RULES: [Rule; 3] = [
+    Rule {
+        kind: CodeKind::HttpStatus,
+        // An access log line: `"GET /api/v1/orders/15 HTTP/1.1" 200 1532`. The status comes
+        // right after the request in quotes; the protocol version is not a code. The version
+        // is looked for both as written and masked (`HTTP/<NUM>`): the Drain guard looks for
+        // the codes in the masked message (`drain::Clusterer::token_codes`)
+        pattern: r#""(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) [^"\s]+ HTTP/(?:[0-9](?:\.[0-9])?|<NUM>)" ([1-5][0-9]{2})(?-u:\b)"#,
+        words: &["HTTP/"],
+        take: Take::Last(3),
+        context: None,
+        valid: http_status,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::ContextField,
+        pattern: r#""(?:event|action|rule|type|status|error_code)"\s*:\s+("[A-Za-z][A-Za-z0-9_.:-]{0,63}")"#,
+        words: &[
+            "event\"",
+            "action\"",
+            "rule\"",
+            "type\"",
+            "status\"",
+            "error_code\"",
+        ],
+        take: Take::LastQuoted,
+        context: None,
+        valid: event_name,
+        regex: OnceLock::new(),
+    },
+    Rule {
+        kind: CodeKind::ContextField,
+        pattern: r#""(?:status|error_code)"\s*:\s+([0-9]{1,5})(?-u:\b)"#,
+        words: &["status\"", "error_code\""],
+        take: Take::LastDigits,
+        context: None,
+        valid: driver_code,
+        regex: OnceLock::new(),
+    },
+];
 
 /// Whether the message has each context: looked up once, the first time a rule needs it.
 #[derive(Default)]
@@ -412,42 +547,139 @@ impl Contexts {
     }
 }
 
-static CONTEXT_COMPILED: LazyLock<Compiled> = LazyLock::new(|| {
-    let sources: Vec<&str> = CONTEXT_RULES.iter().map(|r| r.pattern).collect();
-    Compiled {
-        prefilter: Regex::new(r#"HTTP/|"(?:event|action|rule|type|status|error_code)""#)
-            .expect("valid pattern"),
-        set: RegexSet::new(&sources).expect("valid patterns"),
-        patterns: sources
-            .iter()
-            .map(|p| Regex::new(p).expect("valid pattern"))
-            .collect(),
-    }
-});
+/// Does the word stand for letters of any case (`Rule::words`)?
+fn any_case(word: &[u8]) -> bool {
+    !word.iter().any(u8::is_ascii_uppercase)
+}
 
-static COMPILED: LazyLock<Compiled> = LazyLock::new(|| {
-    let sources: Vec<&str> = RULES.iter().map(|r| r.pattern).collect();
-    Compiled {
-        prefilter: Regex::new(
-            "(?i:sqlstate|curl|smtp|mail|status|http|error)|Continue|OK|Created|Accepted|\
-             Content|Moved|Found|See Other|Modified|Request|Unauthorized|Required|Forbidden|\
-             Allowed|Acceptable|Timeout|Conflict|Gone|Large|Unprocessable|Many|Server|\
-             Implemented|Gateway|Unavailable",
-        )
-        .expect("valid pattern"),
-        set: RegexSet::new(&sources).expect("valid patterns"),
-        patterns: sources
+/// The words of a list of rules (`Rule::words`), looked for all at once.
+struct Words {
+    /// First byte, in either case → the words that start with it, each with its bit.
+    by_first: [Vec<(&'static [u8], u64)>; 256],
+    /// The bits of each rule's words.
+    of_rule: Vec<u64>,
+}
+
+impl Words {
+    fn new(rules: &'static [Rule]) -> Self {
+        let mut all: Vec<&'static str> = Vec::new();
+        let mut by_first = [const { Vec::new() }; 256];
+        let of_rule = rules
             .iter()
-            .map(|p| Regex::new(p).expect("valid pattern"))
-            .collect(),
+            .map(|rule| {
+                rule.words.iter().fold(0, |bits, &word| {
+                    let index = all.iter().position(|w| *w == word).unwrap_or_else(|| {
+                        assert!(all.len() < 64, "a bit for every word");
+                        let entry = (word.as_bytes(), 1 << all.len());
+                        let first = word.as_bytes()[0];
+                        by_first[usize::from(first)].push(entry);
+                        if any_case(word.as_bytes()) {
+                            by_first[usize::from(first.to_ascii_uppercase())].push(entry);
+                        }
+                        all.push(word);
+                        all.len() - 1
+                    });
+                    bits | 1 << index
+                })
+            })
+            .collect();
+        Words { by_first, of_rule }
     }
-});
+
+    /// The bits of the words in `text`. Without case the patterns also match two letters that are
+    /// not ASCII, `ſ` (s) and the Kelvin sign (k), and spaces can be Unicode ones: a text with any
+    /// of them has every word.
+    fn found_in(&self, text: &str) -> u64 {
+        let bytes = text.as_bytes();
+        let mut found = 0;
+        for (i, &byte) in bytes.iter().enumerate() {
+            for &(word, bit) in &self.by_first[usize::from(byte)] {
+                if found & bit == 0
+                    && bytes.get(i..i + word.len()).is_some_and(|there| {
+                        there == word || any_case(word) && there.eq_ignore_ascii_case(word)
+                    })
+                {
+                    found |= bit;
+                }
+            }
+            if byte >= 0xc2
+                && text[i..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_whitespace() || matches!(c, 'ſ' | '\u{212a}'))
+            {
+                return u64::MAX;
+            }
+        }
+        found
+    }
+}
+
+static CODE_WORDS: LazyLock<Words> = LazyLock::new(|| Words::new(&RULES));
+static CONTEXT_WORDS: LazyLock<Words> = LazyLock::new(|| Words::new(&CONTEXT_RULES));
 
 /// Does the code at `span` end the number? A decimal part after it (`404.5`) means it is not a
 /// code.
 fn ends_cleanly(text: &str, span: &Range<usize>) -> bool {
     let rest = &text.as_bytes()[span.end..];
     !(rest.first() == Some(&b'.') && rest.get(1).is_some_and(u8::is_ascii_digit))
+}
+
+/// Could the number at `span` be a code of any rule? Masking asks this first, and looks for codes
+/// only if one of the numbers could be: a look at the neighbors costs far less than the patterns,
+/// and most numbers are next to nothing a rule knows. It may say yes to a number that is not a
+/// code, never no to one that is; the rules with a number are, by what is around it:
+///
+/// - after one of `WORDS` (`status: 404`, `"error_code": 12`, `SQLSTATE[23000]`);
+/// - after another number or a bracket (`HTTP/1.1 404`, `ERROR 1045 (28000)`, `SQLSTATE[HY000] [2002]`);
+/// - after a colon in a message with a SQLSTATE (`SQLSTATE[23000]: Integrity...: 1062`);
+/// - before a reason phrase (`404 Not Found`) or an enhanced SMTP code (`550 5.1.1`).
+///
+/// The patterns match Unicode spaces and, without case, a few letters that are not ASCII: next to
+/// a byte that is not ASCII the answer is yes.
+pub fn could_be_code(text: &str, span: &Range<usize>) -> bool {
+    const WORDS: [&[u8]; 10] = [
+        b"code",
+        b"status",
+        b"http",
+        b"error",
+        b"errno",
+        b"curl",
+        b"smtp",
+        b"sqlstate",
+        b"reply",
+        b"response",
+    ];
+    let bytes = text.as_bytes();
+    let (before, after) = (&bytes[..span.start], &bytes[span.end..]);
+    match after {
+        [b, ..] if !b.is_ascii() => return true,
+        [b'-', b'2' | b'4' | b'5', ..] => return true,
+        [b, rest @ ..] if b.is_ascii_whitespace() || *b == b'\x0b' => {
+            let next = rest
+                .iter()
+                .find(|b| !(b.is_ascii_whitespace() || **b == b'\x0b'));
+            if next.is_some_and(|b| b.is_ascii_uppercase() || b"245".contains(b) || !b.is_ascii()) {
+                return true;
+            }
+        }
+        _ => {}
+    }
+    let mut colon = false;
+    let Some(last) = before.iter().rposition(|&b| {
+        colon |= b == b':';
+        !(b.is_ascii_whitespace() || b"\x0b:=\"'`([-".contains(&b))
+    }) else {
+        return false;
+    };
+    if matches!(before[last], b'0'..=b'9' | b']' | b')') || (colon && text.contains("SQLSTATE")) {
+        return true;
+    }
+    let word = &before[last.saturating_sub(7)..=last];
+    !word.is_ascii()
+        || WORDS.iter().any(|name| {
+            word.len() >= name.len() && word[word.len() - name.len()..].eq_ignore_ascii_case(name)
+        })
 }
 
 /// The semantic codes in `text`, ordered by place; they do not overlap (`find_with` for the
@@ -462,35 +694,34 @@ pub fn find(text: &str) -> Vec<Code> {
 pub fn find_with(text: &str, detect: Detect) -> Vec<Code> {
     let mut codes: Vec<Code> = Vec::new();
     if detect.codes {
-        search(text, &COMPILED, &RULES, &mut codes);
+        search(text, &RULES, &CODE_WORDS, &mut codes);
     }
     if detect.context {
-        search(text, &CONTEXT_COMPILED, &CONTEXT_RULES, &mut codes);
+        search(text, &CONTEXT_RULES, &CONTEXT_WORDS, &mut codes);
     }
     codes.sort_by_key(|code| code.span.start);
     codes
 }
 
 /// Adds the codes the rules find in `text` to `codes`, skipping any that overlaps one already
-/// there. `compiled`: the rules' patterns.
-fn search(text: &str, compiled: &Compiled, rules: &[Rule], codes: &mut Vec<Code>) {
-    if !compiled.prefilter.is_match(text) {
-        return;
-    }
-    let matched = compiled.set.matches(text);
-    if !matched.matched_any() {
+/// there. `words`: the rules' words.
+fn search(text: &str, rules: &[Rule], words: &Words, codes: &mut Vec<Code>) {
+    let found = words.found_in(text);
+    if found == 0 {
         return;
     }
     let mut contexts = Contexts::default();
-    for index in matched.iter() {
-        let rule = &rules[index];
+    for (rule, &words) in rules.iter().zip(&words.of_rule) {
+        if found & words == 0 {
+            continue;
+        }
         if rule
             .context
             .is_some_and(|context| !contexts.has(context, text))
         {
             continue;
         }
-        for found in compiled.patterns[index].find_iter(text) {
+        for found in rule.regex().find_iter(text) {
             let within = rule.take.span(found.as_str());
             let span = found.start() + within.start..found.start() + within.end;
             if !(rule.valid)(&text[span.clone()]) || !ends_cleanly(text, &span) {
@@ -565,16 +796,119 @@ mod tests {
         }
     }
 
-    /// Known false positive, open technical debt (Faz 02A report, §16): a reason phrase is
-    /// recognized by its capitals only, so a message that writes an ordinary number before
-    /// capitalized words that happen to be a reason phrase is taken for an HTTP status. This test
-    /// records today's behavior; when the debt is paid it must change to expect no code.
+    /// `Rule::words` skips no match: every match of every rule has one of the rule's words.
     #[test]
-    fn known_false_positive_user_404_not_found() {
-        assert_eq!(codes("User 404 Not Found"), [(HttpStatus, "404")]);
-        assert_eq!(codes("Order 201 Created"), [(HttpStatus, "201")]);
-        // The lower-case form is not a status
-        assert_eq!(codes("User 404 not found"), []);
+    fn every_match_has_a_word_of_its_rule() {
+        const PIECES: [&str; 51] = [
+            "status",
+            "STATUS",
+            "Status-Code",
+            "ſtatus code",
+            "statuſ",
+            "code",
+            "HTTP",
+            "HTTP/1.1",
+            "http",
+            "SQLSTATE",
+            "SQLSTATE[HY000]",
+            "SQLSTATE[23000]",
+            "Integrity error",
+            "SQLSTATE[40001] error code 1213",
+            "ERROR 1045 (28000)",
+            "[curl 6]",
+            "ERROR",
+            "cURL error",
+            "CURL ERROR",
+            "[curl",
+            "curl_errno",
+            "smtp",
+            "SMTP reply",
+            "404",
+            "500",
+            "28]",
+            "1062",
+            "550",
+            "5.1.1",
+            "4.7.0",
+            "250",
+            "(23000)",
+            "[2002]",
+            "404 Not Found",
+            "502 Bad Gateway",
+            "504 Gateway Time-out",
+            "422 Unprocessable Entity",
+            "200 OK",
+            "429 Too Many Requests",
+            "204 No Content",
+            "408 Request Timeout",
+            "303 See Other",
+            "\"GET /x HTTP/1.1\"",
+            "\"status\"",
+            "\"error_code\"",
+            "\"event\"",
+            "\"paid\"",
+            ":",
+            "=",
+            "'",
+            "\u{2003}",
+        ];
+        const GLUE: [&str; 6] = [" ", " ", " ", "", ": ", "\u{a0}"];
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as usize % limit
+        };
+        let mut matches = [0; RULES.len() + CONTEXT_RULES.len()];
+        for _ in 0..20_000 {
+            let text: String = (0..1 + next(7))
+                .flat_map(|_| [PIECES[next(51)], GLUE[next(6)]])
+                .collect();
+            let words = [
+                (&RULES[..], &*CODE_WORDS),
+                (&CONTEXT_RULES[..], &*CONTEXT_WORDS),
+            ];
+            let mut index = 0;
+            for (rules, words) in words {
+                let found = words.found_in(&text);
+                for (rule, bits) in rules.iter().zip(&words.of_rule) {
+                    if rule.regex().is_match(&text) {
+                        matches[index] += 1;
+                        assert_ne!(found & bits, 0, "{} in {text:?}", rule.pattern);
+                    }
+                    index += 1;
+                }
+            }
+        }
+        assert!(matches.iter().all(|&n| n > 0), "{matches:?}");
+    }
+
+    /// A reason phrase makes its own status a code, not any number before it. Other things are not
+    /// found or created too: without anything about HTTP the number is a value.
+    #[test]
+    fn reason_phrases_need_their_own_status() {
+        for text in [
+            "User 404 Not Found",
+            "Order 201 Created",
+            "User 404 not found",
+            "Product 381 Not Found",
+            "API product 381 Not Found",
+            "Row 412 Bad Request",
+            "Order 404 Not Founded",
+        ] {
+            assert_eq!(codes(text), [], "{text}");
+        }
+        for (text, status) in [
+            ("404 Not Found", "404"),
+            ("Upload failed: 404 Not Found", "404"),
+            ("resulted in a `403 Forbidden` response", "403"),
+            ("The api said 404 Not Found", "404"),
+            ("Got 502 Bad Gateway from nginx", "502"),
+            ("Upstream 504 Gateway Time-out", "504"),
+        ] {
+            assert_eq!(codes(text), [(HttpStatus, status)], "{text}");
+        }
     }
 
     #[test]
@@ -682,15 +1016,15 @@ mod tests {
             "cURL error 28, [curl 6], curl_errno=7, curlerrno 99",
             "status code 404, Status-Code: \"502\", HTTP/1.1 404, HTTP status 500",
             "HTTP request returned status 503 with `404 Not Found` and 504 Gateway Time-out",
+            "The api said 404 Not Found",
         ];
         let mut checked = vec![false; RULES.len()];
         for text in texts {
-            for (index, (rule, pattern)) in RULES.iter().zip(&COMPILED.patterns).enumerate() {
-                for captures in pattern.captures_iter(text) {
+            for (index, rule) in RULES.iter().enumerate() {
+                for captures in rule.regex().captures_iter(text) {
                     let whole = captures.get(0).expect("group 0 is the whole match");
-                    let group = captures
-                        .get(1)
-                        .or_else(|| captures.get(2))
+                    let group = (1..captures.len())
+                        .find_map(|i| captures.get(i))
                         .expect("the code is captured");
                     let taken = rule.take.span(whole.as_str());
                     assert_eq!(
@@ -808,6 +1142,16 @@ mod tests {
         assert_eq!(context(&long), []);
         let longest = format!(r#"{{"rule": "{}"}}"#, "a".repeat(64));
         assert_eq!(context(&longest).len(), 1);
+        // An identifier is one occurrence, not the event; `oauth2` is a name
+        for id in [
+            "evt_1NabXy42Kq",
+            "order_381",
+            "a8f3e01c",
+            "evt_NabXyKqLmPoRsTuVwZaB1",
+        ] {
+            assert_eq!(context(&format!(r#"{{"event": "{id}"}}"#)), [], "{id}");
+        }
+        assert_eq!(context(r#"{"event": "oauth2.login"}"#).len(), 1);
         // A key with a prefix is another key
         assert_eq!(context(r#"{"sub_rule": "required"}"#), []);
     }

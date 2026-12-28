@@ -625,8 +625,8 @@ impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<'_, R> {
 #[cfg(test)]
 mod testler {
     use super::*;
+    use crate::depo::varsayilan_maske;
     use crate::kayit::deneme::ToplananKayit;
-    use crate::mask::mask;
     use std::io::Cursor;
 
     /// Girdiyi satırlarına ayırır: (satır, konum)
@@ -858,7 +858,7 @@ mod testler {
     fn maskeliler(kayitlar: &[ToplananKayit]) -> Vec<String> {
         kayitlar
             .iter()
-            .map(|kayit| mask(&kayit.mesaj).into_owned())
+            .map(|kayit| varsayilan_maske(&kayit.mesaj))
             .collect()
     }
 
@@ -987,7 +987,7 @@ mod testler {
 
             let maskeliler: Vec<String> = kayitlar
                 .iter()
-                .map(|kayit| mask(&kayit.0).into_owned())
+                .map(|kayit| varsayilan_maske(&kayit.0))
                 .collect();
             let mut kaynak =
                 YenidenOkuyucu::new(Cursor::new(metin.as_bytes()), alici.dizin, None, None);

@@ -515,7 +515,8 @@ mod testler {
             depo.dizin().clone(),
             depo.filtre().copied(),
             depo.saat_dilimi(),
-        );
+        )
+        .maskeyle(depo.maskeleyici().clone());
         AniArtislar::hesapla(depo, analiz, dakika, &mut kaynak).unwrap()
     }
 

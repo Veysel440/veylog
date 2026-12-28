@@ -8,7 +8,10 @@ use crate::semantic::CodeKind;
 
 /// The semantic codes of a message or a pattern: the index of the token each code is in, and its
 /// kind, in token order (`Settings::semantic_codes`). Empty when semantic codes are off.
-pub(super) type TokenCodes = Box<[(u32, CodeKind)]>;
+pub(super) type TokenCodes = Box<[Code]>;
+
+/// A semantic code of a message: the index of its token and its kind.
+pub(super) type Code = (u32, CodeKind);
 
 /// Messages that match the same pattern.
 ///
@@ -154,13 +157,11 @@ impl Cluster {
         }
     }
 
-    /// Are the pattern's tokens at the code positions `codes` the message's tokens, not
-    /// wildcards (the token part of the semantic guard, `Drain::compatible`)?
-    pub(super) fn keeps_tokens(&self, tokens: &[&str], codes: &[(u32, CodeKind)]) -> bool {
-        codes.iter().all(|&(i, _)| {
-            let span = self.spans[i as usize];
-            span != WILDCARD_SPAN && self.token_text(span) == tokens[i as usize]
-        })
+    /// Is the pattern's token at position `i` the message's, not a wildcard (the token part of the
+    /// semantic guard, `Drain::compatible`)?
+    pub(super) fn keeps_token(&self, tokens: &[&str], i: u32) -> bool {
+        let span = self.spans[i as usize];
+        span != WILDCARD_SPAN && self.token_text(span) == tokens[i as usize]
     }
 
     /// The tokens of the pattern in order; the internal wildcard marker (`WILDCARD`) for the
