@@ -172,6 +172,11 @@ bir iştir.
   şeyini değiştiremediği, her mesajı başka olan bir logdur: her mesaj bir kez saklanır. Her
   satırında başka bir kullanıcı adı olan 40 bin satırlık bir log 23 MB tutar; her biri başka
   bir toplu SQL sorgusu taşıyan 1 500 istisnalık 34 MB'lık bir log 208 MB.
+- On milyonlarca kayıttan sonra kayıtlar teker teker değil, alt grup alt grup özetlenerek saklanır
+  ([özetlenen kayıtlar](nasil-calisir.md#akışlı-okuma-ve-bellek)). Sayılar, zamanlar, karşılaştırma ve
+  ani artışlar tam kalır. Kayıtlar ikinci kez kümelenirse (değişken bir konum bulunduysa) ve o kısımda
+  kalıplar hâlâ değişiyorsa, sınırdaki bir mesaj başka bir satırda sayılabilir. Canlı izleme bu özetlemeyi
+  yapmaz: belleği kayıt başına 1–3 bayt büyür. `--ani-artis` ile bellek dolu dakika sayısıyla da büyür.
 - 262 144'ten fazla farklı ham mesaj varsa "farklı mesaj" sayısı tahmindir (±%0,4); önünde
   `≈` yazar. Öteki bütün sayılar tamdır.
 - `--ani-artis` ile borudan gelen standart girdi (`zcat ... | veylog -`) okunurken geçici bir

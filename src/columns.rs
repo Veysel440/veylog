@@ -184,6 +184,8 @@ impl Chunk {
 #[derive(Debug, Default, Clone)]
 pub struct RecordColumns {
     detail: Detail,
+    /// A record still fits in the last chunk if it has at most this many bytes.
+    room: usize,
     /// None is empty.
     chunks: Vec<Chunk>,
     count: usize,
@@ -209,30 +211,37 @@ impl RecordColumns {
 
     /// Appends a record.
     pub fn push(&mut self, time: i64, subgroup: u32) {
-        let chunk_size = match self.detail {
-            Detail::EveryRecord => Sizes::default().chunk,
-            Detail::Summaries(_, sizes) => sizes.chunk,
-        };
-        match self.chunks.last() {
-            Some(chunk) if chunk.bytes.len() + LONGEST_RECORD <= chunk_size => {}
-            last => {
-                // The first chunk grows as needed: a small log does not take 1 MiB
-                let capacity = if last.is_some() { chunk_size } else { 0 };
-                let bytes = self
-                    .close_chunk()
-                    .unwrap_or_else(|| Vec::with_capacity(capacity));
-                self.chunks.push(Chunk {
-                    bytes,
-                    first: self.count,
-                    time: self.last_time,
-                    ..Chunk::default()
-                });
-            }
+        if (self.chunks.last()).is_none_or(|chunk| chunk.bytes.len() > self.room) {
+            self.open_chunk();
         }
         let chunk = self.chunks.last_mut().expect("there is an open chunk");
         write_record(&mut chunk.bytes, &mut self.last_time, time, subgroup);
         chunk.count += 1;
         self.count += 1;
+    }
+
+    #[cold]
+    fn open_chunk(&mut self) {
+        let chunk_size = match self.detail {
+            Detail::EveryRecord => Sizes::default().chunk,
+            Detail::Summaries(_, sizes) => sizes.chunk,
+        };
+        self.room = chunk_size - LONGEST_RECORD;
+        // The first chunk grows as needed: a small log does not take 1 MiB
+        let capacity = if self.chunks.is_empty() {
+            0
+        } else {
+            chunk_size
+        };
+        let bytes = self
+            .close_chunk()
+            .unwrap_or_else(|| Vec::with_capacity(capacity));
+        self.chunks.push(Chunk {
+            bytes,
+            first: self.count,
+            time: self.last_time,
+            ..Chunk::default()
+        });
     }
 
     /// The last chunk is full: summarizes it if it comes after the exact ones. Returns its memory for

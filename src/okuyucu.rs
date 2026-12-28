@@ -87,7 +87,8 @@ struct DizinKaydi {
 impl SeyrekDizin {
     /// Sırası bu olan kaydın konumu, dosyanın ilk kaydı olmasa da saklanır mı?
     pub fn sirasi_geldi(&self, sira: usize) -> bool {
-        sira.is_multiple_of(self.aralik)
+        // Aralık ikinin kuvvetidir; her kayıtta sorulur, bölme pahalıdır
+        sira & (self.aralik - 1) == 0
     }
 
     /// Bir kaydı ekler; sıra numaraları artarak eklenir. `dosya`: kaydın okunan kaçıncı
