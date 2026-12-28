@@ -56,6 +56,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Faster reports: 16% fewer instructions on an ordinary log. The lines of stack traces were searched
+  for the fields of a JSON record in a costly way, and the search for what to mask looked closely at
+  every character of a message. No report changes.
 - Less memory for logs with very many records. The time and the group that are kept for each
   record take one byte instead of two when the record is in the same second as the one before it,
   which is most records of a large log. They are kept in chunks of 1 MB, so growing no longer
