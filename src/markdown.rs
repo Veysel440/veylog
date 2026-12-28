@@ -177,11 +177,7 @@ fn hafiza_yaz(
 ) -> io::Result<()> {
     let dosya = kod(&gorunur(&hafiza.dosya));
     writeln!(cikti)?;
-    writeln!(
-        cikti,
-        "### {}",
-        hafiza.basligi(&dosya, ozet.analiz.satirlar.len())
-    )?;
+    writeln!(cikti, "### {}", hafiza.basligi(&dosya))?;
     if hafiza.yeni_dosya {
         return Ok(());
     }

@@ -931,7 +931,9 @@ impl Depo {
             })
             .collect();
         for (iz, alt) in parmak_izleri.iter_mut().zip(&self.alt_gruplar) {
-            if let Some(iz) = iz {
+            if let Some(iz) = iz
+                && !alt.eksik()
+            {
                 iz.konuyu_bul(self.maskeli_mesaj(alt.maskeli()));
             }
         }
@@ -2539,6 +2541,29 @@ mod testler {
                 "Bilinmeyen kullanıcı: <*> sepet doldu ödeme bekliyor kanal=<*>"
             ]
         );
+    }
+
+    /// Sınırdan sonra gelen kaydın mesajı saklanmaz; kümesinin saklanan mesajından konu uydurulmaz.
+    #[test]
+    fn mesaji_saklanmayan_hatanin_konusu_bilinmez() {
+        let model = |ad: &str| {
+            format!(
+                "[2026-10-24 11:00:00] local.ERROR: No query results for model [App\\Models\\{ad}] \
+                 {{\"exception\":\"[object] (Illuminate\\\\Database\\\\ModelNotFoundException(code: 0): x \
+                 at /srv/vendor/laravel/framework/src/Builder.php:3)\"}}\n"
+            )
+        };
+        // INFO seli sınırı doldurur, yedeğin ERROR'a ayrılan yeri kalır
+        let sel = nadir_hatali_sel(900, "INFO", 1, "ERROR", 40);
+        let metin = model("Siparis") + &model("Urun") + &sel + &model("Fatura").repeat(3);
+        let depo = sinirli(&metin, 400_000, false);
+        let izler = depo.parmak_izleri();
+        let mut eksikler =
+            (depo.alt_gruplar().iter().zip(&izler)).filter(|(alt, iz)| alt.eksik() && iz.is_some());
+        let (fatura, iz) = eksikler.next().expect("mesajı saklanmadı");
+        assert_eq!(fatura.adet, 3);
+        assert!(iz != &izler[0] && iz != &izler[1], "{iz:?}");
+        assert!(eksikler.next().is_none());
     }
 
     #[test]

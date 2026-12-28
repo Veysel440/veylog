@@ -775,7 +775,7 @@ fn write_memory(
     scale: &Scale,
 ) -> io::Result<()> {
     let groups = &ozet.analiz.satirlar;
-    let title = memory.basligi(source_name(&memory.dosya), groups.len());
+    let title = memory.basligi(source_name(&memory.dosya));
     writeln!(
         cikti,
         "<section class=\"section\" id=\"memory\" aria-labelledby=\"memory-title\">\n<h2 id=\"memory-title\">{}</h2>",
