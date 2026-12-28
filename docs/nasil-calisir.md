@@ -595,6 +595,8 @@ kaldığı bellidir; o yer, taşan CRITICAL ve ERROR mesajlarına kendi satırla
   açardı.
 - Yer: tekrar edenlere rapor başına 50 000, bir kez görülenlere 10 000 satır, ikisi de bellek bütçesinde kalan
   yer kadar. Önce CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
+- Açılan mesajlar birbirleriyle karşılaştırılır. Bu iş raporda en çok 40 milyar kelime çiftidir (birkaç saniye):
+  50 000 mesaj 16 kelimeye, 10 000 mesaj 400 kelimeye kadar açılır; daha uzunları karışık satırda kalır.
 - Bir kez görülen ERROR'lar bir kümede 500'ü geçerse açılmaz: her satırı başka olan bir ERROR seli, her
   çalıştırmada yeni satırlar açıp `--hafiza`nın "ilk kez" listesini doldururdu.
 

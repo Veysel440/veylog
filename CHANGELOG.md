@@ -86,7 +86,8 @@ All notable changes to this project are documented in this file. The format is b
   their own rows even when their level has filled its share of the pattern tree. What a level gets is
   decided while reading, when nobody knows what will come; the room that is left at the end now goes
   to them. Of 10,000 different CRITICAL messages 1,003 had a row, now all of them do. Reports without a
-  mixed row do not change.
+  mixed row do not change. Tens of thousands of messages with hundreds of words each stay together:
+  comparing them would take minutes.
 - 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5. Ordinary logs
   take 0.01 to 0.07 s longer per 100,000 records, for the search for secrets.
 - A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of
