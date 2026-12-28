@@ -12,7 +12,8 @@ olmayan yerler ayrıca belirtilir.
   %1–4, tek bir makinede diskten okurken %7. Olağan logda tepe bellek aynı.
 - **Testler bir bellek hatası buldu, düzeltildi.** Her kaydı başka bir istisna olan log, 512 MB'lık
   sınırı fark etmeden 1.070 MB kullanıyordu; şimdi 675 MB.
-- **Aynı seviyedeki sel hâlâ ayırt edilemiyor.** Kritik bir selin içindeki kritik hata korunmaz.
+- **Aynı seviyedeki sel hâlâ ayırt edilemiyor.** Kritik bir selin içindeki kritik hata korunmaz. (Sonradan
+  çözüldü, bu ölçümlerde yoktur: [tasarım ve ölçümler](plans/AYNI-SEVIYE-SEL-TASARIMI.md).)
 
 ## Ne karşılaştırıldı
 
@@ -208,8 +209,6 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 
 Bunlar hedef ya da fikirdir, ölçülmedi:
 
-- **Aynı seviyedeki nadir hata.** Seviye yetmediğinde istisna sınıfı ya da ilk kez görülme zamanı ayırt edici
-  olabilir. Ayrı bir tasarım ister.
 - **Kayıt sütunlarına gerçek bir üst sınır.** PR 23 kayıt başına düşen yeri azaltır ama büyümeyi durdurmaz.
 - **Kalan yaklaşık %7 yavaşlama.** Talimat sayısı artık aynı; neden dal tahmini ya da önbellek sayaçlarıyla
   aranabilir.
