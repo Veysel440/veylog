@@ -1,0 +1,17 @@
+{
+ "cekirdek": 4,
+ "dagitim": "Ubuntu 24.04.5 LTS",
+ "derleme_sn": {
+  "taban": 46.3,
+  "test": 45.5
+ },
+ "islemci": "INTEL(R) XEON(R) PLATINUM 8573C",
+ "mantiksal_butce_mb": 536.87,
+ "ram_mb": 16759,
+ "run_id": "hacim-10-202612281347-58ce6d",
+ "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+ "sema": 1,
+ "sistem": "Linux x86_64",
+ "tohum": 20261227,
+ "yer": "github-actions"
+}
