@@ -1,0 +1,746 @@
+{
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "run_id": "yerlesim-202612281833-4b8e13",
+ "sema": 1,
+ "talimat": [
+  {
+   "mb": 20,
+   "sayi": 1413949582,
+   "surum": "taban",
+   "tur": "olagan"
+  },
+  {
+   "mb": 20,
+   "sayi": 1418843785,
+   "surum": "test",
+   "tur": "olagan"
+  }
+ ],
+ "testler": [],
+ "yerlesim": [
+  {
+   "cpu_sn": 2.5608,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.5684,
+   "surum": "taban",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5927,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.5951,
+   "surum": "taban",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6159,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.6169,
+   "surum": "taban",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6035,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.6085,
+   "surum": "taban",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6307,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.6381,
+   "surum": "taban",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5934,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.5972,
+   "surum": "taban",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5927,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.5983,
+   "surum": "taban",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6017,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.6088,
+   "surum": "taban",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6058,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.6097,
+   "surum": "test",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6275,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.6289,
+   "surum": "test",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6046,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.6077,
+   "surum": "test",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6734,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.676,
+   "surum": "test",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5966,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.5976,
+   "surum": "test",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.658,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.6625,
+   "surum": "test",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6364,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.6466,
+   "surum": "test",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5803,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.5853,
+   "surum": "test",
+   "tekrar": 1,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.567,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.5681,
+   "surum": "test",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6698,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.6782,
+   "surum": "test",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6592,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.6631,
+   "surum": "test",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5807,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.5881,
+   "surum": "test",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6397,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.6487,
+   "surum": "test",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6007,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.6021,
+   "surum": "test",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6139,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.6166,
+   "surum": "test",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6155,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.6191,
+   "surum": "test",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6178,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.6196,
+   "surum": "taban",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.619,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.6289,
+   "surum": "taban",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5902,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.5941,
+   "surum": "taban",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6467,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.6533,
+   "surum": "taban",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6207,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.6234,
+   "surum": "taban",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6188,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.6223,
+   "surum": "taban",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5986,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.6025,
+   "surum": "taban",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5767,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.582,
+   "surum": "taban",
+   "tekrar": 2,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5823,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.5852,
+   "surum": "taban",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5972,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.5995,
+   "surum": "taban",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.613,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.618,
+   "surum": "taban",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5898,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.5976,
+   "surum": "taban",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6211,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.6257,
+   "surum": "taban",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5844,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.5933,
+   "surum": "taban",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5819,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.586,
+   "surum": "taban",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6052,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.6152,
+   "surum": "taban",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6104,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.6125,
+   "surum": "test",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6023,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.6039,
+   "surum": "test",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5806,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.5813,
+   "surum": "test",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6371,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.6426,
+   "surum": "test",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5711,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.5748,
+   "surum": "test",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6463,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.6551,
+   "surum": "test",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6503,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.6528,
+   "surum": "test",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5636,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.5643,
+   "surum": "test",
+   "tekrar": 3,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5555,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.5643,
+   "surum": "test",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6241,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.6341,
+   "surum": "test",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6318,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.6337,
+   "surum": "test",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5842,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.5902,
+   "surum": "test",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6518,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.6585,
+   "surum": "test",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5768,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.5824,
+   "surum": "test",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.621,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.6216,
+   "surum": "test",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6186,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.626,
+   "surum": "test",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6174,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.6277,
+   "surum": "taban",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6068,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.6079,
+   "surum": "taban",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6022,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.6081,
+   "surum": "taban",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6158,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.6183,
+   "surum": "taban",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5998,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.6058,
+   "surum": "taban",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6304,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.6383,
+   "surum": "taban",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6013,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.609,
+   "surum": "taban",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6105,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.6145,
+   "surum": "taban",
+   "tekrar": 4,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.575,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.5793,
+   "surum": "taban",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6232,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.6248,
+   "surum": "taban",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6305,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.6396,
+   "surum": "taban",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5888,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.5963,
+   "surum": "taban",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6263,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.6334,
+   "surum": "taban",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5728,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.5829,
+   "surum": "taban",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5841,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.5851,
+   "surum": "taban",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6069,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.6157,
+   "surum": "taban",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5985,
+   "dizilis": 1,
+   "mb": 500,
+   "sure_sn": 2.6048,
+   "surum": "test",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6105,
+   "dizilis": 2,
+   "mb": 500,
+   "sure_sn": 2.6159,
+   "surum": "test",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.588,
+   "dizilis": 3,
+   "mb": 500,
+   "sure_sn": 2.5956,
+   "surum": "test",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6453,
+   "dizilis": 4,
+   "mb": 500,
+   "sure_sn": 2.6549,
+   "surum": "test",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5989,
+   "dizilis": 5,
+   "mb": 500,
+   "sure_sn": 2.6074,
+   "surum": "test",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6618,
+   "dizilis": 6,
+   "mb": 500,
+   "sure_sn": 2.6677,
+   "surum": "test",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.6478,
+   "dizilis": 7,
+   "mb": 500,
+   "sure_sn": 2.6482,
+   "surum": "test",
+   "tekrar": 5,
+   "tur": "olagan"
+  },
+  {
+   "cpu_sn": 2.5859,
+   "dizilis": 8,
+   "mb": 500,
+   "sure_sn": 2.588,
+   "surum": "test",
+   "tekrar": 5,
+   "tur": "olagan"
+  }
+ ]
+}
