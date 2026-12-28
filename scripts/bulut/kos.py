@@ -81,10 +81,13 @@ def json_metni(veri):
 
 def callgrind_oku(satirlar, kok):
     """Instructions of a callgrind file by source line, file and function, callees left out. Code
-    that was inlined counts for the file and line it was written in."""
+    that was inlined counts for the file and line it was written in. With the cache and branch
+    simulation on, also the total of each event and the functions behind the first level cache
+    misses and the mispredicted branches."""
     adlar, dosya, islev, satir, cagri = {}, "?", "?", 0, False
-    beklenen = None
-    toplam = {"satirlar": {}, "dosyalar": {}, "islevler": {}}
+    olaylar, beklenen, olay_toplami = [], None, []
+    toplam = {"satirlar": {}, "dosyalar": {}, "islevler": {}, "onbellek": {}, "dallar": {}}
+    iskalar = {"onbellek": ("I1mr", "D1mr", "D1mw"), "dallar": ("Bcm", "Bim")}
 
     def ad(tur, metin):
         no, _, yazi = metin.partition(" ")
@@ -114,21 +117,32 @@ def callgrind_oku(satirlar, kok):
         elif ham.startswith("calls="):
             cagri = True
         elif ham.startswith("totals:"):
-            beklenen = int(ham.split()[1])
-        elif eslesme := re.match(r"([+-]?\d+|\*)(?: (\d+))?$", ham):
-            yer, sayi = eslesme[1], int(eslesme[2] or 0)
+            beklenen = [int(n) for n in ham.split()[1:]]
+        elif ham.startswith("events:"):
+            olaylar = ham.split()[1:]
+            olay_toplami = [0] * len(olaylar)
+        elif eslesme := re.match(r"([+-]?\d+|\*)((?: \d+)*)$", ham):
+            # Zeros at the end of a line are left out
+            yer, sayilar = eslesme[1], [int(n) for n in eslesme[2].split()]
+            sayi = sayilar[0] if sayilar else 0
             satir = satir if yer == "*" else satir + int(yer) if yer[0] in "+-" else int(yer)
             if not cagri:
                 for tur, anahtar in (("satirlar", f"{dosya}:{satir}"), ("dosyalar", dosya),
                                      ("islevler", islev)):
                     toplam[tur][anahtar] = toplam[tur].get(anahtar, 0) + sayi
+                for i, n in enumerate(sayilar):
+                    olay_toplami[i] += n
+                for tur, adlari in iskalar.items():
+                    if iska := sum(n for olay, n in zip(olaylar, sayilar) if olay in adlari):
+                        toplam[tur][islev] = toplam[tur].get(islev, 0) + iska
             cagri = False
     # The file has its own total: a line read wrongly would show here
-    if sum(toplam["satirlar"].values()) != beklenen:
+    if not olaylar or olay_toplami != beklenen + [0] * (len(olaylar) - len(beklenen)):
         raise RuntimeError("callgrind dosyasının toplamı tutmuyor")
-    return {tur: [[ad[-160:], sayi] for ad, sayi in
-                  sorted(hepsi.items(), key=lambda x: -x[1])[:90]]
-            for tur, hepsi in toplam.items()}
+    return {"olaylar": [list(cift) for cift in zip(olaylar, olay_toplami)],
+            **{tur: [[ad[-160:], sayi] for ad, sayi in
+                     sorted(hepsi.items(), key=lambda x: -x[1])[:90]]
+               for tur, hepsi in toplam.items()}}
 
 
 class Olcum:
@@ -275,16 +289,18 @@ class Kosu:
                     os.remove(yol)
 
     def iz(self):
-        """Where the instructions go, by line, file and function."""
+        """Where the instructions, the cache misses and the mispredicted branches go. The misses
+        come from callgrind's model of the machine's caches, not from its counters."""
         yol, cikti = f"{CALISMA}/iz.log", f"{CALISMA}/iz.callgrind"
         for is_ in self.plan.get("iz", []):
             with open(yol, "wb") as dosya:
                 self.uretec("hacim", is_["tur"], is_["mb"] * MB, TOHUM, cikti=dosya).communicate()
             for surum, program in self.programlar.items():
                 subprocess.run(
-                    ["valgrind", "--tool=callgrind", f"--callgrind-out-file={cikti}", program,
-                     "--format", "json", "--all", yol], check=True, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, timeout=self.kalan())
+                    ["valgrind", "--tool=callgrind", "--cache-sim=yes", "--branch-sim=yes",
+                     f"--callgrind-out-file={cikti}", program, "--format", "json", "--all", yol],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=self.kalan())
                 with open(cikti, encoding="utf-8", errors="replace") as dosya:
                     self.sonuc["iz"].append(
                         {"surum": surum, **is_, **callgrind_oku(dosya, f"{CALISMA}/{surum}")})

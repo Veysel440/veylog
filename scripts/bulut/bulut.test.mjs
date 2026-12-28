@@ -94,8 +94,9 @@ test("talimat sayımı profilde varsa istenir ve denetlenir", () => {
 test("talimatların yeri profilde varsa istenir ve karşılaştırılır", () => {
   const izli = { ...plan, iz: [{ tur: "olagan", mb: 20 }] };
   const dene = (iz) => { const g = gecerli(); g.sonuc.iz = iz; return dogrula(gorev, dosyala(g), izli); };
-  const [taban, test_] = [2e6, 5e6].map((n, i) => ({ surum: ["taban", "test"][i], tur: "olagan", mb: 20, satirlar: [["src/a.rs:1", n]], dosyalar: [["src/a.rs", n]], islevler: [["a", n]] }));
+  const [taban, test_] = [2e6, 5e6].map((n, i) => ({ surum: ["taban", "test"][i], tur: "olagan", mb: 20, olaylar: [["Ir", n], ["D1mr", n / 100]], satirlar: [["src/a.rs:1", n]], dosyalar: [["src/a.rs", n]], islevler: [["a", n]], onbellek: [["a", n / 100]], dallar: [["a", n / 1000]] }));
   assert.ok(karsilastir(dene([taban, test_])).some((s) => s.includes("src/a.rs: 2.0 → 5.0 milyon")));
+  assert.ok(karsilastir(dene([taban, test_])).some((s) => s.includes("a: 0.02 → 0.05 milyon L1 ıskası")));
   assert.throws(() => dene([taban]), /eksik ya da fazla/);
   assert.throws(() => dene([taban, { ...test_, satirlar: [["a\u001b", 1]] }]), /satirlar/);
 });

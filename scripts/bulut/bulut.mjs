@@ -61,7 +61,7 @@ const KARARLILIK = { surum: "s", dakika: "n", hiz: "n", yazilan: "n", sayilan: "
 const YERLESIM = { surum: "s", tur: "s", mb: "n", dizilis: "n", tekrar: "n", sure_sn: "n", cpu_sn: "n" };
 const TALIMAT = { surum: "s", tur: "s", mb: "n", sayi: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
-const IZ = { surum: "s", tur: "s", mb: "n", satirlar: "c", dosyalar: "c", islevler: "c" };
+const IZ = { surum: "s", tur: "s", mb: "n", olaylar: "c", satirlar: "c", dosyalar: "c", islevler: "c", onbellek: "c", dallar: "c" };
 const ORTAM = { sema: "n", run_id: "s", yer: "s", sistem: "s", dagitim: "s", islemci: "s", cekirdek: "n", ram_mb: "n", rustc: "s", derleme_sn: "d", tohum: "n", mantiksal_butce_mb: "n" };
 
 const sayi = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x < 1e15;
@@ -195,11 +195,12 @@ export function karsilastir({ sonuc, ortam }) {
   }
   for (const y of sonuc.iz.filter((z) => z.surum === "test")) {
     const t = sonuc.iz.find((z) => z.surum === "taban" && z.tur === y.tur && z.mb === y.mb);
-    for (const alan of ["dosyalar", "islevler"]) {
+    for (const alan of ["olaylar", "dosyalar", "islevler", "onbellek", "dallar"]) {
+      const birim = { olaylar: "milyon", onbellek: "milyon L1 ıskası", dallar: "milyon yanlış dal" }[alan] ?? "milyon talimat";
       const [eski, yeni] = [t, y].map((z) => new Map(z[alan]));
       const fark = [...new Set([...eski.keys(), ...yeni.keys()])].map((ad) => [ad, eski.get(ad) ?? 0, yeni.get(ad) ?? 0]);
       fark.sort((a, b) => Math.abs(b[2] - b[1]) - Math.abs(a[2] - a[1]));
-      for (const [ad, e, n] of fark.slice(0, 15)) satirlar.push(`${y.tur} ${y.mb} MB, ${alan}: ${ad}: ${(e / 1e6).toFixed(1)} → ${(n / 1e6).toFixed(1)} milyon talimat`);
+      for (const [ad, e, n] of fark.slice(0, 15)) satirlar.push(`${y.tur} ${y.mb} MB, ${alan}: ${ad}: ${(e / 1e6).toFixed(alan === "islevler" || alan === "dosyalar" ? 1 : 2)} → ${(n / 1e6).toFixed(alan === "islevler" || alan === "dosyalar" ? 1 : 2)} ${birim}`);
     }
   }
   for (const y of sonuc.dogruluk.filter((d) => d.surum === "test")) {

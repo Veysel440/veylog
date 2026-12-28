@@ -102,7 +102,9 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
 - `yerlesim` profili iki sürümü de fonksiyonları sekiz ayrı sırada dizerek derler. Aynı kaynağın dizilişleri
   arasındaki süre farkı kodun bellekteki yerinden gelir; bir değişikliğin yavaşlatıp yavaşlatmadığı
   dizilişlerin ortancasından okunur.
-- `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir.
+- `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir. Önbellek
+  ıskalarını ve yanlış tahmin edilen dalları da sayar; bunlar `callgrind`'ın benzetimidir, işlemcinin sayacı
+  değildir.
 - `hiz` profili çalışan talimatları da sayar (`callgrind`): süre makineye göre oynar, talimat sayısı
   oynamaz.
 - Tepe bellek çekirdeğin `VmHWM` değeridir. 512 MB'lık bellek sınırı ise programın kendi hesabıdır; ikisi
