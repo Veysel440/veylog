@@ -372,6 +372,12 @@ impl Clusterer {
         self.drain.join(cluster, &tokens);
     }
 
+    /// Counts more records of a message that was just added to `cluster`. Adding them again would
+    /// change nothing else.
+    pub fn add_repeats(&mut self, cluster: usize, count: usize) {
+        self.drain.clusters[cluster].count += count;
+    }
+
     /// Makes the pattern of `cluster` cover what the pattern of `other`, a cluster of an earlier pass,
     /// covers (`Cluster::widen`). `message`: a message of `other` that was just added to `cluster`; it
     /// stands for the messages of `other` that were joined without an ID and cannot be added again.

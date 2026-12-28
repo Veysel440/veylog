@@ -11,8 +11,10 @@ All notable changes to this project are documented in this file. The format is b
 - Spikes are marked strong or weak. A strong one could hardly be chance given the hour before it, and
   the pattern does not jump like that in many other parts of the log. No spike is left out, the order
   is the same and `--fail-on spike` still counts all of them. JSON has `spikes.strong` (how many), and
-  `confidence` (`strong`, `weak`) and `weak_reason` (`recent_level`, `repeats` or null) in each
-  `spike`.
+  `confidence` (`strong`, `weak`) and `weak_reason` (`recent_level`, `traffic`, `repeats` or null) in
+  each `spike`. A spike is also weak when the records below WARNING rose as much, or when the pattern's
+  counts vary that much all through the log. In synthetic days, 87 to 92% of the strong spikes were real
+  events.
 - The `<OTHER>` row, where records go that no longer fit in memory, lists up to five kinds of messages
   in it, with their level, exception class and count. The count says `at least` when earlier records of
   the kind may have been forgotten. JSON has `includes` only on that row.
@@ -64,6 +66,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Memory no longer grows with the number of records. After the first tens of millions the records are
+  kept as summaries, one for each group: how many, the first, the earliest and the latest.
+  All counts and times, `--compare` and `--spikes` give the same numbers as before. Only when a log is
+  grouped in two passes and its patterns still change that late can a record on the border be counted
+  in another row. `--watch` still keeps every record.
 - Faster reports: 16% fewer instructions on an ordinary log. The lines of stack traces were searched
   for the fields of a JSON record in a costly way, and the search for what to mask looked closely at
   every character of a message. No report changes.

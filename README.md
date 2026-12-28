@@ -569,8 +569,8 @@ The payment timeout does not appear during the rest of the day, but occurs 6 tim
 
 No spike is left out, but each is marked. A **strong** one could hardly be chance given the hour
 before it, and the pattern does not jump like that all over the log. The rest are **weak**, with
-the reason: `close to its recent level` or `repeats often` (a job that writes its warnings every
-hour). `--fail-on spike` counts both.
+the reason: `close to its recent level`, `rises with the traffic` (the INFO and DEBUG records rose as
+much) or `repeats often` (a job that writes its warnings every hour). `--fail-on spike` counts both.
 
 ### Categorical positions
 

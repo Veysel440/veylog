@@ -93,7 +93,19 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
 
 - İki sürüm aynı makinede, aynı Rust sürümü ve `Cargo.lock` ile, aynı tohumdan üretilen logla ölçülür.
 - Sürümler sırayla çalışır, her tekrarda sıra tersine döner. Derleme süresi ölçüme girmez.
-- `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir.
+- `diger` profili belleği gerçek 512 MB sınırına kadar doldurur ve `<OTHER>` satırının, içine konan sayısı
+  bilinen hatalardan hangilerini gösterdiğini sayar.
+- `kararlilik-30`, `-60` ve `-120` profilleri iki sürüme aynı anda büyüyen birer logu o kadar dakika izletir.
+  Log saniyede 2.000 kayıt büyür, sekiz kez döndürülür ya da kısaltılır; yarım satırlar, geri giden zamanlar
+  ve bozuk baytlar içerir. Bellek eğrisi, çeyrek başına işlemci süresi, yeni bir hatanın kaç saniyede
+  göründüğü ve yazılan her kaydın sayılıp sayılmadığı ölçülür.
+- `yerlesim` profili iki sürümü de fonksiyonları sekiz ayrı sırada dizerek derler. Aynı kaynağın dizilişleri
+  arasındaki süre farkı kodun bellekteki yerinden gelir; bir değişikliğin yavaşlatıp yavaşlatmadığı
+  dizilişlerin ortancasından okunur. `yerlesim-10` aynısını 10 GB ile yapar: kayıtların özetlenmesi 500 MB'ta
+  başlamaz.
+- `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir. Önbellek
+  ıskalarını ve yanlış tahmin edilen dalları da sayar; bunlar `callgrind`'ın benzetimidir, işlemcinin sayacı
+  değildir. Ayrıca `perf` ile saniyede bin örnek alıp sürenin hangi fonksiyonda geçtiğini ölçer.
 - `hiz` profili çalışan talimatları da sayar (`callgrind`): süre makineye göre oynar, talimat sayısı
   oynamaz.
 - Tepe bellek çekirdeğin `VmHWM` değeridir. 512 MB'lık bellek sınırı ise programın kendi hesabıdır; ikisi
