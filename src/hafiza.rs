@@ -182,20 +182,23 @@ pub struct HafizaOzeti {
     /// Hafızadaki grupların bu raporda da görülenleri ve görülmeyenleri.
     pub gorulen: usize,
     pub gorulmeyen: usize,
+    /// Dosya yeniyse içine yazılacak gruplar: raporun birkaç satırı tek bir grup olabilir.
+    kaydedilen: usize,
 }
 
 impl HafizaOzeti {
     /// Bölümün başlığı; metin, Markdown ve HTML aynı başlığı kullanır. `dosya`: dosyanın
     /// gösterilecek adı.
-    pub fn basligi(&self, dosya: &str, satir_sayisi: usize) -> String {
+    pub fn basligi(&self, dosya: &str) -> String {
         let bilinen = self.gorulen + self.gorulmeyen;
+        let kaydedilen = self.kaydedilen;
         match (lang::current(), self.yeni_dosya) {
             (Lang::Tr, true) => format!(
-                "Hafıza ({dosya}): dosya yeni, karşılaştırılacak eski rapor yok; {satir_sayisi} grup kaydediliyor"
+                "Hafıza ({dosya}): dosya yeni, karşılaştırılacak eski rapor yok; {kaydedilen} grup kaydediliyor"
             ),
             (Lang::En, true) => format!(
                 "Memory ({dosya}): new file, no earlier report to compare with; saving {}",
-                lang::counted(satir_sayisi, "", "group", "groups")
+                lang::counted(kaydedilen, "", "group", "groups")
             ),
             (Lang::Tr, false) => format!(
                 "Hafıza ({dosya}): önceden bilinen {bilinen} grup; bu raporda görülen {}, görülmeyen {}",
@@ -400,6 +403,10 @@ impl Hafiza {
             ilk_kez,
             gorulen: gorulen.len(),
             gorulmeyen: self.gruplar.len() - gorulen.len(),
+            kaydedilen: match yeni_dosya {
+                true => katistir(&[], analiz).len().min(EN_COK_GRUP),
+                false => 0,
+            },
         }
     }
 
@@ -1181,6 +1188,19 @@ mod testler {
         format!(
             "[2026-10-24 10:00:00] local.ERROR: Sepet boş {{\"exception\":\"[object] (App\\\\Hatalar\\\\SepetHatasi(code: 0): Sepet boş at /var/www/app/Services/Sepet.php:{no})\n[stacktrace]\n#0 /var/www/vendor/laravel/framework/src/a.php(5): App\\\\Services\\\\Sepet->{fonksiyon}()\n#1 {{main}}\n\"}}\n"
         )
+    }
+
+    /// Hafıza HTTP durumunu saklamaz: raporun iki satırı dosyada bir gruptur, başlık onu söyler.
+    #[test]
+    fn yeni_dosyanin_basligi_kaydedilen_gruplari_sayar() {
+        let durumlu = |kod| istisna(12, "topla").replace("code: 0", &format!("code: {kod}"));
+        let log = durumlu(404) + &durumlu(500);
+        let ozet = ozet(&log);
+        assert_eq!(ozet.analiz.satirlar.len(), 2);
+        let baslik = hafiza(None).karsilastir(&ozet.analiz).basligi("h.json");
+        assert!(baslik.ends_with("; 1 grup kaydediliyor"), "{baslik}");
+        let baslik = (hafiza(Some(&doldur(&[&log]))).karsilastir(&ozet.analiz)).basligi("h.json");
+        assert!(baslik.contains("bilinen 1 grup"), "{baslik}");
     }
 
     #[test]

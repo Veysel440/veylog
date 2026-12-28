@@ -1109,11 +1109,7 @@ fn hafiza_yaz(
     gosterim: ZamanGosterimi,
 ) -> io::Result<()> {
     writeln!(cikti)?;
-    writeln!(
-        cikti,
-        "{}",
-        hafiza.basligi(&gorunur(&hafiza.dosya), ozet.analiz.satirlar.len())
-    )?;
+    writeln!(cikti, "{}", hafiza.basligi(&gorunur(&hafiza.dosya)))?;
     if hafiza.yeni_dosya {
         return Ok(());
     }
