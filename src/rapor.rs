@@ -1389,6 +1389,10 @@ pub fn guven_metni(guven: Guven) -> &'static str {
             "zayıf (yakın geçmişindeki düzeye yakın)",
             "weak (close to its recent level)",
         ),
+        Guven::Trafik => lang::pick(
+            "zayıf (trafikle birlikte artıyor)",
+            "weak (rises with the traffic)",
+        ),
         Guven::Yinelenen => lang::pick("zayıf (sık yineleniyor)", "weak (repeats often)"),
     }
 }
@@ -4047,6 +4051,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
                 maskeler: ayarlar.maskeler.clone(),
                 guvenli: ayarlar.guvenli,
                 bellek_siniri: ayarlar.bellek_siniri,
+                ..DepoAyarlari::default()
             };
             let mut depo = Depo::doldur(depo_ayarlari, log_metni.as_bytes()).unwrap();
             let mut kaynak = YenidenOkuyucu::new(
