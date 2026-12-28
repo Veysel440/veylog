@@ -19,13 +19,13 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 1 | Kayıt sayısından bağımsız bellek | `feat/sabit-bellek` | Bitti; 100 GB'ta 1.372 → 81 MB: [bellek analizi](../BELLEK-ANALIZI.md) |
 | 2 | Nadir hataları saklamak | `feat/nadir-hata-v2` | Bitti, bulutta doğrulandı (`docs/ALGORITMA-KARSILASTIRMA.md`, o dalda) |
 | 3 | Tek bir kritik hata | `feat/tekil-kritik-hata` (2'nin üstünde) | Bitti, bulutta doğrulandı; açık kalanlar aşağıda |
-| 4 | Hız | — | Sırada |
+| 4 | Hız | — | `tekil-kritik-hata`'nın +%2,8'i kodun bellekteki yerinden geliyordu: sekiz dizilişin ortancası −%0,9. Aralık'tan kalan ~%7 aynı yöntemle ölçülecek |
 | 5 | Ani artış | `feat/adaptif-anomali` (1'in üstünde) | Bitti; güçlü etiketin yanlışı ~%45'ten ~%10'a indi, %5 hedefine ulaşılmadı |
 | 6 | Kök neden | `arastirma/kok-neden` (PR 34) | Araştırma ve prototip bitti; `[previous exception]` gösterimi kullanıcının kararını bekliyor |
 | 7 | Anlamsal kodlar | `feat/istisna-ayrimi`, `feat/anlamsal-kodlar` | İstisnaların HTTP durumu varsayılan olarak ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), laboratuvarda bir hata türü daha ayrılıyor |
 | 8 | Laravel doğruluk laboratuvarı | `test/laravel-dogruluk` | Bitti: 23 aile, 85 hata; ayar ve değerlendirme seti ayrı |
 | 9 | Ölçüm matrisi | — | 10 ve 100 GB'lık koşular 1. aşamayla başladı |
-| 10 | 30–120 dakikalık kararlılık | `test/uzun-sureli-kararlilik` (PR 28'in üstünde) | Betik yazıldı (`scripts/bulut/kararlilik.py`), uzak makinede henüz hiç denenmedi |
+| 10 | 30–120 dakikalık kararlılık | `test/uzun-sureli-kararlilik` (PR 28'in üstünde) | 30 dakika temiz (`docs/KARARLILIK-RAPORU.md`, o dalda); 120 dakika sürüyor |
 
 ## Kaldığımız yer (28 Aralık 2026)
 
@@ -48,10 +48,10 @@ Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uz
 
 1. `hacim-10-202612281654-0db03b` bitti, kabul edildi. 10 GB, 3 tekrar, EPYC 7763: olağan log 112,2 → 110,9 sn (−%1,2),
    bellek 140 → 79 MB; sel 122,5 → 122,3 sn (−%0,2), bellek 524 → 463 MB. Bütün işler birlikte 10 GB'ta yavaşlatmıyor.
-   `kararlilik-30-202612281654-ddf226` sürüyor.
-2. `yerlesim-202612281723-0553bb` sürüyor (`tekil-kritik-hata`'nın aynı talimatla +%2–3 süresi kodun bellekteki yerinden mi geliyor?). Sonra
-   `dogruluk`, `hacim-100` ve `kararlilik-120`.
-3. Sonuçlar [doğruluk](../DOGRULUK-RAPORU.md) ve kararlılık raporlarına yazılır.
+2. `kararlilik-30-202612281654-ddf226` ve `yerlesim-202612281723-0553bb` bitti, kabul edildi.
+3. `kararlilik-120-202612281728-715d5b` ve `dogruluk-202612281739-1d913c` sürüyor (`46537fc`).
+4. Sonra `hacim-100` (`46537fc`) ve `yerlesim` (test `28a3807`, taban `2566837`).
+5. Sonuçlar [doğruluk](../DOGRULUK-RAPORU.md) ve kararlılık raporlarına yazılır; kararlılık dalının PR'ı 120 dakikadan sonra açılır.
 
 Bağımsız kod incelemesi (iki incelemeci, 28 Aralık). Bellek dalında hata bulunmadı. Bulunup düzeltilenler, her biri önce
 düşen bir testle (`test/birlesik`: `46537fc`):
