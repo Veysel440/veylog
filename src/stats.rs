@@ -56,6 +56,34 @@ fn ln_choose(n: usize, k: usize) -> f64 {
     (1..=k).map(|i| ((n - k + i) as f64 / i as f64).ln()).sum()
 }
 
+/// Upper tail of the Poisson distribution: P(X ≥ k), X ~ Poisson(mean).
+///
+/// The probability of at least k events in a time slice whose usual number is `mean`, if events
+/// come independently of one another. Meant for a k above the mean, where the terms only get
+/// smaller: P(X = i + 1) = P(X = i) · mean/(i + 1). At or below the mean the tail is never
+/// small, and 1 is returned instead of adding it up.
+pub fn poisson_upper_tail(k: usize, mean: f64) -> f64 {
+    if k as f64 <= mean {
+        return 1.0;
+    }
+    if mean <= 0.0 {
+        return 0.0;
+    }
+    // ln P(X = k) = −mean + k·ln mean − ln k!
+    let ln_factorial: f64 = (2..=k).map(|i| (i as f64).ln()).sum();
+    let ln_first = k as f64 * mean.ln() - mean - ln_factorial;
+    // The sum is kept as a multiple of the first and largest term
+    let (mut relative, mut sum) = (1.0, 1.0);
+    for i in k + 1.. {
+        relative *= mean / i as f64;
+        sum += relative;
+        if relative < 1e-17 * sum {
+            break;
+        }
+    }
+    (ln_first + sum.ln()).exp().min(1.0)
+}
+
 /// The middle and the spread of a series of numbers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MedianMad {
@@ -82,16 +110,26 @@ pub fn median_and_mad(zeros: usize, counts: &[usize]) -> Option<MedianMad> {
     if zeros + counts.len() == 0 {
         return None;
     }
-    let mut values: Vec<f64> = counts.iter().map(|&count| count as f64).collect();
-    // f64 is not `Ord` (NaN cannot be compared with any number), so `sort` does not work.
-    // `total_cmp` defines a total order that includes NaN.
-    values.sort_unstable_by(f64::total_cmp);
+    let values = sorted(counts);
     let median = median_with_copies(&values, 0.0, zeros);
     // The deviation of each zero from the median is the median itself: |0 − median|
     let mut deviations: Vec<f64> = values.iter().map(|value| (value - median).abs()).collect();
     deviations.sort_unstable_by(f64::total_cmp);
     let mad = median_with_copies(&deviations, median, zeros);
     Some(MedianMad { median, mad })
+}
+
+/// The median of a sparse series, as in `median_and_mad`. None if the series is empty.
+pub fn median(zeros: usize, counts: &[usize]) -> Option<f64> {
+    (zeros + counts.len() > 0).then(|| median_with_copies(&sorted(counts), 0.0, zeros))
+}
+
+fn sorted(counts: &[usize]) -> Vec<f64> {
+    let mut values: Vec<f64> = counts.iter().map(|&count| count as f64).collect();
+    // f64 is not `Ord` (NaN cannot be compared with any number), so `sort` does not work.
+    // `total_cmp` defines a total order that includes NaN.
+    values.sort_unstable_by(f64::total_cmp);
+    values
 }
 
 /// The median of the series that inserting `copies` copies of `value` into the sorted series
@@ -133,6 +171,52 @@ mod tests {
     /// Equal if the relative error is at most 1e-9.
     fn approx_eq(actual: f64, expected: f64) -> bool {
         (actual - expected).abs() <= 1e-9 * expected.abs().max(f64::MIN_POSITIVE)
+    }
+
+    #[test]
+    fn poisson_tail_matches_exact_values() {
+        // 1 − P(X < k), summed by hand
+        let cases = [
+            (1, 0.1, 1.0 - (-0.1_f64).exp()),
+            (2, 1.0, 1.0 - 2.0 * (-1.0_f64).exp()),
+            (3, 0.5, 1.0 - 1.625 * (-0.5_f64).exp()),
+        ];
+        for (k, mean, expected) in cases {
+            let actual = poisson_upper_tail(k, mean);
+            assert!(approx_eq(actual, expected), "{k} {mean}: {actual}");
+        }
+        assert_eq!(poisson_upper_tail(4, 4.0), 1.0);
+        assert_eq!(poisson_upper_tail(1, 0.0), 0.0);
+        // Far too small for f64: zero, not NaN
+        assert_eq!(poisson_upper_tail(1_000_000, 1.0), 0.0);
+    }
+
+    /// Many trials with a small probability each are nearly Poisson.
+    #[test]
+    fn poisson_tail_is_the_limit_of_the_binomial() {
+        for (k, mean) in [(9, 2.0), (30, 10.0), (150, 100.0), (1_100, 1_000.0)] {
+            let trials = 1_000_000_000;
+            let binomial = binomial_upper_tail(trials, k, mean / trials as f64);
+            let poisson = poisson_upper_tail(k, mean);
+            assert!(
+                (poisson / binomial - 1.0).abs() < 1e-3,
+                "{k} {mean}: {poisson} {binomial}"
+            );
+        }
+    }
+
+    #[test]
+    fn median_alone_equals_the_median_with_mad() {
+        for (zeros, counts) in [
+            (0, vec![3]),
+            (4, vec![7, 1]),
+            (2, vec![5, 2, 9]),
+            (9, vec![]),
+        ] {
+            let expected = median_and_mad(zeros, &counts).unwrap().median;
+            assert_eq!(median(zeros, &counts), Some(expected));
+        }
+        assert_eq!(median(0, &[]), None);
     }
 
     #[test]

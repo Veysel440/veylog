@@ -29,7 +29,7 @@ prototipten farklıdır (CRITICAL ve üstü 1.000, ERROR 500, ötekiler 250 küm
 | 2 | Kademeli yedek bellek (Ö2) | Nadir hata: 147 → 200 / 200 | Düşük | Prototip ölçüldü |
 | 3 | Parçalı kayıt sütunları (Ö3) | 100 GB'ta büyüme sıçramasını kaldırır | Düşük | Uygulandı (PR 23): 1.846 → 1.372 MB |
 | 4 | `<OTHER>` ve joker satırına tanık (Ö4) | Kaybolanın ne olduğu görünür | Düşük | Kısmen (PR 23): satır işaretleniyor, tanıklar yok |
-| 5 | Ani artışa güven etiketi (Ö5) | Yanlış alarmlar ayrılır | Orta | Benzetim |
+| 5 | Ani artışa güven etiketi (Ö5) | Yanlış alarmlar ayrılır | Orta | Uygulandı, [daha basit bir yöntemle](../karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar) |
 | 6 | "Önce ne başladı?" ipucu (Ö6) | Kök neden ilk üçte: %0 → %99 | Orta | Benzetim |
 | 7 | Önem puanı (Ö7) | Sıralama | Orta | Tasarım |
 | 8 | Paralel okuma (Ö8) | Hız | Yüksek | Yalnızca profil |

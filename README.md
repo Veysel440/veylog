@@ -107,7 +107,7 @@ in Turkish; the report around them is in English.
 - **Spikes.** `--spikes 5` counts each pattern's WARNING and above records in five-minute
   slices and finds the moments when it jumps above its usual level. The usual level is the
   median and the spread is the MAD, so the burst being searched for cannot distort its own
-  baseline.
+  baseline. Each spike is marked strong or weak.
 - **Live watching.** `--watch` reads the log to the end, prints the report, then keeps
   reading new records and redraws the report as they arrive; with `--last 1h` it always shows
   the last hour. Rotated logs are picked up from the start, and a `tail -f` stream can be
@@ -555,10 +555,10 @@ slices and finds, for each pattern, the moments when it jumps above its usual le
 ```text
 $ veylog --spikes 10 --top 3 ornekler/laravel.log
 ...
-Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
+Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
   peak  usual  score  level      first     last      pattern
      6      0    4.0  ERROR      16:10:02  16:16:02  cURL error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes…
-                                                     spike: 6 records in 16:10–16:20
+                                                     spike: 6 records in 16:10–16:20; strong
                                                      sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                      location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 ```
@@ -566,6 +566,11 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
 The payment timeout does not appear during the rest of the day, but occurs 6 times in the
 16:10–16:20 slice. The score is Iglewicz and Hoaglin's modified z-score:
 `0.6745 × (count − median) / MAD`.
+
+No spike is left out, but each is marked. A **strong** one could hardly be chance given the hour
+before it, and the pattern does not jump like that all over the log. The rest are **weak**, with
+the reason: `close to its recent level` or `repeats often` (a job that writes its warnings every
+hour). `--fail-on spike` counts both.
 
 ### Categorical positions
 
@@ -885,7 +890,8 @@ src/
 ├── rapor.rs         summary and pattern table; text output, control character cleanup
 ├── karsilastirma.rs comparison of two time ranges
 ├── ani_artis.rs     slices, median and MAD, modified z-score, double threshold
-├── stats.rs         binomial tail; median and MAD over sparse arrays
+├── guven.rs         how far to trust a spike: strong or weak, and why
+├── stats.rs         binomial and Poisson tails; median and MAD over sparse arrays
 ├── datetime.rs      date and time arithmetic, time zones
 ├── json.rs          JSON output
 ├── markdown.rs      Markdown output

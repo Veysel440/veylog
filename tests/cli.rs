@@ -645,11 +645,13 @@ fn ani_artis_raporu() {
     assert!(cikti.status.success());
     let stdout = metin(&cikti.stdout);
     assert!(
-        stdout.contains("\nAni artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1\n"),
+        stdout.contains(
+            "\nAni artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 güçlü)\n"
+        ),
         "{stdout}"
     );
     assert!(
-        stdout.contains("artış: 16:10–16:20 arası 6 kayıt\n"),
+        stdout.contains("artış: 16:10–16:20 arası 6 kayıt; güçlü\n"),
         "{stdout}"
     );
 
@@ -670,6 +672,70 @@ fn ani_artis_raporu() {
     let ani_artislar = &rapor["spikes"];
     assert_eq!(ani_artislar["count"], 1);
     assert_eq!(ani_artislar["rows"][0]["spike"]["peak"]["count"], 6);
+}
+
+/// Saatte bir 7 uyarı yazan bir iş ve bir kez patlayan bir hata: artışların hepsi raporda kalır,
+/// işinkiler zayıf, hatanınki güçlü yazılır. `--hata-ver` hepsini sayar.
+#[test]
+fn ani_artislarin_guveni() {
+    let mut satirlar = Vec::new();
+    for saat in 0..24 {
+        for saniye in 0..7 {
+            satirlar.push(format!(
+                "[2026-10-24 {saat:02}:05:{saniye:02}] local.WARNING: Stok eşitlemesi gecikti"
+            ));
+        }
+    }
+    for saniye in 0..9 {
+        satirlar.push(format!(
+            "[2026-10-24 13:30:{saniye:02}] local.ERROR: Ödeme reddedildi"
+        ));
+    }
+    satirlar.sort();
+    let log = satirlar.join("\n");
+    let calistir = |secenekler: &[&str]| {
+        let secenekler = [&["--ani-artis", "1", "--hepsi"], secenekler, &["-"]].concat();
+        girdiyle(&[&["--dil", "tr"], &secenekler[..]].concat(), &log, &[])
+    };
+
+    let stdout = metin(&calistir(&[]).stdout);
+    for (parca, kac) in [
+        ("puan > 3,5): 25 (1 güçlü)\n", 1),
+        ("artış: 13:30–13:31 arası 9 kayıt; güçlü\n", 1),
+        ("arası 7 kayıt; zayıf (sık yineleniyor)\n", 24),
+    ] {
+        assert_eq!(stdout.matches(parca).count(), kac, "{parca}\n{stdout}");
+    }
+
+    let stdout = metin(&calistir(&["--bicim", "json"]).stdout);
+    let rapor: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let artislar = &rapor["spikes"];
+    assert_eq!(
+        (&artislar["count"], &artislar["strong"]),
+        (&25.into(), &1.into())
+    );
+    let satirlar = artislar["rows"].as_array().unwrap();
+    assert_eq!(satirlar[0]["pattern"], "Ödeme reddedildi");
+    assert_eq!(satirlar[0]["spike"]["confidence"], "strong");
+    assert!(satirlar[0]["spike"]["weak_reason"].is_null());
+    for satir in &satirlar[1..] {
+        assert_eq!(satir["spike"]["confidence"], "weak");
+        assert_eq!(satir["spike"]["weak_reason"], "repeats");
+    }
+
+    let stdout = metin(&calistir(&["--bicim", "markdown"]).stdout);
+    assert_eq!(stdout.matches(" (güçlü) | ERROR |").count(), 1, "{stdout}");
+    assert_eq!(
+        stdout.matches(" (zayıf) | WARNING |").count(),
+        24,
+        "{stdout}"
+    );
+    let stdout = metin(&calistir(&["--bicim", "html"]).stdout);
+    assert_eq!(stdout.matches("; zayıf (sık yineleniyor)</td>").count(), 24);
+
+    let cikti = calistir(&["--hata-ver", "ani-artis"]);
+    assert_eq!(cikti.status.code(), Some(3));
+    assert!(metin(&cikti.stderr).contains("25 ani artış"));
 }
 
 /// İki saatlik bir log: "Kuyruk <SAYI> dolu" on dakikada bir WARNING, 11:00'de 8 WARNING'lik bir
@@ -2353,10 +2419,10 @@ fn ingilizce_arayuz() {
         "  Queue full: <NUM> jobs waiting\n",
         "values: App\\Jobs\\SendInvoice ×2, App\\Jobs\\SendEmail ×1, App\\Jobs\\SyncStock ×1\n",
         "location: app/Services/Cart.php:88, total() (ErrorException)\n",
-        "\nSpikes (WARNING and above, 691 slices of 1 min, score > 3.5): 1\n",
+        "\nSpikes (WARNING and above, 691 slices of 1 min, score > 3.5): 1 (1 strong)\n",
         // JSON satırının +00:00'lık zamanı raporun dilimine çevrildi
         "  1  ERROR      16:20:00  16:20:00  Payment provider timed out\n",
-        "spike: 8 records in 16:10–16:11\n",
+        "spike: 8 records in 16:10–16:11; strong\n",
     ] {
         assert!(stdout.contains(parca), "{parca}\n{stdout}");
     }

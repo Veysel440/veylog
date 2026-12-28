@@ -27,6 +27,7 @@ use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_dur
 use crate::depo::{AltGrup, Depo, DilimSayilari, EksikKayitlar};
 use crate::drain::{Cluster, Settings, Wildcard};
 use crate::filtre::Filtre;
+use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, Karsilastirma, KarsilastirmaHatasi, Pencere,
@@ -1272,9 +1273,10 @@ fn ani_artis_yaz(
     baslik_yaz(cikti, &baslik, gosterim)?;
     for (artis, sayilar) in gosterilenler.iter().zip(&sayilar) {
         let aciklama = format!(
-            "{}: {}",
+            "{}: {}; {}",
             lang::pick("artış", "spike"),
-            ani_artis_aciklamasi(artis, gosterim)
+            ani_artis_aciklamasi(artis, gosterim),
+            guven_metni(artis.guven)
         );
         satir_yaz(
             cikti,
@@ -1290,8 +1292,8 @@ fn ani_artis_yaz(
 
 /// Ani artış bölümünün başlığı; metin ve Markdown aynı başlığı kullanır. Eşikler sabitlerden
 /// okunur:
-/// "Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1"; İngilizcede
-/// "Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1"
+/// "Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 güçlü)"; İngilizcede
+/// "Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)"
 pub fn ani_artis_basligi(ani_artislar: &AniArtislar) -> String {
     let seviye = EN_DUSUK_SEVIYE.ad();
     let dakika = ani_artislar.dilim_dakika;
@@ -1323,7 +1325,11 @@ pub fn ani_artis_basligi(ani_artislar: &AniArtislar) -> String {
     } else {
         let sonuc = match ani_artislar.artislar.len() {
             0 => lang::pick("yok", "none").to_string(),
-            sayi => sayi.to_string(),
+            sayi => format!(
+                "{sayi} ({} {})",
+                ani_artislar.guclu_sayisi(),
+                lang::pick("güçlü", "strong")
+            ),
         };
         if ingilizce {
             format!(
@@ -1335,6 +1341,18 @@ pub fn ani_artis_basligi(ani_artislar: &AniArtislar) -> String {
                 "Ani artışlar ({seviye} ve üstü, {dakika} dakikalık {dilim_sayisi} dilim, puan > {esik}): {sonuc}"
             )
         }
+    }
+}
+
+/// Bir artışın güveni ve zayıfsa nedeni.
+pub fn guven_metni(guven: Guven) -> &'static str {
+    match guven {
+        Guven::Guclu => lang::pick("güçlü", "strong"),
+        Guven::YakinDuzey => lang::pick(
+            "zayıf (yakın geçmişindeki düzeye yakın)",
+            "weak (close to its recent level)",
+        ),
+        Guven::Yinelenen => lang::pick("zayıf (sık yineleniyor)", "weak (repeats often)"),
     }
 }
 
@@ -2261,10 +2279,10 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
         let beklenen = r#"
   … 22 satır daha; tümünü görmek için --hepsi
 
-Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1
+Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 güçlü)
   zirve  olağan  puan  seviye     ilk       son       kalıp
       6       0   4,0  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
-                                                      artış: 16:10–16:20 arası 6 kayıt
+                                                      artış: 16:10–16:20 arası 6 kayıt; güçlü
                                                       örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                                       konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 "#;
@@ -2287,12 +2305,12 @@ Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1
         // Üç artışın puanı en yüksek ikisi. İlk ve son, kalıbın değil artışın kayıtları
         // (kuyruk kalıbının ilk kaydı 10:05:30); olağan, dilim başına medyan.
         let beklenen = r#"
-Ani artışlar (WARNING ve üstü, 1 dakikalık 120 dilim, puan > 3,5): 3
+Ani artışlar (WARNING ve üstü, 1 dakikalık 120 dilim, puan > 3,5): 3 (2 güçlü)
   zirve  olağan  puan  seviye     ilk       son       kalıp
       9       0   6,1  ERROR      10:30:30  10:32:36  Kuyruk dolu
-                                                      artış: 10:30–10:33 arası 3 dilimde 22 kayıt, zirve 10:31–10:32
+                                                      artış: 10:30–10:33 arası 3 dilimde 22 kayıt, zirve 10:31–10:32; güçlü
       9       2   4,7  WARNING    10:45:10  10:45:18  Yavaş istek
-                                                      artış: 10:45–10:46 arası 9 kayıt
+                                                      artış: 10:45–10:46 arası 9 kayıt; zayıf (yakın geçmişindeki düzeye yakın)
   … 1 satır daha; tümünü görmek için --hepsi
 "#;
         assert!(rapor.ends_with(beklenen), "{rapor}");
@@ -2373,10 +2391,10 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 120 dilim, puan > 3,5): 3
         metin_yaz(&mut cikti, &ozet).unwrap();
         let rapor = String::from_utf8(cikti).unwrap();
         let beklenen = r#"
-Ani artışlar (WARNING ve üstü, 1 dakikalık 241 dilim, puan > 3,5): 1
+Ani artışlar (WARNING ve üstü, 1 dakikalık 241 dilim, puan > 3,5): 1 (1 güçlü)
   zirve  olağan  puan  seviye     ilk             son             kalıp
       8       0   5,4  ERROR      10-24 23:59:00  10-25 00:00:07  Kuyruk dolu
-                                                                  artış: 10-24 23:59–10-25 00:01 arası 2 dilimde 16 kayıt, zirve 10-24 23:59–10-25 00:00
+                                                                  artış: 10-24 23:59–10-25 00:01 arası 2 dilimde 16 kayıt, zirve 10-24 23:59–10-25 00:00; güçlü
 "#;
         assert!(rapor.ends_with(beklenen), "{rapor}");
     }
@@ -2405,6 +2423,7 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 241 dilim, puan > 3,5): 1
         );
 
         let mut artis = AniArtis {
+            guven: Guven::Guclu,
             satir: 0,
             seviye: Seviye::Error,
             ornek: "cURL error 28".to_string(),
@@ -2515,10 +2534,10 @@ Increased (after ≥ 2× as frequent, chance < 1%): 1
         };
         let metin = metin_raporu(ORNEK_LOG, &ayarlar);
         let beklenen = r#"
-Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
+Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
   peak  usual  score  level      first     last      pattern
      6      0    4.0  ERROR      16:10:02  16:16:02  cURL error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes…
-                                                     spike: 6 records in 16:10–16:20
+                                                     spike: 6 records in 16:10–16:20; strong
                                                      sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                      location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 "#;
@@ -2635,6 +2654,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
         // Ani artışın açıklaması
         let zaman = DateTime::from_record;
         let mut artis = AniArtis {
+            guven: Guven::Guclu,
             satir: 0,
             seviye: Seviye::Error,
             ornek: "cURL error 28".to_string(),

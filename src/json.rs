@@ -12,6 +12,7 @@ use std::io::{self, Write};
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_AZ_MAD, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::DateTime;
+use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere};
 use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler};
@@ -393,6 +394,7 @@ fn ani_artis_json(ozet: &Ozet, ani_artislar: &AniArtislar) -> Json {
         ("threshold", Json::Ondalik(ESIK)),
         ("min_mad", Json::Ondalik(EN_AZ_MAD)),
         ("count", Json::Sayi(artislar.len())),
+        ("strong", Json::Sayi(ani_artislar.guclu_sayisi())),
         ("omitted", Json::Sayi(ozet.disarida_kalan(artislar))),
         ("rows", Json::Dizi(satirlar)),
     ])
@@ -400,7 +402,14 @@ fn ani_artis_json(ozet: &Ozet, ani_artislar: &AniArtislar) -> Json {
 
 /// Bir ani artış: kalıp satırının alanları, kalıbın olağan seviyesi ve artışın kendisi.
 /// Satırın alanları (seviye, ilk, son, örnek) bütün kalıbındır; artışınkiler "spike"ta.
+///
+/// "weak_reason" güçlü bir artışta null'dır.
 fn artis_json(ozet: &Ozet, artis: &AniArtis) -> Json {
+    let (guven, neden) = match artis.guven {
+        Guven::Guclu => ("strong", Json::Yok),
+        Guven::YakinDuzey => ("weak", metin("recent_level")),
+        Guven::Yinelenen => ("weak", metin("repeats")),
+    };
     let mut alanlar = satir_alanlari(&ozet.analiz.satirlar[artis.satir]);
     alanlar.extend([
         ("usual", Json::Ondalik(artis.olagan)),
@@ -416,6 +425,8 @@ fn artis_json(ozet: &Ozet, artis: &AniArtis) -> Json {
                 ("first", zaman(artis.ilk)),
                 ("last", zaman(artis.son)),
                 ("sample", metin(&artis.ornek)),
+                ("confidence", metin(guven)),
+                ("weak_reason", neden),
                 (
                     "peak",
                     Json::Nesne(vec![
@@ -875,6 +886,7 @@ mod testler {
                 // Rust 1.0'ı "1" diye yazar; serde_json onu tamsayı olarak okur
                 "min_mad": 1,
                 "count": 1,
+                "strong": 1,
                 "omitted": 0
             })
         );
@@ -897,6 +909,8 @@ mod testler {
                 "first": "2026-10-24 16:10:02",
                 "last": "2026-10-24 16:16:02",
                 "sample": "cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://api.odeme.test/v1/tahsilat",
+                "confidence": "strong",
+                "weak_reason": null,
                 "peak": {
                     "start": "2026-10-24 16:10:00",
                     "end": "2026-10-24 16:20:00",
@@ -940,6 +954,8 @@ mod testler {
                 "first": "2026-10-24 10:30:30",
                 "last": "2026-10-24 10:32:36",
                 "sample": "Kuyruk dolu",
+                "confidence": "strong",
+                "weak_reason": null,
                 "peak": {
                     "start": "2026-10-24 10:31:00",
                     "end": "2026-10-24 10:32:00",

@@ -282,6 +282,13 @@ bir iştir.
 - Kayıtlarını toplu yazan kalıplar her seferinde artış sayılabilir: her çalıştığında 6–8
   uyarı yazan saatlik bir iş, dakikalık dilimlerde günde 24 artış verir. Medyan ve MAD
   düzenli tekrarı tanımaz.
+- Artışların [güçlü ve zayıf](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar) etiketi bir
+  tahmindir, yapay loglarla ayarlandı. Çok dalgalı trafikte gerçek bir olay zayıf, olağan bir sıçrama
+  güçlü yazılabilir. Birkaç günde bir yinelenen bir iş kısa bir logda alışkanlık olarak tanınmaz.
+  Uzun süren bir olayın kesilip yeniden başlayan sonraki parçaları, olayın kendi düzeyine alışıldığı
+  için zayıf yazılır; başı güçlüdür. Uzun dilimlerde (10 dakika ve üstü) az kayıtla başlayıp süren
+  bir hatanın başı da zayıf kalabilir. Etiket kayıtların tamamına bakılarak verilir: canlı izlemede
+  log büyüdükçe değişebilir.
 - Normalde görülmeyen bir hata, bir dilimde en az 6 kaydı olunca artış sayılır; daha küçük
   patlamalar kaçabilir.
 - Sayılar tam sayı olduğu için MAD da kaba adımlarla değişir ve dakikada birkaç kayıt yazan
