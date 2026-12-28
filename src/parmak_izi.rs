@@ -466,6 +466,10 @@ pub struct Istisna<'k> {
 }
 
 impl<'k> Istisna<'k> {
+    pub fn sinif(&self) -> &str {
+        &self.sinif
+    }
+
     /// Kayıtta bir istisna yoksa None. Sırayla: JSON bağlamındaki istisna, metin biçimindeki
     /// bağlamın istisnası, PHP'nin istisna metni.
     pub fn kayittan(kayit: &'k Kayit<'_>) -> Option<Istisna<'k>> {

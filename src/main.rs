@@ -34,6 +34,7 @@ mod rapor;
 mod satir_bicimi;
 mod semantic;
 mod stats;
+mod tanik;
 mod time_format;
 mod tui;
 

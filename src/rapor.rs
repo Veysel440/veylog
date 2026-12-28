@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_duration_full};
-use crate::depo::{AltGrup, Depo, DilimSayilari, EksikKayitlar};
+use crate::depo::{AltGrup, DIGER, Depo, DilimSayilari, EksikKayitlar};
 use crate::drain::{Cluster, Settings, Wildcard};
 use crate::filtre::Filtre;
 use crate::guven::Guven;
@@ -38,6 +38,7 @@ use crate::mask::CustomMask;
 use crate::okuyucu::OrnekKaynagi;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
+use crate::tanik::Tanik;
 
 /// Tabloda varsayılan olarak gösterilecek satır sayısı.
 pub const VARSAYILAN_ILK: usize = 10;
@@ -207,6 +208,9 @@ pub struct KalipSatiri {
     /// Satırda birbirine benzemeyen mesajlar var: çok fazla farklı mesaj geldiği için kendi
     /// kalıpları açılamadı (`Depo::tasma_kumesi`).
     pub karisik: bool,
+    /// Bellek sınırından sonra hiçbir yere sığmayan kayıtların satırıysa (`depo::DIGER`) içindeki
+    /// mesaj türlerinden birkaçı, çok görülenden aza. Öteki satırlarda boş.
+    pub taniklar: Vec<Tanik>,
 }
 
 /// Karışık satırlar (`KalipSatiri::karisik`) ve kayıtları.
@@ -450,6 +454,8 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
     // (küme numarası, parmak izi) → grubun `gruplar` listesindeki sırası
     let mut grup_sirasi: HashMap<(usize, Option<&ParmakIzi>), usize> = HashMap::new();
     let mut alt_grup_grubu = Vec::with_capacity(depo.alt_gruplar().len());
+    // `<OTHER>` satırının grubu
+    let mut diger_grubu = None;
     for (no, (alt_grup, parmak_izi)) in depo.alt_gruplar().iter().zip(&parmak_izleri).enumerate() {
         let kume = match ayrilanlar.kume(no) {
             Some(ayrilan) => drain_kumeleri + ayrilan,
@@ -467,13 +473,17 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
             depo.maskeli_mesaj(alt_grup.maskeli()),
             &jokerler[kume],
         );
+        if alt_grup.eksik() && depo.maskeli_mesaj(alt_grup.maskeli()) == DIGER {
+            diger_grubu = Some(sira);
+        }
         alt_grup_grubu.push(sira);
     }
 
     // Kalıp metni yeni mesajlar geldikçe değiştiği için bütün mesajlar kümelendikten sonra alınır
     let satirlar: Vec<KalipSatiri> = gruplar
         .iter()
-        .map(|grup| {
+        .enumerate()
+        .map(|(no, grup)| {
             let (kalip, joker_yerleri) = kumeler[grup.kume].shown_with_wildcards();
             KalipSatiri {
                 kalip,
@@ -493,6 +503,10 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                     .map(|(sayac, joker)| sayac.ozetle(joker.index + 1))
                     .collect(),
                 karisik: grup.cok_mesajli && depo.tasma_kumesi(grup.kume),
+                taniklar: match diger_grubu == Some(no) {
+                    true => depo.taniklar().sec(),
+                    false => Vec::new(),
+                },
             }
         })
         .collect();
@@ -888,6 +902,29 @@ pub fn karisik_notu() -> &'static str {
 /// Karışık satır açıklamasının etiketi: `karışık: birbirinden...`.
 pub fn karisik_etiketi() -> &'static str {
     lang::pick("karışık", "mixed")
+}
+
+/// `<OTHER>` satırındaki mesaj türlerinin etiketi: `içinde: Kupon <*> geçersiz (ERROR, 3 kayıt)`.
+pub fn tanik_etiketi() -> &'static str {
+    lang::pick("içinde", "includes")
+}
+
+/// Türün mesajından sonra yazılanlar: seviyesi, kısa sınıf adı ve sayısı.
+pub fn tanik_notu(tanik: &Tanik) -> String {
+    let sayi = match lang::current() {
+        Lang::Tr => format!("{} kayıt", tanik.adet),
+        Lang::En => lang::counted(tanik.adet, "", "record", "records"),
+    };
+    let en_az = match tanik.tam {
+        true => "",
+        false => lang::pick("en az ", "at least "),
+    };
+    let sinif = tanik.sinif.as_deref().map(|sinif| {
+        let kisa = sinif.rsplit('\\').next().unwrap_or(sinif);
+        format!("{}, ", gorunur(kisa))
+    });
+    let sinif = sinif.unwrap_or_default();
+    format!("{}, {sinif}{en_az}{sayi}", tanik.seviye.ad())
 }
 
 /// Bellek sınırına ulaşıldığında raporun başındaki açıklama.
@@ -1523,6 +1560,21 @@ fn satir_yaz(
                 &gorunur(hucreler.ornek),
                 KALIP_GENISLIGI - etiket.chars().count()
             )
+        )?;
+    }
+    // <OTHER> satırının içinden birkaç mesaj türü, her biri kendi satırında
+    let etiket = format!("{}: ", tanik_etiketi());
+    let etiket_genisligi = etiket.chars().count();
+    for (sira, tanik) in satir.taniklar.iter().enumerate() {
+        let bas = if sira == 0 { &etiket } else { "" };
+        writeln!(
+            cikti,
+            "{girinti}{bas:etiket_genisligi$}{} ({})",
+            kisalt(
+                &lang::placeholders(&gorunur(&tanik.kalip)),
+                KALIP_GENISLIGI - etiket_genisligi
+            ),
+            tanik_notu(tanik)
         )?;
     }
     // <*> konumlarının en sık değerleri: hangi işler, olaylar, kullanıcılar. Liste kalıp
@@ -3680,11 +3732,43 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
         assert!(json.contains(&format!("\"values_not_listed\": {}", eksikler.degersiz)));
         assert!(json.contains("\"<OTHER>\""));
 
+        // <OTHER> satırı içindeki türlerden birkaçını gösterir, öteki satırlar göstermez
+        let (diger, otekiler): (Vec<_>, Vec<_>) =
+            (ozet.analiz.satirlar.iter()).partition(|satir| satir.kalip == DIGER);
+        let [diger] = diger[..] else {
+            panic!("tek satır: {diger:?}");
+        };
+        assert!(otekiler.iter().all(|satir| satir.taniklar.is_empty()));
+        assert_eq!(diger.taniklar.len(), crate::tanik::GOSTERILEN);
+        let ilk = &diger.taniklar[0];
+        let not = format!("({})", tanik_notu(ilk));
+        assert!(
+            ["(ERROR, 1 kayıt)", "(ERROR, en az 1 kayıt)"].contains(&&*not),
+            "{not}"
+        );
+        let bas = format!("  içinde: {}", &ilk.kalip[..20]);
+        assert!(
+            duz.lines()
+                .any(|satir| satir.contains(&bas) && satir.ends_with(&not)),
+            "{duz}"
+        );
+        assert!(
+            markdown.contains(&format!("| *içinde:* `{}", &ilk.kalip[..20])),
+            "{markdown}"
+        );
+        assert!(html.contains("<p class=\"inside\">içinde: <code class=\"find\">"));
+        // Ani artış listesi de aynı satırı yazar
+        let satirlari = json.matches("\"pattern\": \"<OTHER>\"").count();
+        assert_eq!(json.matches("\"includes\": [").count(), satirlari);
+        let turleri = json.matches("\"count_exact\"").count();
+        assert_eq!(turleri, satirlari * diger.taniklar.len());
+
         // Sınıra ulaşılmadıysa hiçbiri yazmaz
         let ozet = Ozet::metinden("ornek.log", &metin, &RaporAyarlari::default()).unwrap();
         assert_eq!(ozet.analiz.eksikler, None);
         assert!(!yazilan(&|cikti| metin_yaz(cikti, &ozet)).contains("Bellek sınırı"));
-        assert!(!yazilan(&|cikti| crate::json::yaz(cikti, &ozet)).contains("memory_limit"));
+        let json = yazilan(&|cikti| crate::json::yaz(cikti, &ozet));
+        assert!(!json.contains("memory_limit") && !json.contains("includes"));
     }
 
     /// Kalıbı `bas` ile başlayan satırların kalıbı, sayısı ve seviyesi.

@@ -127,7 +127,10 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 - `memory_limit` yalnızca [bellek sınırına](nasil-calisir.md#bellek-sınırı) ulaşıldıysa vardır:
   `values_not_listed` bilinen bir kalıpta sayılan ama değerleri listelenmeyen, `other` ise
   `<OTHER>` satırında toplanan kayıtların sayısıdır; `masked_messages_estimated`
-  `masked_messages`ın bir tahmin olup olmadığını söyler. Kayıt sayıları tam kalır.
+  `masked_messages`ın bir tahmin olup olmadığını söyler. Kayıt sayıları tam kalır. O satırın
+  kendisinde `includes` de vardır: içindeki mesaj türlerinden en çok beşi. Her birinde `level`,
+  `pattern`, `exception_class` (yoksa ya da `--guvenli` ile `null`), `count` ve `count_exact` yazar;
+  `count_exact` `false` ise `count` bir alt sınırdır.
 - `mixed` yalnızca [karışık satırlar](nasil-calisir.md#karışık-satırlar) varsa vardır: `rows` kaç
   satır, `records` onlardaki kayıt sayısıdır. O satırların kendisinde de `"mixed": true` yazar;
   öteki satırlarda bu alan yoktur.

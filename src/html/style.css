@@ -888,6 +888,15 @@ details:not([open]) code {
   font-weight: 600;
   line-height: 20px;
 }
+/* A kind of message in the row of what did not fit in memory */
+.inside {
+  flex-basis: 100%;
+}
+.pattern .inside code {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
 .detail {
   display: grid;
   grid-template-columns: auto 1fr;
