@@ -46,10 +46,27 @@ CHANGELOG'da çakışır; ikisinin çözümü `test/birlesik` dalındadır.
 
 Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uzun-sureli-kararlilik` dalında):
 
-1. `kararlilik-30-202612281654-ddf226` ve `hacim-10-202612281654-0db03b` başlatıldı.
-2. Sonra `yerlesim` (`tekil-kritik-hata`'nın aynı talimatla +%2–3 süresi kodun bellekteki yerinden mi geliyor?),
+1. `hacim-10-202612281654-0db03b` bitti, kabul edildi. 10 GB, 3 tekrar, EPYC 7763: olağan log 112,2 → 110,9 sn (−%1,2),
+   bellek 140 → 79 MB; sel 122,5 → 122,3 sn (−%0,2), bellek 524 → 463 MB. Bütün işler birlikte 10 GB'ta yavaşlatmıyor.
+   `kararlilik-30-202612281654-ddf226` sürüyor.
+2. `yerlesim-202612281723-0553bb` sürüyor (`tekil-kritik-hata`'nın aynı talimatla +%2–3 süresi kodun bellekteki yerinden mi geliyor?). Sonra
    `dogruluk`, `hacim-100` ve `kararlilik-120`.
 3. Sonuçlar [doğruluk](../DOGRULUK-RAPORU.md) ve kararlılık raporlarına yazılır.
+
+Bağımsız kod incelemesi (iki incelemeci, 28 Aralık). Bellek dalında hata bulunmadı. Bulunup düzeltilenler, her biri önce
+düşen bir testle (`test/birlesik`: `46537fc`):
+
+| PR | Hata |
+|---|---|
+| 30 | 350 kelimelik 50.000 farklı kritik mesaj 60 saniyeden uzun sürüyordu; iş sınırıyla 3,7 sn |
+| 31 | Logun sonuna kadar süren artış, trafik düz olsa da "trafikle birlikte artıyor" diye zayıf sayılıyordu |
+| 31 | Dalga hesabının küsuratı sayıdan bir kayıt düşürebiliyordu |
+| 32 | CRITICAL'ların arasındaki az sayıda ERROR da ayrılıyordu; ayrılanların belleği sınırsızdı |
+| 33 | Bellek sınırından sonra gelen hata başka bir modelin satırında sayılıyordu |
+| 33 | Yeni hafıza dosyasının başlığı, kaydedilen gruplar yerine satırları sayıyordu |
+
+Düzeltilmeyen, küçük: `--safe` raporda gizlenen durum kodları okurken yine de ayrı bellek harcar; yalnızca bellek
+sınırına ulaşan bir logda `<OTHER>` sayısını etkileyebilir. Sınıf ve yol uzunlukları main'de de böyledir.
 
 ## 0. Denetimin bulguları
 

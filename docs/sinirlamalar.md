@@ -175,7 +175,9 @@ bir iştir.
 - On milyonlarca kayıttan sonra kayıtlar teker teker değil, alt grup alt grup özetlenerek saklanır
   ([özetlenen kayıtlar](nasil-calisir.md#akışlı-okuma-ve-bellek)). Sayılar, zamanlar, karşılaştırma ve
   ani artışlar tam kalır. Kayıtlar ikinci kez kümelenirse (değişken bir konum bulunduysa) ve o kısımda
-  kalıplar hâlâ değişiyorsa, sınırdaki bir mesaj başka bir satırda sayılabilir. Canlı izleme bu özetlemeyi
+  kalıplar hâlâ değişiyorsa, sınırdaki bir mesaj başka bir satırda sayılabilir;
+  böyle bir logda `--ani-artis` ya da `--karsilastir` eklemek de satırların sayılarını biraz değiştirebilir (özetler
+  o dilimlere göre kurulur), toplam değişmez. Canlı izleme bu özetlemeyi
   yapmaz: belleği kayıt başına 1–3 bayt büyür. `--ani-artis` ile bellek dolu dakika sayısıyla da büyür.
 - 262 144'ten fazla farklı ham mesaj varsa "farklı mesaj" sayısı tahmindir (±%0,4); önünde
   `≈` yazar. Öteki bütün sayılar tamdır.
