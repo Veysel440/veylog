@@ -713,6 +713,19 @@ Parmak izi şöyle çıkarılır:
 tamamen vendor içinde oluştuysa, örneğin bir kuyruk işinin deneme hakkı bittiyse, konum
 "uygulama kodunda bulunamadı" olarak gösterilir.
 
+Sınıf ve konum iki durumda yetmez; kimliğe birer şey daha katılır:
+
+- **HTTP durumu.** `HTTP request returned status code 404` ile `500` aynı sınıftan, aynı yerden gelir ve sayılar
+  maskelendiği için aynı kalıptadır. İstisnanın kodu bir HTTP hatasıysa (400–599) ayrı satırdadır ve sınıfın
+  yanında yazar: `(RequestException 404)`. Başka kodlar katılmaz: bir uygulama koda sipariş numarası da
+  yazabilir.
+- **Konu.** Hatanın uygulama kodunda yeri yoksa mesajdaki ilk sınıf adı:
+  `App\Jobs\FaturaGonder has been attempted too many times.` Kuyruk hataları hep vendor içinde oluşur; konu
+  olmasa bütün işlerinki tek satırda toplanırdı.
+
+Etiketli Laravel hatalarındaki etkisi:
+[tests/data/laravel_lab](../tests/data/laravel_lab/README.md).
+
 Parmak izi Drain'in kalıplarını yalnızca **böler**: aynı kalıptaki kayıtlar farklı yerlerden
 geliyorsa ayrı satırlarda görünür. Aynı yerden gelen farklı kalıplar ise birleştirilmez,
 çünkü bir yardımcı fonksiyondaki tek bir `throw` birbirinden bağımsız birçok hatanın ortak

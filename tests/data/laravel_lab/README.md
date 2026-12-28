@@ -29,13 +29,14 @@ Redis'in kendi mesajları bilinen biçimleriyle yazıldı, kaynaktan tek tek den
 
 | Set | Biçim | Kesinlik | Duyarlılık | F1 |
 |---|---|---:|---:|---:|
-| geliştirme | satır | 0,9961 | 1,0000 | 0,9981 |
-| geliştirme | JSON | 0,9856 | 1,0000 | 0,9927 |
-| değerlendirme | satır | 0,9281 | 1,0000 | 0,9627 |
-| değerlendirme | JSON | 0,9296 | 1,0000 | 0,9635 |
+| geliştirme | satır | 0,9981 (önce 0,9961) | 1,0000 | 0,9990 |
+| geliştirme | JSON | 0,9981 (önce 0,9856) | 1,0000 | 0,9991 |
+| değerlendirme | satır | 0,9915 (önce 0,9281) | 1,0000 | 0,9957 |
+| değerlendirme | JSON | 0,9917 (önce 0,9296) | 1,0000 | 0,9958 |
 
-Hiçbir hata satırlara bölünmüyor. Aynı satırda toplanan farklı hatalar: HTTP durum kodları (404 ile 500), farklı
-kuyruk işlerinin `MaxAttemptsExceededException`'ı, yığın izi olmayan JSON'da farklı modellerin
-`ModelNotFoundException`'ı. Liste testte yazılıdır; düzelen ya da bozulan her şey testi düşürür.
+"Önce": HTTP durumu ve mesajdaki sınıf adı parmak izine katılmadan.
+
+Hiçbir hata satırlara bölünmüyor. Aynı satırda toplanan farklı hatalar: istisnası olmayan mesajlardaki HTTP durum kodları
+(`HTTP 404 for order 5` ile `HTTP 500 for order 5`). Liste testte yazılıdır; düzelen ya da bozulan her şey testi düşürür.
 
     cargo test --bin veylog laravel_lab -- --nocapture

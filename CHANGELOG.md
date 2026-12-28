@@ -64,6 +64,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- HTTP errors with different status codes, and failures of different queue jobs, have rows of their own.
+  `HTTP request returned status code 404` and `500` from the same place used to share one, and so did
+  every job's `has been attempted too many times`. The status is written next to the class:
+  `RequestException 404`; JSON has `http_status` in `exception` only then. A pattern with several
+  statuses can now have several rows, which `--compare` and `--top` count apart. A `--safe` report
+  has neither: both are values of the log.
 - Faster reports: 16% fewer instructions on an ordinary log. The lines of stack traces were searched
   for the fields of a JSON record in a costly way, and the search for what to mask looked closely at
   every character of a message. No report changes.

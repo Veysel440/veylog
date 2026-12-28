@@ -464,12 +464,16 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
                 ),
                 None => (Json::Yok, Json::Yok),
             };
-            Json::Nesne(vec![
+            let mut alanlar = vec![
                 ("class", Json::Metin(parmak_izi.sinif())),
                 ("file", dosya),
                 ("line", satir_no),
                 ("method", parmak_izi.metot().map_or(Json::Yok, metin)),
-            ])
+            ];
+            if let Some(durum) = parmak_izi.http_durumu() {
+                alanlar.push(("http_status", Json::Sayi(usize::from(durum))));
+            }
+            Json::Nesne(alanlar)
         }
         None => Json::Yok,
     };

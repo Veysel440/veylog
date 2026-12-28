@@ -105,7 +105,8 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 - `file` logun yoludur; standart girdiden okunduysa `<standard input>`. Birden çok dosya
   okunduysa kaç dosya olduğudur (`2 files`, desenle verildiyse `laravel-*.log (2 files)`); o zaman
   `files` dizisi de gelir ([birden çok dosya](#birden-çok-dosya)).
-- `exception`, kayıtlar bir istisnadan gelmiyorsa `null`'dır. `method` konumun içinde
+- `exception`, kayıtlar bir istisnadan gelmiyorsa `null`'dır. İstisnanın kodu bir HTTP hatasıysa (400–599)
+  içinde `http_status` da vardır (`404`); değilse bu alan hiç yazılmaz. `method` konumun içinde
   bulunduğu fonksiyonun tam adıdır: `App\Http\Middleware\HizSiniri->handle`, closure'larda
   `App\Services\SiparisServisi->{closure:olustur()}`. O zaman `line` o hatanın en yeni
   kaydının satırıdır ([satır değil fonksiyon](nasil-calisir.md#satır-değil-fonksiyon)).

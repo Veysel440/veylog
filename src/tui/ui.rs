@@ -667,7 +667,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
     );
     match &row.parmak_izi {
         Some(fingerprint) => {
-            field(exception, &gorunur(&fingerprint.sinif()), BOLD);
+            field(exception, &gorunur(&fingerprint.tam_sinif_metni()), BOLD);
             match fingerprint.konum() {
                 Some((path, line)) => {
                     let line = line.map(|line| format!(":{line}")).unwrap_or_default();

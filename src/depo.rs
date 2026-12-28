@@ -930,6 +930,11 @@ impl Depo {
                 IstisnaNo::Taslak(no) => Some(taslak_izleri[no as usize].clone()),
             })
             .collect();
+        for (iz, alt) in parmak_izleri.iter_mut().zip(&self.alt_gruplar) {
+            if let Some(iz) = iz {
+                iz.konuyu_bul(self.maskeli_mesaj(alt.maskeli()));
+            }
+        }
         if self.maskeleyici.safe {
             // Alt gruplar ilk kayıtlarının sırasındadır: numaralar logda ilk görülme sırasıyladır
             let mut adsiz = Adsizlastirici::default();

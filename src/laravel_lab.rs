@@ -159,7 +159,12 @@ fn yaz(log: &mut String, hata: &Hata, bicim: Bicim, zaman: &str, r: &mut Rastgel
                 "{{\"class\":{},\"message\":{},\"code\":{},\"file\":\"{yer}\"{onceki}}}",
                 json_metni(sinif),
                 json_metni(&metin),
-                json_metni(kod)
+                if kod.len() == 5 {
+                    // PDO'nun kodu bir metindir (`42S02`), ötekiler sayı
+                    json_metni(kod)
+                } else {
+                    kod.to_owned()
+                }
             )
         };
         let baglam = hata.istisna.map_or("{}".to_owned(), |istisna| {
@@ -400,21 +405,16 @@ fn denetle(ad: &str, metin: &'static str, bicim: Bicim, birlesen: &[&[&'static s
 
 #[test]
 fn gelistirme_seti() {
-    let http: [&[&str]; 2] = [&["kargo-404", "kargo-500"], &["odeme-404", "odeme-500"]];
-    denetle("geliştirme", GELISTIRME, Bicim::Satir, &http);
-    // Yığın izi olmayınca modelin adından başka ayıran yok
-    let json = [http[0], http[1], &["siparis-yok", "urun-yok"]];
-    denetle("geliştirme", GELISTIRME, Bicim::Json, &json);
+    for bicim in [Bicim::Satir, Bicim::Json] {
+        let birlesen: [&[&str]; 1] = [&["kargo-404", "kargo-500"]];
+        denetle("geliştirme", GELISTIRME, bicim, &birlesen);
+    }
 }
 
 #[test]
 fn degerlendirme_seti() {
     for bicim in [Bicim::Satir, Bicim::Json] {
-        let birlesen: [&[&str]; 3] = [
-            &["aktarim-denendi", "rapor-denendi"],
-            &["partner-422", "partner-503"],
-            &["partner-api-401", "partner-api-502"],
-        ];
+        let birlesen: [&[&str]; 1] = [&["partner-api-401", "partner-api-502"]];
         denetle("değerlendirme", DEGERLENDIRME, bicim, &birlesen);
     }
 }
