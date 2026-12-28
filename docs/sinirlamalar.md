@@ -171,7 +171,7 @@ bir iştir.
   olmalıdır. Saat dilimi kısaltmaları (`CET`, `EST`) ve adları (`Europe/Istanbul`) farka
   çevrilmez; o kayıtlar dilimi yazılmamış sayılır.
 - Bir desenle okumak daha yavaştır: her satır düzenli ifadeyle sınanır. 500 MB'lık bir log 3,8
-  yerine 6,4 saniyede okunur.
+  yerine 6,4 saniyede okundu (0.3.0 ile ölçüldü).
 - Bellek dosyanın boyuyla değil, farklı mesajların sayısı ve uzunluğuyla büyür
   ([akışlı okuma](nasil-calisir.md#akışlı-okuma-ve-bellek)). En kötü durum, maskelemenin hiçbir
   şeyini değiştiremediği, her mesajı başka olan bir logdur: her mesaj bir kez saklanır. Her

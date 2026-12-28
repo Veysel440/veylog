@@ -24,6 +24,10 @@ JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer 
 | `<EMAIL>` | `<EPOSTA>` | e-posta adresi |
 | `<TIME>` | `<ZAMAN>` | tarih ve saat |
 | `<URL>`, `<UUID>`, `<IP>` | aynı | adres, UUID, IP adresi (IPv4, IPv6) |
+| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)) |
+| `<*>` | aynı | Drain'in değişken konumu; güvenli raporda listede olmayan kelimeler |
+| `<OTHER>` | `<DIGER>` | bellek sınırından sonra hiçbir yere sığmayan kayıtların satırı ([bellek sınırı](nasil-calisir.md#bellek-sınırı)) |
+| `<FILE-1>`, `<CLASS-1>` | aynı | güvenli raporda dosya ve sınıf adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |
 
 Canlı izlemede (`--izle`) yalnızca metin biçimi vardır. Her çizim, olağan metin raporunun
 başına bir durum satırı eklenmiş halidir:

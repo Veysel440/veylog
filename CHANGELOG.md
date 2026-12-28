@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+In short: secrets are masked and `--safe` writes a report to share, `--memory` finds the errors never seen
+before, several files make one report, rare severe errors keep their rows in a flood, and memory no longer
+grows with the number of records.
+
 ### Added
 
 - Spikes are marked strong or weak. A strong one could hardly be chance given the hour before it, and
@@ -76,7 +80,8 @@ All notable changes to this project are documented in this file. The format is b
   kept as summaries, one for each group: how many, the first, the earliest and the latest.
   All counts and times, `--compare` and `--spikes` give the same numbers as before. Only when a log is
   grouped in two passes and its patterns still change that late can a record on the border be counted
-  in another row. `--watch` still keeps every record.
+  in another row. `--watch` still keeps every record. An ordinary log of 100 GB took 80 MB instead of
+  1,372 (`docs/BELLEK-ANALIZI.md`).
 - Faster reports: 16% fewer instructions on an ordinary log. The lines of stack traces were searched
   for the fields of a JSON record in a costly way, and the search for what to mask looked closely at
   every character of a message. No report changes.
@@ -104,8 +109,9 @@ All notable changes to this project are documented in this file. The format is b
 - A severe error that fits a loose pattern gets its own row. One CRITICAL in 150,000 INFO records of
   `Job <*> <*> <*>` made the row look like 150,001 CRITICAL records and was itself not to be seen. Only for
   patterns with more wildcards than words, and when the more severe records are at most one in twenty.
-- 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5. Ordinary logs
-  take 0.01 to 0.07 s longer per 100,000 records, for the search for secrets.
+- 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5.
+- All changes together, an ordinary log takes about 5% more processor time than in the middle of December,
+  mostly for the search for secrets (`docs/BENCHMARK-RAPORU.md`).
 - A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of
   `Login <*> ok`, `Undefined array key "<*>"` instead of `Undefined array key <*>`. The listed
   values are without it: `price` instead of `"price"`. This changes `pattern` and `variables` in JSON
@@ -117,7 +123,6 @@ All notable changes to this project are documented in this file. The format is b
   at the end of an identifier (`job_1537864556`) and a list of IP addresses (one `<IP>`).
 - Logs with very many different messages are summarized about twice as fast: 400,000 records 7.3 s →
   3.6 s of processor time. Other logs take as long as before or up to 5% longer (`docs/benchmarks.md`).
-
 - New design for the HTML report and `--tui`, made for reading: a quiet desk in three columns instead
   of a kilim (`docs/tasarim-katalogu.md`). Every level has a soft color, a word and a shape. The
   report opens with the totals, the first three groups to look at with the number of severe records,
@@ -140,6 +145,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [0.4.0] - 2026-12-25
 
+Prepared but not published: the latest release is 0.3.0.
+
 ### Added
 
 - Semantic codes (experimental, off by default, not reachable from the command line):
@@ -157,7 +164,6 @@ All notable changes to this project are documented in this file. The format is b
   event. Measured with the Accuracy Lab (`structured_context_experiment`,
   `semantic_and_context_experiment`); the default engine, its output and the accepted baseline
   are unchanged.
-
 - `--tui` (`--arayuz`): browse the report with the keyboard instead of printing it, in English
   or Turkish. Search patterns, exceptions, files and functions while typing, change the order,
   open the details of an error; the unmasked sample stays hidden until asked for. With

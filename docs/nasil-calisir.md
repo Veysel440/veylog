@@ -17,6 +17,7 @@ laravel.log
   → parmak izi        24 grup
   → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
+  → hafıza            isteğe bağlı (--hafiza): önceki çalıştırmalarda hiç görülmemiş gruplar
   → özet              metin, JSON, Markdown ya da HTML olarak yazılır
   → canlı izleme      isteğe bağlı (--izle): eklenen kayıtlar okunur, özet yeniden çizilir
 ```
@@ -1138,7 +1139,7 @@ Her kayıttan özet için gerekenler bir depoya alınır:
 
 Bellek böylece dosyanın boyuyla değil, farklı mesajların sayısı ve uzunluğuyla büyür:
 
-| Log | Boyut | 0.1.0 | Şimdi |
+| Log | Boyut | 0.1.0 | 0.3.0 |
 |---|---|---|---|
 | Gerçek bir geliştirme logu | 13 MB | 20 MB | 5 MB |
 | 30 günlük log, `--ani-artis 1` | 92 MB | 138 MB | 7 MB |
@@ -1146,9 +1147,10 @@ Bellek böylece dosyanın boyuyla değil, farklı mesajların sayısı ve uzunlu
 | Aynı, 6,3 milyon kayıt | 2 GB | 3 975 MB | 27 MB |
 
 Bellek GNU `time`'ın ölçtüğü en yüksek yerleşik bellektir. Süre de kısaldı: 2 GB'lık log iki
-çekirdekli bir makinede 0.1.0'da 36, şimdi 15 saniyede okunuyor. Kazanç satırların
+çekirdekli bir makinede 0.1.0'da 36, 0.3.0'da 15 saniyede okundu. Kazanç satırların
 okunmasından (geçerli UTF-8 hızlı yoldan denetlenir), maskelemeden (ASCII kelime sınırları) ve
-Drain'in sıkışık kalıplarından gelir.
+Drain'in sıkışık kalıplarından gelir. O sürümden sonra kayıt sütunları özetlenmeye başladı ve büyüme
+durdu: 100 GB'lık yapay bir log 80 MB bellekle okunur ([bellek analizi](BELLEK-ANALIZI.md)).
 
 **Drain sıraya bağlıdır.** Her kaydın maskeli mesajı, okunurken, logdaki sırasıyla Drain'e
 verilir. Aynı mesaj logun farklı yerlerinde farklı kümelere katılabilir. Dört kayıtlık bir
