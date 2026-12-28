@@ -49,6 +49,14 @@
     "dogruluk": [],
     "testler": []
   },
+  "yerlesim": {
+    "sure_dk": 75,
+    "hacim": [],
+    "talimat": [{ "tur": "olagan", "mb": 20 }],
+    "yerlesim": [{ "tur": "olagan", "mb": 500, "dizilis": 8, "tekrar": 5 }],
+    "dogruluk": [],
+    "testler": []
+  },
   "kararlilik-30": {
     "sure_dk": 50,
     "hacim": [],

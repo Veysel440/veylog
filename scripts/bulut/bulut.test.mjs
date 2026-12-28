@@ -112,6 +112,17 @@ test("DIGER satırının türleri profilde varsa istenir ve denetlenir", () => {
   assert.throws(() => dogrula(gorev, dosyala(g), digerli), /kayıt sayısı tutmuyor/);
 });
 
+test("yerleşim ölçümünde dizilişlerin ortancaları karşılaştırılır", () => {
+  const p = { ...plan, yerlesim: [{ tur: "olagan", mb: 500, dizilis: 2, tekrar: 1 }] };
+  const olcum = (surum, dizilis, cpu_sn) => ({ surum, tur: "olagan", mb: 500, dizilis, tekrar: 1, sure_sn: cpu_sn, cpu_sn });
+  const g = gecerli();
+  g.sonuc.yerlesim = [olcum("taban", 1, 2), olcum("taban", 2, 2.2), olcum("test", 1, 2.1)];
+  assert.throws(() => dogrula(gorev, dosyala(g), p), /eksik ya da fazla/);
+  g.sonuc.yerlesim.push(olcum("test", 2, 2.1));
+  const satir = karsilastir(dogrula(gorev, dosyala(g), p)).find((s) => s.startsWith("yerleşim"));
+  assert.ok(satir.includes("açıklık %10.0") && satir.endsWith("(+0.0%)"), satir);
+});
+
 test("kararlılık ölçümü denetlenir, eksik sayılan kayıt kusurdur", () => {
   const uzun = { ...plan, kararlilik: [{ dakika: 2, hiz: 10 }] };
   const olcum = (surum, sayilan) => ({ surum, dakika: 2, hiz: 10, yazilan: 1202, sayilan, cizim: 100, olay: 8, yeni_hata: 2, gorulen_hata: 2, gecikme_ortanca_sn: 1, gecikme_en_cok_sn: 2, cpu_ceyrek: [["ceyrek1", 1], ["ceyrek2", 1], ["ceyrek3", 1], ["ceyrek4", 1]], tepe_rss_mb: 9, son_rss_mb: 9, artis_mb_saat: 0.1, bellek_egrisi: [[0, 8], [120, 9]] });

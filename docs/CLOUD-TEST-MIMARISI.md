@@ -99,6 +99,9 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
   Log saniyede 2.000 kayıt büyür, sekiz kez döndürülür ya da kısaltılır; yarım satırlar, geri giden zamanlar
   ve bozuk baytlar içerir. Bellek eğrisi, çeyrek başına işlemci süresi, yeni bir hatanın kaç saniyede
   göründüğü ve yazılan her kaydın sayılıp sayılmadığı ölçülür.
+- `yerlesim` profili iki sürümü de fonksiyonları sekiz ayrı sırada dizerek derler. Aynı kaynağın dizilişleri
+  arasındaki süre farkı kodun bellekteki yerinden gelir; bir değişikliğin yavaşlatıp yavaşlatmadığı
+  dizilişlerin ortancasından okunur.
 - `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir.
 - `hiz` profili çalışan talimatları da sayar (`callgrind`): süre makineye göre oynar, talimat sayısı
   oynamaz.

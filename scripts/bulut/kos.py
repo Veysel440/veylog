@@ -210,7 +210,7 @@ class Kosu:
         self.son = time.monotonic() + self.plan["sure_dk"] * 60
         self.programlar = {}
         self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "diger": [],
-                      "kararlilik": [], "testler": []}
+                      "kararlilik": [], "yerlesim": [], "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -432,6 +432,39 @@ class Kosu:
                     print(json.dumps(self.sonuc["diger"][-1]), flush=True)
                 os.remove(yol)
 
+    def yerlesim(self):
+        """How much of the time comes from where the functions land in the program? The same source
+        is linked several times, its functions in another order each time."""
+        yol = f"{CALISMA}/yerlesim.log"
+        for is_ in self.plan.get("yerlesim", []):
+            programlar = {}
+            for surum in self.surumler:
+                kaynak, ozetler = f"{CALISMA}/{surum}", set()
+                for dizilis in range(1, is_["dizilis"] + 1):
+                    subprocess.run(
+                        ["cargo", "rustc", "--release", "--locked", "--quiet", "--bin", "veylog", "--",
+                         "-C", f"link-arg=-Wl,--shuffle-sections=.text*={dizilis}"], cwd=kaynak,
+                        check=True, timeout=self.kalan())
+                    program = f"{CALISMA}/veylog-{surum}-{dizilis}"
+                    shutil.copy(f"{kaynak}/target/release/veylog", program)
+                    programlar[surum, dizilis] = program
+                    with open(program, "rb") as dosya:
+                        ozetler.add(hashlib.sha256(dosya.read()).hexdigest())
+                if len(ozetler) != is_["dizilis"]:
+                    raise RuntimeError("dizilişler aynı programı verdi")
+            with open(yol, "wb") as dosya:
+                self.uretec("hacim", is_["tur"], is_["mb"] * MB, TOHUM, cikti=dosya).communicate()
+            for tekrar in range(is_["tekrar"]):
+                sira = list(programlar)
+                for surum, dizilis in sira if tekrar % 2 == 0 else reversed(sira):
+                    olculen = Olcum(programlar[surum, dizilis], ["--format", "json", "--all", yol],
+                                    subprocess.DEVNULL, subprocess.DEVNULL).bekle(self.kalan())
+                    self.sonuc["yerlesim"].append({
+                        "surum": surum, "tur": is_["tur"], "mb": is_["mb"], "dizilis": dizilis,
+                        "tekrar": tekrar + 1, "sure_sn": olculen["sure_sn"],
+                        "cpu_sn": olculen["cpu_sn"]})
+            os.remove(yol)
+
     def kararlilik(self):
         for is_ in self.plan.get("kararlilik", []):
             self.sonuc["kararlilik"] += kararlilik.calistir(
@@ -517,6 +550,7 @@ class Kosu:
             self.talimat()
             self.iz()
             self.hacim()
+            self.yerlesim()
             self.dogruluk()
             self.diger()
             self.kararlilik()
