@@ -19,13 +19,13 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 1 | Kayıt sayısından bağımsız bellek | `feat/sabit-bellek` | Bitti; 100 GB'ta 1.372 → 81 MB: [bellek analizi](../BELLEK-ANALIZI.md) |
 | 2 | Nadir hataları saklamak | `feat/nadir-hata-v2` | Bitti, bulutta doğrulandı (`docs/ALGORITMA-KARSILASTIRMA.md`, o dalda) |
 | 3 | Tek bir kritik hata | `feat/tekil-kritik-hata` (2'nin üstünde) | Bitti, bulutta doğrulandı; açık kalanlar aşağıda |
-| 4 | Hız | — | `tekil-kritik-hata`'nın +%2,8'i kodun bellekteki yerinden geliyordu: sekiz dizilişin ortancası −%0,9. 17 Aralık'tan kalan yavaşlama aynı yöntemle +%5,2: gerçek, nedeni aranıyor |
+| 4 | Hız | — | `tekil-kritik-hata`'nın +%2,8'i kodun bellekteki yerinden geliyordu: sekiz dizilişin ortancası −%0,9. 17 Aralık'tan kalan +%5,2 gerçek: en büyük kalem gizli veri taraması. Denenen hızlandırma ~%0,7, eklenmedi (`docs/BENCHMARK-RAPORU.md`, PR 35) |
 | 5 | Ani artış | `feat/adaptif-anomali` (1'in üstünde) | Bitti; güçlü etiketin yanlışı ~%45'ten ~%10'a indi, %5 hedefine ulaşılmadı |
 | 6 | Kök neden | `arastirma/kok-neden` (PR 34) | Araştırma ve prototip bitti; `[previous exception]` gösterimi kullanıcının kararını bekliyor |
 | 7 | Anlamsal kodlar | `feat/istisna-ayrimi`, `feat/anlamsal-kodlar` | İstisnaların HTTP durumu varsayılan olarak ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), laboratuvarda bir hata türü daha ayrılıyor |
 | 8 | Laravel doğruluk laboratuvarı | `test/laravel-dogruluk` | Bitti: 23 aile, 85 hata; ayar ve değerlendirme seti ayrı |
 | 9 | Ölçüm matrisi | — | 10 ve 100 GB'lık koşular 1. aşamayla başladı |
-| 10 | 30–120 dakikalık kararlılık | `test/uzun-sureli-kararlilik` (PR 28'in üstünde) | Bitti: 30 ve 120 dakika temiz (`docs/KARARLILIK-RAPORU.md`, o dalda) |
+| 10 | 30–120 dakikalık kararlılık | `test/uzun-sureli-kararlilik` (PR 35, 28'in üstünde) | Bitti: 30 ve 120 dakika temiz (`docs/KARARLILIK-RAPORU.md`, o dalda) |
 
 ## Kaldığımız yer (28 Aralık 2026)
 
@@ -38,6 +38,7 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 32 | `feat/tekil-kritik-hata` | 30'un üstünde; önce 30 |
 | 33 | `feat/istisna-ayrimi` | main'e doğrudan; `test/laravel-dogruluk` içinde |
 | 34 | `arastirma/kok-neden` | main'e doğrudan; yalnızca belge ve prototip |
+| 35 | `test/uzun-sureli-kararlilik` | 28'in üstünde; önce 28 |
 | yok | `feat/anlamsal-kodlar` | Kapalı deneysel özellik; PR açılmayacak, kanıt yetmedi |
 | yok | `test/birlesik` | Deneme: 29–33 birlikte. Bütün testler geçti |
 
@@ -57,7 +58,6 @@ Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uz
    İlkinin yanıtı: önbellek değil; yanlış dallar +%4,6, farkın en çok 2 puanı.
    `yerlesim-10-202612281855-36abfc`: 10 GB'ta +%0,7. 100 GB yineleniyor (`hacim-100`, `46537fc`).
    `kararlilik-120-202612281728-715d5b`: temiz; işlemci süresi iki saatte %12 arttı, main'de de.
-5. Sonuçlar [doğruluk](../DOGRULUK-RAPORU.md) ve kararlılık raporlarına yazılır; kararlılık dalının PR'ı 120 dakikadan sonra açılır.
 
 Bağımsız kod incelemesi (iki incelemeci, 28 Aralık). Bellek dalında hata bulunmadı. Bulunup düzeltilenler, her biri önce
 düşen bir testle (`test/birlesik`: `46537fc`):
