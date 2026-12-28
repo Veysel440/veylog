@@ -6,7 +6,7 @@ olarak kapalı. Varsayılan motor, CLI çıktısı, kabul edilmiş baseline, v1 
 fixture ve gold etiketler değişmedi. Paket 02A'nın (`semantic_codes`) davranışı da birebir aynı
 (§11).
 
-Bu raporu yapay zeka hazırladı. Ölçümler bu dalın koduyla, aynı makinede (WSL2 Ubuntu,
+Ölçümler bu dalın koduyla, aynı makinede (WSL2 Ubuntu,
 x86_64) alındı.
 
 ## 1. Başlangıç commit'i

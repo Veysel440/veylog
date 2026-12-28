@@ -1,7 +1,7 @@
 # Doğruluk raporu
 
-28 Aralık 2026. "Önce" her yerde `main` (`28a3807`). Bütün loglar yapaydır; gerçek Laravel logunda ölçüm
-yapılmadı. Bu rapordaki işler ayrı PR'lardadır ve birleştirme onayı bekler.
+28 Aralık 2026. "Önce" her yerde 28 Aralık sabahındaki `main` (`28a3807`), "sonra" aynı günkü değişikliklerin
+birleşmiş hâlidir (`a548d33`). Bütün loglar yapaydır; gerçek Laravel logunda ölçüm yapılmadı.
 
 ## Özet
 

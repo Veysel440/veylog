@@ -3,7 +3,7 @@
 **Dal:** `feat/semantic-intelligence-engine` · **Başlangıç:** `main` = `20bb5df`
 (PR #3 birleşmesi) · **Tarih:** 12 Aralık 2026
 
-Bu planı yapay zeka hazırladı. Paketler sırayla ilerler ve her paketin kendi kabul kapısı
+Paketler sırayla ilerler ve her paketin kendi kabul kapısı
 vardır. Bir paket kapısını geçmeden sonraki pakete geçilmez.
 
 ## Durum

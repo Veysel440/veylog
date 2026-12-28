@@ -5,7 +5,7 @@
 `semantic_codes` varsayılan olarak kapalı kalıyor. Varsayılan motor, CLI çıktısı ve kabul
 edilmiş baseline değişmedi. Varsayılana geçiş, §16'daki engeller kalkmadan yapılmayacak.
 
-Bu raporu yapay zeka hazırladı. Ölçümler bu dalın koduyla, aynı makinede (WSL2 Ubuntu,
+Ölçümler bu dalın koduyla, aynı makinede (WSL2 Ubuntu,
 x86_64) alındı.
 
 ## 1. Başlangıç commit'i
