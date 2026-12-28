@@ -5,17 +5,20 @@
 //! yokken de günde onlarca kez olur. Artışların hiçbiri atılmaz; her birine bir etiket verilir.
 //! Bir artış iki koşulu da sağlarsa güçlüdür:
 //!
-//! 1. **Tesadüf değil.** Sıçrayan dilimlerinden en az birinin sayısı, hemen öncesindeki
-//!    bir saatin (en az `EN_AZ_PENCERE` dilimin) medyanının en az `EN_AZ_KAT` katıdır ve kayıtlar o sıklıkla birbirinden
-//!    bağımsız gelseydi bütün logda böyle bir dilim en çok `ANLAMLILIK` ihtimalle görülürdü
-//!    (Poisson dağılımının kuyruğu, dilim sayısına göre düzeltilmiş). Taban yakın geçmişten
-//!    alındığı için yoğun saatlere yavaşça çıkan bir kalıbın gündüzü güçlü sayılmaz.
-//! 2. **Kalıbın alışkanlığı değil.** Log `PARCA` eşit parçaya bölünür. Benzer bir sıçrama
-//!    (olağanı en az `BENZER` katı kadar aşan) başka `EN_COK_PARCA` ya da daha çok parçada da
-//!    varsa artış yineleniyordur: saatte bir toplu yazan bir iş gibi. Parçalar sayılır, artışlar
-//!    değil: bir saat boyunca kesilip yeniden başlayan tek bir olay kendini "sık" göstermez.
-//!    Benzeri `SESSIZ_PARCA` parça boyunca hiç görülmemiş bir artış yeni bir şeyin başlangıcıdır
-//!    ve sonra sık yinelense de bu koşulu sağlar.
+//! 1. **Tesadüf değil.** Sıçrayan dilimlerinden en az birinin sayısı tabanın en az `EN_AZ_KAT` katıdır
+//!    ve bütün logda böyle bir dilim tesadüfen en çok `ANLAMLILIK` ihtimalle görülürdü (Poisson
+//!    dağılımının kuyruğu, dilim sayısına göre düzeltilmiş). Taban, hemen öncesindeki bir saatin (en az
+//!    `EN_AZ_PENCERE` dilimin) medyanıdır; yoğun saatlere yavaşça çıkan bir kalıbın gündüzü bu yüzden
+//!    güçlü sayılmaz. İki şey hesaba katılır:
+//!    - *Trafik.* WARNING'in altındaki kayıtlar o dilimde kaç katına çıktıysa taban da o kadar büyür.
+//!    - *Dalga.* Kayıtları bağımsız gelmeyen bir kalıbın sayıları Poisson'dan çok oynar. Ne kadar oynadığı
+//!      logun parçalarında ölçülür (varyans / ortalama, parçaların medyanı) ve kuyruk ona göre genişler.
+//! 2. **Kalıbın alışkanlığı değil.** Log `PARCA` eşit parçaya bölünür. Benzer bir sıçrama başka
+//!    `EN_COK_PARCA` ya da daha çok parçada da varsa artış yineleniyordur: saatte bir toplu yazan bir iş
+//!    gibi. Benzer: olağanı en az `BENZER` katı kadar aşan ya da farkı tesadüf olabilecek bir sıçrama.
+//!    Parçalar sayılır, artışlar değil: bir saat boyunca kesilip yeniden başlayan tek bir olay kendini
+//!    "sık" göstermez. Benzeri `SESSIZ_PARCA` parça boyunca hiç görülmemiş bir artış yeni bir şeyin
+//!    başlangıcıdır ve sonra sık yinelense de bu koşulu sağlar.
 //!
 //! Sabitler yapay loglarla seçildi (`docs/karsilastirma-ve-ani-artis.md`). İş, dolu dilim ve
 //! artış sayısıyla doğru orantılıdır; artışlar birbiriyle tek tek karşılaştırılmaz.
@@ -37,7 +40,14 @@ const ANLAMLILIK: f64 = 0.01;
 /// Tabanın alt sınırı, dilim başına kayıt: iki saatte bir kayıtlık bir dakika. Medyanı 0 olan
 /// bir kalıp da hiç görülmüyor değildir.
 const EN_AZ_TABAN: f64 = 1.0 / 120.0;
+/// Trafiğin tabanı en çok bu kadar büyütmesine izin verilir: bir olay INFO kayıtlarını da çoğaltabilir.
+const EN_COK_TRAFIK: f64 = 10.0;
+/// Tek başına bu ihtimalden seyrek görülecek bir sıçrama alışkanlık sayılmaya adaydır. Dilim sayısına
+/// göre düzeltilmez: amaç onu bildirmek değil, kalıbın sık sık böyle sıçradığını görmek.
+const ALISKANLIK: f64 = 0.001;
 const PARCA: usize = 24;
+/// Dalga, parçalar en az bu kadar dilimse ölçülür.
+const EN_AZ_PARCA_DILIMI: usize = 4;
 const BENZER: f64 = 0.7;
 const EN_COK_PARCA: usize = 6;
 const SESSIZ_PARCA: usize = 6;
@@ -48,6 +58,8 @@ pub enum Guven {
     Guclu,
     /// Zayıf: kalıbın hemen önceki düzeyinden tesadüfle açıklanamayacak kadar uzak değil.
     YakinDuzey,
+    /// Zayıf: önceki düzeyinden uzak ama öteki kayıtlar da birlikte artmış.
+    Trafik,
     /// Zayıf: kalıp logun her yanında böyle sıçrıyor.
     Yinelenen,
 }
@@ -65,55 +77,95 @@ pub struct Dilim {
     pub adet: usize,
 }
 
-/// Bir artış: `dilimler` dizisindeki yeri ve zirvesinin olağanı ne kadar aştığı.
+/// Bir artış: `dilimler` dizisindeki yeri, zirvesinin sayısı ve olağanı ne kadar aştığı.
 #[derive(Debug, Clone, Copy)]
 pub struct Sicrama {
     pub ilk: usize,
     pub son: usize,
+    pub zirve: usize,
     pub fazla: f64,
+}
+
+/// Bütün kalıplar için aynı olanlar.
+#[derive(Debug, Clone, Copy)]
+pub struct Zemin<'a> {
+    /// Bir dilimin uzunluğu.
+    pub dilim_dakika: u16,
+    /// Logun dilim sayısı.
+    pub toplam: usize,
+    /// WARNING'in altındaki kayıtlar, dilim dilim. Logda yoksa boş: trafik bilinmiyor.
+    pub trafik: &'a [Dilim],
 }
 
 /// Bir kalıbın artışlarının etiketleri, aynı sırada.
 ///
-/// `dilim_dakika`: bir dilimin uzunluğu. `toplam`: logun dilim sayısı. `dilimler`: kalıbın dolu dilimleri, sırayla. `sicradi`:
-/// verilen sayı sıçrama eşiğini geçiyor mu?
+/// `dilimler`: kalıbın dolu dilimleri, sırayla. `sicradi`: verilen sayı sıçrama eşiğini geçiyor mu?
 pub fn etiketle(
-    dilim_dakika: u16,
-    toplam: usize,
+    zemin: &Zemin<'_>,
     dilimler: &[Dilim],
     sicramalar: &[Sicrama],
     sicradi: impl Fn(usize) -> bool,
 ) -> Vec<Guven> {
+    let toplam = zemin.toplam;
     let kayit: usize = dilimler.iter().map(|dilim| dilim.adet).sum();
-    let en_az_taban = (kayit as f64 / toplam as f64 / 2.0).clamp(EN_AZ_TABAN, 1.0);
-    let pencere = (PENCERE_DAKIKA / usize::from(dilim_dakika.max(1))).max(EN_AZ_PENCERE);
-    let parca = |sicrama: &Sicrama| {
-        // Çarpım taşmasın diye 128 bitle
-        let sira = dilimler[sicrama.ilk].sira as u128;
-        (sira * PARCA as u128 / toplam as u128) as usize
+    let kalip = Kalip {
+        zemin,
+        dilimler,
+        en_az_taban: (kayit as f64 / toplam as f64 / 2.0).clamp(EN_AZ_TABAN, 1.0),
+        dalga: dalga(toplam, dilimler),
     };
-    // Her parçada başlayan artışların en büyüğü
-    let mut en_buyuk = [0.0_f64; PARCA];
-    for sicrama in sicramalar {
-        let yer = &mut en_buyuk[parca(sicrama)];
-        *yer = yer.max(sicrama.fazla);
+    let yeri = |sicrama: &Sicrama| parca(dilimler[sicrama.ilk].sira, toplam);
+    let sinir = ANLAMLILIK / toplam as f64;
+    // Her artışın sıçrayan dilimlerinin en düşük ihtimali; sınırın altına inince aranmaz
+    let ihtimaller: Vec<Ihtimal> = sicramalar
+        .iter()
+        .map(|sicrama| {
+            let mut en_az = Ihtimal::KESIN;
+            for dilim in &dilimler[sicrama.ilk..=sicrama.son] {
+                if sicradi(dilim.adet) {
+                    en_az = en_az.en_az(kalip.ihtimal(sicrama, *dilim));
+                    if en_az.hepsiyle < sinir {
+                        break;
+                    }
+                }
+            }
+            en_az
+        })
+        .collect();
+    // Her parçada başlayan artışların olağanı en çok aşanı ve tesadüf olmayanların en yüksek zirvesi
+    let mut en_fazla = [0.0_f64; PARCA];
+    let mut zirveler = [0_usize; PARCA];
+    for (sicrama, ihtimal) in sicramalar.iter().zip(&ihtimaller) {
+        let parca = yeri(sicrama);
+        en_fazla[parca] = en_fazla[parca].max(sicrama.fazla);
+        if ihtimal.hepsiyle < ALISKANLIK {
+            zirveler[parca] = zirveler[parca].max(sicrama.zirve);
+        }
     }
     sicramalar
         .iter()
-        .map(|sicrama| {
-            let olagandisi = (sicrama.ilk..=sicrama.son).any(|yer| {
-                sicradi(dilimler[yer].adet)
-                    && tesaduf_degil(toplam, pencere, dilimler, sicrama, yer, en_az_taban)
-            });
-            if !olagandisi {
-                return Guven::YakinDuzey;
+        .zip(&ihtimaller)
+        .map(|(sicrama, ihtimal)| {
+            if ihtimal.hepsiyle >= sinir {
+                return if ihtimal.yalin >= sinir {
+                    Guven::YakinDuzey
+                } else if ihtimal.trafikle >= sinir {
+                    Guven::Trafik
+                } else {
+                    // Kalıp logun yarısından çoğunda böyle dalgalanıyor
+                    Guven::Yinelenen
+                };
             }
-            let parca = parca(sicrama);
-            let benzer = |fazla: &f64| *fazla >= BENZER * sicrama.fazla;
+            let benzer = |parca: usize| {
+                en_fazla[parca] >= BENZER * sicrama.fazla
+                    || zirveler[parca] > 0
+                        && kuyruk(sicrama.zirve, zirveler[parca] as f64, kalip.dalga)
+                            > ANLAMLILIK / PARCA as f64
+            };
             // Kendi parçasında en az kendisi vardır
-            let baska = en_buyuk.iter().filter(|fazla| benzer(fazla)).count() - 1;
-            let yeni_basladi =
-                parca >= SESSIZ_PARCA && !en_buyuk[parca - SESSIZ_PARCA..parca].iter().any(benzer);
+            let baska = (0..PARCA).filter(|&parca| benzer(parca)).count() - 1;
+            let parca = yeri(sicrama);
+            let yeni_basladi = parca >= SESSIZ_PARCA && !(parca - SESSIZ_PARCA..parca).any(benzer);
             if baska >= EN_COK_PARCA && !yeni_basladi {
                 Guven::Yinelenen
             } else {
@@ -123,29 +175,122 @@ pub fn etiketle(
         .collect()
 }
 
-/// `yer`deki dolu dilimin sayısı, çevresindeki tabana göre tesadüfle açıklanamaz mı?
-fn tesaduf_degil(
-    toplam: usize,
-    pencere: usize,
-    dilimler: &[Dilim],
-    sicrama: &Sicrama,
-    yer: usize,
-    en_az_taban: f64,
-) -> bool {
-    let Dilim { sira, adet } = dilimler[yer];
-    let (bas, son) = if sira >= EN_AZ_ONCE {
-        (sira.saturating_sub(pencere), sira)
-    } else {
-        let bas = dilimler[sicrama.son].sira + 1;
-        (bas, toplam.min(bas + pencere))
+/// Dilimin, log `PARCA` eşit parçaya bölününce düştüğü parça.
+fn parca(sira: usize, toplam: usize) -> usize {
+    // Çarpım taşmasın diye 128 bitle
+    (sira as u128 * PARCA as u128 / toplam as u128) as usize
+}
+
+/// Bir dilimin sayısının tesadüf olma ihtimali.
+#[derive(Debug, Clone, Copy)]
+struct Ihtimal {
+    /// Yalnızca yakın geçmişine göre.
+    yalin: f64,
+    /// Trafikteki artış da hesaba katılınca.
+    trafikle: f64,
+    /// Kalıbın dalgası da hesaba katılınca: etiketi bu belirler.
+    hepsiyle: f64,
+}
+
+impl Ihtimal {
+    const KESIN: Ihtimal = Ihtimal {
+        yalin: 1.0,
+        trafikle: 1.0,
+        hepsiyle: 1.0,
     };
-    let komsular = &dilimler[dilimler.partition_point(|dilim| dilim.sira < bas)
-        ..dilimler.partition_point(|dilim| dilim.sira < son)];
-    let sayilar: Vec<usize> = komsular.iter().map(|dilim| dilim.adet).collect();
-    let taban = median(son - bas - sayilar.len(), &sayilar)
-        .unwrap_or(0.0)
-        .max(en_az_taban);
-    adet as f64 >= EN_AZ_KAT * taban && poisson_upper_tail(adet, taban) < ANLAMLILIK / toplam as f64
+
+    fn en_az(self, oteki: Ihtimal) -> Ihtimal {
+        Ihtimal {
+            yalin: self.yalin.min(oteki.yalin),
+            trafikle: self.trafikle.min(oteki.trafikle),
+            hepsiyle: self.hepsiyle.min(oteki.hepsiyle),
+        }
+    }
+}
+
+struct Kalip<'a> {
+    zemin: &'a Zemin<'a>,
+    dilimler: &'a [Dilim],
+    en_az_taban: f64,
+    /// Sayıların varyansının ortalamasına oranı; Poisson'da 1.
+    dalga: f64,
+}
+
+impl Kalip<'_> {
+    /// `sicrama`nın bu dolu dilimi tesadüf olabilir mi?
+    fn ihtimal(&self, sicrama: &Sicrama, Dilim { sira, adet }: Dilim) -> Ihtimal {
+        let pencere =
+            (PENCERE_DAKIKA / usize::from(self.zemin.dilim_dakika.max(1))).max(EN_AZ_PENCERE);
+        let (bas, son) = if sira >= EN_AZ_ONCE {
+            (sira.saturating_sub(pencere), sira)
+        } else {
+            let bas = self.dilimler[sicrama.son].sira + 1;
+            (bas, self.zemin.toplam.min(bas + pencere))
+        };
+        let taban = ortanca(self.dilimler, bas, son).max(self.en_az_taban);
+        let trafikli = taban * self.trafigin_kati(sira, bas, son).max(1.0);
+        let olcu = |taban: f64, dalga: f64| match adet as f64 >= EN_AZ_KAT * taban {
+            true => kuyruk(adet, taban, dalga),
+            false => 1.0,
+        };
+        Ihtimal {
+            yalin: olcu(taban, 1.0),
+            trafikle: olcu(trafikli, 1.0),
+            hepsiyle: olcu(trafikli, self.dalga),
+        }
+    }
+
+    /// WARNING'in altındaki kayıtlar bu dilimde, tabanın alındığı dilimlerdekinin en az kaç katı? Az
+    /// kayıtta rastgele bir artış bir hatayı gizlemesin diye sayının iki standart sapma altı alınır.
+    fn trafigin_kati(&self, sira: usize, bas: usize, son: usize) -> f64 {
+        let trafik = self.zemin.trafik;
+        let Ok(yer) = trafik.binary_search_by_key(&sira, |dilim| dilim.sira) else {
+            return 1.0;
+        };
+        let adet = trafik[yer].adet as f64;
+        ((adet - 2.0 * adet.sqrt()) / ortanca(trafik, bas, son).max(1.0)).min(EN_COK_TRAFIK)
+    }
+}
+
+/// Ortalaması `taban` olan sayıların `adet`e ulaşma ihtimali; Poisson'dan `dalga` kat geniş.
+fn kuyruk(adet: usize, taban: f64, dalga: f64) -> f64 {
+    poisson_upper_tail((adet as f64 / dalga) as usize, taban / dalga)
+}
+
+/// `bas..son` dilimlerindeki sayıların medyanı; dizide olmayan dilimler 0'dır.
+fn ortanca(dilimler: &[Dilim], bas: usize, son: usize) -> f64 {
+    let sayilar: Vec<usize> = dilimler[dilimler.partition_point(|dilim| dilim.sira < bas)
+        ..dilimler.partition_point(|dilim| dilim.sira < son)]
+        .iter()
+        .map(|dilim| dilim.adet)
+        .collect();
+    median(son - bas - sayilar.len(), &sayilar).unwrap_or(0.0)
+}
+
+/// Kalıbın sayıları Poisson'dan kaç kat çok oynuyor: her parçada varyans / ortalama (kaydı yoksa 1),
+/// parçaların medyanı. Logun yarısından azına sığan bir olay kendini "dalga" göstermez.
+fn dalga(toplam: usize, dilimler: &[Dilim]) -> f64 {
+    if toplam < PARCA * EN_AZ_PARCA_DILIMI {
+        return 1.0;
+    }
+    let mut oranlar: Vec<f64> = dilimler
+        .chunk_by(|a, b| parca(a.sira, toplam) == parca(b.sira, toplam))
+        .map(|dolular| {
+            let no = parca(dolular[0].sira, toplam) as u128;
+            let basi = |no: u128| (no * toplam as u128).div_ceil(PARCA as u128);
+            let uzunluk = (basi(no + 1) - basi(no)) as f64;
+            let toplami: f64 = dolular.iter().map(|dilim| dilim.adet as f64).sum();
+            let kareler: f64 = dolular
+                .iter()
+                .map(|dilim| (dilim.adet as f64).powi(2))
+                .sum();
+            let ortalama = toplami / uzunluk;
+            (kareler - toplami * ortalama) / (uzunluk - 1.0) / ortalama
+        })
+        .collect();
+    oranlar.resize(PARCA, 1.0);
+    oranlar.sort_unstable_by(f64::total_cmp);
+    ((oranlar[PARCA / 2 - 1] + oranlar[PARCA / 2]) / 2.0).max(1.0)
 }
 
 #[cfg(test)]
@@ -155,6 +300,15 @@ mod testler {
     /// Medyanı 0 olan bir kalıpta sıçrama: puan 3,5'i 5,2 kayıtta geçer.
     fn sicradi(adet: usize) -> bool {
         adet >= 6
+    }
+
+    /// Trafiği bilinmeyen bir log.
+    fn zemin(dilim_dakika: u16, toplam: usize) -> Zemin<'static> {
+        Zemin {
+            dilim_dakika,
+            toplam,
+            trafik: &[],
+        }
     }
 
     /// Verilen (dilim, adet) çiftlerinden, olağanı 0 olan bir kalıbın etiketleri: bitişik
@@ -172,12 +326,13 @@ mod testler {
                 sicramalar.push(Sicrama {
                     ilk,
                     son: ilk + grup.len() - 1,
+                    zirve: en_cok,
                     fazla: en_cok as f64,
                 });
             }
             ilk += grup.len();
         }
-        etiketle(1, toplam, &dilimler, &sicramalar, sicradi)
+        etiketle(&zemin(1, toplam), &dilimler, &sicramalar, sicradi)
     }
 
     #[test]
@@ -238,9 +393,10 @@ mod testler {
             let sicrama = Sicrama {
                 ilk: 700,
                 son: 700,
+                zirve,
                 fazla: zirve as f64 - 4.0,
             };
-            etiketle(1, 1_440, &dilimler, &[sicrama], |adet| adet > 9)
+            etiketle(&zemin(1, 1_440), &dilimler, &[sicrama], |adet| adet > 9)
         };
         assert_eq!(olcu(12), [Guven::YakinDuzey]);
         assert_eq!(olcu(20), [Guven::Guclu]);
@@ -259,10 +415,11 @@ mod testler {
         let sicrama = Sicrama {
             ilk: 820,
             son: 1_439,
+            zirve: 33,
             fazla: 31.0,
         };
         assert_eq!(
-            etiketle(1, 1_440, &dilimler, &[sicrama], |adet| adet > 7),
+            etiketle(&zemin(1, 1_440), &dilimler, &[sicrama], |adet| adet > 7),
             [Guven::YakinDuzey]
         );
     }
@@ -286,12 +443,107 @@ mod testler {
             let sicrama = Sicrama {
                 ilk: 37,
                 son: 107,
+                zirve: 80 + patlama,
                 fazla: (70 + patlama) as f64,
             };
-            etiketle(10, 144, &dilimler, &[sicrama], |adet| adet > 20)
+            etiketle(&zemin(10, 144), &dilimler, &[sicrama], |adet| adet > 20)
         };
         assert_eq!(olcu(0), [Guven::YakinDuzey]);
         assert_eq!(olcu(100), [Guven::Guclu]);
+    }
+
+    /// Verilen sayıların etiketleri; `trafik` öteki kayıtlardır. Olağanı `olagan`dır.
+    fn gunun_etiketleri(
+        olagan: usize,
+        adet: impl Fn(usize) -> usize,
+        trafik: impl Fn(usize) -> usize,
+    ) -> Vec<(usize, Guven)> {
+        let dolular = |adet: &dyn Fn(usize) -> usize| -> Vec<Dilim> {
+            (0..1_440)
+                .map(|sira| Dilim {
+                    sira,
+                    adet: adet(sira),
+                })
+                .filter(|dilim| dilim.adet > 0)
+                .collect()
+        };
+        let (dilimler, trafik) = (dolular(&adet), dolular(&trafik));
+        let sicramalar: Vec<Sicrama> = (0..dilimler.len())
+            .filter(|&yer| dilimler[yer].adet > olagan + 5)
+            .map(|yer| Sicrama {
+                ilk: yer,
+                son: yer,
+                zirve: dilimler[yer].adet,
+                fazla: (dilimler[yer].adet - olagan) as f64,
+            })
+            .collect();
+        let zemin = Zemin {
+            trafik: &trafik,
+            ..zemin(1, 1_440)
+        };
+        let etiketler = etiketle(&zemin, &dilimler, &sicramalar, |adet| adet > olagan + 5);
+        let siralar = sicramalar.iter().map(|sicrama| dilimler[sicrama.ilk].sira);
+        siralar.zip(etiketler).collect()
+    }
+
+    #[test]
+    fn trafikle_birlikte_artan_hata_zayiftir() {
+        let olay = |sira| if sira == 700 { 20 } else { 4 };
+        let duz = |_| 40;
+        assert_eq!(gunun_etiketleri(4, olay, duz), [(700, Guven::Guclu)]);
+        // Öteki kayıtlar da beş katına çıkmış: hata oranı aynı
+        let yogun = |sira| if sira == 700 { 200 } else { 40 };
+        assert_eq!(gunun_etiketleri(4, olay, yogun), [(700, Guven::Trafik)]);
+        // Trafik iki katı, hata on beş katı: trafik bunu açıklamaz
+        let buyuk = |sira| if sira == 700 { 60 } else { 4 };
+        let iki_kat = |sira| if sira == 700 { 80 } else { 40 };
+        assert_eq!(gunun_etiketleri(4, buyuk, iki_kat), [(700, Guven::Guclu)]);
+        // Trafik ne kadar artarsa artsın tabanı en çok on katına çıkarır
+        let sel = |sira| if sira == 700 { 100_000 } else { 40 };
+        let cok_buyuk = |sira| if sira == 700 { 200 } else { 4 };
+        assert_eq!(gunun_etiketleri(4, cok_buyuk, sel), [(700, Guven::Guclu)]);
+    }
+
+    /// Bütün gün dalgalanan bir kalıpta olağan dalgalardan biri güçlü değildir; onları aşan bir olay
+    /// güçlüdür. Tek bir olay ise kalıbı dalgalı göstermez.
+    #[test]
+    fn dalgali_kalipta_yalnizca_dalgayi_asan_gucludur() {
+        // On dakikada bir 14, arada 2; öğlen 16
+        let dalga = |sira: usize| match sira {
+            725 => 16,
+            _ if sira % 10 == 5 => 14,
+            _ => 2,
+        };
+        let etiketler = gunun_etiketleri(2, dalga, |_| 40);
+        assert_eq!(etiketler.len(), 144);
+        assert!(
+            etiketler
+                .iter()
+                .all(|(_, guven)| *guven == Guven::Yinelenen),
+            "{etiketler:?}"
+        );
+        let olayli = |sira| if sira == 728 { 120 } else { dalga(sira) };
+        let guclu: Vec<usize> = gunun_etiketleri(2, olayli, |_| 40)
+            .into_iter()
+            .filter(|(_, guven)| guven.guclu())
+            .map(|(sira, _)| sira)
+            .collect();
+        assert_eq!(guclu, [728]);
+    }
+
+    /// Saatlik işin rastgele büyük çıkan bir turu da alışkanlıktır.
+    #[test]
+    fn saatlik_isin_buyuk_turu_yineleniyordur() {
+        let tur = |sira: usize| match sira {
+            725 => 14,
+            _ if sira % 60 == 5 => 8,
+            _ => 0,
+        };
+        let etiketler = gunun_etiketleri(0, tur, |_| 40);
+        assert!(
+            etiketler.contains(&(725, Guven::Yinelenen)),
+            "{etiketler:?}"
+        );
     }
 
     #[test]
