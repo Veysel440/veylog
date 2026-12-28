@@ -101,7 +101,8 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
   göründüğü ve yazılan her kaydın sayılıp sayılmadığı ölçülür.
 - `yerlesim` profili iki sürümü de fonksiyonları sekiz ayrı sırada dizerek derler. Aynı kaynağın dizilişleri
   arasındaki süre farkı kodun bellekteki yerinden gelir; bir değişikliğin yavaşlatıp yavaşlatmadığı
-  dizilişlerin ortancasından okunur.
+  dizilişlerin ortancasından okunur. `yerlesim-10` aynısını 10 GB ile yapar: kayıtların özetlenmesi 500 MB'ta
+  başlamaz.
 - `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir. Önbellek
   ıskalarını ve yanlış tahmin edilen dalları da sayar; bunlar `callgrind`'ın benzetimidir, işlemcinin sayacı
   değildir.
