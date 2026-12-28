@@ -49,8 +49,8 @@ Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uz
 1. `hacim-10-202612281654-0db03b` bitti, kabul edildi. 10 GB, 3 tekrar, EPYC 7763: olağan log 112,2 → 110,9 sn (−%1,2),
    bellek 140 → 79 MB; sel 122,5 → 122,3 sn (−%0,2), bellek 524 → 463 MB. Bütün işler birlikte 10 GB'ta yavaşlatmıyor.
 2. `kararlilik-30-202612281654-ddf226` ve `yerlesim-202612281723-0553bb` bitti, kabul edildi.
-3. `kararlilik-120-202612281728-715d5b` ve `dogruluk-202612281739-1d913c` sürüyor (`46537fc`).
-4. Sonra `hacim-100` (`46537fc`) ve `yerlesim` (test `28a3807`, taban `2566837`).
+3. `dogruluk-202612281739-1d913c` (`46537fc`) bitti, kabul edildi: 61 senaryoda gerileme yok.
+4. `kararlilik-120-202612281728-715d5b` ve `hacim-100-202612281749-fdaabe` sürüyor (`46537fc`). Sonra `yerlesim` (test `28a3807`, taban `2566837`).
 5. Sonuçlar [doğruluk](../DOGRULUK-RAPORU.md) ve kararlılık raporlarına yazılır; kararlılık dalının PR'ı 120 dakikadan sonra açılır.
 
 Bağımsız kod incelemesi (iki incelemeci, 28 Aralık). Bellek dalında hata bulunmadı. Bulunup düzeltilenler, her biri önce

@@ -14,8 +14,8 @@ yapılmadı. Bu rapordaki işler ayrı PR'lardadır ve birleştirme onayı bekle
 
 ## 1. Nadir hatalar
 
-Bulut, `dogruluk-202612281438-3b26b8`, `70b5110` (PR 30 ve 32 birlikte). 200.000 kayıtlık sel; hata kendi satırında ve
-doğru sayıyla duruyorsa "korunan" sayılır. 54 senaryonun hiçbirinde gerileme yok. Dar ve geniş, üretecin iki
+Bulut, `dogruluk-202612281739-1d913c`, `46537fc` (PR 29–33 birlikte, inceleme düzeltmeleriyle). 200.000 kayıtlık sel; hata kendi satırında ve
+doğru sayıyla duruyorsa "korunan" sayılır. 61 senaryonun hiçbirinde gerileme yok. Dar ve geniş, üretecin iki
 sel biçimidir. 200 ve 1.000 hatada sonuçların hepsi en az %99,5'tir; tablo zor olanı, 10.000 hatayı gösterir.
 
 | Sel → nadir hata | Dar: önce | sonra | Geniş: önce | sonra |
@@ -33,6 +33,9 @@ sel biçimidir. 200 ve 1.000 hatada sonuçların hepsi en az %99,5'tir; tablo zo
 
 Son iki satırda hedefe ulaşılmadı: mesajlara bellek bütçesinde yer kalmıyor. Kayıtlar kaybolmaz, ortak bir
 satırda sayılır.
+
+Bedeli: bu sellerde tepe bellek 2–22 MB (%0,3–9,9) artıyor, süre −0,03 ile +0,11 sn arasında değişiyor (tek koşu). Aynı koşuda 888 birim testi,
+210 laboratuvar testi ve tam doğruluk profili geçti.
 
 ## 2. Tek kritik hata
 
