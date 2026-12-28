@@ -45,9 +45,11 @@ CHANGELOG'da çakışır; ikisinin çözümü `test/birlesik` dalındadır.
 
 Sıradaki adımlar:
 
-1. `bulut.mjs durum`; `hiz-202612281459-d21846` (`tekil-kritik-hata`) bitmişse değerlendir. İkinci koşu
-   `hiz-202612281459-be35e2` `istisna-ayrimi`nindir.
-2. Sonuçlar iyiyse `tekil-kritik-hata` (tabanı 30'un dalı) ve `istisna-ayrimi` için PR aç.
+1. Süren bulut koşusu yok; hız sonuçları (500 MB, taban `28a3807`):
+   - `hiz-202612281459-be35e2`, `istisna-ayrimi`: süre −%0,6 ile −%1,5, talimat +%0,2–0,3; selde bellek 228 → 242 MB.
+   - `hiz-202612281459-d21846`, `tekil-kritik-hata`: süre +%2,2 ile +%2,8, talimat aynı. %2 sınırının biraz üstünde,
+     incelenecek. Talimat aynıyken süre farkı makineden makineye değişiyor (5. adım).
+2. `tekil-kritik-hata` (tabanı 30'un dalı) ve `istisna-ayrimi` için PR aç.
 3. `kararlilik-30` profilini `test/uzun-sureli-kararlilik` dalından, `test/birlesik` sürümüyle başlat; betik
    çalışırsa `kararlilik-120`.
 4. `test/birlesik` ile ölçüm matrisi (1, 10, 100 GB).
