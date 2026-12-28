@@ -25,7 +25,7 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 7 | Anlamsal kodlar | `feat/istisna-ayrimi`, `feat/anlamsal-kodlar` | İstisnaların HTTP durumu varsayılan olarak ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), laboratuvarda bir hata türü daha ayrılıyor |
 | 8 | Laravel doğruluk laboratuvarı | `test/laravel-dogruluk` | Bitti: 23 aile, 85 hata; ayar ve değerlendirme seti ayrı |
 | 9 | Ölçüm matrisi | — | 10 ve 100 GB'lık koşular 1. aşamayla başladı |
-| 10 | 30–120 dakikalık kararlılık | `test/uzun-sureli-kararlilik` (PR 28'in üstünde) | 30 dakika temiz (`docs/KARARLILIK-RAPORU.md`, o dalda); 120 dakika sürüyor |
+| 10 | 30–120 dakikalık kararlılık | `test/uzun-sureli-kararlilik` (PR 28'in üstünde) | Bitti: 30 ve 120 dakika temiz (`docs/KARARLILIK-RAPORU.md`, o dalda) |
 
 ## Kaldığımız yer (28 Aralık 2026)
 
@@ -53,7 +53,10 @@ Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uz
 4. `hacim-100-202612281749-fdaabe` (`46537fc`) bitti, kabul edildi: 1.372 → 80 MB, süre +%4,1 (tek koşu, açıklanmadı).
    `yerlesim-202612281833-4b8e13`: birleşik sürüm 500 MB'ta main'e göre +%0,5, dizilişlerin oynamasının içinde.
    `yerlesim-202612281819-6788b4`: 17 Aralık'a göre main **+%5,2**, talimat +%0,3. Bu yavaşlama gerçek.
-   `iz-202612281851-f79839` nedenini önbellek ve dal sayımıyla arıyor; `kararlilik-120-202612281728-715d5b` sürüyor. Sonra `yerlesim-10` (`46537fc`).
+   `iz-202612281851-f79839` nedenini önbellek ve dal sayımıyla aradı; `iz-202612281933-ab7d46` aynı soruyu süre örnekleriyle.
+   İlkinin yanıtı: önbellek değil; yanlış dallar +%4,6, farkın en çok 2 puanı.
+   `yerlesim-10-202612281855-36abfc`: 10 GB'ta +%0,7. 100 GB yineleniyor (`hacim-100`, `46537fc`).
+   `kararlilik-120-202612281728-715d5b`: temiz; işlemci süresi iki saatte %12 arttı, main'de de.
 5. Sonuçlar [doğruluk](../DOGRULUK-RAPORU.md) ve kararlılık raporlarına yazılır; kararlılık dalının PR'ı 120 dakikadan sonra açılır.
 
 Bağımsız kod incelemesi (iki incelemeci, 28 Aralık). Bellek dalında hata bulunmadı. Bulunup düzeltilenler, her biri önce

@@ -113,13 +113,14 @@ Taban `28a3807`, ölçülen `1c805d6`. Ortanca [en az–en çok].
   | Log | Tekrar | Tepe bellek (MB) | Süre (sn) | İşlemci süresi |
   |---|---:|---|---|---:|
   | Olağan 500 MB, disk, 8 diziliş | 5 | — | — | +%0,5 |
+  | Olağan 10 GB, disk, 8 diziliş | 2 | — | — | +%0,7 |
   | Olağan 10 GB, akış | 3 | 140 → 79 | 112,2 → 110,9 (−%1,2) | −%0,8 |
   | Sel 10 GB, akış | 3 | 524 → 463 | 122,5 → 122,3 (−%0,2) | −%0,1 |
   | Olağan 100 GB, akış | 1 | 1.372 → 80 | 690 → 719 (+%4,1) | +%4,7 |
 
-  Diziliş ölçümünde aynı kaynağın süresi yalnızca fonksiyonların sırasıyla %1,9–3,5 oynadı. 100 GB'taki +%4,1 bundan
-  büyüktür ve tek koşudur: açıklanmadı. 10 GB'lık diziliş ölçümü (`yerlesim-10`) bunun için hazırlandı. 10 GB koşuları
-  inceleme düzeltmelerinden önceki `1377b3f` ile, ötekiler `46537fc` ile yapıldı. Görevler: `yerlesim-202612281833-4b8e13` ve
+  Diziliş ölçümünde aynı kaynağın süresi yalnızca fonksiyonların sırasıyla %1,3–3,5 oynadı. 100 GB'taki +%4,1 bundan
+  büyüktür ve tek koşudur: açıklanmadı, yineleniyor. Kayıtların özetlenmeye başladığı 10 GB'ta fark +%0,7. 10 GB koşuları
+  inceleme düzeltmelerinden önceki `1377b3f` ile, ötekiler `46537fc` ile yapıldı. Görevler: `yerlesim-202612281833-4b8e13`, `yerlesim-10-202612281855-36abfc` ve
   `hacim-100-202612281749-fdaabe` (Xeon 6975P-C), `hacim-10-202612281654-0db03b` (EPYC 7763).
 - Görevler: `hiz-202612281451-8b6aa5` (Xeon 8370C), `hacim-10-202612281416-60e148` (EPYC 9V74),
   `hacim-100-202612281416-81f7f3` (Xeon 8573C).
