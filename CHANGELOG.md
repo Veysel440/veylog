@@ -95,6 +95,9 @@ All notable changes to this project are documented in this file. The format is b
   to them. Of 10,000 different CRITICAL messages 1,003 had a row, now all of them do. Reports without a
   mixed row do not change. Tens of thousands of messages with hundreds of words each stay together:
   comparing them would take minutes.
+- A severe error that fits a loose pattern gets its own row. One CRITICAL in 150,000 INFO records of
+  `Job <*> <*> <*>` made the row look like 150,001 CRITICAL records and was itself not to be seen. Only for
+  patterns with more wildcards than words, and when the more severe records are at most one in twenty.
 - 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5. Ordinary logs
   take 0.01 to 0.07 s longer per 100,000 records, for the search for secrets.
 - A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of

@@ -71,8 +71,14 @@ senaryolarda (150.000 kayıt, başka üreteç):
 | Ortak ilk kelimeli kısa mesaj seli | 2 | 0 | 0 |
 | Tek kelimesi farklı uzun mesaj | 1 | 0 | 0 |
 
-Son üç satır açık kalan sorundur: taşma değil, benzerlik eşiği ve değişken konum birleşmesi. Ayrı bir çalışmanın
-konusu ([plan](plans/ALGORITMA-GELISTIRME-PLANI.md), FAZ 3).
+Son üç satır taşma değil, birleşme sorunudur:
+
+- **Ortak ilk kelimeli sel.** Sonradan çözüldü: gevşek bir kalıpta kayıtların azı daha önemli bir seviyedeyse
+  onlar ayrılır ([kural](nasil-calisir.md#gevşek-kalıptaki-önemli-hatalar)). INFO selinde CRITICAL ve ERROR
+  0 → 2 / 2, ERROR selinde CRITICAL 0 → 1 / 1. Aynı seviyedeki hata hâlâ ayrılmaz.
+- **Tek kelimesi farklı uzun mesaj.** Benzerlik eşiğinin (0,7) altında ayrılmaz; farklı kelime satırın
+  değerlerinde görünür. Eşiği yükseltmek olağan logları böler.
+- **Benzersiz ERROR selinde bir kez görülen ERROR.** Metinde ayıran bilgi yok.
 
 `ornekler/` altındaki üç logun dört biçimdeki çıktısı birebir aynıdır.
 

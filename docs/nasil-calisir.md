@@ -604,6 +604,17 @@ kaldığı bellidir; o yer, taşan CRITICAL ve ERROR mesajlarına kendi satırla
 görülmüş bir hatayı büyük bir selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
 çizimde o ana kadar okunanla (süre sınırı varsa penceredekilerle) yeniden yapılır.
 
+#### Gevşek kalıptaki önemli hatalar
+
+Konumlarının yarısından çoğu joker olan bir kalıp (`Islem <*> <*> <*>`) birçok olayı toplayabilir. İçine tek bir
+CRITICAL düşerse satırın tamamı CRITICAL görünür: "150 001 kayıt, CRITICAL". Bu yüzden böyle bir kümede daha
+önemli olan azınlık okuma bitince kendi satırlarına çıkarılır (`Depo::onemli_azinliklar`): önce CRITICAL ve
+üstü, sonra ERROR. Şu durumlarda ayrılmaz:
+
+- Kendi seviyesindeki ve daha önemsiz kayıtların yirmide birinden çoğuysa: azınlık değildir.
+- Aynı mesaj daha düşük bir seviyede de yazılmışsa: aynı olaydır.
+- 100'den çok farklı mesajı varsa: kendisi de değişken bir kalıptır.
+
 ### Kategorik konumlar
 
 Yüz farklı değer sınırı sıradan kelimeler içindir. Oysa kısa mesajlardaki değişkenlerin
