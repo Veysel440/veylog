@@ -19,7 +19,7 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 1 | Kayıt sayısından bağımsız bellek | `feat/sabit-bellek` | Bitti; 100 GB'ta 1.372 → 81 MB: [bellek analizi](../BELLEK-ANALIZI.md) |
 | 2 | Nadir hataları saklamak | `feat/nadir-hata-v2` | Bitti, bulutta doğrulandı (`docs/ALGORITMA-KARSILASTIRMA.md`, o dalda) |
 | 3 | Tek bir kritik hata | `feat/tekil-kritik-hata` (2'nin üstünde) | Bitti, bulutta doğrulandı; açık kalanlar aşağıda |
-| 4 | Hız | — | `tekil-kritik-hata`'nın +%2,8'i kodun bellekteki yerinden geliyordu: sekiz dizilişin ortancası −%0,9. Aralık'tan kalan ~%7 aynı yöntemle ölçülecek |
+| 4 | Hız | — | `tekil-kritik-hata`'nın +%2,8'i kodun bellekteki yerinden geliyordu: sekiz dizilişin ortancası −%0,9. 17 Aralık'tan kalan yavaşlama aynı yöntemle +%5,2: gerçek, nedeni aranıyor |
 | 5 | Ani artış | `feat/adaptif-anomali` (1'in üstünde) | Bitti; güçlü etiketin yanlışı ~%45'ten ~%10'a indi, %5 hedefine ulaşılmadı |
 | 6 | Kök neden | `arastirma/kok-neden` (PR 34) | Araştırma ve prototip bitti; `[previous exception]` gösterimi kullanıcının kararını bekliyor |
 | 7 | Anlamsal kodlar | `feat/istisna-ayrimi`, `feat/anlamsal-kodlar` | İstisnaların HTTP durumu varsayılan olarak ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), laboratuvarda bir hata türü daha ayrılıyor |
@@ -50,7 +50,10 @@ Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uz
    bellek 140 → 79 MB; sel 122,5 → 122,3 sn (−%0,2), bellek 524 → 463 MB. Bütün işler birlikte 10 GB'ta yavaşlatmıyor.
 2. `kararlilik-30-202612281654-ddf226` ve `yerlesim-202612281723-0553bb` bitti, kabul edildi.
 3. `dogruluk-202612281739-1d913c` (`46537fc`) bitti, kabul edildi: 61 senaryoda gerileme yok.
-4. `kararlilik-120-202612281728-715d5b` ve `hacim-100-202612281749-fdaabe` sürüyor (`46537fc`). Sonra `yerlesim` (test `28a3807`, taban `2566837`).
+4. `hacim-100-202612281749-fdaabe` (`46537fc`) bitti, kabul edildi: 1.372 → 80 MB, süre +%4,1 (tek koşu, açıklanmadı).
+   `yerlesim-202612281833-4b8e13`: birleşik sürüm 500 MB'ta main'e göre +%0,5, dizilişlerin oynamasının içinde.
+   `yerlesim-202612281819-6788b4`: 17 Aralık'a göre main **+%5,2**, talimat +%0,3. Bu yavaşlama gerçek.
+   `iz-202612281851-f79839` nedenini önbellek ve dal sayımıyla arıyor; `kararlilik-120-202612281728-715d5b` sürüyor. Sonra `yerlesim-10` (`46537fc`).
 5. Sonuçlar [doğruluk](../DOGRULUK-RAPORU.md) ve kararlılık raporlarına yazılır; kararlılık dalının PR'ı 120 dakikadan sonra açılır.
 
 Bağımsız kod incelemesi (iki incelemeci, 28 Aralık). Bellek dalında hata bulunmadı. Bulunup düzeltilenler, her biri önce

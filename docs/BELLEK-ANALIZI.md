@@ -108,6 +108,19 @@ Taban `28a3807`, ölçülen `1c805d6`. Ortanca [en az–en çok].
 - **Yavaşlama.** 10 GB'ta %2'lik sınır aşıldı ve incelendi. Talimat sayısı yalnızca +%0,1 (20 MB, olağan ve
   sel). Yerelde 400 MB'la dokuz koşuda fark çıkmadı (2,38 ve 2,34 sn). Nedeni bulunamadı; kodun bellekteki
   yerleşimi olabilir, ölçülmedi.
+- **Bütün işler birlikte** (PR 29–33; taban aynı):
+
+  | Log | Tekrar | Tepe bellek (MB) | Süre (sn) | İşlemci süresi |
+  |---|---:|---|---|---:|
+  | Olağan 500 MB, disk, 8 diziliş | 5 | — | — | +%0,5 |
+  | Olağan 10 GB, akış | 3 | 140 → 79 | 112,2 → 110,9 (−%1,2) | −%0,8 |
+  | Sel 10 GB, akış | 3 | 524 → 463 | 122,5 → 122,3 (−%0,2) | −%0,1 |
+  | Olağan 100 GB, akış | 1 | 1.372 → 80 | 690 → 719 (+%4,1) | +%4,7 |
+
+  Diziliş ölçümünde aynı kaynağın süresi yalnızca fonksiyonların sırasıyla %1,9–3,5 oynadı. 100 GB'taki +%4,1 bundan
+  büyüktür ve tek koşudur: açıklanmadı. 10 GB'lık diziliş ölçümü (`yerlesim-10`) bunun için hazırlandı. 10 GB koşuları
+  inceleme düzeltmelerinden önceki `1377b3f` ile, ötekiler `46537fc` ile yapıldı. Görevler: `yerlesim-202612281833-4b8e13` ve
+  `hacim-100-202612281749-fdaabe` (Xeon 6975P-C), `hacim-10-202612281654-0db03b` (EPYC 7763).
 - Görevler: `hiz-202612281451-8b6aa5` (Xeon 8370C), `hacim-10-202612281416-60e148` (EPYC 9V74),
   `hacim-100-202612281416-81f7f3` (Xeon 8573C).
 
