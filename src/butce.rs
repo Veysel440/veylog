@@ -54,6 +54,11 @@ pub fn kume_payi(metin: &str) -> usize {
     400 + 2 * metin.len() + 10 * metin.split_whitespace().count()
 }
 
+/// Taşma kümesinden ayrılan bir mesaj: kendi kümesi ve raporda kendi satırı.
+pub fn ayrilan_payi(metin: &str) -> usize {
+    400 + kume_payi(metin) + 2 * metin.len()
+}
+
 /// Bir istisna ya da taslağı; `boy` metinlerinin boyu.
 pub fn istisna_payi(boy: usize) -> usize {
     400 + 3 * boy
@@ -88,6 +93,11 @@ impl Butce {
     pub fn sigar(&self, pay: usize, seviye: Seviye) -> bool {
         let yedek = self.sinir / YEDEK / 4 * yedek_payi(seviye);
         self.harcanan.saturating_add(pay) <= self.sinir.saturating_add(yedek)
+    }
+
+    /// Yedekle birlikte kalan yer.
+    pub fn kalan(&self) -> usize {
+        (self.sinir.saturating_add(self.sinir / YEDEK)).saturating_sub(self.harcanan)
     }
 
     pub fn harca(&mut self, pay: usize) {

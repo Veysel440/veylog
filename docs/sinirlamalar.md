@@ -68,10 +68,9 @@ bir iştir.
   olur. Her seviyenin ayrı bir payı ve taşma kümesi vardır, bu yüzden bir INFO seli nadir bir
   CRITICAL hatayı yutmaz. Aynı seviyedeki bir selin içinde kalan ya da bir yaprakta seviyesinin
   payını (ERROR için 500, CRITICAL ve üstü için 1 000 küme) aşan nadir hatalar taşma kümesine düşer.
-  Selden sık görülenler ve başka kelimelerle yazılmış olanlar oradan
-  [ayrılır](nasil-calisir.md#selden-ayırma), küme başına en çok 1 000 mesaj. Selin kelimeleriyle yazılmış
-  ve bir kez görülmüş bir hata ile sayıları kümedeki mesajların yirmide birini aşan hatalar ise
-  sayılır, kendi satırları olmaz. Tersine, selin bazı mesajları da
+  Okuma bitince oradan [ayrılırlar](nasil-calisir.md#selden-ayırma): rapor başına birden çok kez görülen
+  50 000, bir kez görülen 10 000 mesaja kadar. Her satırı başka olan büyük bir selin içinde bir kez görülmüş ve
+  selin kelimeleriyle yazılmış bir hata ise sayılır, kendi satırı olmaz. Tersine, selin bazı mesajları da
   gereksiz yere kendi satırını alabilir. Rapor kalan satırları
   [karışık](nasil-calisir.md#karışık-satırlar) diye işaretler.
 

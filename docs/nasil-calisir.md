@@ -586,8 +586,20 @@ kullanılmaz. Bir taşma kümesinden en çok 1 000 mesaj ayrılır: önce çok g
 Ayrılanlar kendi aralarında yeniden kümelenir, bu kez değişken konum aranmadan: birbiriyle ilgisiz yüz hata her
 konumu değişken gösterir ve hepsi yeniden tek kalıpta birleşirdi.
 
+**Boş yerin dağıtılması.** Yaprağın payları (CRITICAL'a 1 000, ERROR'a 500 küme) okurken dağıtılır ve ne
+geleceği bilinmediği için küçüktür. Okuma bitince raporda ve [bellek bütçesinde](#bellek-sınırı) ne kadar yer
+kaldığı bellidir; o yer, taşan CRITICAL ve ERROR mesajlarına kendi satırlarını açar (`depo::yer_dagit`):
+
+- Bir taşma kümesinin **birden çok kez görülen** mesajları bir gruptur, **bir kez görülenleri** ayrı bir grup.
+- Bir grup ya bütünüyle açılır ya hiç. Sığmayan grup selin kendisidir; bir kısmını seçmek gelişigüzel satırlar
+  açardı.
+- Yer: tekrar edenlere rapor başına 50 000, bir kez görülenlere 10 000 satır, ikisi de bellek bütçesinde kalan
+  yer kadar. Önce CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
+- Bir kez görülen ERROR'lar bir kümede 500'ü geçerse açılmaz: her satırı başka olan bir ERROR seli, her
+  çalıştırmada yeni satırlar açıp `--hafiza`nın "ilk kez" listesini doldururdu.
+
 İstisnası olan kayıtlara bakılmaz; onları parmak izi zaten ayırır. Selin kelimeleriyle yazılmış ve bir kez
-görülmüş bir hatayı selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
+görülmüş bir hatayı büyük bir selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
 çizimde o ana kadar okunanla (süre sınırı varsa penceredekilerle) yeniden yapılır.
 
 ### Kategorik konumlar
