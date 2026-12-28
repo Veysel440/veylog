@@ -1,8 +1,15 @@
 {
  "basladi": "2026-12-28T14:38:34Z",
  "betik_sha": "7770d23e1e6d651d2d3b50cb654e7ec6d4d422ee",
+ "bitti": "2026-12-28T14:50:19Z",
  "depo": "Veysel440/veylog",
- "durum": "RUNNING",
+ "dosyalar": {
+  "environment.json": "4bdad843f66600b84e0a1f969f8eed5547ded8ff6a097baefa18d2e590abb098",
+  "results.json": "350202fd4a29db6967c761d428dd8a5ab63875e26d5442cf03a31a61b446dcb5",
+  "summary.md": "faaa079d59a0f06d32f82f837cbf63bcef5b0a52066e541ff8df25d48503cb5f"
+ },
+ "durum": "COMPLETED",
+ "hata": null,
  "kosu": "52317116431",
  "profil": "dogruluk",
  "run_id": "dogruluk-202612281438-3b26b8",
