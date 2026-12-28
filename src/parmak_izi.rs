@@ -100,7 +100,7 @@ use crate::json_okuyucu::{Deger, metni_coz};
 use crate::kayit::Kayit;
 use crate::lang;
 use crate::mask::safe;
-use crate::metin::bol;
+use crate::metin::{bol, konumu, sagdan_konumlar, son_konumu};
 
 /// Her isteğin ya da komutun geçtiği giriş dosyaları. Yığın izinin en dibinde hep bunlar
 /// bulunur; hatanın nerede oluştuğu hakkında bilgi vermezler. `server.php` Laravel 8 ve
@@ -947,8 +947,8 @@ fn kisa_ad(sinif: &str) -> &str {
 /// Yol `.php)` ile biter (Blade şablonları `.blade.php`), bu yüzden klasör adlarındaki
 /// parantezler yolu bölmez.
 fn sablon_yolu(metin: &str) -> Option<&str> {
-    let (_, sonrasi) = metin.split_once("(View: ")?;
-    let son = sonrasi.find(".php)")?;
+    let (_, sonrasi) = bol(metin, "(View: ")?;
+    let son = konumu(sonrasi, ".php)")?;
     let yol = &sonrasi[..son + ".php".len()];
     // `(View: )` gibi bozuk bir ek bir sonrakinin yoluna taşmasın
     (!yol.contains("(View: ")).then_some(yol)
@@ -959,7 +959,7 @@ fn sablon_yolu(metin: &str) -> Option<&str> {
 fn sinif_bul(satir: &str) -> Option<&str> {
     // İstisnası olmayan her kaydın her satırına bakılır
     let (_, sonrasi) = bol(satir, "[object] (")?;
-    let (sinif, _) = sonrasi.split_once("(code: ")?;
+    let (sinif, _) = bol(sonrasi, "(code: ")?;
     sinif_gecerli(sinif).then_some(sinif)
 }
 
@@ -1006,7 +1006,7 @@ fn firlatildigi_yer(satir: &str) -> Option<Konum<'_>> {
         })
         .collect();
     let mut ilk = None;
-    for (konum, _) in satir.rmatch_indices(" at ") {
+    for konum in sagdan_konumlar(satir, " at ") {
         let bas = konum + " at ".len();
         // ` at `'ten sonraki ilk bitiş: iki noktalar da `)`'ler gibi soldan sağa sıralıdır
         let sira = bitisler.partition_point(|&(iki_nokta, _)| iki_nokta < bas);
@@ -1279,7 +1279,7 @@ fn sahip_adi(ad: &str) -> Option<&str> {
 fn uye_adi(ad: &str) -> &str {
     ["->", "::"]
         .into_iter()
-        .filter_map(|ayrac| ad.rfind(ayrac).map(|konum| konum + ayrac.len()))
+        .filter_map(|ayrac| son_konumu(ad, ayrac).map(|konum| konum + ayrac.len()))
         .max()
         .map_or(ad, |konum| &ad[konum..])
 }
@@ -1391,7 +1391,7 @@ fn json_yeri(yer: &str) -> Option<Konum<'_>> {
 /// `C:\Users\İrem\Herd\magaza\vendor\laravel\...` → `C:\Users\İrem\Herd\magaza\`
 fn klasorden_kok<'b>(dosya: &'b str, klasorler: &[(&str, &str)]) -> Option<&'b str> {
     klasorler.iter().find_map(|(ayrac, klasor)| {
-        let konum = dosya.find(klasor)?;
+        let konum = konumu(dosya, klasor)?;
         Some(&dosya[..konum + ayrac.len()])
     })
 }
@@ -1400,7 +1400,7 @@ fn klasorden_kok<'b>(dosya: &'b str, klasorler: &[(&str, &str)]) -> Option<&'b s
 /// `/srv/magaza/resources/views/vitrin.blade.php` → `resources/views/vitrin.blade.php`
 fn sablon_klasorunden(sablon: &str) -> Option<&str> {
     SABLON_KLASORLERI.iter().find_map(|(ayrac, klasor)| {
-        let konum = sablon.find(klasor)?;
+        let konum = konumu(sablon, klasor)?;
         Some(&sablon[konum + ayrac.len()..])
     })
 }

@@ -165,6 +165,33 @@ taşıyabilecek mesajlarda yapılır; önceki eleme sıradan mesajları da geçi
   `hiz-202612271940-d13a37` (son madde; eski yerel `main` dalı yüzünden yanlış tabanla başlamıştı, araç
   düzeltildi). Aynı nedenle `hacim-100-202612271940-837d7d` iptal edildi.
 
+## Birikmiş yavaşlamanın giderilmesi
+
+PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürümde sayıldı (`iz` profili, olağan 20 MB):
+
+| Sürüm | Talimat (milyon) | En büyük değişiklik |
+|---|---:|---|
+| 17 Aralık (`2566837`) | 1.410 | |
+| PR 18 (`6b8a2bb`) | 1.553 | Yığın izi satırlarında JSON alan adlarının aranması |
+| PR 19 (`930e4ef`) | 1.818 | Gizli veri maskeleme |
+| PR 23 (`caf68b7`) | 1.682 | Gizli veri ön elemesi |
+| PR 24 (`429663a`) | 1.414 | Ucuz kısa metin araması, maskelemenin ön taraması |
+
+17 Aralık sürümü ile PR 24, aynı makinede (EPYC 7763):
+
+| Log | Kaynak | Tekrar | 17 Aralık (sn) | PR 24 (sn) | Fark | Tepe bellek |
+|---|---|---:|---|---|---:|---|
+| Olağan 500 MB | disk | 9 | 3,74 [3,69–3,75] | 4,03 [4,00–4,07] | +%7,8 | 18,7 → 12,7 MB |
+| Olağan 500 MB | akış | 9 | 5,27 [5,22–5,34] | 5,55 [5,39–5,77] | +%5,4 | 18,6 → 12,5 MB |
+| Sel 500 MB | disk | 5 | 4,73 [4,71–4,79] | 5,07 [5,02–5,11] | +%7,1 | 223 → 228 MB |
+
+- Talimat farkı olağan logda +%0,3, selde +%1,7. Süre farkı kapanmadı: aynı sayıda talimat yaklaşık %7 daha
+  uzun sürüyor. Nedeni ölçülmedi; dal tahmini ve önbellek ıskaları bu sayıma girmez.
+- Önceki +%26,6 başka bir işlemcide ölçüldü, bu yüzden iki yüzde doğrudan çıkarılamaz. PR 23'e göre süre
+  ayrıca ölçülmedi.
+- Görevler: `iz-202612280738-5b99fd`, `iz-202612280738-2a8672`, `iz-202612280748-7d2d93`,
+  `hiz-202612280748-b419e3`.
+
 ## Yapılmayan ve tamamlanmayan testler
 
 - `hiz-202612271830-78ffe0`: uzak makinede valgrind kurulamadığı için başarısız oldu. Sonucu kabul edilmedi,
@@ -184,4 +211,5 @@ Bunlar hedef ya da fikirdir, ölçülmedi:
 - **Aynı seviyedeki nadir hata.** Seviye yetmediğinde istisna sınıfı ya da ilk kez görülme zamanı ayırt edici
   olabilir. Ayrı bir tasarım ister.
 - **Kayıt sütunlarına gerçek bir üst sınır.** PR 23 kayıt başına düşen yeri azaltır ama büyümeyi durdurmaz.
-- **Kalan yavaşlama.** 17 Aralık sürümüne göre farkın hangi adımdan geldiği talimat sayısıyla aranabilir.
+- **Kalan yaklaşık %7 yavaşlama.** Talimat sayısı artık aynı; neden dal tahmini ya da önbellek sayaçlarıyla
+  aranabilir.

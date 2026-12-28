@@ -34,7 +34,7 @@ use crate::datetime;
 use crate::json_okuyucu::{self, Onek};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
-use crate::metin::bol;
+use crate::metin::{bol, sagdan_konumlar};
 use crate::time_format::TimeFormat;
 
 /// `--zaman-bicimi` verilmemiş bir desende `%datetime%`'ın yerine konan ifade: Laravel'in ve
@@ -428,8 +428,7 @@ fn liste_baglami(metin: &str) -> Option<usize> {
     if !ek_bos && (!dolu.ends_with('}') || metin.ends_with(' ')) {
         return None;
     }
-    dolu.rmatch_indices(" [")
-        .map(|(konum, _)| konum)
+    sagdan_konumlar(dolu, " [")
         .take(BAGLAM_ADAYI)
         .find(|&konum| {
             let aday = &dolu[konum + 1..];

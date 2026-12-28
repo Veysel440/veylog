@@ -91,6 +91,15 @@ test("talimat sayımı profilde varsa istenir ve denetlenir", () => {
   assert.throws(() => dene([taban, { ...test_, sayi: 5 }]), /talimat/);
 });
 
+test("talimatların yeri profilde varsa istenir ve karşılaştırılır", () => {
+  const izli = { ...plan, iz: [{ tur: "olagan", mb: 20 }] };
+  const dene = (iz) => { const g = gecerli(); g.sonuc.iz = iz; return dogrula(gorev, dosyala(g), izli); };
+  const [taban, test_] = [2e6, 5e6].map((n, i) => ({ surum: ["taban", "test"][i], tur: "olagan", mb: 20, satirlar: [["src/a.rs:1", n]], dosyalar: [["src/a.rs", n]], islevler: [["a", n]] }));
+  assert.ok(karsilastir(dene([taban, test_])).some((s) => s.includes("src/a.rs: 2.0 → 5.0 milyon")));
+  assert.throws(() => dene([taban]), /eksik ya da fazla/);
+  assert.throws(() => dene([taban, { ...test_, satirlar: [["a\u001b", 1]] }]), /satirlar/);
+});
+
 test("dal adı GitHub'daki sürüme çözülür, eski yerel dal kullanılmaz", () => {
   const sahte = (refler, ileri = "0") => (komut, ...args) => {
     if (komut === "rev-list") return `${ileri}\n`;
@@ -102,5 +111,6 @@ test("dal adı GitHub'daki sürüme çözülür, eski yerel dal kullanılmaz", (
   assert.equal(surumBul("main", sahte(main)), "yeni");
   assert.throws(() => surumBul("main", sahte(main, "2")), /gönderilmemiş/);
   assert.equal(surumBul("a1b2c3", sahte({ a1b2c3: "tam" })), "tam");
+  assert.equal(surumBul("HEAD", sahte({ "refs/remotes/origin/HEAD": "main", HEAD: "dal" })), "dal");
   assert.throws(() => surumBul("yok", sahte({})), /bilinmeyen/);
 });

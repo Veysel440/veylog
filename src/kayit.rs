@@ -37,6 +37,7 @@ use std::mem;
 use crate::datetime;
 use crate::istisna_metni::{self, IstisnaMetni};
 use crate::json_okuyucu::{self, Deger, Onek};
+use crate::metin::son_konumu;
 use crate::satir_bicimi::{Baslik, BaslikYeri, SatirBicimi, Tanima};
 
 /// Laravel log seviyeleri. Sıralama önem sırasıdır: Debug en düşük, Emergency en yüksek.
@@ -723,8 +724,11 @@ fn satirin_parcalari<'a>(satir: &'a str, mut baglam: Baglam, mut al: impl FnMut(
         no += 1;
     };
     // Üç alan adından ilk bitenin son geçtiği yer: ondan sonra tam bir kayıt başlayamaz. Bir kez
-    // aranır; her adımda yeniden aransa dev bir satır satırın karesi kadar sürerdi
-    let son_baslangic = ALAN_ADLARI.iter().map(|ad| satir.rfind(ad)).min().flatten();
+    // aranır; her adımda yeniden aransa dev bir satır satırın karesi kadar sürerdi. Yığın izinin
+    // her satırında bakılır, orada ilk ad da yoktur: öbürleri aranmaz
+    let son_baslangic = ALAN_ADLARI.iter().try_fold(usize::MAX, |en_az, ad| {
+        Some(en_az.min(son_konumu(satir, ad)?))
+    });
     let mut kalan = satir;
     // Tam bir kaydın arandığı yer; `kalan`ın ondan önceki kısmı henüz verilmedi
     let mut bas = 0;

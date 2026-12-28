@@ -58,6 +58,7 @@ const HACIM = { surum: "s", tur: "s", mb: "n", kaynak: "s", tekrar: "n", uretim_
 const DOGRULUK = { surum: "s", senaryo: "s", sel_kaydi: "n", kayit: "n", bozuk_satir: "n", nadir: "n", bicim: "s", korunan: "n", kaybolan: "n", precision: "n?", recall: "n", f1: "n", yanlis_pozitif_orani: "n", yanlis_negatif_orani: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const TALIMAT = { surum: "s", tur: "s", mb: "n", sayi: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
+const IZ = { surum: "s", tur: "s", mb: "n", satirlar: "c", dosyalar: "c", islevler: "c" };
 const ORTAM = { sema: "n", run_id: "s", yer: "s", sistem: "s", dagitim: "s", islemci: "s", cekirdek: "n", ram_mb: "n", rustc: "s", derleme_sn: "d", tohum: "n", mantiksal_butce_mb: "n" };
 
 const sayi = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x < 1e15;
@@ -65,6 +66,7 @@ const metin = (x) => typeof x === "string" && x.length <= 200 && !/[\u0000-\u001
 const TURLER = {
   n: sayi, "n?": (x) => x === null || sayi(x), s: metin, b: (x) => typeof x === "boolean",
   e: (x) => Array.isArray(x) && x.length <= 100 && x.every((p) => Array.isArray(p) && p.length === 2 && p.every(sayi)),
+  c: (x) => Array.isArray(x) && x.length > 0 && x.length <= 90 && x.every((p) => Array.isArray(p) && p.length === 2 && metin(p[0]) && sayi(p[1])),
   l: (x) => Array.isArray(x) && x.length <= 20 && x.every(metin),
   d: (x) => x && typeof x === "object" && Object.keys(x).length <= 2 && Object.values(x).every(sayi),
 };
@@ -100,19 +102,22 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   iste(ortam.yer === gorev.yer, "beklenen uzak makinede çalışmadı");
   iste(ortam.sistem === "Linux x86_64" && ortam.cekirdek >= 2 && ortam.ram_mb >= 4000, "ortam uygun değil");
   sonuc.talimat ??= []; // sayımdan önceki betiklerin sonuçlarında yoktur
-  for (const ad of ["hacim", "talimat", "dogruluk", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
+  sonuc.iz ??= [];
+  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
 
   // Beklenen ölçümlerin hepsi, birer kez
   const beklenen = new Set();
   for (const surum of ["taban", "test"]) {
     for (const h of plan.hacim) for (const k of h.kaynak) for (let t = 1; t <= h.tekrar; t++) beklenen.add(["h", surum, h.tur, h.mb, k, t].join("|"));
     for (const t of plan.talimat ?? []) beklenen.add(["i", surum, t.tur, t.mb].join("|"));
+    for (const z of plan.iz ?? []) beklenen.add(["z", surum, z.tur, z.mb].join("|"));
     for (const d of plan.dogruluk) for (const s of d.senaryo) for (const n of d.nadir) for (const b of d.bicim) beklenen.add(["d", surum, s, n, b].join("|"));
   }
   for (const t of plan.testler) beklenen.add(`t|${t}`);
   const gelen = [
     ...sonuc.hacim.map((h) => ["h", h?.surum, h?.tur, h?.mb, h?.kaynak, h?.tekrar].join("|")),
     ...sonuc.talimat.map((t) => ["i", t?.surum, t?.tur, t?.mb].join("|")),
+    ...sonuc.iz.map((z) => ["z", z?.surum, z?.tur, z?.mb].join("|")),
     ...sonuc.dogruluk.map((d) => ["d", d?.surum, d?.senaryo, d?.nadir, d?.bicim].join("|")),
     ...sonuc.testler.map((t) => `t|${t?.ad}`),
   ];
@@ -134,6 +139,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     sema(t, TALIMAT, "talimat");
     iste(t.sayi > t.mb * 1e6, "talimat: sayı, veriden az");
   }
+  for (const z of sonuc.iz) sema(z, IZ, "iz");
   for (const t of sonuc.testler) sema(t, TEST, "testler");
 
   const ozet = createHash("sha256").update(dosyalar["results.json"].replaceAll(gorev.run_id, "")).digest("hex");
@@ -162,6 +168,15 @@ export function karsilastir({ sonuc, ortam }) {
   for (const y of sonuc.talimat.filter((t) => t.surum === "test")) {
     const t = sonuc.talimat.find((d) => d.surum === "taban" && d.tur === y.tur && d.mb === y.mb);
     satirlar.push(`${y.tur} ${y.mb} MB: talimat ${t.sayi} → ${y.sayi} (${yuzde(t.sayi, y.sayi)})`);
+  }
+  for (const y of sonuc.iz.filter((z) => z.surum === "test")) {
+    const t = sonuc.iz.find((z) => z.surum === "taban" && z.tur === y.tur && z.mb === y.mb);
+    for (const alan of ["dosyalar", "islevler"]) {
+      const [eski, yeni] = [t, y].map((z) => new Map(z[alan]));
+      const fark = [...new Set([...eski.keys(), ...yeni.keys()])].map((ad) => [ad, eski.get(ad) ?? 0, yeni.get(ad) ?? 0]);
+      fark.sort((a, b) => Math.abs(b[2] - b[1]) - Math.abs(a[2] - a[1]));
+      for (const [ad, e, n] of fark.slice(0, 15)) satirlar.push(`${y.tur} ${y.mb} MB, ${alan}: ${ad}: ${(e / 1e6).toFixed(1)} → ${(n / 1e6).toFixed(1)} milyon talimat`);
+    }
   }
   for (const y of sonuc.dogruluk.filter((d) => d.surum === "test")) {
     const t = sonuc.dogruluk.find((d) => d.surum === "taban" && d.senaryo === y.senaryo && d.nadir === y.nadir && d.bicim === y.bicim);
@@ -195,7 +210,8 @@ function uzakDurum(id) {
 // ölçülürdü. Gönderilmemiş commit'i olan yerel bir dal reddedilir.
 export function surumBul(ref, g = git) {
   const coz = (ad) => { try { return g("rev-parse", "--verify", "-q", `${ad}^{commit}`).trim(); } catch { return null; } };
-  const [uzak, yerel] = [coz(`refs/remotes/origin/${ref}`), coz(`refs/heads/${ref}`)];
+  // `HEAD` bu dizinin commit'idir; `origin/HEAD` ise GitHub'ın varsayılan dalı
+  const [uzak, yerel] = ref === "HEAD" ? [] : [coz(`refs/remotes/origin/${ref}`), coz(`refs/heads/${ref}`)];
   if (uzak && yerel)
     iste(g("rev-list", "--count", `${uzak}..${yerel}`).trim() === "0", `${ref}: gönderilmemiş commit var, önce gönder`);
   const sha = uzak ?? coz(ref);
