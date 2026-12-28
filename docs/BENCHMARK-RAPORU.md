@@ -193,6 +193,11 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 - Görevler: `iz-202612280738-5b99fd`, `iz-202612280738-2a8672`, `iz-202612280748-7d2d93`,
   `hiz-202612280748-b419e3`.
 
+## Kayıt sayısından bağımsız bellek
+
+100 GB'lık olağan logda tepe bellek 1.372 → 81 MB (−%94), süre +%1,9 (tek koşu); 10 GB'ta 144 → 79 MB, süre
++%3,2 (üç koşu). Bütün ölçümler ve yöntem: [bellek analizi](BELLEK-ANALIZI.md#ölçümler).
+
 ## Yapılmayan ve tamamlanmayan testler
 
 - `hiz-202612271830-78ffe0`: uzak makinede valgrind kurulamadığı için başarısız oldu. Sonucu kabul edilmedi,
@@ -209,6 +214,5 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 
 Bunlar hedef ya da fikirdir, ölçülmedi:
 
-- **Kayıt sütunlarına gerçek bir üst sınır.** PR 23 kayıt başına düşen yeri azaltır ama büyümeyi durdurmaz.
 - **Kalan yaklaşık %7 yavaşlama.** Talimat sayısı artık aynı; neden dal tahmini ya da önbellek sayaçlarıyla
   aranabilir.
