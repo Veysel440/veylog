@@ -57,6 +57,7 @@ function guncelle(yol, id, alanlar) {
 const HACIM = { surum: "s", tur: "s", mb: "n", kaynak: "s", tekrar: "n", uretim_sn: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", bellek_egrisi: "e", bayt: "n", kayit: "n", mb_sn: "n", kayit_sn: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const DOGRULUK = { surum: "s", senaryo: "s", sel_kaydi: "n", kayit: "n", bozuk_satir: "n", nadir: "n", bicim: "s", korunan: "n", kaybolan: "n", precision: "n?", recall: "n", f1: "n", yanlis_pozitif_orani: "n", yanlis_negatif_orani: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const DIGER = { surum: "s", sel: "n", tekrar: "n", kayit: "n", tur_sayisi: "n", gercek: "c", gorunen: "c", hatali_sayi: "n", disarida: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
+const KARARLILIK = { surum: "s", dakika: "n", hiz: "n", yazilan: "n", sayilan: "n", cizim: "n", olay: "n", yeni_hata: "n", gorulen_hata: "n", gecikme_ortanca_sn: "n", gecikme_en_cok_sn: "n", cpu_ceyrek: "c", tepe_rss_mb: "n", son_rss_mb: "n", artis_mb_saat: "n", bellek_egrisi: "e" };
 const TALIMAT = { surum: "s", tur: "s", mb: "n", sayi: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
 const IZ = { surum: "s", tur: "s", mb: "n", satirlar: "c", dosyalar: "c", islevler: "c" };
@@ -105,7 +106,8 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   sonuc.talimat ??= []; // sayımdan önceki betiklerin sonuçlarında yoktur
   sonuc.iz ??= [];
   sonuc.diger ??= [];
-  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
+  sonuc.kararlilik ??= [];
+  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "kararlilik", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
 
   // Beklenen ölçümlerin hepsi, birer kez
   const beklenen = new Set();
@@ -114,6 +116,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     for (const t of plan.talimat ?? []) beklenen.add(["i", surum, t.tur, t.mb].join("|"));
     for (const z of plan.iz ?? []) beklenen.add(["z", surum, z.tur, z.mb].join("|"));
     for (const o of plan.diger ?? []) for (let t = 1; t <= o.tekrar; t++) beklenen.add(["o", surum, o.sel, t].join("|"));
+    for (const k of plan.kararlilik ?? []) beklenen.add(["k", surum, k.dakika, k.hiz].join("|"));
     for (const d of plan.dogruluk) for (const s of d.senaryo) for (const n of d.nadir) for (const b of d.bicim) beklenen.add(["d", surum, s, n, b].join("|"));
   }
   for (const t of plan.testler) beklenen.add(`t|${t}`);
@@ -123,6 +126,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     ...sonuc.iz.map((z) => ["z", z?.surum, z?.tur, z?.mb].join("|")),
     ...sonuc.dogruluk.map((d) => ["d", d?.surum, d?.senaryo, d?.nadir, d?.bicim].join("|")),
     ...sonuc.diger.map((o) => ["o", o?.surum, o?.sel, o?.tekrar].join("|")),
+    ...sonuc.kararlilik.map((k) => ["k", k?.surum, k?.dakika, k?.hiz].join("|")),
     ...sonuc.testler.map((t) => `t|${t?.ad}`),
   ];
   iste(new Set(gelen).size === gelen.length, "aynı ölçüm iki kez var");
@@ -144,6 +148,11 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     iste(o.kayit === o.sel + o.gercek.reduce((t, [, n]) => t + n, 0), "diger: kayıt sayısı tutmuyor");
     iste(o.gercek.length === o.gorunen.length && o.gercek.every(([ad], i) => o.gorunen[i][0] === ad), "diger: türler tutmuyor");
     iste(o.tepe_rss_mb > 1 && o.tepe_rss_mb < ortam.ram_mb, "diger: bellek birimi yanlış olabilir");
+  }
+  for (const k of sonuc.kararlilik) {
+    sema(k, KARARLILIK, "kararlilik");
+    iste(k.yazilan === k.dakika * 60 * k.hiz + k.yeni_hata && k.yeni_hata === k.dakika, "kararlilik: yazılan kayıt profile uymuyor");
+    iste(k.tepe_rss_mb > 1 && k.tepe_rss_mb < ortam.ram_mb && k.cpu_ceyrek.length === 4, "kararlilik: ölçümler tutarsız");
   }
   for (const t of sonuc.talimat) {
     sema(t, TALIMAT, "talimat");
@@ -203,6 +212,10 @@ export function karsilastir({ sonuc, ortam }) {
     satirlar.push(`DIGER, ${sel} kayıtlık sel: sınıra ulaşan koşu ${y.filter((o) => o.sinira_ulasti).length}/${y.length}; satırdaki kayıt ${medyan(y.map((o) => o.diger_kaydi))}; yanlış sayı ${toplam(y, "hatali_sayi")}; satırın dışında kalan ${toplam(y, "disarida")}`);
     const yaz = (alan) => { const [e, n] = [t, y].map((g) => medyan(g.map((o) => o[alan]))); return `${e.toFixed(2)} → ${n.toFixed(2)} (${yuzde(e, n)})`; };
     satirlar.push(`DIGER, ${sel} kayıtlık sel: süre ${yaz("sure_sn")} sn; CPU ${yaz("cpu_sn")} sn; tepe RSS ${yaz("tepe_rss_mb")} MB`);
+  }
+  for (const k of sonuc.kararlilik) {
+    const eksik = k.yazilan - k.sayilan;
+    satirlar.push(`${eksik || k.gorulen_hata < k.yeni_hata ? "KUSUR " : ""}kararlılık ${k.dakika} dk, ${k.surum}: ${k.yazilan} kayıttan ${k.sayilan} sayıldı (fark ${eksik}); ${k.olay} döndürme ve kısaltma; yeni hata ${k.gorulen_hata}/${k.yeni_hata}, gecikme ${k.gecikme_ortanca_sn} sn (en çok ${k.gecikme_en_cok_sn}); tepe RSS ${k.tepe_rss_mb.toFixed(1)}, son ${k.son_rss_mb.toFixed(1)} MB, artış ${k.artis_mb_saat.toFixed(1)} MB/saat (${((k.artis_mb_saat * 1e6) / (3600 * k.hiz)).toFixed(2)} bayt/kayıt); CPU çeyrekler ${k.cpu_ceyrek.map(([, n]) => n.toFixed(1)).join(" / ")} sn`);
   }
   for (const t of sonuc.testler) satirlar.push(`${t.gecti ? "" : "KALDI "}${t.ad}: ${t.gecen} geçti, ${t.kalan} kaldı (${t.sure_sn} sn)`);
   return satirlar;

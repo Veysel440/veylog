@@ -95,6 +95,10 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
 - Sürümler sırayla çalışır, her tekrarda sıra tersine döner. Derleme süresi ölçüme girmez.
 - `diger` profili belleği gerçek 512 MB sınırına kadar doldurur ve `<OTHER>` satırının, içine konan sayısı
   bilinen hatalardan hangilerini gösterdiğini sayar.
+- `kararlilik-30`, `-60` ve `-120` profilleri iki sürüme aynı anda büyüyen birer logu o kadar dakika izletir.
+  Log saniyede 2.000 kayıt büyür, sekiz kez döndürülür ya da kısaltılır; yarım satırlar, geri giden zamanlar
+  ve bozuk baytlar içerir. Bellek eğrisi, çeyrek başına işlemci süresi, yeni bir hatanın kaç saniyede
+  göründüğü ve yazılan her kaydın sayılıp sayılmadığı ölçülür.
 - `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir.
 - `hiz` profili çalışan talimatları da sayar (`callgrind`): süre makineye göre oynar, talimat sayısı
   oynamaz.

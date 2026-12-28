@@ -22,6 +22,8 @@ import sys
 import threading
 import time
 
+import kararlilik
+
 BURASI = os.path.dirname(os.path.abspath(__file__))
 DAL = "bulut-sonuclari"
 DEPO = "Veysel440/veylog"
@@ -208,7 +210,7 @@ class Kosu:
         self.son = time.monotonic() + self.plan["sure_dk"] * 60
         self.programlar = {}
         self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "diger": [],
-                      "testler": []}
+                      "kararlilik": [], "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -430,6 +432,13 @@ class Kosu:
                     print(json.dumps(self.sonuc["diger"][-1]), flush=True)
                 os.remove(yol)
 
+    def kararlilik(self):
+        for is_ in self.plan.get("kararlilik", []):
+            self.sonuc["kararlilik"] += kararlilik.calistir(
+                self.programlar, CALISMA, is_["dakika"], is_["hiz"], self.kalan)
+            for k in self.sonuc["kararlilik"][-2:]:
+                print(json.dumps({a: v for a, v in k.items() if a != "bellek_egrisi"}), flush=True)
+
     def testler(self):
         komutlar = {
             "birim": ["--bin", "veylog", "--test", "accuracy", "--test", "cli", "--test", "html",
@@ -492,6 +501,9 @@ class Kosu:
                             f"{d['korunan']} |")
         for d in self.sonuc["diger"]:
             satirlar += ["", f"- DIGER {d['tekrar']}, {d['surum']}: {d['gorunen']}"]
+        for k in self.sonuc["kararlilik"]:
+            satirlar += ["", f"- Kararlılık {k['dakika']} dk, {k['surum']}: {k['sayilan']}/{k['yazilan']} "
+                         f"kayıt, {k['artis_mb_saat']} MB/saat"]
         for t in self.sonuc["testler"]:
             satirlar += ["", f"- {t['ad']}: {t['gecen']} geçti, {t['kalan']} kaldı"]
         return "\n".join(satirlar) + "\n"
@@ -507,6 +519,7 @@ class Kosu:
             self.hacim()
             self.dogruluk()
             self.diger()
+            self.kararlilik()
             self.testler()
         except (SureDoldu, subprocess.TimeoutExpired):
             durum, hata = "TIMED_OUT", "süre sınırı doldu"

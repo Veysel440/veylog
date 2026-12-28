@@ -112,6 +112,18 @@ test("DIGER satırının türleri profilde varsa istenir ve denetlenir", () => {
   assert.throws(() => dogrula(gorev, dosyala(g), digerli), /kayıt sayısı tutmuyor/);
 });
 
+test("kararlılık ölçümü denetlenir, eksik sayılan kayıt kusurdur", () => {
+  const uzun = { ...plan, kararlilik: [{ dakika: 2, hiz: 10 }] };
+  const olcum = (surum, sayilan) => ({ surum, dakika: 2, hiz: 10, yazilan: 1202, sayilan, cizim: 100, olay: 8, yeni_hata: 2, gorulen_hata: 2, gecikme_ortanca_sn: 1, gecikme_en_cok_sn: 2, cpu_ceyrek: [["ceyrek1", 1], ["ceyrek2", 1], ["ceyrek3", 1], ["ceyrek4", 1]], tepe_rss_mb: 9, son_rss_mb: 9, artis_mb_saat: 0.1, bellek_egrisi: [[0, 8], [120, 9]] });
+  const g = gecerli();
+  assert.throws(() => dogrula(gorev, dosyala(g), uzun), /eksik ya da fazla/);
+  g.sonuc.kararlilik = [olcum("taban", 1202), olcum("test", 1200)];
+  const satirlar = karsilastir(dogrula(gorev, dosyala(g), uzun)).filter((s) => s.includes("kararlılık"));
+  assert.ok(!satirlar[0].startsWith("KUSUR") && satirlar[1].startsWith("KUSUR") && satirlar[1].includes("fark 2"), satirlar.join("\n"));
+  g.sonuc.kararlilik[0].yazilan = 1000;
+  assert.throws(() => dogrula(gorev, dosyala(g), uzun), /profile uymuyor/);
+});
+
 test("dal adı GitHub'daki sürüme çözülür, eski yerel dal kullanılmaz", () => {
   const sahte = (refler, ileri = "0") => (komut, ...args) => {
     if (komut === "rev-list") return `${ileri}\n`;
