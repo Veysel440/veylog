@@ -21,7 +21,7 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 3 | Tek bir kritik hata | `feat/tekil-kritik-hata` (2'nin üstünde) | Bitti, bulutta doğrulandı; açık kalanlar aşağıda |
 | 4 | Hız | — | Sırada |
 | 5 | Ani artış | `feat/adaptif-anomali` (1'in üstünde) | Bitti; güçlü etiketin yanlışı ~%45'ten ~%10'a indi, %5 hedefine ulaşılmadı |
-| 6 | Kök neden | — | Yalnızca araştırma ve prototip; üretime girmeden sunulacak |
+| 6 | Kök neden | `arastirma/kok-neden` (PR 34) | Araştırma ve prototip bitti; `[previous exception]` gösterimi kullanıcının kararını bekliyor |
 | 7 | Anlamsal kodlar | `feat/istisna-ayrimi`, `feat/anlamsal-kodlar` | İstisnaların HTTP durumu varsayılan olarak ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), laboratuvarda bir hata türü daha ayrılıyor |
 | 8 | Laravel doğruluk laboratuvarı | `test/laravel-dogruluk` | Bitti: 23 aile, 85 hata; ayar ve değerlendirme seti ayrı |
 | 9 | Ölçüm matrisi | — | 10 ve 100 GB'lık koşular 1. aşamayla başladı |
@@ -35,25 +35,21 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 29 | `feat/sabit-bellek` | main'e doğrudan |
 | 30 | `feat/nadir-hata-v2` | main'e doğrudan |
 | 31 | `feat/adaptif-anomali` | 29'un üstünde; önce 29 |
-| yok | `feat/tekil-kritik-hata` | 30'un üstünde |
-| yok | `feat/istisna-ayrimi` | main'den; `test/laravel-dogruluk` içinde |
+| 32 | `feat/tekil-kritik-hata` | 30'un üstünde; önce 30 |
+| 33 | `feat/istisna-ayrimi` | main'e doğrudan; `test/laravel-dogruluk` içinde |
+| 34 | `arastirma/kok-neden` | main'e doğrudan; yalnızca belge ve prototip |
 | yok | `feat/anlamsal-kodlar` | Kapalı deneysel özellik; PR açılmayacak, kanıt yetmedi |
-| yok | `test/birlesik` | Deneme: 29, 30, 31 ile iki PR'sız dalın hepsi birlikte. Bütün testler geçti |
+| yok | `test/birlesik` | Deneme: 29–33 birlikte. Bütün testler geçti |
 
 Birleştirme kullanıcının onayını bekler. 29 ile 30 `src/depo.rs`'te yalnızca testlerde, 29 ile `istisna-ayrimi`
 CHANGELOG'da çakışır; ikisinin çözümü `test/birlesik` dalındadır.
 
-Sıradaki adımlar:
+Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uzun-sureli-kararlilik` dalında):
 
-1. Süren bulut koşusu yok; hız sonuçları (500 MB, taban `28a3807`):
-   - `hiz-202612281459-be35e2`, `istisna-ayrimi`: süre −%0,6 ile −%1,5, talimat +%0,2–0,3; selde bellek 228 → 242 MB.
-   - `hiz-202612281459-d21846`, `tekil-kritik-hata`: süre +%2,2 ile +%2,8, talimat aynı. %2 sınırının biraz üstünde,
-     incelenecek. Talimat aynıyken süre farkı makineden makineye değişiyor (5. adım).
-2. `tekil-kritik-hata` (tabanı 30'un dalı) ve `istisna-ayrimi` için PR aç.
-3. `kararlilik-30` profilini `test/uzun-sureli-kararlilik` dalından, `test/birlesik` sürümüyle başlat; betik
-   çalışırsa `kararlilik-120`.
-4. `test/birlesik` ile ölçüm matrisi (1, 10, 100 GB).
-5. Hız: aynı talimat sayısıyla kalan yavaşlamanın nedeni. Sonra kök neden araştırması ve prototipi.
+1. `kararlilik-30-202612281654-ddf226` ve `hacim-10-202612281654-0db03b` başlatıldı.
+2. Sonra `yerlesim` (`tekil-kritik-hata`'nın aynı talimatla +%2–3 süresi kodun bellekteki yerinden mi geliyor?),
+   `dogruluk`, `hacim-100` ve `kararlilik-120`.
+3. Sonuçlar [doğruluk](../DOGRULUK-RAPORU.md) ve kararlılık raporlarına yazılır.
 
 ## 0. Denetimin bulguları
 
