@@ -100,6 +100,18 @@ test("talimatların yeri profilde varsa istenir ve karşılaştırılır", () =>
   assert.throws(() => dene([taban, { ...test_, satirlar: [["a\u001b", 1]] }]), /satirlar/);
 });
 
+test("DIGER satırının türleri profilde varsa istenir ve denetlenir", () => {
+  const digerli = { ...plan, diger: [{ sel: 1000, tekrar: 1 }] };
+  const olcum = (surum, gorunen) => ({ surum, sel: 1000, tekrar: 1, kayit: 1103, tur_sayisi: 2, gercek: [["Kupon", 3], ["Kargo", 100]], gorunen: [["Kupon", gorunen], ["Kargo", 0]], hatali_sayi: 0, disarida: 0, sure_sn: 1, ...ortak });
+  const g = gecerli();
+  assert.throws(() => dogrula(gorev, dosyala(g), digerli), /eksik ya da fazla/);
+  g.sonuc.diger = [olcum("taban", 0), olcum("test", 3)];
+  const satirlar = karsilastir(dogrula(gorev, dosyala(g), digerli));
+  assert.ok(satirlar.some((s) => s.includes("Kupon (3 kayıt) 0/1 → 1/1 koşuda göründü; sayısı 3–3")), satirlar.join("\n"));
+  g.sonuc.diger[1].kayit = 1000;
+  assert.throws(() => dogrula(gorev, dosyala(g), digerli), /kayıt sayısı tutmuyor/);
+});
+
 test("dal adı GitHub'daki sürüme çözülür, eski yerel dal kullanılmaz", () => {
   const sahte = (refler, ileri = "0") => (komut, ...args) => {
     if (komut === "rev-list") return `${ileri}\n`;

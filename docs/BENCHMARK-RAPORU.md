@@ -138,6 +138,23 @@ Her istisna kendi satırını açar, satır da kalıptaki her `<*>` için bir de
 saymıyordu. Düzeltmeden sonra yerelde hesaplanan 166,8 MB, ölçülen 167 MB'tır (40.000 kayıt). Bedeli: sınıra
 ulaşınca selin fazlası kendi satırı yerine `<OTHER>` satırında sayılır.
 
+## `<OTHER>` satırının içindekiler, gerçek sınırda
+
+Koşu `diger-202612281259-247a80` (`85b8cab` → `28a3807`): birbirinden farklı 300.000 istisna, son üçte birinde
+sayısı bilinen dört hata. 10 tohumun hepsinde 512 MB sınırına ulaşıldı ve 160.413 kayıt `<OTHER>` satırına düştü.
+
+| Hata | Göründüğü koşu, önce | Sonra | Yazan sayı |
+|---|---:|---:|---:|
+| 3 kayıt, art arda | 0 / 10 | 10 / 10 | 3 |
+| 30 kayıt, art arda | 0 / 10 | 10 / 10 | 30 |
+| 100 kayıt, dağınık | 0 / 10 | 10 / 10 | en az 43–97 |
+| 1.000 kayıt, dağınık | 0 / 10 | 10 / 10 | en az 996–1.000 |
+
+Gerçek sayıyı aşan ya da yanlış yere "tam" denen sayı çıkmadı. Süre medyanı 4,17 → 4,22 saniye (+%1,3), tepe
+bellek 677 → 681 MB (+%0,5). Hatalar dört türdü, satır beş tür gösterir: daha çok tür tekrar ederse az
+görülenler listeye giremez. 10 kayıt gibi daha seyrek dağınık hatalar burada denenmedi; yerel denemelerde
+görünmediler.
+
 Hata PR 20 ile geldi, düzeltmesi PR 21 ile birleşti.
 
 ## Sonraki değişiklik: kayıt sütunları ve gizli veri ön elemesi

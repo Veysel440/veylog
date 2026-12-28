@@ -2,6 +2,7 @@
 //!
 //! `uretec hacim <olagan|sel> <bytes> <seed>`
 //! `uretec dogruluk <scenario> <flood records> <rare patterns> <dar|genis> <seed>`
+//! `uretec diger <flood records> <seed>`
 //!
 //! The log goes to standard output, one JSON line with the truth to standard error. The same
 //! arguments always give the same bytes. Words are letters only: masking does not touch them.
@@ -201,6 +202,64 @@ fn accuracy(scenario: &str, flood: u64, rare: u64, shape: &str, seed: u64) -> io
     Ok(())
 }
 
+/// Errors for the `<OTHER>` row: name, records, and whether they come close together.
+const KINDS: [(&str, u64, bool); 4] = [
+    ("Kupon", 3, true),
+    ("Fatura", 30, true),
+    ("Kargo", 100, false),
+    ("Stok", 1_000, false),
+];
+
+/// A flood of errors that are all different, each with its own exception, so that memory runs out.
+/// The known errors come in the last third, when nothing fits any more. Close together: within five
+/// times as many records of the flood; the others anywhere in that third.
+fn other(flood: u64, seed: u64) -> io::Result<()> {
+    let mut rng = Rng(seed);
+    let from = flood / 3 * 2;
+    let mut places = Vec::new();
+    for (kind, &(_, count, close)) in KINDS.iter().enumerate() {
+        let span = if close { 5 * count } else { flood - from };
+        let start = from + rng.below(flood - from - span + 1);
+        places.extend((0..count).map(|_| (start + rng.below(span), kind)));
+    }
+    places.sort_unstable();
+    let mut places = places.into_iter().peekable();
+    let mut out = BufWriter::with_capacity(1 << 20, io::stdout().lock());
+    let mut line = Vec::with_capacity(4096);
+    let mut records = 0u64;
+    for i in 0..flood {
+        let known = std::iter::from_fn(|| places.next_if(|&(at, _)| at == i));
+        for kind in std::iter::once(None).chain(known.map(|(_, kind)| Some(KINDS[kind].0))) {
+            line.clear();
+            time(&mut line, i / 20);
+            line.extend_from_slice(b"ERROR: ");
+            match kind {
+                Some(name) => {
+                    line.extend_from_slice(name.as_bytes());
+                    line.push(b' ');
+                    word(&mut line, records, 7);
+                    line.extend_from_slice(b" icin islem tamamlanamadi");
+                }
+                None => words(&mut line, &mut rng, 7),
+            }
+            line.extend_from_slice(b" {\"exception\":\"[object] (App\\\\Exceptions\\\\");
+            match kind {
+                Some(name) => line.extend_from_slice(name.as_bytes()),
+                None => word(&mut line, records, 7),
+            }
+            line.extend_from_slice(b"(code: 0): x at /var/www/app/Services/");
+            word(&mut line, records, 7);
+            line.extend_from_slice(b".php:12)\n[stacktrace]\n#0 {main}\n\"} \n");
+            out.write_all(&line)?;
+            records += 1;
+        }
+    }
+    out.flush()?;
+    let kinds = KINDS.map(|(name, count, _)| format!("\"{name}\":{count}"));
+    eprintln!("{{\"records\":{records},\"kinds\":{{{}}}}}", kinds.join(","));
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize| args[i].parse::<u64>().expect("a number");
@@ -210,6 +269,7 @@ fn main() -> io::Result<()> {
             assert!(number(2) / number(3) >= 4, "at least 4 flood records per rare pattern");
             accuracy(&args[1], number(2), number(3), &args[4], number(5))
         }
+        Some("diger") if args.len() == 3 => other(number(1), number(2)),
         _ => panic!("see the comment at the top of the file"),
     };
     // The reader stopped early: it reports its own error

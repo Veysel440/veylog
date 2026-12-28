@@ -207,7 +207,8 @@ class Kosu:
         self.basladi = simdi()
         self.son = time.monotonic() + self.plan["sure_dk"] * 60
         self.programlar = {}
-        self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "testler": []}
+        self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "diger": [],
+                      "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -393,6 +394,42 @@ class Kosu:
             print(json.dumps(self.sonuc["dogruluk"][-1]), flush=True)
         os.remove(yol)
 
+    def diger(self):
+        """Which of the known errors does the `<OTHER>` row show, and are their counts right?"""
+        yol, rapor = f"{CALISMA}/diger.log", f"{CALISMA}/rapor.json"
+        for is_ in self.plan.get("diger", []):
+            for tekrar in range(is_["tekrar"]):
+                with open(yol, "wb") as dosya:
+                    gercek = json.loads(self.uretec(
+                        "diger", is_["sel"], TOHUM + tekrar, cikti=dosya).communicate()[1])
+                for surum in ["taban", "test"][:: 1 if tekrar % 2 == 0 else -1]:
+                    with open(rapor, "wb") as cikti:
+                        olculen = Olcum(self.programlar[surum], ["--format", "json", "--all", yol],
+                                        subprocess.DEVNULL, cikti).bekle(self.kalan())
+                    olculen.pop("bellek_egrisi")
+                    kalip = self.rapor_oku(rapor, gercek["records"])
+                    with open(rapor, encoding="utf-8") as dosya:
+                        satirlar = json.load(dosya)["patterns"]["rows"]
+                    turler = [tur for satir in satirlar if satir["pattern"] == "<OTHER>"
+                              for tur in satir.get("includes", [])]
+                    # The known errors that have a row of their own are not in the `<OTHER>` row
+                    disarida = sum(satir["count"] for satir in satirlar
+                                   if satir["pattern"].split(" ", 1)[0] in gercek["kinds"])
+                    gorunen, hatali = [], 0
+                    for ad, sayi in gercek["kinds"].items():
+                        kendi = [t for t in turler if t["pattern"].split(" ", 1)[0] == ad]
+                        gorunen.append([ad, max((t["count"] for t in kendi), default=0)])
+                        hatali += sum(1 for t in kendi if t["count"] > sayi
+                                      or t["count_exact"] and t["count"] != sayi)
+                    self.sonuc["diger"].append({
+                        "surum": surum, "sel": is_["sel"], "tekrar": tekrar + 1,
+                        "kayit": gercek["records"], "tur_sayisi": len(turler),
+                        "gercek": [[ad, sayi] for ad, sayi in gercek["kinds"].items()],
+                        "gorunen": gorunen, "hatali_sayi": hatali, "disarida": disarida,
+                        **olculen, **kalip})
+                    print(json.dumps(self.sonuc["diger"][-1]), flush=True)
+                os.remove(yol)
+
     def testler(self):
         komutlar = {
             "birim": ["--bin", "veylog", "--test", "accuracy", "--test", "cli", "--test", "html",
@@ -453,6 +490,8 @@ class Kosu:
         for d in self.sonuc["dogruluk"]:
             satirlar.append(f"| {d['senaryo']} | {d['nadir']} | {d['bicim']} | {d['surum']} | "
                             f"{d['korunan']} |")
+        for d in self.sonuc["diger"]:
+            satirlar += ["", f"- DIGER {d['tekrar']}, {d['surum']}: {d['gorunen']}"]
         for t in self.sonuc["testler"]:
             satirlar += ["", f"- {t['ad']}: {t['gecen']} geçti, {t['kalan']} kaldı"]
         return "\n".join(satirlar) + "\n"
@@ -467,6 +506,7 @@ class Kosu:
             self.iz()
             self.hacim()
             self.dogruluk()
+            self.diger()
             self.testler()
         except (SureDoldu, subprocess.TimeoutExpired):
             durum, hata = "TIMED_OUT", "süre sınırı doldu"
