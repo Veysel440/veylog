@@ -6,13 +6,13 @@
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-blue.svg)](LICENSE)
 
-**Laravel log dosyalarını saniyenin altında okunabilir bir özete çeviren komut satırı aracı.**
-Rust ile yazıldı; tek bir çalıştırılabilir dosyadır, projeye paket eklemek ya da PHP kurmak
+**Laravel log dosyalarını, tekrar eden hataların okunabilir bir özetine çeviren hızlı komut satırı
+aracı.** Rust ile yazıldı; tek bir çalıştırılabilir dosyadır, projeye paket eklemek ya da PHP kurmak
 gerekmez.
 
 [Kurulum](#kurulum) · [Kullanım](#kullanım) · [Örnekler](#örnekler) ·
-[Nasıl çalışır](#nasıl-çalışır) · [Tasarım kararları](#tasarım-kararları) ·
-[Performans](#performans) · [Sınırlamalar](#sınırlamalar) · [English](README.md)
+[Nasıl çalışır](#nasıl-çalışır) · [Performans](#performans) · [Sınırlamalar](#sınırlamalar) ·
+[Belgeler](#belgeler) · [English](README.md)
 
 `storage/logs/laravel.log` kısa sürede binlerce satıra ulaşır: aynı hata yüzlerce kez
 tekrarlanır, stack trace'ler satır sayısını şişirir, gerçekten önemli olan kayıt kalabalıkta
@@ -21,7 +21,7 @@ kaybolur. veylog dosyayı okur ve şu sorulara cevap verir:
 - Hangi hatalar tekrar ediyor, kaç kez, hangi seviyede?
 - Kodun neresinde oluşuyorlar?
 - Ne zaman başladılar, son dağıtımdan sonra ne değişti?
-- Hangi hata bir anda patladı?
+- Hangi hata bir anda patladı, hangisi daha önce hiç görülmemişti?
 
 ```text
 $ veylog ornekler/laravel.log
@@ -74,68 +74,88 @@ Redis çöküşü. `Attempt to read property "ad" on null` iki ayrı satırda: m
 biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 
 > **Not:** Arayüz varsayılan olarak İngilizcedir. Türkçe için `--dil tr` verin ya da bir kez
-> `VEYLOG_LANG=tr` ortam değişkenini ayarlayın ([İki dil](#öne-çıkanlar)); bu sayfadaki
+> `VEYLOG_LANG=tr` ortam değişkenini ayarlayın ([arayüz dili](#arayüz-dili)); bu sayfadaki
 > örnekler Türkçe arayüzledir.
 
 ## Öne çıkanlar
 
+### Gruplama
+
 - **Satırlar değil, kalıplar.** Mesajlardaki değişken kısımlar maskelenir (`<SAYI>`, `<IP>`,
   `<YOL>`...) ve mesajlar [Drain](https://jiemingzhu.github.io/pub/pjhe_icws2017.pdf)
-  algoritmasıyla kalıplara ayrılır: 59 kayıt 24 satıra iner.
+  algoritmasıyla kalıplara ayrılır: yukarıdaki 59 kayıt 24 satıra iner.
 - **Kategorik konumlar.** Koddan gelen değerler (sınıf adları, sabitler, olay adları,
   tırnaklı anahtarlar) sıradan kelimelerden biçimleriyle ayrılır: `İş tamamlandı:
   App\Jobs\FaturaGonder` ile `İş tamamlandı: App\Jobs\EpostaGonder` yüz farklı iş beklenmeden
   tek kalıpta birleşir, `Ödeme alındı` ile `Ödeme reddedildi` birleşmez. Her `<*>` konumunun
-  en sık değerleri adetleriyle raporda yazılır: hangi işler, hangi olaylar, kaçar kez.
+  en sık değerleri adetleriyle raporda yazılır.
 - **Hatanın yeri.** Stack trace'ten istisna sınıfı, uygulama kodundaki ilk satır ve o satırın
   içinde bulunduğu fonksiyon çıkarılır. Vendor, giriş noktaları ve middleware'in
-  `$next($request)` satırı atlanır; Blade hatalarında şablonun kendisi gösterilir. Aynı mesaj
-  kodun farklı yerlerinden geliyorsa ayrı satırlara bölünür. İstisna `report($e)` ile
-  bağlamda da, `Log::error($e)` ile metin olarak da loglansa aynı hatadır.
+  `$next($request)` satırı atlanır; Blade hatalarında şablonun kendisi gösterilir. Kodun farklı
+  yerlerinden gelen aynı mesaj, farklı durum kodlu HTTP hataları ve farklı kuyruk işlerinin
+  başarısızlıkları ayrı satırlardadır.
 - **Dağıtımlara dayanıklı.** Hata satırla değil fonksiyonla tanınır: bir dağıtım dosyanın
-  üstüne satır eklese de aynı hata aynı kalır, yeni çıkmış sayılmaz. Closure'lar
-  tanımlandıkları fonksiyonla ayrılır (`{closure:olustur()}`); çağrıları yazılmayan JSON
-  kayıtlarının fonksiyonu logun başka kayıtlarından öğrenilir. Proje kökü yollardan silinir:
-  sıfır kesintili dağıtımlarda (Forge, Envoyer) klasör her seferinde değişse de aynı hata tek
-  satırda kalır.
+  üstüne satır eklese de aynı hata aynı kalır. Closure'lar tanımlandıkları fonksiyonla ayrılır
+  (`{closure:olustur()}`). Proje kökü yollardan silinir: sıfır kesintili dağıtımlarda (Forge,
+  Envoyer) klasör her seferinde değişse de aynı hata tek satırda kalır.
+- **Nadir hatalar selden ayrılır.** Yüz binlerce başka mesajın arasındaki birkaç kritik hata kendi
+  satırında kalır: 200.000 kayıtlık bir INFO selinde, her biri iki kez yazılmış 10.000 farklı kritik
+  hatanın 9.998'i kaldı ([ölçümler](docs/DOGRULUK-RAPORU.md), [hâlâ kaybolanlar](#sınırlamalar)).
+
+### Zaman
+
 - **Dağıtımdan önce ve sonra.** `--karsilastir 15:00` logu ikiye böler ve o andan sonra yeni
-  çıkan, kaybolan ve belirgin şekilde artan hataları listeler. Artışın tesadüf olmadığı
+  çıkan, kaybolan ve belirgin şekilde artan hataları listeler. Artışın tesadüf olup olmadığı
   kesin bir binom testiyle sınanır.
 - **Ani artışlar.** `--ani-artis 5` her kalıbın WARNING ve üstündeki kayıtlarını beşer
   dakikalık dilimlerde sayar ve olağan seviyesinden sıçradığı anları bulur. Olağan seviye
   medyanla, dalgalanma MAD ile ölçülür; aranan patlama kendi ölçüsünü bozmaz.
-  Her artış güçlü ya da zayıf diye etiketlenir.
-- **Canlı izleme.** `--izle` logu sonuna kadar okur, raporu yazar, sonra eklenen kayıtları
-  okumaya devam eder ve yeni kayıt geldikçe raporu yeniden çizer; `--son 1sa` ile hep son bir
-  saat görünür. Döndürülen log baştan okunur, `tail -f` ile gelen bir akış da izlenebilir.
-  Girdi yeniden okunmaz: her çizim yalnızca yeni baytları işler.
-- **Etkileşimli arayüz.** `--arayuz` (`--tui`) raporu terminalde açar ve klavyeyle gezdirir:
-  kalıp, istisna, dosya ve fonksiyonda arama, sırayı değiştirme, bir hatanın ayrıntısı.
-  `--izle` ile ekran logu izler. Maskelenmemiş örnek mesaj siz isteyene kadar gizlidir
-  ([tuşlar ve sınırlar](#etkileşimli-arayüz)).
-- **HTML rapor.** `--bicim html` raporu tarayıcıda internetsiz açılan tek bir dosya olarak
-  yazar: arama, filtreler, zaman aralığı, sıralanabilen sütunlar ve kopyalanabilen ayrıntılar;
-  koyu ve açık tema; telefon ve baskı. Örnek mesajlar ve yığın izleri dosyaya konmaz
-  ([dosyada ne var](#html-rapor)).
-- **Dört çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub
-  issue'larına yapıştırmak için Markdown, tarayıcı için HTML.
-- **İki dil.** Arayüz varsayılan olarak İngilizce; `--dil tr` (ya da `VEYLOG_LANG=tr`, Türkçe
-  adıyla `VEYLOG_DIL=tr`) yardımı, raporu ve bütün mesajları Türkçe yazar. Her seçeneğin
-  İngilizce adı da geçerlidir (`--last 2h`, `--format json`). JSON çıktısı her dilde aynıdır:
-  betikler dil değişince bozulmaz. Linux ve macOS'ta `export VEYLOG_LANG=tr` satırı
-  `~/.bashrc` ya da `~/.zshrc` dosyasına, Windows'ta bir kez `setx VEYLOG_LANG tr`.
+  Her artış, nedeniyle birlikte güçlü ya da zayıf diye etiketlenir.
+- **Daha önce hiç görülmemiş hatalar.** `--hafiza <dosya>` önceki çalıştırmaların hata gruplarını
+  hatırlar ve ilk kez görülenleri listeler; `--hata-ver ilk-kez` bir CI adımını onlarda durdurur.
+- **Canlı izleme.** `--izle` raporu yazar, sonra eklenen kayıtları okumaya devam eder ve yeni kayıt
+  geldikçe raporu yeniden çizer; `--son 1sa` ile hep son bir saat görünür. Döndürülen log baştan
+  okunur, `tail -f` ile gelen bir akış da izlenebilir.
+
+### Gizlilik ve güvenlik
+
+- **Gizli veriler kendiliğinden maskelenir.** Bilinen biçimlerdeki parola, jeton ve anahtarlar,
+  örnekler dahil her biçimde `<GIZLI>` olur. `--maskele 'SIPARIS=SP-[0-9]+'` kendi kurallarınızı
+  ekler.
+- **Paylaşılacak rapor.** `--guvenli` ters yoldan gider: yalnızca programın içindeki listede bulunan
+  kelimeler yazılır, mesajdaki öteki her şey `<*>` olur ([örnek](#paylaşılacak-rapor)).
+- **Güvenilmeyen girdi.** Log mesajlarındaki kontrol karakterleri ve görünmeyen karakterler terminale
+  olduğu gibi ulaşmaz: logu yazabilen biri raporun nasıl göründüğünü değiştiremez. Mesajlar için
+  ayrılan bellek sınırlıdır; özel yazılmış bir logla veylog'u yavaşlatmanın bilinen yolları kapatıldı.
+- **Yerel.** veylog hiçbir ağ bağlantısı açmaz; HTML rapor da açmaz.
+
+### Girdi ve çıktı
+
 - **Gerçek loglara dayanıklı.** Laravel'in metin biçimi ve Monolog'un JSON satırları (aynı
   dosyada karışık olsalar bile), ISO 8601 zamanlar, Windows yolları (Herd, Laragon),
-  standart girdi, UTF-8 BOM ve geçersiz UTF-8. Uygulama Monolog'a başka bir satır ya da
-  tarih biçimi verdiyse aynı dizgeler `--desen` ve `--zaman-bicimi` ile verilir.
-- **Güvenli çıktı.** Log mesajlarındaki kontrol karakterleri (ESC, CR) terminale komut olarak
-  ulaşmaz: logu yazabilen biri raporun ekranda nasıl göründüğünü değiştiremez.
+  standart girdi, bozuk JSON satırları ve geçersiz UTF-8. Başka bir satır ya da tarih biçimi
+  `--desen` ve `--zaman-bicimi` ile verilir.
+- **Birden çok dosya, tek rapor.** `veylog "laravel-*.log"` günlük logları kayıtlarının sırasıyla
+  okur.
+- **Büyük loglar.** 100 GB'lık yapay bir log yaklaşık 12 dakikada, 80 MB bellekle özetlenir
+  ([performans](#performans)).
+- **Dört çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub issue'ları ve
+  PR'lar için Markdown, arama, filtreler ve zaman çizelgesiyle tek dosyalık [HTML rapor](#html-rapor).
+- **Etkileşimli arayüz.** `--arayuz` (`--tui`) raporu klavyeyle gezdirir: arama, sırayı değiştirme,
+  bir hatanın ayrıntısı; `--izle` ile ekran logu izler ([tuşlar ve sınırlar](#etkileşimli-arayüz)).
+- **İki dil.** Yardım, rapor ve bütün mesajlar İngilizce (varsayılan) ve Türkçedir
+  (`--dil tr`). JSON çıktısı her dilde aynıdır.
 - **İki bağımlılık.** [regex](https://crates.io/crates/regex) ve `--arayuz` için Crossterm arka
   ucuyla [Ratatui](https://ratatui.rs). JSON okuyucu ve yazıcı, Drain, istatistik hesapları ve
-  komut satırı ayrıştırıcı elle yazıldı; doğrulukları referans uygulamalarla (serde_json, scipy,
-  numpy, Drain3) karşılaştırılarak sınanır.
+  komut satırı ayrıştırıcı elle yazıldı; doğrulukları referans uygulamalarla (serde_json, SciPy,
+  NumPy, Drain3) karşılaştırılarak sınanır.
 
 ## Kurulum
+
+> Son sürüm **0.3.0**'dır. Bu sayfa `main` dalını anlatır, orada daha çoğu var: `--arayuz`,
+> `--bicim html`, `--hata-ver`, `--hafiza`, `--maskele`, `--guvenli`, tek raporda birden çok dosya ve
+> [performans](#performans) bölümündeki sayıların çoğu. Yeni sürüm çıkana kadar bunlar için
+> [depodan kurun](#cargo-ile); yenilikler [CHANGELOG.md](CHANGELOG.md) dosyasındadır (İngilizce).
 
 ### Hazır program
 
@@ -230,6 +250,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--saat-dilimi <dilim>` | Zamanları bu saat diliminde göster: `+03:00`, `-05:30`, `Z` (UTC). Saat dilimi yazılı kayıtlar bu dilime çevrilir. | logda yazılı ilk dilim |
 | `--desen <desen>` | Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi (`"%datetime% [%level_name%] %message% %context%"`) ya da adlandırılmış gruplu bir düzenli ifade. | Laravel'in biçimi |
 | `--maskele <AD=DESEN>` | Bu düzenli ifadeye uyan parçalar da `<AD>` olsun: yalnızca orada ayrılan mesajlar tek kalıp olur. Desende grup varsa yalnızca grup değişir. Yinelenebilir. | |
+| `--guvenli` | Paylaşılabilir rapor: logdan yalnızca programın listesindeki kelimeler yazılır, öteki her şey `<*>` olur; dosyalar ve uygulamanın sınıfları numaralanır. `--hafiza`, `--izle` ve `--arayuz` ile kullanılamaz. | |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
 | `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir), `ani-artis` (`--ani-artis` gerekir) ya da `ilk-kez` (`--hafiza` gerekir). `--izle` ile kullanılamaz. | |
@@ -273,6 +294,9 @@ veylog "storage/logs/laravel-2026-10-*.log"
 # SP-1042 gibi sipariş numaraları bu uygulamaya özgü: onlar da yer tutucu olsun
 veylog --maskele 'SIPARIS=SP-[0-9]+' storage/logs/laravel.log
 
+# Dışarıdan birine verilecek rapor: uygulamanın adı, değeri, dosyası, sınıfı yazılmaz
+veylog --dil tr --guvenli --bicim html storage/logs/laravel.log > rapor.html
+
 # Hangi hatalar daha önce hiç görülmedi? Dosya onları çalıştırmalar arasında hatırlar
 veylog --hafiza veylog-hafiza.json storage/logs/laravel.log
 
@@ -297,7 +321,31 @@ veylog /mnt/c/Users/Ad/Herd/proje/storage/logs/laravel.log
 Seçenekler dosya adından önce ya da sonra yazılabilir; değer boşlukla, `=` ile ya da kısa
 seçeneklerde bitişik verilir (`--esik 0,8`, `--esik=0,8`, `-n20`, `-n=20`). Ondalık ayracı
 virgül de olabilir, nokta da; değerlerde büyük ve küçük harf fark etmez (`--bicim JSON`).
-Türkçe karakterli yazımlar da geçerlidir (`--eşik`, `--sıralama önem`).
+Türkçe karakterli yazımlar da geçerlidir (`--eşik`, `--sıralama önem`). Yazım hatalarında en yakın
+seçenek önerilir:
+
+```text
+$ veylog --esk 0,8 laravel.log
+veylog: bilinmeyen seçenek: --esk (bunu mu demek istediniz: --esik)
+Kullanım: veylog [SEÇENEKLER] <log-dosyası>...
+Ayrıntılar için: veylog --dil tr --yardim
+```
+
+### Arayüz dili
+
+Arayüz İngilizcedir. `--dil tr` tek bir çalıştırmayı, `VEYLOG_LANG` ortam değişkeni (Türkçe adıyla
+`VEYLOG_DIL`; ikisi de varsa `VEYLOG_LANG` geçerlidir) hepsini Türkçe yapar:
+
+```bash
+# Linux ve macOS: kalıcı olması için ~/.bashrc ya da ~/.zshrc dosyasına ekleyin
+export VEYLOG_LANG=tr
+```
+
+```powershell
+# Windows: sonra açılan terminallerde geçerlidir
+setx VEYLOG_LANG tr
+```
+
 Her uzun seçeneğin ve her değerin İngilizce adı da her dilde geçerlidir; yardım ve mesajlar
 seçili dildeki adları gösterir:
 
@@ -314,16 +362,9 @@ seçili dildeki adları gösterir:
 | `--seviye` | `--level` | `--dil` | `--lang` |
 | `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez` | `--fail-on new`, `increased`, `spike`, `first-seen` | `--arayuz` | `--tui` |
 | `--hafiza` | `--memory` | `--hafiza-salt-okunur` | `--memory-read-only` |
-| `--maskele` | `--mask` | | |
+| `--maskele` | `--mask` | `--guvenli` | `--safe` |
 
-Yazım hatalarında en yakın seçenek önerilir:
-
-```text
-$ veylog --esk 0,8 laravel.log
-veylog: bilinmeyen seçenek: --esk (bunu mu demek istediniz: --esik)
-Kullanım: veylog [SEÇENEKLER] <log-dosyası>...
-Ayrıntılar için: veylog --dil tr --yardim
-```
+### Filtreler
 
 Filtreler (`--seviye`, `--baslangic`, `--bitis`, `--son`) raporu yalnızca uyan kayıtlarla
 çıkarır: kalıplar, seviyeler, zaman aralığı, karşılaştırma ve ani artışlar onlardandır.
@@ -332,8 +373,10 @@ yazar. Yalnızca saat verilmiş bir sınır (`--baslangic 15:00`) `--karsilastir
 gününe uygulanır. `--son` ve yalnızca saat verilmiş sınırlar logun sonunu bilmeyi gerektirir:
 log önce bir kez taranır (standart girdi bir borudan geliyorsa o sırada geçici bir dosyaya
 kopyalanır). Filtreye
-uymayan kayıtlar maskelenmediği ve kümelenmediği için filtreli bir rapor daha hızlı çıkar:
-500 MB'lık bir logun son iki saati 1,8 saniyede özetlenir.
+uymayan kayıtlar maskelenmediği ve kümelenmediği için filtreli bir rapor daha hızlı çıkar: 0.3.0
+sürümünde 500 MB'lık bir logun son iki saati 1,8 saniyede, tamamı 3,8 saniyede özetlendi.
+
+### Canlı izleme
 
 `--izle` logu canlı izler: sonuna kadar okur, raporu yazar, sonra eklenen kayıtları okumaya
 devam eder ve yeni kayıt geldikçe raporu yeniden çizer (terminalde ekranı temizleyerek; bir
@@ -348,12 +391,16 @@ kaydın yığın izi birkaç yazma işlemiyle gelebileceği için okunan son kay
 kayıt başlığı gelince ya da girdi bir aralık (`--aralik`, varsayılan 2 saniye) boyunca sessiz
 kalınca depoya alınır ([ayrıntılar](docs/nasil-calisir.md#canlı-izleme)).
 
+### Saat dilimleri
+
 Kayıtlarda saat dilimi yazılıysa (Monolog'un ISO 8601 biçimi ve JSON satırları:
 `2026-10-24T14:03:11+03:00`) bütün zamanlar tek bir dilime, raporun saat dilimine çevrilir:
 yaz saatine geçişi kapsayan ya da saat dilimi değiştirilmiş bir uygulamanın logu doğru sıralanır.
 Raporun dilimi `--saat-dilimi` ile verilir; verilmezse logda yazılı ilk dilimdir. Raporda
 `Saat dilimi` satırı kaç kaydın çevrildiğini söyler. Filtrelerin ve `--karsilastir`'ın zamanları
 da bu dilimdedir ([ayrıntılar](docs/nasil-calisir.md#saat-dilimleri)).
+
+### Log biçimleri
 
 Laravel'in satır biçimi ve Monolog'un JSON satırları kendiliğinden tanınır. `Log::error($e)`
 istisnayı bağlama koymaz, PHP'nin metni olarak yazar (`RuntimeException: ... in /yol:64` ve
@@ -365,6 +412,8 @@ bir log adlandırılmış gruplu bir düzenli ifadeyle tanıtılır:
 `--desen '(?P<zaman>\S+ \S+) (?P<seviye>\w+): (?P<mesaj>.*)'`
 ([ayrıntılar](docs/nasil-calisir.md#log-biçimleri)).
 
+### Hatanın yeri
+
 Bir hatanın yeri dosya ve satırın içinde bulunduğu fonksiyondur:
 `app/Services/SepetHesaplayici.php:88, toplam()`. Satır numarası gösterilir ama kimliğe
 katılmaz: bir dağıtım dosyanın üstüne satır eklerse aynı hata 91. satırda görünür ve yine aynı
@@ -373,8 +422,10 @@ hatadır; gösterilen satır en yeni kaydınkidir. Closure'larda tanımlandıkla
 bulunur. Aynı fonksiyonun iki satırındaki hataları ayırmak için `--konum satir`
 ([ayrıntılar](docs/nasil-calisir.md#satır-değil-fonksiyon)).
 
+### Çıkış kodları
+
 Çıkış kodları betiklerin hatanın türünü ayırt edebilmesi içindir: `0` başarılı, `1` dosya
-okunamadı ya da çıktı yazılamadı, `2` kullanım hatası (bilinmeyen seçenek, geçersiz değer,
+okunamadı ya da çıktı veya hafıza yazılamadı, `2` kullanım hatası (bilinmeyen seçenek, geçersiz değer,
 logun dışında kalan bir karşılaştırma noktası, boş bir filtre aralığı), `3` bir `--hata-ver`
 koşulu tuttu. `--hata-ver` verildiğinde rapor her zamanki gibi yazılır, tutan koşullar standart
 hataya yazılır:
@@ -525,8 +576,8 @@ Iglewicz ve Hoaglin'in değiştirilmiş z puanıdır: `0,6745 × (sayı − medy
 
 Hiçbir artış atılmaz, ama her birine bir etiket verilir. **Güçlü** bir artış, önündeki bir saate
 göre tesadüfle açıklanamaz ve kalıp logun her yanında böyle sıçramıyordur. Ötekiler **zayıftır** ve
-nedeni yazar: `yakın geçmişindeki düzeye yakın` ya da `sık yineleniyor` (uyarılarını saatte bir
-toplu yazan bir iş). `--hata-ver ani-artis` ikisini de sayar.
+nedeni yazar: `yakın geçmişindeki düzeye yakın`, `trafikle birlikte artıyor` (INFO ve DEBUG kayıtları da
+o kadar arttı) ya da `sık yineleniyor` (uyarılarını saatte bir toplu yazan bir iş). `--hata-ver ani-artis` ikisini de sayar.
 
 ### Kategorik konumlar
 
@@ -586,6 +637,51 @@ veylog --bicim json laravel.log | jq -e '.levels.CRITICAL // 0 | . == 0'
 `--bicim markdown` aynı özeti GitHub issue ve PR açıklamalarına yapıştırılabilecek tablolar
 olarak yazar. Alanların hepsi [çıktı biçimleri](docs/cikti-bicimleri.md) belgesinde.
 
+### İlk kez görülen hatalar
+
+`--karsilastir` tek bir logun iki yarısına bakar. `--hafiza` ayrı çalıştırmaları birbirine bağlar:
+önceki raporların gruplarını bir dosyada tutar ve orada henüz olmayanları listeler.
+
+```text
+$ veylog --hafiza veylog-hafiza.json --hata-ver ilk-kez laravel.log
+...
+Hafıza (veylog-hafiza.json): önceden bilinen 19 grup; bu raporda görülen 19, görülmeyen 0
+
+İlk kez görülenler: 5
+  adet  seviye     ilk       son       kalıp
+     2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]
+...
+veylog: --hata-ver: 5 ilk kez görülen grup
+$ echo $?
+3
+```
+
+İlk çalıştırma dosyayı oluşturur ve hiçbir şey listelemez. Dosya düz JSON'dur: kalıplar, istisna
+sınıfları ve yerleri, seviyeler ve zamanlar; örnek mesaj yoktur. Bir kalıpta yine de veylog'un
+değişken olarak tanımadığı bir değer kalabilir; dosyaya rapor gibi davranın. Çıkış kodu 3 olduğunda da
+dosya güncellenir, yani bir hata bir kez bildirilir; `--hafiza-salt-okunur` ile, bu seçenek olmadan
+yapılan bir çalıştırma onu kabul edene kadar bildirilir.
+
+### Paylaşılacak rapor
+
+Bilinen gizli veriler her raporda maskelenir, ama sıradan bir kelimeye benzeyen bir ad ya da parola
+bilinen bir gizli veri değildir. `--guvenli` yalnızca zararsız olduğu bilineni yazar: programdaki sabit
+listenin kelimeleri, yer tutucular, dosya ve sınıf adları yerine numaralar.
+
+```text
+$ veylog --guvenli --ilk 2 ornekler/laravel.log
+...
+  adet  seviye     ilk       son       kalıp
+     2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused <*>
+                                       konum: <FILE-6> (RedisException)
+     6  ERROR      16:10:02  16:16:02  <*> error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> byt…
+                                       konum: <FILE-5> (ConnectionException)
+  … 22 satır daha; tümünü görmek için --hepsi
+```
+
+Zamanlar, seviyeler, adetler ve log dosyasının adı kalır. Neyin güvence altında olduğu, ispatları ve
+neyin olmadığı [güvenli rapor](docs/nasil-calisir.md#güvenli-rapor) bölümündedir.
+
 ### HTML rapor
 
 ```bash
@@ -617,9 +713,9 @@ okunur; yalnızca arama, filtreler, sıralama, kopyalama ve tema seçimi olmaz.
   seviyesiyle birebir seçer; `--seviye` ise o seviye *ve üstündeki* kayıtları seçer.
 - **İçinde ne yok.** Örnek mesajlar, `<*>` yerine gelen değerler, yığın izleri, logun klasörü ve
   proje dışındaki klasörler (`/home/ali/app/Cart.php` yerine `…/Cart.php`).
-- **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı gibi değerleri değiştirir ama
-  anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı kalıpta
-  kalır.
+- **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı, bilinen gizli veri gibi değerleri
+  değiştirir ama anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı
+  kalıpta kalır. Şirketinizin dışına çıkacak bir rapora [`--guvenli`](#paylaşılacak-rapor) ekleyin.
 - **Boyut.** Varsayılan 10 satırla yaklaşık 70 KB. 20.000 gruplu bir rapor (`--hepsi`) 19 MB
   tutar ve yaklaşık üç saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
 
@@ -642,7 +738,7 @@ laravel.log
    gelen, yazılırken yarım kalmış bir JSON satırı kendi kaydıdır; ona yapışan tam kayıt da
    bulunur. Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın
    mesajıdır.
-2. **Maskeleme.** URL, dosya yolu, e-posta, UUID, zaman, IP ve sayılar yer tutucu olur:
+2. **Maskeleme.** Gizli veriler, URL, dosya yolu, e-posta, UUID, zaman, IP ve sayılar yer tutucu olur:
    `Kullanıcı 381 giriş yaptı` → `Kullanıcı <SAYI> giriş yaptı`.
 3. **Drain.** Maskelenmiş mesajlar sabit derinlikli bir ağaçta kümelenir; değişen konumlar
    `<*>` olur. Eşik üç durumda gevşer: iki tarafında da rakam olan farklılıklarda (`120ms`,
@@ -650,17 +746,20 @@ laravel.log
    konumun 100'den fazla farklı sıradan kelime aldığı yaprakta (kullanıcı adları gibi). Tek
    ortak yanı maskelenmiş bir değer olan ya da HTTP yöntemi farklı mesajlar birleşmez. Bütün
    değerlerde aynı olan anahtar ve noktalama kalıpta kalır (`kullanıcı=<*>,`); her `<*>`
-   konumunun en sık değerleri raporda sayılır.
+   konumunun en sık değerleri raporda sayılır. Farklı mesajlardan oluşan bir selde her seviyenin
+   ağaçta kendi payı vardır; okuma bitince boş kalan yer, satır alamamış önemli hatalara verilir.
 4. **Parmak izi.** Stack trace'ten istisna sınıfı, uygulama kodundaki ilk satır ve o satırın
    içinde bulunduğu fonksiyon çıkarılır
    ([Sentry](https://docs.sentry.io/concepts/data-management/event-grouping/) gibi hata
-   takip araçlarının yaptığının sade bir hali). İstisna bağlamdan, JSON'dan ya da PHP'nin
+   takip araçlarının yaptığının sade bir hali). HTTP istisnasının durum kodu ve başarısız kuyruk işinin
+   sınıfı da buna katılır. İstisna bağlamdan, JSON'dan ya da PHP'nin
    istisna metninden okunur. Bir yerin fonksiyonu yığın izinde bir sonraki satırda çağrılan
    fonksiyondur; closure'ların sahibi dışa doğru aynı dosyadaki ilk satırdan, çağrıları
    yazılmayan JSON kayıtlarınınki logun öteki yığın izlerinden öğrenilir. Drain'in kalıplarını
    yalnızca böler: aynı mesaj iki yerden geliyorsa iki ayrı hatadır.
 5. **İstatistik.** Karşılaştırmada iki Poisson sıklığını karşılaştıran koşullu binom testi;
-   ani artışlarda dilim başına kayıt sayılarının medyanı ve MAD'ı.
+   ani artışlarda dilim başına kayıt sayılarının medyanı ve MAD'ı; güçlü mü zayıf mı olduğuna bir önceki
+   saat, trafik ve kalıbın alışkanlığı karar verir.
 6. **Canlı izleme.** `--izle` ile depo okuma durumunu korur: eklenen baytlar satırlara,
    satırlar kayıtlara, kayıtlar depoya akar; rapor her çizimde depodan yeniden üretilir.
    Okunan son kayıt, devam satırları gelebileceği için, bir sonraki kayıt başlayınca ya da
@@ -674,7 +773,8 @@ Her adımın ayrıntısı, gerekçesi ve gerçek loglarda nasıl sınandığı
 
 | Karar | Neden |
 |---|---|
-| Akışlı okuma | Dosya satır satır okunur, kayıtlar saklanmaz; özet için gerekenler sıkıştırılmış olarak birikir. 2 GB'lık bir log 27 MB bellekle özetlenir ([ayrıntılar](docs/nasil-calisir.md#akışlı-okuma-ve-bellek)). |
+| Akışlı okuma | Dosya satır satır okunur, kayıtlar saklanmaz; özet için gerekenler sıkıştırılmış olarak, on milyonlarca kayıttan sonra da grup başına toplamlar olarak birikir. Bellek dosyanın boyuyla büyümez ([ayrıntılar](docs/BELLEK-ANALIZI.md)). |
+| Kesin sayılar | Örnekleme ve yaklaşık sayım yoktur: kayıt, seviye ve zaman sayıları bellek sınırından sonra da kesindir. Yalnızca *farklı* mesaj sayısı 262.144'ün üstünde bir tahmindir (`≈` ile yazılır). |
 | Az bağımlılık: `regex`, `--arayuz` için Ratatui | Windows konsolu dahil her terminalde çizim yapmak elle yazılacak bir iş değil; Ratatui varsayılan özellikleri kapalı kullanılır. Gerisi elle yazılır: serde ile JSON yazmak bağımlılıkları 5 paketten 15'e, clap ile argüman ayrıştırmak 22'ye çıkarırdı. JSON yalnızca okunuyor ve yazılıyor, kuralları kısa ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)); clap'in mesajları İngilizce ve virgüllü ondalığı tanımıyor. |
 | Elle yazılan parçalar referansla sınanır | JSON okuyucu serde_json ile (2 000 rastgele değer, gerçek loglardan 17 944 satır), binom kuyruğu scipy ile, medyan ve MAD numpy ile, tarih hesabı Python'un `datetime`'ı ile, kümeleme Drain3 ile karşılaştırılır. |
 | Ortalama yerine medyan ve MAD | Ortalama ve standart sapma tek bir patlamayla kayar; medyan ve MAD dilimlerin yarısına kadarı patlama olsa bile yerinde kalır. |
@@ -685,39 +785,50 @@ Her adımın ayrıntısı, gerekçesi ve gerçek loglarda nasıl sınandığı
 
 ## Performans
 
-İki çekirdekli bir bulut sanal makinesinde, `--release` derlemesiyle; süre birkaç
-çalıştırmanın en kısası, bellek en yüksek yerleşik bellektir (GNU `time`). Dosya satır satır
-okunur; bellek dosyanın boyuyla değil, farklı mesajların sayısı ve uzunluğuyla büyür:
+GitHub Actions makinelerinde (4 çekirdek, 16 GB, Ubuntu 24.04), yapay loglarla ve 28 Aralık 2026'nın
+`--release` derlemeleriyle ölçüldü; `main`'de bunlardan sonra yalnızca son düzeltmeler var. veylog tek
+çekirdekte okur. Süre, ayrıca yazmıyorsa 3–9 koşunun ortancasıdır; bellek en yüksek yerleşik bellektir.
 
-| Log | Boyut | Süre | Bellek |
-|---|---|---|---|
-| Örnek log | 205 satır | < 0,01 sn | 5 MB |
-| Gerçek bir geliştirme logu | 13 MB, 64 931 satır | 0,04 sn | 5 MB |
-| Sentetik 426 bin satır | 55 MB | 0,9 sn | 12 MB |
-| 30 günlük log, `--ani-artis 1` (43 195 dilim) | 92 MB, 524 bin satır | 0,4 sn | 7 MB |
-| Sentetik üretim logu | 500 MB, 1,5 milyon kayıt | 3,8 sn | 16 MB |
-| Aynısı, biçimi `--desen` ile tarif edilerek | 500 MB | 6,4 sn | 16 MB |
-| Aynısı, dört kat büyük | 2 GB, 6,3 milyon kayıt | 15 sn | 27 MB |
-| Her satırda başka bir kullanıcı adı | 40 bin satır | 0,2 sn | 23 MB |
+| Log | Boyut | Kayıt | Süre | Bellek |
+|---|---:|---:|---:|---:|
+| Olağan, diskten | 500 MB | 4,4 milyon | 3,6 sn | 13 MB |
+| Farklı mesajlar seli, diskten | 500 MB | 4,4 milyon | 4,5 sn | 228 MB |
+| Olağan, borudan | 10 GB | 87 milyon | 111 sn | 79 MB |
+| Farklı mesajlar seli, borudan | 10 GB | 88 milyon | 122 sn | 463 MB |
+| Olağan, borudan (iki tekil koşu) | 100 GB | 870 milyon | 690 ve 719 sn | 80 MB |
 
-Bu ölçümler 0.3.0 sürümünündür. 0.4.0 sürümü çoğu logu aynı çıktıyla %15–45 daha hızlı
-okur; bkz. [docs/benchmarks.md](docs/benchmarks.md).
+Olağan logda istisnaları ve sayılarıyla yaklaşık 120 kalıp vardır; selde kayıtların onda biri daha önce hiç
+görülmemiş kelimeler taşır. Satırlar farklı işlemcilerde ölçüldü: sürelerini birbiriyle karşılaştırmayın.
 
-0.1.0 dosyanın tamamını belleğe okuyordu: 2 GB'lık log 4 GB bellek istiyor ve 36 saniye
-sürüyordu.
+- **Bellek dosyanın boyuyla değil, farklı mesajların sayısıyla büyür.** Onlardan saklanan 512 MB'la
+  sınırlıdır; sınırdan sonra da kayıt, seviye ve zaman sayıları kesin kalır, rapor sınıra ulaşıldığını
+  yazar. Programın bütünü daha çok tutabilir: ölçülen en kötü logda 685 MB.
+- **`--izle` bunun dışındadır.** Her kaydın zamanını saklar, yaklaşık 1,2 bayt. İki saatlik bir koşuda
+  14,4 milyon kaydın hepsini saydı, 120 yeni hatanın her birini iki saniye içinde gösterdi
+  ([kararlılık](docs/KARARLILIK-RAPORU.md)).
+- **Her satırda başka bir değer** klasik Drain için en kötü durumdur.
+  [Değişken konumlarla](docs/nasil-calisir.md#değişken-konumlar) 40.000 farklı kullanıcı adı 40.000 satır
+  yerine tek kalıp olur: `Bilinmeyen kullanıcı: <*>`.
 
-Son satır klasik Drain için en kötü durumdur: kısa bir mesajdaki rakamsız bir değer
-birleşmez, her değer ayrı bir küme açar. [Değişken konumlar](docs/nasil-calisir.md#değişken-konumlar)
-eklenmeden önce aynı log yaklaşık bir dakika sürüyor ve 40 bin satırlık bir tablo
-çıkarıyordu; şimdi tek bir kalıp çıkıyor: `Bilinmeyen kullanıcı: <*>`.
+Nasıl ölçüldüğü, bütün sonuçlar ve ölçülmeyenler: [benchmark raporu](docs/BENCHMARK-RAPORU.md),
+[bellek analizi](docs/BELLEK-ANALIZI.md) ve İngilizce [docs/benchmarks.md](docs/benchmarks.md) (0.3.0'ın
+sayıları da orada).
 
-## Kalite
+## Testler ve kalite
 
-- **Testler:** 517 birim testi her modülü ayrı ayrı, 82 uçtan uca test derlenmiş programı
-  çalıştırıp kullanıcının gördüğünü sınar: çıktı metinleri karakter karakter, JSON
+- **Testler:** 1.100'den fazla. Birim testleri her modülü ayrı ayrı, uçtan uca testler derlenmiş
+  programı çalıştırıp kullanıcının gördüğünü sınar: çıktı metinleri karakter karakter, JSON
   serde_json ile ayrıştırılarak, Markdown tablosu satır satır, HTML rapor öğe öğe ve JSON
-  raporuyla karşılaştırılarak. `scripts/html-report/browser_test.mjs` HTML raporu gerçek bir
-  Chrome'da kullanır; elle çalıştırılır.
+  raporuyla karşılaştırılarak, `--arayuz` gerçek (sözde) bir terminalde.
+  `scripts/html-report/browser_test.mjs` HTML raporu gerçek bir Chrome'da kullanır; elle çalıştırılır.
+- **Doğruluk laboratuvarları:** yanıtı bilinen, etiketli yapay loglar. [Accuracy Lab](docs/accuracy-lab.md)
+  (İngilizce) kümelemeyi, Laravel laboratuvarı (23 hata ailesi, 85 hata) log metninden rapor satırına kadar
+  bütün yolu, 61 sel senaryosu ise kaç nadir hatanın satırını koruduğunu ölçer
+  ([sonuçlar](docs/DOGRULUK-RAPORU.md)). Herkese açık 14 [Loghub](https://github.com/logpai/loghub) setinde
+  ortalama gruplama doğruluğu son ölçümde 0,857'ydi.
+- **Hız ölçümleri:** `cargo bench` maskelemeyi, Drain'i ve programın bütününü ölçer. 1 GB ve üstü loglar,
+  uzun koşular ve stres testleri GitHub Actions'ta, aynı makinede eski bir sürümle yan yana çalışır
+  ([nasıl](docs/CLOUD-TEST-MIMARISI.md)).
 - **Referans karşılaştırmaları:** yukarıdaki tabloda. Kümeleme gerçek ve sentetik loglarda
   [Drain3](https://github.com/logpai/Drain3) ile birebir aynı kümeleri veriyor; esnek eşik
   yalnızca eşiği gevşeten farklılıklarda ayrılır
@@ -727,7 +838,8 @@ eklenmeden önce aynı log yaklaşık bir dakika sürüyor ve 40 bin satırlık 
   geliştirme adımlarında ve son incelemede denenen 464 mutasyonun 463'ü yakalandı. Kalan
   biri sonucu hiç değiştirmeyen (eşdeğer) bir mutasyondu.
 - **CI/CD:** `main` dalına her gönderimde ve her PR'da Linux, macOS ve Windows'ta testler;
-  `rustfmt`, `clippy -D warnings` ve en düşük Rust sürümü (1.88). Her sürüm etiketinde dört
+  `rustfmt`, `clippy -D warnings` ve en düşük Rust sürümü (1.88). `Cargo.lock` her hafta RustSec
+  uyarılarına karşı denetlenir. Her sürüm etiketinde dört
   sistem için programlar derlenir ve SHA-256 özetleriyle otomatik yayımlanır.
 - **Gerçek loglar:** iki kişisel Laravel projesinin geliştirme logları (13 MB'a kadar) ve
   Laravel 13 ile gerçekten fırlatılan istisnalarla üretilmiş loglar: bağlamda ve
@@ -751,14 +863,38 @@ cargo test
   fazla farklı değer görülünce birleşir; kodsal biçimli değerler hemen birleşir.
 - Aynı fonksiyonda aynı istisna sınıfı ve aynı kalıpla oluşan iki hata tek satırdır;
   `--konum satir` ayırır.
+- Durum kodu yalnızca istisnadan okunur: düz mesaj olarak yazılmış `HTTP 404 for order 5` ile
+  `HTTP 500 for order 5` tek satırdadır.
+- Her nadir hata selden sağ çıkmaz. Bir kez görülen ve selin kelimeleriyle yazılmış olan ya da bellek
+  sınırından sonra gelen bir hata sayılır, ama kendi satırı olmayabilir. Rapor böyle satırları karışık
+  diye işaretler.
 - Saat dilimi yazılmamış kayıtlar (Laravel'in varsayılan biçimi) raporun diliminde yazılmış
   sayılır; `--saat-dilimi` onların zamanını değiştiremez.
-- Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır.
+- Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır. Yapay
+  günlerde güçlü denen artışların %9–13'ü gerçek bir olay değildi.
+- Parolalar ve jetonlar biçimlerinden ya da önlerindeki addan tanınır; sıradan bir kelimeye benzeyen
+  kalır. `--guvenli` yalnızca bilinen kelimeleri yazar.
+- veylog nelerin birlikte olduğunu gösterir, neyin neye yol açtığını değil: kök neden adı vermez.
 - `--izle` tek dosya izler; öteki raporlar birden çok dosya okuyabilir (`veylog "laravel-*.log"`).
 
 Tam liste: [sınırlamalar](docs/sinirlamalar.md).
 
+## Belgeler
+
+Tam liste [docs](docs/README.md) klasöründedir.
+
+| Belge | İçinde ne var |
+|---|---|
+| [Nasıl çalışır](docs/nasil-calisir.md) | Her adım ve gerekçesi: okuma, maskeleme, Drain, parmak izi, bellek |
+| [Karşılaştırma ve ani artışlar](docs/karsilastirma-ve-ani-artis.md) | `--karsilastir`, `--ani-artis` ve `--hafiza`nın arkasındaki hesaplar |
+| [Çıktı biçimleri](docs/cikti-bicimleri.md) | JSON'un bütün alanları, Markdown, HTML |
+| [Sınırlamalar](docs/sinirlamalar.md) | veylog neyi yapamaz, neden |
+| [Benchmark](docs/BENCHMARK-RAPORU.md), [bellek](docs/BELLEK-ANALIZI.md), [doğruluk](docs/DOGRULUK-RAPORU.md), [kararlılık](docs/KARARLILIK-RAPORU.md) raporları | Ölçülen sonuçlar ve geldikleri koşular |
+
 ## Proje yapısı
+
+Kodun Türkçeden İngilizceye çevrilmesi sürüyor: bazı modül adları, tanımlayıcılar ve yorumlar hâlâ
+Türkçedir.
 
 ```text
 src/
@@ -782,18 +918,25 @@ src/
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
 ├── time_format.rs   --zaman-bicimi: PHP'nin date() dizgesiyle yazılmış zamanları okur
 ├── depo.rs          okunurken her kayıttan özet için gerekenler: alt gruplar, sütunlar, kökler
+├── butce.rs         bellek sınırı: deponun sakladığı her şeyin hesaplanan boyu
 ├── columns.rs       kayıtların zamanları ve alt grupları, delta ve LEB128 ile sıkıştırılmış
 ├── distinct.rs      farklı mesaj sayacı: tam, çok sayıda farklı değerde HyperLogLog
 ├── json_okuyucu.rs  Monolog'un JSON satırları için kütüphanesiz JSON okuyucu
 ├── metin.rs         metni kısa bir ayraçtan hızlı böler
 ├── mask.rs          değişkenleri yer tutucularla değiştirir: <SAYI>, <IP>, <YOL>...
+├── secrets.rs       bilinen biçimlerdeki parola, jeton ve anahtarlar: <GIZLI>
+├── safe.rs          --guvenli: kalabilecek kelimelerin listesi, neyi güvenceye aldığı ve ispatları
 ├── drain/           Drain: maskelenmiş mesajlardan kalıp çıkarır
 │   ├── mod.rs       ağaç, önbellekli kümeleyici ve ikinci geçiş; ayarlar
 │   ├── cluster.rs   bir küme: kaynak mesaj, joker aralıkları, sayı, kalıp metni
 │   ├── tree.rs      ağaç düğümleri, yaprak yolları, değişken konumlar, dal anahtarları
 │   ├── similarity.rs mesajın kümeyle karşılaştırılması: esnek eşik, kategorik konumlar
+│   ├── outliers.rs  taşma kümesindeki hangi mesajlar selden ayrılıyor
 │   ├── shape.rs     belirteç biçimleri (sınıf adı, sabit, tanımlayıcı...) ve token_core
-│   └── tests.rs     birim testleri
+│   ├── tests.rs     birim testleri
+│   └── semantic_tests.rs deneysel anlamsal kodların testleri
+├── semantic.rs      deneysel, kapalı: mesajdaki, olayın adı olan kodlar (HTTP durumu, SQLSTATE)
+├── tanik.rs         bellek sınırından sonraki <DIGER> satırının içinden örnekler
 ├── parmak_izi.rs    istisna sınıfı, uygulama kodundaki ilk satır ve fonksiyonu
 ├── istisna_metni.rs PHP'nin istisna metni (Log::error($e)): sınıf, yer, yığın izi, Next
 ├── rapor.rs         özet ve kalıp tablosu; metin çıktısı, kontrol karakterlerinin temizlenmesi
@@ -804,6 +947,8 @@ src/
 ├── datetime.rs      tarih ve saat hesapları, saat dilimleri
 ├── json.rs          JSON çıktısı
 ├── markdown.rs      Markdown çıktısı
+├── laravel_lab.rs   yalnızca test: etiketli Laravel logları, log metninden rapor satırına
+├── accuracy_*.rs    yalnızca test: Accuracy Lab'in gerçek okuma yoluyla karşılaştırılması
 └── html/            HTML çıktısı
     ├── mod.rs       belge; parça parça yazılır
     ├── chart.rs     zaman çizelgesi: saatler, seviye şeritleri, grupların sayıları ve çizgileri
@@ -811,14 +956,19 @@ src/
     ├── report.js    sayfadaki arama, filtreler, sıralama, kopyalama ve tema
     └── style.css    koyu ve açık tema, dar ekran, baskı
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
+tests/safe.rs        logdan çıkmaması gerekenler: gizli veriler, --guvenli ile bilinmeyen her şey
 tests/html.rs        HTML rapor: sayıları, yapısı ve içinde olmaması gerekenler
-tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te
+tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te; Windows'ta tui_windows.rs
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu
+tests/accuracy_lab.rs Accuracy Lab: daha büyük etiketli set, raporlar ve kalite kapısı
+tests/semantic_equivalence.rs anlamsal kodların eski bir commit'le aynı sonucu verdiği
 benches/             criterion ölçümleri: üretilen iş yüklerinde maskeleme ve Drain, program uçtan uca
 examples/            workload_dump: ölçüm iş yüklerini dosyaya yazar
 scripts/             measure_memory.sh: programın süresi ve en yüksek belleği (Linux);
-                     html-report/browser_test.mjs: HTML rapor gerçek bir Chrome'da
-docs/                ayrıntılı belgeler (docs/benchmarks.md İngilizce)
+                     html-report/: HTML rapor gerçek bir Chrome'da;
+                     bulut/: GitHub Actions'taki büyük ve uzun testler;
+                     accuracy-lab/, semantic-equivalence/, arastirma/: veri setleri ve araştırma
+docs/                ayrıntılı belgeler; listesi docs/README.md
 ornekler/            kurgusal örnek loglar
 ```
 
@@ -834,7 +984,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Sürümlerde nelerin değiştiği: [CHANGELOG.md](CHANGELOG.md) (İngilizce).
+Kişisel veri içeren gerçek logları eklemeyin; depodaki loglar yapaydır. Sürümlerde nelerin değiştiği: [CHANGELOG.md](CHANGELOG.md) (İngilizce).
 
 ## Lisans
 
