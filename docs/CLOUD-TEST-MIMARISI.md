@@ -93,6 +93,8 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
 
 - İki sürüm aynı makinede, aynı Rust sürümü ve `Cargo.lock` ile, aynı tohumdan üretilen logla ölçülür.
 - Sürümler sırayla çalışır, her tekrarda sıra tersine döner. Derleme süresi ölçüme girmez.
+- `diger` profili belleği gerçek 512 MB sınırına kadar doldurur ve `<OTHER>` satırının, içine konan sayısı
+  bilinen hatalardan hangilerini gösterdiğini sayar.
 - `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir.
 - `hiz` profili çalışan talimatları da sayar (`callgrind`): süre makineye göre oynar, talimat sayısı
   oynamaz.

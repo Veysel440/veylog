@@ -56,6 +56,7 @@ function guncelle(yol, id, alanlar) {
 
 const HACIM = { surum: "s", tur: "s", mb: "n", kaynak: "s", tekrar: "n", uretim_sn: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", bellek_egrisi: "e", bayt: "n", kayit: "n", mb_sn: "n", kayit_sn: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const DOGRULUK = { surum: "s", senaryo: "s", sel_kaydi: "n", kayit: "n", bozuk_satir: "n", nadir: "n", bicim: "s", korunan: "n", kaybolan: "n", precision: "n?", recall: "n", f1: "n", yanlis_pozitif_orani: "n", yanlis_negatif_orani: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
+const DIGER = { surum: "s", sel: "n", tekrar: "n", kayit: "n", tur_sayisi: "n", gercek: "c", gorunen: "c", hatali_sayi: "n", disarida: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const TALIMAT = { surum: "s", tur: "s", mb: "n", sayi: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
 const IZ = { surum: "s", tur: "s", mb: "n", satirlar: "c", dosyalar: "c", islevler: "c" };
@@ -103,7 +104,8 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   iste(ortam.sistem === "Linux x86_64" && ortam.cekirdek >= 2 && ortam.ram_mb >= 4000, "ortam uygun değil");
   sonuc.talimat ??= []; // sayımdan önceki betiklerin sonuçlarında yoktur
   sonuc.iz ??= [];
-  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
+  sonuc.diger ??= [];
+  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
 
   // Beklenen ölçümlerin hepsi, birer kez
   const beklenen = new Set();
@@ -111,6 +113,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     for (const h of plan.hacim) for (const k of h.kaynak) for (let t = 1; t <= h.tekrar; t++) beklenen.add(["h", surum, h.tur, h.mb, k, t].join("|"));
     for (const t of plan.talimat ?? []) beklenen.add(["i", surum, t.tur, t.mb].join("|"));
     for (const z of plan.iz ?? []) beklenen.add(["z", surum, z.tur, z.mb].join("|"));
+    for (const o of plan.diger ?? []) for (let t = 1; t <= o.tekrar; t++) beklenen.add(["o", surum, o.sel, t].join("|"));
     for (const d of plan.dogruluk) for (const s of d.senaryo) for (const n of d.nadir) for (const b of d.bicim) beklenen.add(["d", surum, s, n, b].join("|"));
   }
   for (const t of plan.testler) beklenen.add(`t|${t}`);
@@ -119,6 +122,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     ...sonuc.talimat.map((t) => ["i", t?.surum, t?.tur, t?.mb].join("|")),
     ...sonuc.iz.map((z) => ["z", z?.surum, z?.tur, z?.mb].join("|")),
     ...sonuc.dogruluk.map((d) => ["d", d?.surum, d?.senaryo, d?.nadir, d?.bicim].join("|")),
+    ...sonuc.diger.map((o) => ["o", o?.surum, o?.sel, o?.tekrar].join("|")),
     ...sonuc.testler.map((t) => `t|${t?.ad}`),
   ];
   iste(new Set(gelen).size === gelen.length, "aynı ölçüm iki kez var");
@@ -134,6 +138,12 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     sema(d, DOGRULUK, "dogruluk");
     iste(d.korunan + d.kaybolan === d.nadir && yakin(d.recall, d.korunan / d.nadir, 0.001), "dogruluk: sayılar tutmuyor");
     iste(d.kayit === d.sel_kaydi + 2 * d.nadir, "dogruluk: kayıt sayısı tutmuyor");
+  }
+  for (const o of sonuc.diger) {
+    sema(o, DIGER, "diger");
+    iste(o.kayit === o.sel + o.gercek.reduce((t, [, n]) => t + n, 0), "diger: kayıt sayısı tutmuyor");
+    iste(o.gercek.length === o.gorunen.length && o.gercek.every(([ad], i) => o.gorunen[i][0] === ad), "diger: türler tutmuyor");
+    iste(o.tepe_rss_mb > 1 && o.tepe_rss_mb < ortam.ram_mb, "diger: bellek birimi yanlış olabilir");
   }
   for (const t of sonuc.talimat) {
     sema(t, TALIMAT, "talimat");
@@ -181,6 +191,18 @@ export function karsilastir({ sonuc, ortam }) {
   for (const y of sonuc.dogruluk.filter((d) => d.surum === "test")) {
     const t = sonuc.dogruluk.find((d) => d.surum === "taban" && d.senaryo === y.senaryo && d.nadir === y.nadir && d.bicim === y.bicim);
     satirlar.push(`${y.korunan < t.korunan ? "GERİLEME " : ""}${y.senaryo} ${y.bicim} ${y.nadir} nadir: korunan ${t.korunan} → ${y.korunan}; F1 ${t.f1.toFixed(3)} → ${y.f1.toFixed(3)}; DIGER ${t.diger_kaydi} → ${y.diger_kaydi}; joker ${t.joker_kaydi} → ${y.joker_kaydi}; süre ${t.sure_sn.toFixed(2)} → ${y.sure_sn.toFixed(2)} sn; RSS ${t.tepe_rss_mb.toFixed(0)} → ${y.tepe_rss_mb.toFixed(0)} MB`);
+  }
+  for (const sel of new Set(sonuc.diger.map((o) => o.sel))) {
+    const [t, y] = ["taban", "test"].map((surum) => sonuc.diger.filter((o) => o.surum === surum && o.sel === sel));
+    for (const [i, [ad, n]] of y[0].gercek.entries()) {
+      const gorunen = (g) => g.filter((o) => o.gorunen[i][1] > 0);
+      const sayilar = gorunen(y).map((o) => o.gorunen[i][1]);
+      satirlar.push(`DIGER, ${sel} kayıtlık sel: ${ad} (${n} kayıt) ${gorunen(t).length}/${t.length} → ${sayilar.length}/${y.length} koşuda göründü${sayilar.length ? `; sayısı ${Math.min(...sayilar)}–${Math.max(...sayilar)}` : ""}`);
+    }
+    const toplam = (g, alan) => g.reduce((s, o) => s + o[alan], 0);
+    satirlar.push(`DIGER, ${sel} kayıtlık sel: sınıra ulaşan koşu ${y.filter((o) => o.sinira_ulasti).length}/${y.length}; satırdaki kayıt ${medyan(y.map((o) => o.diger_kaydi))}; yanlış sayı ${toplam(y, "hatali_sayi")}; satırın dışında kalan ${toplam(y, "disarida")}`);
+    const yaz = (alan) => { const [e, n] = [t, y].map((g) => medyan(g.map((o) => o[alan]))); return `${e.toFixed(2)} → ${n.toFixed(2)} (${yuzde(e, n)})`; };
+    satirlar.push(`DIGER, ${sel} kayıtlık sel: süre ${yaz("sure_sn")} sn; CPU ${yaz("cpu_sn")} sn; tepe RSS ${yaz("tepe_rss_mb")} MB`);
   }
   for (const t of sonuc.testler) satirlar.push(`${t.gecti ? "" : "KALDI "}${t.ad}: ${t.gecen} geçti, ${t.kalan} kaldı (${t.sure_sn} sn)`);
   return satirlar;

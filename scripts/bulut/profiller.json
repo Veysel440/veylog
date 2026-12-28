@@ -49,6 +49,13 @@
     "dogruluk": [],
     "testler": []
   },
+  "diger": {
+    "sure_dk": 40,
+    "hacim": [],
+    "dogruluk": [],
+    "diger": [{ "sel": 300000, "tekrar": 10 }],
+    "testler": []
+  },
   "dogruluk": {
     "sure_dk": 110,
     "hacim": [],
