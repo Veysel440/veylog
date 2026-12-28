@@ -104,6 +104,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod cluster;
+mod outliers;
 #[cfg(test)]
 mod semantic_tests;
 mod shape;
@@ -113,6 +114,7 @@ mod tests;
 mod tree;
 
 pub use cluster::{Cluster, Wildcard};
+pub use outliers::{Member, outliers};
 pub use shape::has_word;
 
 use cluster::{TokenCodes, token_bounds};
@@ -444,6 +446,17 @@ impl Clusterer {
             cache: Vec::new(),
             codes: Vec::new(),
         }
+    }
+
+    /// An empty clusterer with the same settings, for the few messages that stand out in the overflow
+    /// clusters (`outliers`). It looks for no variable positions: a hundred unrelated errors make
+    /// every position take a hundred values, and would all become one pattern again. For the same
+    /// reason its leaves do not fill up; there are few messages.
+    pub fn for_outliers(&self) -> Clusterer {
+        Clusterer::new(Settings {
+            max_children: 1 << 24,
+            ..self.drain.settings.clone()
+        })
     }
 
     /// Is this cluster where a full leaf puts the messages that resemble none of its clusters? Its

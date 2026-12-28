@@ -1204,6 +1204,7 @@ pub fn calistir(
 #[cfg(test)]
 mod testler {
     use super::*;
+    use crate::ani_artis::ilgisiz_sel;
     use crate::komut_satiri::{self, Komut};
     use std::ffi::OsString;
     use std::sync::{Arc, Mutex};
@@ -1969,6 +1970,53 @@ mod testler {
         );
         fs::remove_file(&yol).ok();
         fs::remove_file(&yedek).ok();
+    }
+
+    #[test]
+    fn selden_ayrilan_hatalar_izlenirken_de_bir_kerede_okunandaki_gibidir() {
+        // Hata selin içinde önce bir, sonraki parçada bir kez daha görülür; sel bitmeden pencere
+        // de ilkini geride bırakır
+        let mut satirlar = ilgisiz_sel(6_000, "ERROR");
+        let hata = |saat: &str| {
+            format!("[2026-10-24 {saat}] local.ERROR: diskdolu yazma durdu sunucu kapandi hemen\n")
+        };
+        satirlar.insert(2_500, hata("10:41:40"));
+        satirlar.insert(3_500, hata("10:58:20"));
+        let satiri = |ozet: &Ozet| {
+            (ozet.analiz.satirlar.iter())
+                .find(|satir| satir.kalip.starts_with("diskdolu"))
+                .map(|satir| satir.adet)
+        };
+        let hepsi = |ozet: &Ozet| -> Vec<(String, usize, bool)> {
+            (ozet.analiz.satirlar.iter())
+                .map(|satir| (satir.kalip.clone(), satir.adet, satir.karisik))
+                .collect()
+        };
+
+        let butun = secenekler(&["--izle", "deneme.log"]);
+        let yazilan = Yazilan::default();
+        let mut izleyici_ = izleyici(&butun, &yazilan);
+        let mut adetler = Vec::new();
+        for (sira, parca) in satirlar.chunks(1_500).enumerate() {
+            izleyici_.isle(parca.concat().as_bytes());
+            izleyici_.bitir();
+            let ozet = izleyici_.ozetle().ok().unwrap();
+            adetler.push(satiri(&ozet));
+            // Her çizim, o ana kadar okunanın bir kerede okunmasıyla aynıdır
+            let okunan = satirlar[..satirlar.len().min((sira + 1) * 1_500)].concat();
+            let beklenen = Ozet::metinden("deneme.log", &okunan, &butun.rapor).unwrap();
+            assert_eq!(hepsi(&ozet), hepsi(&beklenen), "{sira}. çizim");
+        }
+        assert_eq!(adetler, [None, None, Some(2), Some(2), Some(2)]);
+
+        // Pencerede yalnızca ikincisi kalır: orada bir kez görülen bir mesajdır
+        let pencere = secenekler(&["--izle", "--son", "45dk", "deneme.log"]);
+        let mut izleyici_ = izleyici(&pencere, &yazilan);
+        izleyici_.isle(satirlar.concat().as_bytes());
+        izleyici_.bitir();
+        let ozet = izleyici_.ozetle().ok().unwrap();
+        assert_eq!(satiri(&ozet), None);
+        assert_eq!(ozet.analiz.karisiklar().map(|k| k.satir), Some(1));
     }
 
     #[test]

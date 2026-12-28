@@ -365,6 +365,22 @@ struct Kaldigi {
     kume: u32,
 }
 
+/// Taşma kümelerinden ayrılan mesajlar (`Depo::ayrilanlar`).
+#[derive(Debug, Default)]
+pub struct Ayrilanlar {
+    /// Ayrılanların kendi kümeleri.
+    pub kumeler: Vec<Cluster>,
+    /// Alt grubun numarası → `kumeler`deki kümesi.
+    yerler: HashMap<usize, usize>,
+}
+
+impl Ayrilanlar {
+    /// Alt grup ayrıldıysa kümesinin `kumeler`deki sırası.
+    pub fn kume(&self, alt_grup: usize) -> Option<usize> {
+        self.yerler.get(&alt_grup).copied()
+    }
+}
+
 const KAYDI_VAR: &str = "her alt grubun en az bir kaydı var";
 
 impl Depo {
@@ -741,6 +757,59 @@ impl Depo {
     /// (`Clusterer::is_overflow`)?
     pub fn tasma_kumesi(&self, kume: usize) -> bool {
         self.kumeleyici.is_overflow(kume)
+    }
+
+    /// Taşma kümelerinde selden ayrılan mesajlar (`drain::outliers`), kendi kümeleriyle: selle aynı
+    /// seviyedeki nadir bir hata raporda kendi satırını böyle bulur. Depo değişmez; okuma sürerken
+    /// de sorulabilir (canlı izleme).
+    ///
+    /// `parmak_izleri`: alt grupların parmak izleri. İstisnası olanlara bakılmaz: rapor onları
+    /// zaten parmak izleriyle ayırır, burada da ayrılsalar tek bir hata satırlara bölünürdü.
+    /// Eksik alt grupların mesajları bilinmez; onlar da taşma kümesinde kalır.
+    pub fn ayrilanlar(&self, parmak_izleri: &[Option<ParmakIzi>]) -> Ayrilanlar {
+        // (küme, maskeli mesaj, alt grup), sıralı: bir mesajın alt grupları yan yana
+        let mut adaylar: Vec<(u32, u32, u32)> = self
+            .alt_gruplar
+            .iter()
+            .zip(parmak_izleri)
+            .enumerate()
+            .filter(|(_, (alt, iz))| !alt.eksik() && iz.is_none() && self.tasma_kumesi(alt.kume()))
+            .map(|(no, (alt, _))| (alt.anahtar.kume, alt.anahtar.maskeli, numara(no)))
+            .collect();
+        if adaylar.is_empty() {
+            return Ayrilanlar::default();
+        }
+        adaylar.sort_unstable();
+        let mut kumeleyici = self.kumeleyici.for_outliers();
+        let mut yerler = HashMap::new();
+        let mut sira = 0;
+        for kume in adaylar.chunk_by(|a, b| a.0 == b.0) {
+            let mesajlar: Vec<&[(u32, u32, u32)]> = kume.chunk_by(|a, b| a.1 == b.1).collect();
+            let uyeler: Vec<drain::Member<'_>> = mesajlar
+                .iter()
+                .map(|gruplar| {
+                    let gruplari =
+                        || (gruplar.iter()).map(|&(.., no)| &self.alt_gruplar[no as usize]);
+                    drain::Member {
+                        message: &self.maskeliler[gruplar[0].1 as usize],
+                        count: gruplari().map(|alt| alt.adet).sum(),
+                        first: gruplari().map(|alt| alt.ilk_kayit).min().expect(KAYDI_VAR),
+                    }
+                })
+                .collect();
+            for uye in drain::outliers(&uyeler) {
+                let gruplar = mesajlar[uye];
+                let metin = &self.maskeliler[gruplar[0].1 as usize];
+                let seviye = self.alt_gruplar[gruplar[0].2 as usize].seviye();
+                let yeni = kumeleyici.add_as(sira, metin, yaprak_payi(seviye));
+                sira += 1;
+                yerler.extend(gruplar.iter().map(|&(.., no)| (no as usize, yeni)));
+            }
+        }
+        Ayrilanlar {
+            kumeler: kumeleyici.clusters().to_vec(),
+            yerler,
+        }
     }
 
     /// Satır sayıları (okuma bitince).
