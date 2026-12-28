@@ -3869,6 +3869,12 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
             })
             .collect();
         assert_eq!(satirlari(&farkli), [gevsek(2_101, Seviye::Error)]);
+
+        // Kendisinden önemli kayıtların içindeki bir hata ayrılmaz: satır onu zaten küçük göstermez
+        let kritik_sel =
+            olagan.replace("INFO", "CRITICAL") + &satir("ERROR", "kuyruk doldu bekliyor");
+        let ozet = Ozet::metinden("a.log", &kritik_sel, &RaporAyarlari::default()).unwrap();
+        assert_eq!(ozet.analiz.satirlar.len(), 1);
     }
 
     #[test]
