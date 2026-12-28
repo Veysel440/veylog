@@ -25,7 +25,33 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 7 | Anlamsal kodlar | `feat/istisna-ayrimi`, `feat/anlamsal-kodlar` | İstisnaların HTTP durumu varsayılan olarak ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), laboratuvarda bir hata türü daha ayrılıyor |
 | 8 | Laravel doğruluk laboratuvarı | `test/laravel-dogruluk` | Bitti: 23 aile, 85 hata; ayar ve değerlendirme seti ayrı |
 | 9 | Ölçüm matrisi | — | 10 ve 100 GB'lık koşular 1. aşamayla başladı |
-| 10 | 30–120 dakikalık kararlılık | — | Sırada |
+| 10 | 30–120 dakikalık kararlılık | `test/uzun-sureli-kararlilik` (PR 28'in üstünde) | Betik yazıldı (`scripts/bulut/kararlilik.py`), uzak makinede henüz hiç denenmedi |
+
+## Kaldığımız yer (28 Aralık 2026)
+
+| PR | Dal | Not |
+|---|---|---|
+| 28 | `test/diger-siniri` | Test altyapısı |
+| 29 | `feat/sabit-bellek` | main'e doğrudan |
+| 30 | `feat/nadir-hata-v2` | main'e doğrudan |
+| 31 | `feat/adaptif-anomali` | 29'un üstünde; önce 29 |
+| yok | `feat/tekil-kritik-hata` | 30'un üstünde |
+| yok | `feat/istisna-ayrimi` | main'den; `test/laravel-dogruluk` içinde |
+| yok | `feat/anlamsal-kodlar` | Kapalı deneysel özellik; PR açılmayacak, kanıt yetmedi |
+| yok | `test/birlesik` | Deneme: 29, 30, 31 ile iki PR'sız dalın hepsi birlikte. Bütün testler geçti |
+
+Birleştirme kullanıcının onayını bekler. 29 ile 30 `src/depo.rs`'te yalnızca testlerde, 29 ile `istisna-ayrimi`
+CHANGELOG'da çakışır; ikisinin çözümü `test/birlesik` dalındadır.
+
+Sıradaki adımlar:
+
+1. `bulut.mjs durum`; `hiz-202612281459-d21846` (`tekil-kritik-hata`) bitmişse değerlendir. İkinci koşu
+   `hiz-202612281459-be35e2` `istisna-ayrimi`nindir.
+2. Sonuçlar iyiyse `tekil-kritik-hata` (tabanı 30'un dalı) ve `istisna-ayrimi` için PR aç.
+3. `kararlilik-30` profilini `test/uzun-sureli-kararlilik` dalından, `test/birlesik` sürümüyle başlat; betik
+   çalışırsa `kararlilik-120`.
+4. `test/birlesik` ile ölçüm matrisi (1, 10, 100 GB).
+5. Hız: aynı talimat sayısıyla kalan yavaşlamanın nedeni. Sonra kök neden araştırması ve prototipi.
 
 ## 0. Denetimin bulguları
 
