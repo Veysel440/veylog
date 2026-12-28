@@ -61,6 +61,7 @@ const KARARLILIK = { surum: "s", dakika: "n", hiz: "n", yazilan: "n", sayilan: "
 const YERLESIM = { surum: "s", tur: "s", mb: "n", dizilis: "n", tekrar: "n", sure_sn: "n", cpu_sn: "n" };
 const TALIMAT = { surum: "s", tur: "s", mb: "n", sayi: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
+const ORNEKLEME = { surum: "s", tur: "s", mb: "n", tekrar: "n", ornek: "n", islevler: "c" };
 const IZ = { surum: "s", tur: "s", mb: "n", olaylar: "c", satirlar: "c", dosyalar: "c", islevler: "c", onbellek: "c", dallar: "c" };
 const ORTAM = { sema: "n", run_id: "s", yer: "s", sistem: "s", dagitim: "s", islemci: "s", cekirdek: "n", ram_mb: "n", rustc: "s", derleme_sn: "d", tohum: "n", mantiksal_butce_mb: "n" };
 
@@ -109,7 +110,8 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   sonuc.diger ??= [];
   sonuc.kararlilik ??= [];
   sonuc.yerlesim ??= [];
-  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "kararlilik", "yerlesim", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
+  sonuc.ornekleme ??= [];
+  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "kararlilik", "yerlesim", "ornekleme", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
 
   // Beklenen ölçümlerin hepsi, birer kez
   const beklenen = new Set();
@@ -117,6 +119,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     for (const h of plan.hacim) for (const k of h.kaynak) for (let t = 1; t <= h.tekrar; t++) beklenen.add(["h", surum, h.tur, h.mb, k, t].join("|"));
     for (const t of plan.talimat ?? []) beklenen.add(["i", surum, t.tur, t.mb].join("|"));
     for (const z of plan.iz ?? []) beklenen.add(["z", surum, z.tur, z.mb].join("|"));
+    for (const o of plan.ornekleme ?? []) beklenen.add(["p", surum, o.tur, o.mb, o.tekrar].join("|"));
     for (const o of plan.diger ?? []) for (let t = 1; t <= o.tekrar; t++) beklenen.add(["o", surum, o.sel, t].join("|"));
     for (const k of plan.kararlilik ?? []) beklenen.add(["k", surum, k.dakika, k.hiz].join("|"));
     for (const y of plan.yerlesim ?? []) for (let i = 1; i <= y.dizilis; i++) for (let t = 1; t <= y.tekrar; t++) beklenen.add(["y", surum, y.tur, y.mb, i, t].join("|"));
@@ -127,6 +130,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     ...sonuc.hacim.map((h) => ["h", h?.surum, h?.tur, h?.mb, h?.kaynak, h?.tekrar].join("|")),
     ...sonuc.talimat.map((t) => ["i", t?.surum, t?.tur, t?.mb].join("|")),
     ...sonuc.iz.map((z) => ["z", z?.surum, z?.tur, z?.mb].join("|")),
+    ...sonuc.ornekleme.map((o) => ["p", o?.surum, o?.tur, o?.mb, o?.tekrar].join("|")),
     ...sonuc.dogruluk.map((d) => ["d", d?.surum, d?.senaryo, d?.nadir, d?.bicim].join("|")),
     ...sonuc.diger.map((o) => ["o", o?.surum, o?.sel, o?.tekrar].join("|")),
     ...sonuc.kararlilik.map((k) => ["k", k?.surum, k?.dakika, k?.hiz].join("|")),
@@ -164,6 +168,10 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     iste(t.sayi > t.mb * 1e6, "talimat: sayı, veriden az");
   }
   for (const z of sonuc.iz) sema(z, IZ, "iz");
+  for (const o of sonuc.ornekleme) {
+    sema(o, ORNEKLEME, "ornekleme");
+    iste(o.ornek > 0 && o.islevler.reduce((t, [, n]) => t + n, 0) <= o.ornek, "ornekleme: örnek sayısı tutarsız");
+  }
   for (const t of sonuc.testler) sema(t, TEST, "testler");
 
   const ozet = createHash("sha256").update(dosyalar["results.json"].replaceAll(gorev.run_id, "")).digest("hex");
@@ -202,6 +210,15 @@ export function karsilastir({ sonuc, ortam }) {
       fark.sort((a, b) => Math.abs(b[2] - b[1]) - Math.abs(a[2] - a[1]));
       for (const [ad, e, n] of fark.slice(0, 15)) satirlar.push(`${y.tur} ${y.mb} MB, ${alan}: ${ad}: ${(e / 1e6).toFixed(alan === "islevler" || alan === "dosyalar" ? 1 : 2)} → ${(n / 1e6).toFixed(alan === "islevler" || alan === "dosyalar" ? 1 : 2)} ${birim}`);
     }
+  }
+  for (const y of sonuc.ornekleme.filter((o) => o.surum === "test")) {
+    const t = sonuc.ornekleme.find((o) => o.surum === "taban" && o.tur === y.tur && o.mb === y.mb);
+    // Saniyede bin örnek alınır: örnek sayısı milisaniyedir
+    const [eski, yeni] = [t, y].map((o) => new Map(o.islevler.map(([ad, n]) => [ad, n / o.tekrar])));
+    satirlar.push(`${y.tur} ${y.mb} MB, örnekleme: ${(t.ornek / t.tekrar).toFixed(0)} → ${(y.ornek / y.tekrar).toFixed(0)} ms (${yuzde(t.ornek, y.ornek)})`);
+    const fark = [...new Set([...eski.keys(), ...yeni.keys()])].map((ad) => [ad, eski.get(ad) ?? 0, yeni.get(ad) ?? 0]);
+    fark.sort((a, b) => Math.abs(b[2] - b[1]) - Math.abs(a[2] - a[1]));
+    for (const [ad, e, n] of fark.slice(0, 30)) satirlar.push(`${y.tur} ${y.mb} MB, örnekleme: ${ad}: ${e.toFixed(0)} → ${n.toFixed(0)} ms`);
   }
   for (const y of sonuc.dogruluk.filter((d) => d.surum === "test")) {
     const t = sonuc.dogruluk.find((d) => d.surum === "taban" && d.senaryo === y.senaryo && d.nadir === y.nadir && d.bicim === y.bicim);

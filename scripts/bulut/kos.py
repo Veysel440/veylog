@@ -224,7 +224,7 @@ class Kosu:
         self.son = time.monotonic() + self.plan["sure_dk"] * 60
         self.programlar = {}
         self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "diger": [],
-                      "kararlilik": [], "yerlesim": [], "testler": []}
+                      "kararlilik": [], "yerlesim": [], "ornekleme": [], "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -305,6 +305,46 @@ class Kosu:
                     self.sonuc["iz"].append(
                         {"surum": surum, **is_, **callgrind_oku(dosya, f"{CALISMA}/{surum}")})
                 os.remove(cikti)
+            os.remove(yol)
+
+    def ornekleme(self):
+        """In which function the time goes: `perf` looks at the running program a thousand times a
+        second. By the clock, because the machine's own counters are closed to a virtual one."""
+        isler = self.plan.get("ornekleme", [])
+        if not isler:
+            return
+        surum_adi = os.uname().release
+        for komut in (["apt-get", "update", "-qq"],
+                      ["apt-get", "install", "-y", "-qq", f"linux-tools-{surum_adi}"],
+                      ["sysctl", "-q", "kernel.perf_event_paranoid=-1"]):
+            subprocess.run(["sudo", *komut], check=True, stdout=subprocess.DEVNULL,
+                           timeout=self.kalan())
+        yol, veri = f"{CALISMA}/ornek.log", f"{CALISMA}/ornek.perf"
+        for is_ in isler:
+            with open(yol, "wb") as dosya:
+                self.uretec("hacim", is_["tur"], is_["mb"] * MB, TOHUM, cikti=dosya).communicate()
+            sayilar = {surum: {} for surum in self.programlar}
+            for tekrar in range(is_["tekrar"]):
+                sira = list(self.programlar.items())
+                for surum, program in sira if tekrar % 2 == 0 else reversed(sira):
+                    subprocess.run(
+                        ["perf", "record", "-q", "-e", "cpu-clock", "-F", "1000", "-o", veri, "--",
+                         program, "--format", "json", "--all", yol], check=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=self.kalan())
+                    satirlar = subprocess.run(
+                        ["perf", "script", "-i", veri, "-F", "ip,sym", "--no-inline"], check=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                        errors="replace", timeout=self.kalan()).stdout.splitlines()
+                    for satir in satirlar:
+                        if parcalar := satir.split(None, 1):
+                            ad = parcalar[1].strip()[-160:] if len(parcalar) > 1 else "?"
+                            sayilar[surum][ad] = sayilar[surum].get(ad, 0) + 1
+                    os.remove(veri)
+            for surum, hepsi in sayilar.items():
+                self.sonuc["ornekleme"].append({
+                    "surum": surum, **is_, "ornek": sum(hepsi.values()),
+                    "islevler": [list(cift) for cift in
+                                 sorted(hepsi.items(), key=lambda x: -x[1])[:90]]})
             os.remove(yol)
 
     def talimat(self):
@@ -565,6 +605,7 @@ class Kosu:
             self.derle()
             self.talimat()
             self.iz()
+            self.ornekleme()
             self.hacim()
             self.yerlesim()
             self.dogruluk()

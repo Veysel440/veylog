@@ -46,6 +46,7 @@
     "hacim": [],
     "talimat": [{ "tur": "olagan", "mb": 20 }],
     "iz": [{ "tur": "olagan", "mb": 20 }],
+    "ornekleme": [{ "tur": "olagan", "mb": 500, "tekrar": 15 }],
     "dogruluk": [],
     "testler": []
   },

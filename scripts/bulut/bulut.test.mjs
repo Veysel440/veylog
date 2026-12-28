@@ -101,6 +101,18 @@ test("talimatların yeri profilde varsa istenir ve karşılaştırılır", () =>
   assert.throws(() => dene([taban, { ...test_, satirlar: [["a\u001b", 1]] }]), /satirlar/);
 });
 
+test("örnekleme profilde varsa istenir ve milisaniye olarak karşılaştırılır", () => {
+  const p = { ...plan, ornekleme: [{ tur: "olagan", mb: 500, tekrar: 2 }] };
+  const olcum = (surum, n) => ({ surum, tur: "olagan", mb: 500, tekrar: 2, ornek: 2 * n, islevler: [["a", n]] });
+  const g = gecerli();
+  assert.throws(() => dogrula(gorev, dosyala(g), p), /eksik ya da fazla/);
+  g.sonuc.ornekleme = [olcum("taban", 100), olcum("test", 150)];
+  const satirlar = karsilastir(dogrula(gorev, dosyala(g), p));
+  assert.ok(satirlar.some((s) => s.includes("100 → 150 ms")) && satirlar.some((s) => s.includes("a: 50 → 75 ms")), satirlar.join("\n"));
+  g.sonuc.ornekleme[0].ornek = 10;
+  assert.throws(() => dogrula(gorev, dosyala(g), p), /tutarsız/);
+});
+
 test("DIGER satırının türleri profilde varsa istenir ve denetlenir", () => {
   const digerli = { ...plan, diger: [{ sel: 1000, tekrar: 1 }] };
   const olcum = (surum, gorunen) => ({ surum, sel: 1000, tekrar: 1, kayit: 1103, tur_sayisi: 2, gercek: [["Kupon", 3], ["Kargo", 100]], gorunen: [["Kupon", gorunen], ["Kargo", 0]], hatali_sayi: 0, disarida: 0, sure_sn: 1, ...ortak });
