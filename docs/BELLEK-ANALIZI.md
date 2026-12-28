@@ -17,7 +17,7 @@ istiyordu. Bellek kayıt sayısıyla büyümüyor: 10 GB'ta 79 MB, 100 GB'ta 81 
 
 Bu, farklı mesaj sayısı az olan olağan log içindir. 512 MB'lık iç bütçe yalnızca programın saydığı metin ve
 kümeleri sınırlar; işletim sisteminin gördüğü bellek ondan büyük olabilir. Bütçeyi dolduran sellerde tepe
-444 MB (10 GB sel) ile 685 MB (çok satırlı kayıtlar, 512 MB sınırında) arasında ölçüldü.
+444 MB (10 GB sel) ile 685 MB (çok satırlı kayıtlar, 512 MB sınırında; `dogruluk-202612281438-3b26b8`, eski sütunlarla) arasında ölçüldü.
 
 ## Ne büyüyordu?
 
