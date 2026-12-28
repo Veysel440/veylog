@@ -163,6 +163,13 @@ impl Cluster {
         })
     }
 
+    /// Do most positions of the pattern differ from message to message? Its messages then have less
+    /// in common than not: `Job <*> <*> <*>` can be many events.
+    pub fn is_loose(&self) -> bool {
+        let wildcards = self.spans.iter().filter(|&&span| span == WILDCARD_SPAN);
+        2 * wildcards.count() > self.spans.len()
+    }
+
     /// The tokens of the pattern in order; the internal wildcard marker (`WILDCARD`) for the
     /// wildcards.
     pub(super) fn tokens(&self) -> impl Iterator<Item = &str> + '_ {

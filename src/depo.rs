@@ -377,6 +377,13 @@ const BIR_KEZ_GORULENLERE_YER: usize = 10_000;
 /// seviyeler yaprağı doldurmasaydı ERROR'un payıyla birlikte yaprağa sığardı.
 const BIR_KEZ_GORULEN_ERROR: usize = 500;
 
+/// Bir seviyenin kayıtları kümedekilerin en çok bu kadarda biriyse azınlıktır
+/// (`Depo::onemli_azinliklar`).
+const AZINLIK: usize = 20;
+/// Azınlığın bundan çok farklı mesajı varsa onlar da değişken bir kalıptır (Drain'in değişken konum sınırı):
+/// ayrılsalar tek bir olay yüzlerce satıra bölünürdü.
+const EN_COK_AZINLIK: usize = 100;
+
 /// Bir taşma kümesi: dolu bir yaprakta hiçbir kümeye benzemeyen mesajlar.
 struct TasmaKumesi<'a> {
     pay: Share,
@@ -848,13 +855,25 @@ impl Depo {
     /// zaten parmak izleriyle ayırır, burada da ayrılsalar tek bir hata satırlara bölünürdü.
     /// Eksik alt grupların mesajları bilinmez; onlar da taşma kümesinde kalır.
     pub fn ayrilanlar(&self, parmak_izleri: &[Option<ParmakIzi>]) -> Ayrilanlar {
+        // Çoğu konumu joker olan, içinde ERROR ya da üstü bulunan kümeler
+        let mut karma = vec![false; self.kumeler().len()];
+        for alt in &self.alt_gruplar {
+            if alt.seviye() >= Seviye::Error {
+                karma[alt.kume()] = true;
+            }
+        }
+        for (no, karma) in karma.iter_mut().enumerate() {
+            *karma = *karma && !self.tasma_kumesi(no) && self.kumeler()[no].is_loose();
+        }
         // (küme, maskeli mesaj, alt grup), sıralı: bir mesajın alt grupları yan yana
         let mut adaylar: Vec<(u32, u32, u32)> = self
             .alt_gruplar
             .iter()
             .zip(parmak_izleri)
             .enumerate()
-            .filter(|(_, (alt, iz))| !alt.eksik() && iz.is_none() && self.tasma_kumesi(alt.kume()))
+            .filter(|(_, (alt, iz))| {
+                !alt.eksik() && iz.is_none() && (karma[alt.kume()] || self.tasma_kumesi(alt.kume()))
+            })
             .map(|(no, (alt, _))| (alt.anahtar.kume, alt.anahtar.maskeli, numara(no)))
             .collect();
         if adaylar.is_empty() {
@@ -863,26 +882,18 @@ impl Depo {
         adaylar.sort_unstable();
         let kumeler: Vec<TasmaKumesi<'_>> = adaylar
             .chunk_by(|a, b| a.0 == b.0)
-            .map(|kume| {
+            .flat_map(|kume| {
                 let mesajlar: Vec<&[(u32, u32, u32)]> = kume.chunk_by(|a, b| a.1 == b.1).collect();
-                let uyeler: Vec<drain::Member<'_>> = mesajlar
-                    .iter()
-                    .map(|gruplar| {
-                        let gruplari =
-                            || (gruplar.iter()).map(|&(.., no)| &self.alt_gruplar[no as usize]);
-                        drain::Member {
-                            message: &self.maskeliler[gruplar[0].1 as usize],
-                            count: gruplari().map(|alt| alt.adet).sum(),
-                            first: gruplari().map(|alt| alt.ilk_kayit).min().expect(KAYDI_VAR),
-                        }
-                    })
-                    .collect();
-                TasmaKumesi {
+                if karma[kume[0].0 as usize] {
+                    return self.onemli_azinliklar(mesajlar);
+                }
+                let uyeler = self.uyeler(&mesajlar);
+                vec![TasmaKumesi {
                     pay: yaprak_payi(self.alt_gruplar[kume[0].2 as usize].seviye()),
                     ayrilan: drain::outliers(&uyeler),
                     mesajlar,
                     uyeler,
-                }
+                }]
             })
             .collect();
         let mut kumeleyici = self.kumeleyici.for_outliers();
@@ -897,6 +908,56 @@ impl Depo {
             kumeler: kumeleyici.clusters().to_vec(),
             yerler,
         }
+    }
+
+    fn uyeler(&self, mesajlar: &[&[(u32, u32, u32)]]) -> Vec<drain::Member<'_>> {
+        let uye = |gruplar: &&[(u32, u32, u32)]| {
+            let gruplari = || (gruplar.iter()).map(|&(.., no)| &self.alt_gruplar[no as usize]);
+            drain::Member {
+                message: &self.maskeliler[gruplar[0].1 as usize],
+                count: gruplari().map(|alt| alt.adet).sum(),
+                first: gruplari().map(|alt| alt.ilk_kayit).min().expect(KAYDI_VAR),
+            }
+        };
+        mesajlar.iter().map(uye).collect()
+    }
+
+    /// Çoğu konumu joker olan bir kümede (`Islem <*> <*> <*>`), kayıtların küçük bir kısmı ötekilerden
+    /// önemliyse onlar: 150 000 INFO'nun içindeki tek CRITICAL. Kümede kalsaydı satırın tamamı
+    /// CRITICAL görünür, hatanın kendisi görünmezdi.
+    ///
+    /// Aynı mesaj daha düşük bir seviyede de geçiyorsa ayrılmaz: aynı olayın iki seviyesidir.
+    fn onemli_azinliklar<'a>(
+        &'a self,
+        mut mesajlar: Vec<&'a [(u32, u32, u32)]>,
+    ) -> Vec<TasmaKumesi<'a>> {
+        let payi = |no: u32| yaprak_payi(self.alt_gruplar[no as usize].seviye()) as u8;
+        // Bir mesajın payı en düşük seviyesinindir
+        let pay_of = |mesaj: &[(u32, u32, u32)]| mesaj.iter().map(|&(.., no)| payi(no)).min();
+        let mut ayrilan = Vec::new();
+        for pay in [Share::Critical, Share::Error] {
+            let azinlik: Vec<_> = (mesajlar.iter().copied())
+                .filter(|mesaj| pay_of(mesaj) == Some(pay as u8))
+                .collect();
+            let uyeler = self.uyeler(&azinlik);
+            let kayit =
+                |uyeler: &[drain::Member<'_>]| uyeler.iter().map(|uye| uye.count).sum::<usize>();
+            let hepsi = kayit(&self.uyeler(&mesajlar));
+            if uyeler.is_empty()
+                || uyeler.len() > EN_COK_AZINLIK
+                || kayit(&uyeler) * AZINLIK > hepsi
+            {
+                continue;
+            }
+            mesajlar.retain(|mesaj| pay_of(mesaj) != Some(pay as u8));
+            ayrilan.push(TasmaKumesi {
+                pay,
+                ayrilan: (0..uyeler.len()).collect(),
+                mesajlar: azinlik,
+                uyeler,
+            });
+        }
+        ayrilan
     }
 
     /// Satır sayıları (okuma bitince).

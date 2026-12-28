@@ -3816,6 +3816,57 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
         assert_eq!(toplam, satirlar.len());
     }
 
+    /// Çoğu konumu joker olan bir kalıba düşen önemli hatalar kendi satırlarını açar; yoksa bütün satır
+    /// CRITICAL görünür, hatanın kendisi görünmezdi.
+    #[test]
+    fn gevsek_kalibin_onemli_azinligi_ayrilir() {
+        let satir = |seviye: &str, mesaj: &str| {
+            format!("[2026-10-24 23:00:00] local.{seviye}: Islem {mesaj}\n")
+        };
+        let olagan: String = (0..2_000)
+            .map(|no| {
+                let kelime = ilgisiz_kelime(no);
+                satir("INFO", &format!("a{kelime} b{kelime} c{kelime}"))
+            })
+            .collect();
+        let satirlari = |ek: &[String]| -> Vec<(String, usize, Seviye)> {
+            let metin = olagan.clone() + &ek.concat();
+            let ozet = Ozet::metinden("a.log", &metin, &RaporAyarlari::default()).unwrap();
+            (ozet.analiz.satirlar.iter())
+                .map(|satir| (satir.kalip.clone(), satir.adet, satir.seviye))
+                .collect()
+        };
+        let gevsek = |adet, seviye| ("Islem <*> <*> <*>".to_owned(), adet, seviye);
+        let diski = satir("CRITICAL", "disk doldu durdu");
+        let kuyrugu = satir("ERROR", "kuyruk doldu bekliyor");
+        assert_eq!(satirlari(&[]), [gevsek(2_000, Seviye::Info)]);
+        assert_eq!(
+            satirlari(&[diski.clone(), kuyrugu.clone(), kuyrugu]),
+            [
+                ("Islem disk doldu durdu".to_owned(), 1, Seviye::Critical),
+                ("Islem kuyruk doldu bekliyor".to_owned(), 2, Seviye::Error),
+                gevsek(2_000, Seviye::Info),
+            ]
+        );
+        // Aynı mesaj INFO olarak da yazılmış: aynı olaydır
+        let info = satir("INFO", "disk doldu durdu");
+        let birlikte = [gevsek(2_002, Seviye::Critical)];
+        assert_eq!(satirlari(&[diski.clone(), info]), birlikte);
+        // Kayıtların yirmide birinden çoğu: azınlık değil
+        let cok = vec![diski; 106];
+        assert_eq!(satirlari(&cok), [gevsek(2_106, Seviye::Critical)]);
+        // Yüzden çok farklı hali olan bir hata da değişken bir kalıptır
+        let farkli: Vec<String> = (0..101)
+            .map(|no| {
+                satir(
+                    "ERROR",
+                    &format!("disk {} doldu", ilgisiz_kelime(5_000 + no)),
+                )
+            })
+            .collect();
+        assert_eq!(satirlari(&farkli), [gevsek(2_101, Seviye::Error)]);
+    }
+
     #[test]
     fn ayni_seviyedeki_selde_nadir_hata_kendi_satirini_bulur() {
         // Yaprak nadir hatalar gelmeden dolar; hepsi iki kez görülür. 100'den fazladırlar: her
