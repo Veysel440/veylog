@@ -30,7 +30,7 @@ prototipten farklıdır (CRITICAL ve üstü 1.000, ERROR 500, ötekiler 250 küm
 | 3 | Parçalı kayıt sütunları (Ö3) | 100 GB'ta büyüme sıçramasını kaldırır | Düşük | Uygulandı (PR 23): 1.846 → 1.372 MB |
 | 4 | `<OTHER>` ve joker satırına tanık (Ö4) | Kaybolanın ne olduğu görünür | Düşük | Uygulandı, [daha basit bir yöntemle](../nasil-calisir.md#bellek-sınırı): `<OTHER>` satırında türler, joker satırında işaret (PR 23) |
 | 5 | Ani artışa güven etiketi (Ö5) | Yanlış alarmlar ayrılır | Orta | Uygulandı, [daha basit bir yöntemle](../karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar) |
-| 6 | "Önce ne başladı?" ipucu (Ö6) | Kök neden ilk üçte: %0 → %99 | Orta | Benzetim |
+| 6 | "Önce ne başladı?" ipucu (Ö6) | Kök neden ilk üçte: %0 → %99; zor durumlarda [%26–77](KOK-NEDEN-ARASTIRMASI.md) | Orta | Benzetim |
 | 7 | Önem puanı (Ö7) | Sıralama | Orta | Tasarım |
 | 8 | Paralel okuma (Ö8) | Hız | Yüksek | Yalnızca profil |
 
