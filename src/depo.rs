@@ -381,6 +381,88 @@ struct Kaldigi {
     kume: u32,
 }
 
+/// Raporun satırları, yeri kalmamış bir yapraktan taşan önemli hatalara da yeter: bir raporda en çok
+/// bu kadarı, birden çok kez görülmüşse, kendi satırını açar.
+const TEKRAR_EDENLERE_YER: usize = 50_000;
+/// Bir kez görülenlere daha az yer: hep değişen bir selin parçası olmaları daha olasıdır.
+const BIR_KEZ_GORULENLERE_YER: usize = 10_000;
+/// Bir kez görülen ERROR'lar bir taşma kümesinde bundan çoksa selin kendisidir. O kadarı, başka
+/// seviyeler yaprağı doldurmasaydı ERROR'un payıyla birlikte yaprağa sığardı.
+const BIR_KEZ_GORULEN_ERROR: usize = 500;
+
+/// Bir seviyenin kayıtları kümedekilerin en çok bu kadarda biriyse azınlıktır
+/// (`Depo::onemli_azinliklar`).
+const AZINLIK: usize = 20;
+/// Azınlığın bundan çok farklı mesajı varsa onlar da değişken bir kalıptır (Drain'in değişken konum sınırı):
+/// ayrılsalar tek bir olay yüzlerce satıra bölünürdü.
+const EN_COK_AZINLIK: usize = 100;
+
+/// Bir taşma kümesi: dolu bir yaprakta hiçbir kümeye benzemeyen mesajlar.
+struct TasmaKumesi<'a> {
+    pay: Share,
+    /// Her mesajın alt grupları: (küme, maskeli mesaj, alt grup).
+    mesajlar: Vec<&'a [(u32, u32, u32)]>,
+    uyeler: Vec<drain::Member<'a>>,
+    /// Selden ayrılan üyeler (`drain::outliers`).
+    ayrilan: Vec<usize>,
+}
+
+/// Hangi mesajlar karışık satırdan çıkıp kendi satırını açacak? (Taşma kümesi, üyesi) çiftleri.
+///
+/// 1. Selden ayrılanlar (`drain::outliers`), her seviyede.
+/// 2. ERROR ve üstünün geri kalanı, raporda ve bellek bütçesinde yer varsa. Yaprağın payı okurken
+///    dağıtılır ve sonra gelecekler bilinmediği için küçüktür; okuma bitince ne kadar yer kaldığı
+///    bellidir. Bir kümenin tekrar edenleri ve bir kez görülenleri ayrı birer gruptur. Bir grup ya
+///    bütünüyle açılır ya hiç: sığmayan grup selin kendisidir, bir kısmını seçmek gelişigüzel
+///    satırlar açardı. Önce CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
+fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, usize)> {
+    let mut acilan = Vec::new();
+    for (no, kume) in kumeler.iter().enumerate() {
+        acilan.extend(kume.ayrilan.iter().map(|&uye| (no, uye)));
+    }
+    let payi = |no: usize, uyeler: &[usize]| -> usize {
+        let metin = |&uye: &usize| kumeler[no].uyeler[uye].message;
+        (uyeler.iter().map(metin).map(butce::ayrilan_payi)).sum()
+    };
+    for (no, kume) in kumeler.iter().enumerate() {
+        butce = butce.saturating_sub(payi(no, &kume.ayrilan));
+    }
+
+    let mut yerler = [
+        (true, TEKRAR_EDENLERE_YER),
+        (false, BIR_KEZ_GORULENLERE_YER),
+    ];
+    for pay in [Share::Critical, Share::Error] {
+        for (tekrar_eden, yer) in &mut yerler {
+            let mut gruplar: Vec<(usize, Vec<usize>)> = (kumeler.iter().enumerate())
+                .filter(|(_, kume)| kume.pay == pay)
+                .map(|(no, kume)| {
+                    let ayrilan: HashSet<usize> = kume.ayrilan.iter().copied().collect();
+                    let uygun = |uye: &usize| {
+                        (kume.uyeler[*uye].count > 1) == *tekrar_eden && !ayrilan.contains(uye)
+                    };
+                    (no, (0..kume.uyeler.len()).filter(uygun).collect())
+                })
+                .collect();
+            // Eşitlikte küme numarası: sıralama kararlıdır
+            gruplar.sort_by_key(|(_, uyeler)| uyeler.len());
+            for (no, uyeler) in gruplar {
+                let bayt = payi(no, &uyeler);
+                let sel =
+                    pay == Share::Error && !*tekrar_eden && uyeler.len() > BIR_KEZ_GORULEN_ERROR;
+                if !sel && uyeler.len() <= *yer && bayt <= butce {
+                    *yer -= uyeler.len();
+                    butce -= bayt;
+                    acilan.extend(uyeler.into_iter().map(|uye| (no, uye)));
+                }
+            }
+        }
+    }
+    // Kümeler numaralarını, içindekiler ilk kayıtlarını izler: sonuç yalnızca loga bağlıdır
+    acilan.sort_by_key(|&(no, uye)| (no, kumeler[no].uyeler[uye].first));
+    acilan
+}
+
 /// Taşma kümelerinden ayrılan mesajlar (`Depo::ayrilanlar`).
 #[derive(Debug, Default)]
 pub struct Ayrilanlar {
@@ -780,49 +862,109 @@ impl Depo {
     /// zaten parmak izleriyle ayırır, burada da ayrılsalar tek bir hata satırlara bölünürdü.
     /// Eksik alt grupların mesajları bilinmez; onlar da taşma kümesinde kalır.
     pub fn ayrilanlar(&self, parmak_izleri: &[Option<ParmakIzi>]) -> Ayrilanlar {
+        // Çoğu konumu joker olan, içinde ERROR ya da üstü bulunan kümeler
+        let mut karma = vec![false; self.kumeler().len()];
+        for alt in &self.alt_gruplar {
+            if alt.seviye() >= Seviye::Error {
+                karma[alt.kume()] = true;
+            }
+        }
+        for (no, karma) in karma.iter_mut().enumerate() {
+            *karma = *karma && !self.tasma_kumesi(no) && self.kumeler()[no].is_loose();
+        }
         // (küme, maskeli mesaj, alt grup), sıralı: bir mesajın alt grupları yan yana
         let mut adaylar: Vec<(u32, u32, u32)> = self
             .alt_gruplar
             .iter()
             .zip(parmak_izleri)
             .enumerate()
-            .filter(|(_, (alt, iz))| !alt.eksik() && iz.is_none() && self.tasma_kumesi(alt.kume()))
+            .filter(|(_, (alt, iz))| {
+                !alt.eksik() && iz.is_none() && (karma[alt.kume()] || self.tasma_kumesi(alt.kume()))
+            })
             .map(|(no, (alt, _))| (alt.anahtar.kume, alt.anahtar.maskeli, numara(no)))
             .collect();
         if adaylar.is_empty() {
             return Ayrilanlar::default();
         }
         adaylar.sort_unstable();
+        let kumeler: Vec<TasmaKumesi<'_>> = adaylar
+            .chunk_by(|a, b| a.0 == b.0)
+            .flat_map(|kume| {
+                let mesajlar: Vec<&[(u32, u32, u32)]> = kume.chunk_by(|a, b| a.1 == b.1).collect();
+                if karma[kume[0].0 as usize] {
+                    return self.onemli_azinliklar(mesajlar);
+                }
+                let uyeler = self.uyeler(&mesajlar);
+                vec![TasmaKumesi {
+                    pay: yaprak_payi(self.alt_gruplar[kume[0].2 as usize].seviye()),
+                    ayrilan: drain::outliers(&uyeler),
+                    mesajlar,
+                    uyeler,
+                }]
+            })
+            .collect();
         let mut kumeleyici = self.kumeleyici.for_outliers();
         let mut yerler = HashMap::new();
-        let mut sira = 0;
-        for kume in adaylar.chunk_by(|a, b| a.0 == b.0) {
-            let mesajlar: Vec<&[(u32, u32, u32)]> = kume.chunk_by(|a, b| a.1 == b.1).collect();
-            let uyeler: Vec<drain::Member<'_>> = mesajlar
-                .iter()
-                .map(|gruplar| {
-                    let gruplari =
-                        || (gruplar.iter()).map(|&(.., no)| &self.alt_gruplar[no as usize]);
-                    drain::Member {
-                        message: &self.maskeliler[gruplar[0].1 as usize],
-                        count: gruplari().map(|alt| alt.adet).sum(),
-                        first: gruplari().map(|alt| alt.ilk_kayit).min().expect(KAYDI_VAR),
-                    }
-                })
-                .collect();
-            for uye in drain::outliers(&uyeler) {
-                let gruplar = mesajlar[uye];
-                let metin = &self.maskeliler[gruplar[0].1 as usize];
-                let seviye = self.alt_gruplar[gruplar[0].2 as usize].seviye();
-                let yeni = kumeleyici.add_as(sira, metin, yaprak_payi(seviye));
-                sira += 1;
-                yerler.extend(gruplar.iter().map(|&(.., no)| (no as usize, yeni)));
-            }
+        let acilan = yer_dagit(&kumeler, self.butce.kalan());
+        for (sira, (kume, uye)) in acilan.into_iter().enumerate() {
+            let TasmaKumesi { pay, mesajlar, .. } = &kumeler[kume];
+            let yeni = kumeleyici.add_as(sira, &self.maskeliler[mesajlar[uye][0].1 as usize], *pay);
+            yerler.extend(mesajlar[uye].iter().map(|&(.., no)| (no as usize, yeni)));
         }
         Ayrilanlar {
             kumeler: kumeleyici.clusters().to_vec(),
             yerler,
         }
+    }
+
+    fn uyeler(&self, mesajlar: &[&[(u32, u32, u32)]]) -> Vec<drain::Member<'_>> {
+        let uye = |gruplar: &&[(u32, u32, u32)]| {
+            let gruplari = || (gruplar.iter()).map(|&(.., no)| &self.alt_gruplar[no as usize]);
+            drain::Member {
+                message: &self.maskeliler[gruplar[0].1 as usize],
+                count: gruplari().map(|alt| alt.adet).sum(),
+                first: gruplari().map(|alt| alt.ilk_kayit).min().expect(KAYDI_VAR),
+            }
+        };
+        mesajlar.iter().map(uye).collect()
+    }
+
+    /// Çoğu konumu joker olan bir kümede (`Islem <*> <*> <*>`), kayıtların küçük bir kısmı ötekilerden
+    /// önemliyse onlar: 150 000 INFO'nun içindeki tek CRITICAL. Kümede kalsaydı satırın tamamı
+    /// CRITICAL görünür, hatanın kendisi görünmezdi.
+    ///
+    /// Aynı mesaj daha düşük bir seviyede de geçiyorsa ayrılmaz: aynı olayın iki seviyesidir.
+    fn onemli_azinliklar<'a>(
+        &'a self,
+        mut mesajlar: Vec<&'a [(u32, u32, u32)]>,
+    ) -> Vec<TasmaKumesi<'a>> {
+        let payi = |no: u32| yaprak_payi(self.alt_gruplar[no as usize].seviye()) as u8;
+        // Bir mesajın payı en düşük seviyesinindir
+        let pay_of = |mesaj: &[(u32, u32, u32)]| mesaj.iter().map(|&(.., no)| payi(no)).min();
+        let mut ayrilan = Vec::new();
+        for pay in [Share::Critical, Share::Error] {
+            let azinlik: Vec<_> = (mesajlar.iter().copied())
+                .filter(|mesaj| pay_of(mesaj) == Some(pay as u8))
+                .collect();
+            let uyeler = self.uyeler(&azinlik);
+            let kayit =
+                |uyeler: &[drain::Member<'_>]| uyeler.iter().map(|uye| uye.count).sum::<usize>();
+            let hepsi = kayit(&self.uyeler(&mesajlar));
+            if uyeler.is_empty()
+                || uyeler.len() > EN_COK_AZINLIK
+                || kayit(&uyeler) * AZINLIK > hepsi
+            {
+                continue;
+            }
+            mesajlar.retain(|mesaj| pay_of(mesaj) != Some(pay as u8));
+            ayrilan.push(TasmaKumesi {
+                pay,
+                ayrilan: (0..uyeler.len()).collect(),
+                mesajlar: azinlik,
+                uyeler,
+            });
+        }
+        ayrilan
     }
 
     /// Satır sayıları (okuma bitince).
@@ -2746,5 +2888,67 @@ mod testler {
             ikinci_turlu >= 8 && ozetlenen >= 6 && bolunen > 0 && eksik > 0,
             "{ikinci_turlu} {ozetlenen} {bolunen} {eksik}"
         );
+    }
+
+    /// Üyelerinin sayıları verilen bir taşma kümesi; hiçbir üyesi selden ayrılmamış.
+    fn tasma(pay: Share, sayilar: &[usize]) -> TasmaKumesi<'static> {
+        let uye = |(first, &count)| drain::Member {
+            message: "a b c",
+            count,
+            first,
+        };
+        TasmaKumesi {
+            pay,
+            mesajlar: Vec::new(),
+            uyeler: sayilar.iter().enumerate().map(uye).collect(),
+            ayrilan: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn satirlar_once_kritiklere_sonra_hatalara_dagitilir() {
+        let bol = usize::MAX;
+        let acilan = |kumeler: &[TasmaKumesi<'_>], butce| -> Vec<usize> {
+            let acilan = yer_dagit(kumeler, butce);
+            assert!(acilan.is_sorted(), "kümelerin ve ilk kayıtların sırasıyla");
+            let adedi = |no| acilan.iter().filter(|&&(kume, _)| kume == no).count();
+            (0..kumeler.len()).map(adedi).collect()
+        };
+
+        // Bir kümenin tekrar edenleri ve bir kez görülenleri ayrı ayrı açılır ya da açılmaz
+        let kritik = || {
+            tasma(
+                Share::Critical,
+                &[vec![2; 30_000], vec![1; 10_001]].concat(),
+            )
+        };
+        assert_eq!(acilan(&[kritik()], bol), [30_000]);
+        let hata = tasma(Share::Error, &[vec![1; 501], vec![7; 20_000]].concat());
+        assert_eq!(acilan(&[hata], bol), [20_000]);
+        let az = tasma(Share::Error, &[1; 500]);
+        assert_eq!(acilan(&[az], bol), [500]);
+
+        // Yer önce CRITICAL'ındır, aynı seviyede küçük grubun; sığmayan bir gruptan hiçbiri açılmaz
+        let kumeler = [
+            tasma(Share::Error, &[2; 20_001]),
+            tasma(Share::Critical, &[3; 25_000]),
+            tasma(Share::Critical, &[2; 5_000]),
+            tasma(Share::Error, &[2; 20_000]),
+        ];
+        assert_eq!(acilan(&kumeler, bol), [0, 25_000, 5_000, 20_000]);
+
+        // Düşük seviyeler yer almaz; selden ayrılanlar yer de bellek de beklemez
+        let mut uyari = tasma(Share::Warning, &[1; 100]);
+        assert_eq!(acilan(&[uyari], bol), [0]);
+        uyari = tasma(Share::Warning, &[1; 100]);
+        uyari.ayrilan = vec![3, 8];
+        let pay = butce::ayrilan_payi("a b c");
+        let mut ayrilmis = tasma(Share::Critical, &[2; 10]);
+        ayrilmis.ayrilan = vec![0, 4];
+        // Bellekte on mesajlık yer: dördü ayrılanların, sekizlik grup altıya sığmaz
+        let kumeler = [uyari, ayrilmis, tasma(Share::Error, &[2; 6])];
+        assert_eq!(acilan(&kumeler, 10 * pay), [2, 2, 6]);
+        assert_eq!(acilan(&kumeler, 12 * pay), [2, 10, 0]);
+        assert_eq!(acilan(&kumeler, 0), [2, 2, 0]);
     }
 }
