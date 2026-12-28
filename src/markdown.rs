@@ -423,7 +423,7 @@ fn konum(satir: &KalipSatiri) -> String {
     let Some(parmak_izi) = &satir.parmak_izi else {
         return String::new();
     };
-    let sinif = kod(&gorunur(parmak_izi.kisa_sinif()));
+    let sinif = kod(&gorunur(&parmak_izi.sinif_metni()));
     match parmak_izi.konum_metni() {
         Some(yer) => format!("{} {sinif}", kod(&gorunur(&yer))),
         None => format!(

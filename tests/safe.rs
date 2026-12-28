@@ -77,7 +77,13 @@ fn text(bytes: &[u8]) -> String {
 /// A log in which everything that is not on the list comes from `slot`: the words of messages
 /// (`free`, one for each place), and the names of folders, files, classes and functions, where
 /// equal numbers must give equal names and different numbers different ones.
-fn log(free: impl Fn(usize) -> String, name: impl Fn(usize) -> String) -> String {
+///
+/// `code` is the exceptions' code: an HTTP status is a value of the log like any other.
+fn log(
+    free: impl Fn(usize) -> String,
+    name: impl Fn(usize) -> String,
+    code: impl Fn(usize) -> usize,
+) -> String {
     let mut log = String::new();
     for i in 0..240 {
         let time = format!("2026-10-24 10:{:02}:{:02}", i / 6, i % 60);
@@ -90,8 +96,9 @@ fn log(free: impl Fn(usize) -> String, name: impl Fn(usize) -> String) -> String
                 i % 250
             )),
             1 => log.push_str(&format!(
-                "[{time}] local.ERROR: Payment {i} failed: {a} {b} (code '{a}') {{\"exception\":\"[object] ({class}(code: 0): {b} at {app}.php:{line})\n[stacktrace]\n#0 {root}/vendor/laravel/x.php(5): App\\\\{f}->{f}()\n#1 {app}.php({line}): App\\\\{f}->{f}('{a}')\n#2 {{main}}\n\"}} \n",
+                "[{time}] local.ERROR: Payment {i} failed: {a} {b} (code '{a}') {{\"exception\":\"[object] ({class}(code: {code}): {b} at {app}.php:{line})\n[stacktrace]\n#0 {root}/vendor/laravel/x.php(5): App\\\\{f}->{f}()\n#1 {app}.php({line}): App\\\\{f}->{f}('{a}')\n#2 {{main}}\n\"}} \n",
                 class = name(100 + i % 5),
+                code = code(i),
                 f = name(200 + i % 7),
                 line = 10 + i % 7,
             )),
@@ -99,8 +106,9 @@ fn log(free: impl Fn(usize) -> String, name: impl Fn(usize) -> String) -> String
                 "[{time}] local.CRITICAL: SQLSTATE[HY000] connection refused {{\"exception\":\"[object] (PDOException(code: 0): {a} at {app}.php:7)\"}} \n"
             )),
             3 => log.push_str(&format!(
-                "{{\"message\":\"Kuyruk {a} dolu\",\"context\":{{\"x\":\"{b}\",\"exception\":{{\"class\":\"{}\",\"message\":\"{a}\",\"code\":0,\"file\":\"{app}.php:9\"}}}},\"level\":300,\"level_name\":\"WARNING\",\"channel\":\"{b}\",\"datetime\":\"{}+00:00\",\"extra\":{{}}}}\n",
+                "{{\"message\":\"Kuyruk {a} dolu\",\"context\":{{\"x\":\"{b}\",\"exception\":{{\"class\":\"{}\",\"message\":\"{a}\",\"code\":{},\"file\":\"{app}.php:9\"}}}},\"level\":300,\"level_name\":\"WARNING\",\"channel\":\"{b}\",\"datetime\":\"{}+00:00\",\"extra\":{{}}}}\n",
                 name(300 + i % 3),
+                code(i),
                 time.replace(' ', "T"),
             )),
             // Neighbouring tokens that are not known are one, however many there are
@@ -125,11 +133,13 @@ fn safe_report_does_not_depend_on_the_rest() {
         log(
             |i| format!("Ayşe{}", i * 7919),
             |i| format!("Acme{}Shop", (b'a' + (i % 26) as u8) as char).repeat(1 + i / 26),
+            |i| [404, 500, 503][i % 3],
         ),
-        log(|_| "zq-%xx".to_owned(), |i| format!("n{i}")),
+        log(|_| "zq-%xx".to_owned(), |i| format!("n{i}"), |_| 0),
         log(
             |i| ["hunter2!", "naïve\u{200b}", "(((zq", "ORDER_ZQ"][i % 4].to_owned(),
             |i| format!("Zz\u{e9}{}", 1000 - i),
+            |i| 400 + i % 200,
         ),
     ];
     let paths: Vec<PathBuf> = (worlds.iter().enumerate())

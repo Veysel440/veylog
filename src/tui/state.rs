@@ -462,7 +462,7 @@ fn matches(row: &KalipSatiri, query: &str) -> bool {
         return true;
     }
     row.parmak_izi.as_ref().is_some_and(|fingerprint| {
-        contains(&fingerprint.sinif())
+        contains(&fingerprint.tam_sinif_metni())
             || fingerprint
                 .konum_metni()
                 .is_some_and(|text| contains(&text))

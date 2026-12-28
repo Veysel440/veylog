@@ -76,6 +76,12 @@ bir iştir.
 
 ## Parmak izi
 
+- HTTP durumu yalnızca istisnanın kodundan okunur. İstisnası olmayan bir mesajdaki durum (`HTTP 404 for order 5`)
+  maskelenir: 404 ile 500 tek satırda toplanır. PHP'nin istisna metninde (`Log::error($e)`) kod yazmaz, orada
+  da böyledir. 400–599 arasındaki bir kodu başka bir anlamda kullanan uygulamanın hataları koda göre ayrılır.
+- `--guvenli` raporda HTTP durumu ve kuyruk işinin sınıfı gizlidir; yalnızca onlarla ayrılan hatalar orada tek
+  satırdadır.
+- `--hafiza` HTTP durumunu ve konuyu hatırlamaz: 404'ü bilinen bir hatanın 500'ü ilk kez görülmüş sayılmaz.
 - Konum, satırın içinde bulunduğu fonksiyondur
   ([satır değil fonksiyon](nasil-calisir.md#satır-değil-fonksiyon)): aynı fonksiyonda aynı
   istisna sınıfı ve aynı kalıpla oluşan iki hata tek satırda birleşir; gösterilen satır en yeni
