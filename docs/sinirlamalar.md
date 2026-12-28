@@ -206,6 +206,8 @@ bir iştir.
   kayıtlar tek bir `<DIGER>` satırında toplanır. O satırda birbirinden farklı hatalar vardır; altında
   en çok beş türü yazar. Hepsi bu kadar değildir: logun her yerine dağılmış birkaç kayıtlık bir hata
   orada görünmeyebilir.
+- Sınıra ulaşan bir logda güvenli raporun `<DIGER>` sayısı, raporda gizlenen durum kodlarına, sınıf ve yol
+  adlarının uzunluğuna göre biraz değişebilir: bunlar yazılmaz ama okurken bellek harcar.
 - Kullanıcının maskeleri (`--maskele`) mesajlara uygulanır; bir yer tutucunun içine uygulanmaz.
   Çok geniş bir desen farklı hataları tek kalıpta birleştirir.
 - `--son` ve yalnızca saat verilmiş filtre sınırları için log iki kez okunur: önce en yeni
