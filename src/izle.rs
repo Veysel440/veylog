@@ -54,6 +54,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::columns::Detail;
 use crate::datetime::format_duration_full;
 use crate::depo::{Depo, DepoAyarlari};
 use crate::filtre::Filtre;
@@ -766,6 +767,8 @@ impl<'a> Izleyici<'a> {
             maskeler: rapor.maskeler.clone(),
             guvenli: rapor.guvenli,
             bellek_siniri: rapor.bellek_siniri,
+            // Kayan pencere herhangi bir saniyede başlayabilir: her kayıt gerekir
+            sutunlar: Detail::EveryRecord,
         });
         let mut uyarildi = Uyarilar::default();
         let mut uyarilar = Vec::new();

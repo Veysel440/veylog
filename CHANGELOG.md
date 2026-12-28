@@ -11,8 +11,10 @@ All notable changes to this project are documented in this file. The format is b
 - Spikes are marked strong or weak. A strong one could hardly be chance given the hour before it, and
   the pattern does not jump like that in many other parts of the log. No spike is left out, the order
   is the same and `--fail-on spike` still counts all of them. JSON has `spikes.strong` (how many), and
-  `confidence` (`strong`, `weak`) and `weak_reason` (`recent_level`, `repeats` or null) in each
-  `spike`.
+  `confidence` (`strong`, `weak`) and `weak_reason` (`recent_level`, `traffic`, `repeats` or null) in
+  each `spike`. A spike is also weak when the records below WARNING rose as much, or when the pattern's
+  counts vary that much all through the log. In synthetic days, 87 to 92% of the strong spikes were real
+  events.
 - The `<OTHER>` row, where records go that no longer fit in memory, lists up to five kinds of messages
   in it, with their level, exception class and count. The count says `at least` when earlier records of
   the kind may have been forgotten. JSON has `includes` only on that row.
@@ -70,6 +72,11 @@ All notable changes to this project are documented in this file. The format is b
   `RequestException 404`; JSON has `http_status` in `exception` only then. A pattern with several
   statuses can now have several rows, which `--compare` and `--top` count apart. A `--safe` report
   has neither: both are values of the log.
+- Memory no longer grows with the number of records. After the first tens of millions the records are
+  kept as summaries, one for each group: how many, the first, the earliest and the latest.
+  All counts and times, `--compare` and `--spikes` give the same numbers as before. Only when a log is
+  grouped in two passes and its patterns still change that late can a record on the border be counted
+  in another row. `--watch` still keeps every record.
 - Faster reports: 16% fewer instructions on an ordinary log. The lines of stack traces were searched
   for the fields of a JSON record in a costly way, and the search for what to mask looked closely at
   every character of a message. No report changes.
@@ -88,6 +95,15 @@ All notable changes to this project are documented in this file. The format is b
   repeated more than the flood or are written in other words are taken out of it. In a flood of
   200,000 errors, 200 of 200 rare errors seen twice now have a row; it was 1. A message seen once in
   the flood's own words still cannot be told apart. Reports without a mixed row do not change.
+- Up to 50,000 different ERROR and CRITICAL messages seen more than once, and 10,000 seen once, get
+  their own rows even when their level has filled its share of the pattern tree. What a level gets is
+  decided while reading, when nobody knows what will come; the room that is left at the end now goes
+  to them. Of 10,000 different CRITICAL messages 1,003 had a row, now all of them do. Reports without a
+  mixed row do not change. Tens of thousands of messages with hundreds of words each stay together:
+  comparing them would take minutes.
+- A severe error that fits a loose pattern gets its own row. One CRITICAL in 150,000 INFO records of
+  `Job <*> <*> <*>` made the row look like 150,001 CRITICAL records and was itself not to be seen. Only for
+  patterns with more wildcards than words, and when the more severe records are at most one in twenty.
 - 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5. Ordinary logs
   take 0.01 to 0.07 s longer per 100,000 records, for the search for secrets.
 - A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of

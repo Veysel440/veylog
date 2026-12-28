@@ -408,6 +408,7 @@ fn artis_json(ozet: &Ozet, artis: &AniArtis) -> Json {
     let (guven, neden) = match artis.guven {
         Guven::Guclu => ("strong", Json::Yok),
         Guven::YakinDuzey => ("weak", metin("recent_level")),
+        Guven::Trafik => ("weak", metin("traffic")),
         Guven::Yinelenen => ("weak", metin("repeats")),
     };
     let mut alanlar = satir_alanlari(&ozet.analiz.satirlar[artis.satir]);

@@ -68,10 +68,9 @@ bir iştir.
   olur. Her seviyenin ayrı bir payı ve taşma kümesi vardır, bu yüzden bir INFO seli nadir bir
   CRITICAL hatayı yutmaz. Aynı seviyedeki bir selin içinde kalan ya da bir yaprakta seviyesinin
   payını (ERROR için 500, CRITICAL ve üstü için 1 000 küme) aşan nadir hatalar taşma kümesine düşer.
-  Selden sık görülenler ve başka kelimelerle yazılmış olanlar oradan
-  [ayrılır](nasil-calisir.md#selden-ayırma), küme başına en çok 1 000 mesaj. Selin kelimeleriyle yazılmış
-  ve bir kez görülmüş bir hata ile sayıları kümedeki mesajların yirmide birini aşan hatalar ise
-  sayılır, kendi satırları olmaz. Tersine, selin bazı mesajları da
+  Okuma bitince oradan [ayrılırlar](nasil-calisir.md#selden-ayırma): rapor başına birden çok kez görülen
+  50 000, bir kez görülen 10 000 mesaja kadar; yüzlerce kelimelik mesajlarda daha az. Her satırı başka olan büyük bir selin içinde bir kez görülmüş ve
+  selin kelimeleriyle yazılmış bir hata ise sayılır, kendi satırı olmaz. Tersine, selin bazı mesajları da
   gereksiz yere kendi satırını alabilir. Rapor kalan satırları
   [karışık](nasil-calisir.md#karışık-satırlar) diye işaretler.
 
@@ -178,6 +177,13 @@ bir iştir.
   şeyini değiştiremediği, her mesajı başka olan bir logdur: her mesaj bir kez saklanır. Her
   satırında başka bir kullanıcı adı olan 40 bin satırlık bir log 23 MB tutar; her biri başka
   bir toplu SQL sorgusu taşıyan 1 500 istisnalık 34 MB'lık bir log 208 MB.
+- On milyonlarca kayıttan sonra kayıtlar teker teker değil, alt grup alt grup özetlenerek saklanır
+  ([özetlenen kayıtlar](nasil-calisir.md#akışlı-okuma-ve-bellek)). Sayılar, zamanlar, karşılaştırma ve
+  ani artışlar tam kalır. Kayıtlar ikinci kez kümelenirse (değişken bir konum bulunduysa) ve o kısımda
+  kalıplar hâlâ değişiyorsa, sınırdaki bir mesaj başka bir satırda sayılabilir;
+  böyle bir logda `--ani-artis` ya da `--karsilastir` eklemek de satırların sayılarını biraz değiştirebilir (özetler
+  o dilimlere göre kurulur), toplam değişmez. Canlı izleme bu özetlemeyi
+  yapmaz: belleği kayıt başına 1–3 bayt büyür. `--ani-artis` ile bellek dolu dakika sayısıyla da büyür.
 - 262 144'ten fazla farklı ham mesaj varsa "farklı mesaj" sayısı tahmindir (±%0,4); önünde
   `≈` yazar. Öteki bütün sayılar tamdır.
 - `--ani-artis` ile borudan gelen standart girdi (`zcat ... | veylog -`) okunurken geçici bir

@@ -12,8 +12,9 @@
 //!   mesajın tekrarlarında ağaç değişmediyse önceki sonuç kullanılır; arama yapılmaz.
 //! - **Kayıt sütunları.** Her kaydın zamanı ve alt grubu, sıkıştırılmış olarak (`columns`
 //!   modülü): kayıt başına çoğunlukla 1–3 bayt. İkinci tur, karşılaştırma ve ani artış bunları
-//!   okur.
-//! - **Seyrek dizin.** Her `DIZIN_ARALIGI` kayıtta bir kaydın girdideki konumu: bir kaydın
+//!   okur. Logun ilk on milyonlarca kaydından sonrası teker teker değil, alt grup alt grup
+//!   özetlenerek saklanır (`columns::Detail`).
+//! - **Seyrek dizin.** Her 1024 kayıtta bir (çok uzun loglarda daha seyrek) kaydın girdideki konumu: bir kaydın
 //!   mesajı sonradan gerekirse girdinin yalnızca o kısmı yeniden okunur.
 //! - **İstisnalar.** Parmak izleri ve projelerin kökleri. Kökü kendi yollarında olmayan bir
 //!   kaydın istisnası taslak olarak saklanır; parmak izi okuma bitince çıkarılır. Konum
@@ -35,15 +36,15 @@
 //! Filtre verildiyse (`filtre` modülü) filtreye uymayan kayıt depoya hiç girmez; yalnızca
 //! sayılır. Depodaki kayıtların sıra numaraları da yalnızca filtreye uyanlar arasındadır.
 //!
-//! Bellek böylece dosyanın boyuyla değil, farklı mesajların ve alt grupların sayısıyla büyür;
-//! kayıt sayısıyla yalnızca sütunlar büyür.
+//! Bellek böylece dosyanın boyuyla ya da kayıt sayısıyla değil, farklı mesajların ve alt grupların
+//! sayısıyla büyür. Kayıt sayısıyla yalnızca canlı izlemenin ve ani artış aramasının sütunları büyür.
 //!
 //! O büyümenin de bir sınırı vardır (`butce`). Sınırdan sonra bilinen bir kalıba uyan yeni bir mesaj
 //! saklanmaz: kaydı, kalıbın `eksik` bir alt grubunda sayılır. Yedek de bitince kayıt `DIGER`
 //! satırında sayılır. Hiçbir kayıt atılmaz; kayıt, seviye ve zaman sayıları tam kalır.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead};
@@ -52,14 +53,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::butce::{self, BELLEK_SINIRI, Butce};
-use crate::columns::{ColumnsIter, RecordColumns};
+use crate::columns::{Detail, RecordColumns, Summary};
 use crate::datetime::{DateTime, RecordZone, TimeZone, ZoneConverter};
 use crate::distinct::DistinctCounter;
 use crate::drain::{self, Cluster, Clusterer, Share};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::mask::{CustomMask, Masker};
-use crate::okuyucu::{self, DIZIN_ARALIGI, OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
+use crate::okuyucu::{self, OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::parmak_izi::{
     Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi,
 };
@@ -193,6 +194,15 @@ impl AltGrup {
     pub fn son_kayit(&self) -> usize {
         self.son_kayit
     }
+
+    /// Alt grubun ilk kaydından sonraki kayıtları katar.
+    fn kat(&mut self, kayitlar: &Summary) {
+        self.adet += kayitlar.count;
+        self.ilk = (self.ilk).min(DateTime::from_epoch_seconds(kayitlar.min_time));
+        let son = DateTime::from_epoch_seconds(kayitlar.max_time);
+        // Aynı andaki kayıtlardan logda sonra gelen daha yenidir
+        (self.son, self.son_kayit) = (self.son, self.son_kayit).max((son, kayitlar.latest));
+    }
 }
 
 /// Kayıtların saat dilimleri: raporun dilimine nasıl alındıkları.
@@ -232,7 +242,7 @@ pub struct Depo {
     sayilar: SatirSayilari,
     gecersiz_utf8: bool,
     columns: RecordColumns,
-    /// Her `DIZIN_ARALIGI` kayıtta bir kaydın girdideki konumu.
+    /// Bazı kayıtların girdideki konumu.
     dizin: SeyrekDizin,
     /// Girdi baştan başladı (`yeni_girdi`): gelen ilk kaydın konumu da dizine yazılır.
     yeni_girdi: bool,
@@ -328,8 +338,9 @@ impl KayitAlici for Depo {
                 self.digerine_yaz(kayit, &maskeli, sira, zaman)
             });
         self.columns.push(zaman.epoch_seconds(), no);
-        if self.yeni_girdi || sira.is_multiple_of(DIZIN_ARALIGI) {
-            self.dizin.ekle(sira, self.dosya, kayit, bilgi);
+        if self.yeni_girdi || self.dizin.sirasi_geldi(sira) {
+            self.dizin
+                .ekle(sira, self.dosya, self.yeni_girdi, kayit, bilgi);
             self.yeni_girdi = false;
         }
     }
@@ -354,6 +365,8 @@ pub struct DepoAyarlari {
     pub guvenli: bool,
     /// Bellek sınırı, bayt olarak; None ise `BELLEK_SINIRI`.
     pub bellek_siniri: Option<usize>,
+    /// Kayıtların zamanları ne kadar ayrıntılı saklanacak; varsayılanı teker teker.
+    pub sutunlar: Detail,
 }
 
 /// Yarıda kalan ikinci tur (`Depo::ikinci_tur`): `Depo::bolerek_kur` buradan sürer.
@@ -363,9 +376,117 @@ struct Kaldigi {
     /// kaydı görülmediyse yok.
     kumeler: Vec<Option<u32>>,
     /// Alt grubunun öteki kayıtlarından başka bir kümeye düşen ilk kayıt; o da kümelendi.
+    /// Özetlenmiş kayıtlarda özetin ilk kaydı.
     sira: usize,
     /// O kaydın kümesi.
     kume: u32,
+}
+
+/// Raporun satırları, yeri kalmamış bir yapraktan taşan önemli hatalara da yeter: bir raporda en çok
+/// bu kadarı, birden çok kez görülmüşse, kendi satırını açar.
+const TEKRAR_EDENLERE_YER: usize = 50_000;
+/// Bir kez görülenlere daha az yer: hep değişen bir selin parçası olmaları daha olasıdır.
+const BIR_KEZ_GORULENLERE_YER: usize = 10_000;
+/// Bir kez görülen ERROR'lar bir taşma kümesinde bundan çoksa selin kendisidir. O kadarı, başka
+/// seviyeler yaprağı doldurmasaydı ERROR'un payıyla birlikte yaprağa sığardı.
+const BIR_KEZ_GORULEN_ERROR: usize = 500;
+/// Selden ayrılanlara bellek bütçesi dolmuş olsa da bu kadar yer vardır (16 MB, on binlerce kısa mesaj).
+const AYRILANLARA_BELLEK: usize = 16 << 20;
+/// Açılan mesajlar birbirleriyle karşılaştırılır; bütün raporda en çok bu kadar kelime çifti, birkaç
+/// saniye. 50 000 mesaj 16 kelimeye kadar sığar; yüzlerce kelimelik on binlerce mesaj dakikalar sürerdi.
+const KARSILASTIRMAYA_YER: u64 = 40_000_000_000;
+
+/// Bir seviyenin kayıtları kümedekilerin en çok bu kadarda biriyse azınlıktır
+/// (`Depo::onemli_azinliklar`).
+const AZINLIK: usize = 20;
+/// Azınlığın bundan çok farklı mesajı varsa onlar da değişken bir kalıptır (Drain'in değişken konum sınırı):
+/// ayrılsalar tek bir olay yüzlerce satıra bölünürdü.
+const EN_COK_AZINLIK: usize = 100;
+
+/// Bir taşma kümesi: dolu bir yaprakta hiçbir kümeye benzemeyen mesajlar.
+struct TasmaKumesi<'a> {
+    pay: Share,
+    /// Her mesajın alt grupları: (küme, maskeli mesaj, alt grup).
+    mesajlar: Vec<&'a [(u32, u32, u32)]>,
+    uyeler: Vec<drain::Member<'a>>,
+    /// Selden ayrılan üyeler (`drain::outliers`).
+    ayrilan: Vec<usize>,
+}
+
+/// Hangi mesajlar karışık satırdan çıkıp kendi satırını açacak? (Taşma kümesi, üyesi) çiftleri.
+///
+/// 1. Selden ayrılanlar (`drain::outliers`), her seviyede; bellek bütçesi dolmuşsa da, bir sınıra kadar.
+/// 2. ERROR ve üstünün geri kalanı, raporda ve bellek bütçesinde yer varsa. Yaprağın payı okurken
+///    dağıtılır ve sonra gelecekler bilinmediği için küçüktür; okuma bitince ne kadar yer kaldığı
+///    bellidir. Bir kümenin tekrar edenleri ve bir kez görülenleri ayrı birer gruptur. Bir grup ya
+///    bütünüyle açılır ya hiç: sığmayan grup selin kendisidir, bir kısmını seçmek gelişigüzel
+///    satırlar açardı; karşılaştırması uzun sürecek çok kelimeli grup da açılmaz. Önce CRITICAL ve
+///    üstü, sonra ERROR; içlerinde önce küçük gruplar.
+fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, usize)> {
+    let mut acilan = Vec::new();
+    let payi = |no: usize, uyeler: &[usize]| -> usize {
+        let metin = |&uye: &usize| kumeler[no].uyeler[uye].message;
+        (uyeler.iter().map(metin).map(butce::ayrilan_payi)).sum()
+    };
+    let mut ayrilanlara = butce.max(AYRILANLARA_BELLEK);
+    let mut sirali: Vec<usize> = (0..kumeler.len()).collect();
+    sirali.sort_by_key(|&no| Reverse(kumeler[no].pay as u8));
+    for no in sirali {
+        let ayrilan = &kumeler[no].ayrilan;
+        let bayt = payi(no, ayrilan);
+        if bayt <= ayrilanlara {
+            ayrilanlara -= bayt;
+            butce = butce.saturating_sub(bayt);
+            acilan.extend(ayrilan.iter().map(|&uye| (no, uye)));
+        }
+    }
+
+    // Bir kümenin mesajları aynı sayıda kelimedir ve hepsi aynı yaprakta karşılaştırılır
+    let mut is_butcesi = KARSILASTIRMAYA_YER;
+    let mut acik: Vec<u64> = kumeler
+        .iter()
+        .map(|kume| kume.ayrilan.len() as u64)
+        .collect();
+    let mut yerler = [
+        (true, TEKRAR_EDENLERE_YER),
+        (false, BIR_KEZ_GORULENLERE_YER),
+    ];
+    for pay in [Share::Critical, Share::Error] {
+        for (tekrar_eden, yer) in &mut yerler {
+            let mut gruplar: Vec<(usize, Vec<usize>)> = (kumeler.iter().enumerate())
+                .filter(|(_, kume)| kume.pay == pay)
+                .map(|(no, kume)| {
+                    let ayrilan: HashSet<usize> = kume.ayrilan.iter().copied().collect();
+                    let uygun = |uye: &usize| {
+                        (kume.uyeler[*uye].count > 1) == *tekrar_eden && !ayrilan.contains(uye)
+                    };
+                    (no, (0..kume.uyeler.len()).filter(uygun).collect())
+                })
+                .collect();
+            // Eşitlikte küme numarası: sıralama kararlıdır
+            gruplar.sort_by_key(|(_, uyeler)| uyeler.len());
+            for (no, uyeler) in gruplar {
+                let bayt = payi(no, &uyeler);
+                let sel =
+                    pay == Share::Error && !*tekrar_eden && uyeler.len() > BIR_KEZ_GORULEN_ERROR;
+                let adet = uyeler.len() as u64;
+                let kelime = (uyeler.first()).map_or(0, |&uye| {
+                    kumeler[no].uyeler[uye].message.split_whitespace().count()
+                });
+                let is = (adet * (acik[no] + adet)).saturating_mul(kelime as u64);
+                if !sel && uyeler.len() <= *yer && bayt <= butce && is <= is_butcesi {
+                    is_butcesi -= is;
+                    acik[no] += adet;
+                    *yer -= uyeler.len();
+                    butce -= bayt;
+                    acilan.extend(uyeler.into_iter().map(|uye| (no, uye)));
+                }
+            }
+        }
+    }
+    // Kümeler numaralarını, içindekiler ilk kayıtlarını izler: sonuç yalnızca loga bağlıdır
+    acilan.sort_by_key(|&(no, uye)| (no, kumeler[no].uyeler[uye].first));
+    acilan
 }
 
 /// Taşma kümelerinden ayrılan mesajlar (`Depo::ayrilanlar`).
@@ -403,7 +524,7 @@ impl Depo {
             dilimler: DilimSayilari::default(),
             sayilar: SatirSayilari::default(),
             gecersiz_utf8: false,
-            columns: RecordColumns::default(),
+            columns: RecordColumns::new(ayarlar.sutunlar),
             dizin: SeyrekDizin::default(),
             yeni_girdi: false,
             dosya: 0,
@@ -506,7 +627,7 @@ impl Depo {
         let mut yeni_no: Vec<Option<u32>> = vec![None; self.alt_gruplar.len()];
         let mut seviye_sayilari = [0; 8];
         let (mut en_eski, mut en_yeni) = (None, None);
-        for (sira, (saniye, eski_no)) in self.columns.iter().enumerate() {
+        for (sira, (saniye, eski_no)) in self.columns.records().enumerate() {
             let eski = &self.alt_gruplar[eski_no as usize];
             let seviye = eski.anahtar.seviye;
             if !filtre.gecer(saniye, seviye) {
@@ -589,7 +710,7 @@ impl Depo {
 
     /// İkinci kümeleme turu: kayıtlar, logdaki sırasıyla, ilk turda öğrenilen değişken
     /// konumlarla baştan kümelenir. Her kaydın maskeli mesajı sütunlardaki alt grubundan
-    /// bilinir.
+    /// bilinir. Özetlenmiş kayıtlar özetin yerinde, birlikte kümelenir (`columns`, "Summaries").
     ///
     /// Her alt grubun bütün kayıtları ikinci turda da aynı kümeye düşüyorsa (neredeyse her
     /// zaman) yalnızca alt grupların küme numaraları değişir. Değilse alt gruplar bölünür
@@ -603,7 +724,8 @@ impl Depo {
     fn ikinci_tur(&mut self) {
         let mut kumeleyici = self.kumeleyici.second_pass();
         let mut kumeler: Vec<Option<u32>> = vec![None; self.alt_gruplar.len()];
-        for (sira, (_, no)) in self.columns.iter().enumerate() {
+        for kayitlar in self.columns.iter() {
+            let no = kayitlar.subgroup;
             let anahtar = &self.alt_gruplar[no as usize].anahtar;
             let metin = &self.maskeliler[anahtar.maskeli as usize];
             let kume = numara(kumeleyici.add_as(
@@ -615,6 +737,7 @@ impl Depo {
                 let eski = &self.kumeleyici.clusters()[anahtar.kume as usize];
                 kumeleyici.widen(kume as usize, eski, metin);
             }
+            kumeleyici.add_repeats(kume as usize, kayitlar.count - 1);
             match kumeler[no as usize] {
                 None => kumeler[no as usize] = Some(kume),
                 Some(onceki) if onceki == kume => {}
@@ -623,7 +746,7 @@ impl Depo {
                     let kaldigi = Kaldigi {
                         kumeleyici,
                         kumeler,
-                        sira,
+                        sira: kayitlar.first,
                         kume,
                     };
                     return self.bolerek_kur(kaldigi);
@@ -668,15 +791,14 @@ impl Depo {
         let mut kumeleyici = kaldigi.kumeleyici;
         let mut alt_gruplar: Vec<AltGrup> = Vec::new();
         let mut sirasi: HashMap<AltGrupAnahtari, u32> = HashMap::new();
-        let mut columns = RecordColumns::default();
-        // Okunan parçalar bırakılır: eski ve yeni sütunlar aynı anda bütün olarak bellekte olmaz
-        for (sira, (saniye, eski_no)) in mem::take(&mut self.columns).drain().enumerate() {
+        let columns = mem::take(&mut self.columns).renumber(|kayitlar| {
+            let eski_no = kayitlar.subgroup;
             let eski = &self.alt_gruplar[eski_no as usize];
             let maskeli = eski.anahtar.maskeli;
-            let kume = match sira.cmp(&kaldigi.sira) {
-                Ordering::Less => kaldigi.kumeler[eski_no as usize].expect(KAYDI_VAR),
-                Ordering::Equal => kaldigi.kume,
-                Ordering::Greater => {
+            let kume = match kayitlar.first {
+                sira if sira < kaldigi.sira => kaldigi.kumeler[eski_no as usize].expect(KAYDI_VAR),
+                sira if sira == kaldigi.sira => kaldigi.kume,
+                _ => {
                     let metin = &self.maskeliler[maskeli as usize];
                     let pay = yaprak_payi(eski.anahtar.seviye);
                     let kume = kumeleyici.add_as(maskeli as usize, metin, pay);
@@ -684,6 +806,7 @@ impl Depo {
                         let onceki = &self.kumeleyici.clusters()[eski.anahtar.kume as usize];
                         kumeleyici.widen(kume, onceki, metin);
                     }
+                    kumeleyici.add_repeats(kume, kayitlar.count - 1);
                     numara(kume)
                 }
             };
@@ -691,36 +814,28 @@ impl Depo {
                 kume,
                 ..eski.anahtar
             };
-            let zaman = DateTime::from_epoch_seconds(saniye);
-            let no = match sirasi.get(&anahtar) {
+            match sirasi.get(&anahtar) {
                 Some(&no) => {
-                    let alt = &mut alt_gruplar[no as usize];
-                    alt.adet += 1;
-                    alt.ilk = alt.ilk.min(zaman);
-                    if zaman >= alt.son {
-                        alt.son_kayit = sira;
-                    }
-                    alt.son = alt.son.max(zaman);
+                    alt_gruplar[no as usize].kat(kayitlar);
                     no
                 }
                 None => {
                     let no = numara(alt_gruplar.len());
                     alt_gruplar.push(AltGrup {
                         anahtar,
-                        adet: 1,
-                        ilk_kayit: sira,
+                        adet: kayitlar.count,
+                        ilk_kayit: kayitlar.first,
                         ornek: Rc::clone(&eski.ornek),
-                        ornek_kesin: eski.ornek_kesin && eski.ilk_kayit == sira,
-                        ilk: zaman,
-                        son: zaman,
-                        son_kayit: sira,
+                        ornek_kesin: eski.ornek_kesin && eski.ilk_kayit == kayitlar.first,
+                        ilk: DateTime::from_epoch_seconds(kayitlar.min_time),
+                        son: DateTime::from_epoch_seconds(kayitlar.max_time),
+                        son_kayit: kayitlar.latest,
                     });
                     sirasi.insert(anahtar, no);
                     no
                 }
-            };
-            columns.push(saniye, no);
-        }
+            }
+        });
         self.kumeleyici = kumeleyici;
         self.alt_gruplar = alt_gruplar;
         self.columns = columns;
@@ -773,49 +888,112 @@ impl Depo {
     /// zaten parmak izleriyle ayırır, burada da ayrılsalar tek bir hata satırlara bölünürdü.
     /// Eksik alt grupların mesajları bilinmez; onlar da taşma kümesinde kalır.
     pub fn ayrilanlar(&self, parmak_izleri: &[Option<ParmakIzi>]) -> Ayrilanlar {
+        // Çoğu konumu joker olan, içinde ERROR ya da üstü bulunan kümeler
+        let mut karma = vec![false; self.kumeler().len()];
+        for alt in &self.alt_gruplar {
+            if alt.seviye() >= Seviye::Error {
+                karma[alt.kume()] = true;
+            }
+        }
+        for (no, karma) in karma.iter_mut().enumerate() {
+            *karma = *karma && !self.tasma_kumesi(no) && self.kumeler()[no].is_loose();
+        }
         // (küme, maskeli mesaj, alt grup), sıralı: bir mesajın alt grupları yan yana
         let mut adaylar: Vec<(u32, u32, u32)> = self
             .alt_gruplar
             .iter()
             .zip(parmak_izleri)
             .enumerate()
-            .filter(|(_, (alt, iz))| !alt.eksik() && iz.is_none() && self.tasma_kumesi(alt.kume()))
+            .filter(|(_, (alt, iz))| {
+                !alt.eksik() && iz.is_none() && (karma[alt.kume()] || self.tasma_kumesi(alt.kume()))
+            })
             .map(|(no, (alt, _))| (alt.anahtar.kume, alt.anahtar.maskeli, numara(no)))
             .collect();
         if adaylar.is_empty() {
             return Ayrilanlar::default();
         }
         adaylar.sort_unstable();
+        let kumeler: Vec<TasmaKumesi<'_>> = adaylar
+            .chunk_by(|a, b| a.0 == b.0)
+            .flat_map(|kume| {
+                let mesajlar: Vec<&[(u32, u32, u32)]> = kume.chunk_by(|a, b| a.1 == b.1).collect();
+                if karma[kume[0].0 as usize] {
+                    return self.onemli_azinliklar(mesajlar);
+                }
+                let uyeler = self.uyeler(&mesajlar);
+                vec![TasmaKumesi {
+                    pay: yaprak_payi(self.alt_gruplar[kume[0].2 as usize].seviye()),
+                    ayrilan: drain::outliers(&uyeler),
+                    mesajlar,
+                    uyeler,
+                }]
+            })
+            .collect();
         let mut kumeleyici = self.kumeleyici.for_outliers();
         let mut yerler = HashMap::new();
-        let mut sira = 0;
-        for kume in adaylar.chunk_by(|a, b| a.0 == b.0) {
-            let mesajlar: Vec<&[(u32, u32, u32)]> = kume.chunk_by(|a, b| a.1 == b.1).collect();
-            let uyeler: Vec<drain::Member<'_>> = mesajlar
-                .iter()
-                .map(|gruplar| {
-                    let gruplari =
-                        || (gruplar.iter()).map(|&(.., no)| &self.alt_gruplar[no as usize]);
-                    drain::Member {
-                        message: &self.maskeliler[gruplar[0].1 as usize],
-                        count: gruplari().map(|alt| alt.adet).sum(),
-                        first: gruplari().map(|alt| alt.ilk_kayit).min().expect(KAYDI_VAR),
-                    }
-                })
-                .collect();
-            for uye in drain::outliers(&uyeler) {
-                let gruplar = mesajlar[uye];
-                let metin = &self.maskeliler[gruplar[0].1 as usize];
-                let seviye = self.alt_gruplar[gruplar[0].2 as usize].seviye();
-                let yeni = kumeleyici.add_as(sira, metin, yaprak_payi(seviye));
-                sira += 1;
-                yerler.extend(gruplar.iter().map(|&(.., no)| (no as usize, yeni)));
-            }
+        let acilan = yer_dagit(&kumeler, self.butce.kalan());
+        for (sira, (kume, uye)) in acilan.into_iter().enumerate() {
+            let TasmaKumesi { pay, mesajlar, .. } = &kumeler[kume];
+            let yeni = kumeleyici.add_as(sira, &self.maskeliler[mesajlar[uye][0].1 as usize], *pay);
+            yerler.extend(mesajlar[uye].iter().map(|&(.., no)| (no as usize, yeni)));
         }
         Ayrilanlar {
             kumeler: kumeleyici.clusters().to_vec(),
             yerler,
         }
+    }
+
+    fn uyeler(&self, mesajlar: &[&[(u32, u32, u32)]]) -> Vec<drain::Member<'_>> {
+        let uye = |gruplar: &&[(u32, u32, u32)]| {
+            let gruplari = || (gruplar.iter()).map(|&(.., no)| &self.alt_gruplar[no as usize]);
+            drain::Member {
+                message: &self.maskeliler[gruplar[0].1 as usize],
+                count: gruplari().map(|alt| alt.adet).sum(),
+                first: gruplari().map(|alt| alt.ilk_kayit).min().expect(KAYDI_VAR),
+            }
+        };
+        mesajlar.iter().map(uye).collect()
+    }
+
+    /// Çoğu konumu joker olan bir kümede (`Islem <*> <*> <*>`), kayıtların küçük bir kısmı ötekilerden
+    /// önemliyse onlar: 150 000 INFO'nun içindeki tek CRITICAL. Kümede kalsaydı satırın tamamı
+    /// CRITICAL görünür, hatanın kendisi görünmezdi.
+    ///
+    /// Aynı mesaj daha düşük bir seviyede de geçiyorsa ayrılmaz: aynı olayın iki seviyesidir.
+    fn onemli_azinliklar<'a>(
+        &'a self,
+        mut mesajlar: Vec<&'a [(u32, u32, u32)]>,
+    ) -> Vec<TasmaKumesi<'a>> {
+        let payi = |no: u32| yaprak_payi(self.alt_gruplar[no as usize].seviye()) as u8;
+        // Bir mesajın payı en düşük seviyesinindir
+        let pay_of = |mesaj: &[(u32, u32, u32)]| mesaj.iter().map(|&(.., no)| payi(no)).min();
+        let mut ayrilan = Vec::new();
+        for pay in [Share::Critical, Share::Error] {
+            let azinlik: Vec<_> = (mesajlar.iter().copied())
+                .filter(|mesaj| pay_of(mesaj) == Some(pay as u8))
+                .collect();
+            let uyeler = self.uyeler(&azinlik);
+            let kayit =
+                |uyeler: &[drain::Member<'_>]| uyeler.iter().map(|uye| uye.count).sum::<usize>();
+            // Azınlık kendinden önemlilere göre değil, önemsizlere göre azınlıktır
+            let mut hepsi = mesajlar.clone();
+            hepsi.retain(|mesaj| pay_of(mesaj) <= Some(pay as u8));
+            let hepsi = kayit(&self.uyeler(&hepsi));
+            if uyeler.is_empty()
+                || uyeler.len() > EN_COK_AZINLIK
+                || kayit(&uyeler) * AZINLIK > hepsi
+            {
+                continue;
+            }
+            mesajlar.retain(|mesaj| pay_of(mesaj) != Some(pay as u8));
+            ayrilan.push(TasmaKumesi {
+                pay,
+                ayrilan: (0..uyeler.len()).collect(),
+                mesajlar: azinlik,
+                uyeler,
+            });
+        }
+        ayrilan
     }
 
     /// Satır sayıları (okuma bitince).
@@ -834,7 +1012,15 @@ impl Depo {
     }
 
     /// Kayıtlar logdaki sırayla: (zaman, alt grup numarası). Zaman 1970'ten bu yana saniyedir.
-    pub fn kayitlar(&self) -> ColumnsIter<'_> {
+    #[cfg(test)]
+    pub fn kayitlar(&self) -> impl Iterator<Item = (i64, u32)> + '_ {
+        self.columns.records()
+    }
+
+    /// Kayıtlar logdaki sırayla; büyük bir logun ilk kısmından sonrası alt grup alt grup özetlenmiş
+    /// olabilir. Bir özetin kayıtları karşılaştırma noktasının aynı yanında ve aynı ani artış
+    /// dilimindedir (`columns::Slices`).
+    pub fn kayit_ozetleri(&self) -> impl Iterator<Item = Summary> + '_ {
         self.columns.iter()
     }
 
@@ -1004,7 +1190,7 @@ impl Depo {
         self.dilim_kapsami.unwrap_or_else(|| self.kayit_sayisi())
     }
 
-    /// Seyrek dizin: her `DIZIN_ARALIGI` kayıtta bir kaydın girdideki konumu.
+    /// Seyrek dizin: her `SeyrekDizin::aralik` kayıtta bir kaydın girdideki konumu.
     pub fn dizin(&self) -> &SeyrekDizin {
         &self.dizin
     }
@@ -1341,7 +1527,9 @@ pub fn metinden_ayarlarla(metin: &str, ayarlar: &drain::Settings) -> Depo {
 #[cfg(test)]
 mod testler {
     use super::*;
+    use crate::columns::{Sizes, Slices};
     use crate::filtre::Filtre;
+    use crate::okuyucu::DIZIN_ARALIGI;
 
     /// `DateTime` olarak: "2026-10-24 10:00:00"
     fn zaman(metin: &str) -> DateTime {
@@ -1961,8 +2149,9 @@ mod testler {
         );
         let istek = |sira: usize| OrnekIstegi {
             sira,
-            maskeli: &depo.maskeliler
-                [depo.alt_gruplar[depo.columns.iter().nth(sira).unwrap().1 as usize].maskeli()],
+            maskeli: &depo.maskeliler[depo.alt_gruplar
+                [depo.columns.iter().nth(sira).unwrap().subgroup as usize]
+                .maskeli()],
             seviye: Seviye::Error,
         };
         let bulunan = kaynak.mesajlar(&[istek(3), istek(4)]).unwrap();
@@ -2037,11 +2226,9 @@ mod testler {
         assert!(pencere.alt_gruplar().iter().all(AltGrup::ornek_kesin));
     }
 
-    #[test]
-    fn ikinci_turdan_sonra_alt_gruplarin_anahtarlari_tekildir() {
-        // Drain sıraya bağlıdır: aynı maskeli mesaj ilk turda iki kümeye düşebilir (arada
-        // kalıplar değişti). İkinci turda ikisi aynı kümeye düşerse iki alt grubun anahtarı
-        // aynı olur; alt gruplar o zaman birleştirilmelidir.
+    /// Kümeleri kayıtların sırasına bağlı loglar: kelimelerin bir kısmı birkaç, bir kısmı yüzlerce değer
+    /// alır. İkinci turda alt gruplar bölünür ve birleşir.
+    fn siraya_bagli_loglar(adet: usize) -> Vec<String> {
         let mut tohum: u64 = 0x1234_5678_9ABC_DEF1;
         let mut sayi = |ust: usize| {
             tohum ^= tohum >> 12;
@@ -2056,8 +2243,8 @@ mod testler {
                 .collect()
         };
         let kucuk = ["sepet", "ödeme", "kargo", "web"];
-        let mut birlesen = 0;
-        for deneme in 0..10 {
+        let mut loglar = Vec::new();
+        for _ in 0..adet {
             let uzunluk = 4 + sayi(3);
             let buyuk_konum: Vec<usize> = (1..uzunluk).filter(|_| sayi(2) == 0).collect();
             let ad_sayisi = 100 + sayi(300);
@@ -2081,6 +2268,18 @@ mod testler {
                     parcalar.join(" ")
                 ));
             }
+            loglar.push(metin);
+        }
+        loglar
+    }
+
+    #[test]
+    fn ikinci_turdan_sonra_alt_gruplarin_anahtarlari_tekildir() {
+        // Drain sıraya bağlıdır: aynı maskeli mesaj ilk turda iki kümeye düşebilir (arada
+        // kalıplar değişti). İkinci turda ikisi aynı kümeye düşerse iki alt grubun anahtarı
+        // aynı olur; alt gruplar o zaman birleştirilmelidir.
+        let mut birlesen = 0;
+        for (deneme, metin) in siraya_bagli_loglar(10).iter().enumerate() {
             let mut depo = Depo::new(DepoAyarlari::default());
             let sonuc = okuyucu::oku(metin.as_bytes(), &SatirBicimi::default(), &mut depo).unwrap();
             let ilk_tur = depo.alt_gruplar.len();
@@ -2592,5 +2791,247 @@ mod testler {
         for (no, alt) in depo.alt_gruplar().iter().enumerate() {
             assert_eq!(depo.alt_grup_sirasi.get(&alt.anahtar), Some(&numara(no)));
         }
+    }
+
+    /// Üyelerinin sayıları verilen bir taşma kümesi; hiçbir üyesi selden ayrılmamış.
+    fn tasma(pay: Share, sayilar: &[usize]) -> TasmaKumesi<'static> {
+        let uye = |(first, &count)| drain::Member {
+            message: "a b c",
+            count,
+            first,
+        };
+        TasmaKumesi {
+            pay,
+            mesajlar: Vec::new(),
+            uyeler: sayilar.iter().enumerate().map(uye).collect(),
+            ayrilan: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn satirlar_once_kritiklere_sonra_hatalara_dagitilir() {
+        let bol = usize::MAX;
+        let acilan = |kumeler: &[TasmaKumesi<'_>], butce| -> Vec<usize> {
+            let acilan = yer_dagit(kumeler, butce);
+            assert!(acilan.is_sorted(), "kümelerin ve ilk kayıtların sırasıyla");
+            let adedi = |no| acilan.iter().filter(|&&(kume, _)| kume == no).count();
+            (0..kumeler.len()).map(adedi).collect()
+        };
+
+        // Bir kümenin tekrar edenleri ve bir kez görülenleri ayrı ayrı açılır ya da açılmaz
+        let kritik = || {
+            tasma(
+                Share::Critical,
+                &[vec![2; 30_000], vec![1; 10_001]].concat(),
+            )
+        };
+        assert_eq!(acilan(&[kritik()], bol), [30_000]);
+        let hata = tasma(Share::Error, &[vec![1; 501], vec![7; 20_000]].concat());
+        assert_eq!(acilan(&[hata], bol), [20_000]);
+        let az = tasma(Share::Error, &[1; 500]);
+        assert_eq!(acilan(&[az], bol), [500]);
+
+        // Yer önce CRITICAL'ındır, aynı seviyede küçük grubun; sığmayan bir gruptan hiçbiri açılmaz
+        let kumeler = [
+            tasma(Share::Error, &[2; 20_001]),
+            tasma(Share::Critical, &[3; 25_000]),
+            tasma(Share::Critical, &[2; 5_000]),
+            tasma(Share::Error, &[2; 20_000]),
+        ];
+        assert_eq!(acilan(&kumeler, bol), [0, 25_000, 5_000, 20_000]);
+
+        // Uzun mesajların karşılaştırması iş sınırını aşar; sırası sonra gelen kısalar yine açılır
+        let uzun = ["kelime"; 350].join(" ");
+        let uzunlar = |adet| {
+            let mut kume = tasma(Share::Critical, &vec![2; adet]);
+            kume.uyeler.iter_mut().for_each(|uye| uye.message = &uzun);
+            kume
+        };
+        let kumeler = [uzunlar(12_000), tasma(Share::Error, &[2; 30_000])];
+        assert_eq!(acilan(&kumeler, bol), [0, 30_000]);
+        assert_eq!(acilan(&[uzunlar(10_000)], bol), [10_000]);
+
+        // Düşük seviyeler yer almaz; selden ayrılanlar yer de bellek de beklemez
+        let mut uyari = tasma(Share::Warning, &[1; 100]);
+        assert_eq!(acilan(&[uyari], bol), [0]);
+        uyari = tasma(Share::Warning, &[1; 100]);
+        uyari.ayrilan = vec![3, 8];
+        let pay = butce::ayrilan_payi("a b c");
+        let mut ayrilmis = tasma(Share::Critical, &[2; 10]);
+        ayrilmis.ayrilan = vec![0, 4];
+        // Bellekte on mesajlık yer: dördü ayrılanların, sekizlik grup altıya sığmaz
+        let kumeler = [uyari, ayrilmis, tasma(Share::Error, &[2; 6])];
+        assert_eq!(acilan(&kumeler, 10 * pay), [2, 2, 6]);
+        assert_eq!(acilan(&kumeler, 12 * pay), [2, 10, 0]);
+        assert_eq!(acilan(&kumeler, 0), [2, 2, 0]);
+
+        // Ama bütçe dolmuşken onların yeri de sınırlıdır: önce kritiklere, kümeleri bölünmeden
+        let uzun = "k".repeat(50_000);
+        let ayrilan = |pay| {
+            let mut kume = tasma(pay, &[1; 50]);
+            kume.uyeler.iter_mut().for_each(|uye| uye.message = &uzun);
+            kume.ayrilan = (0..50).collect();
+            kume
+        };
+        let kritik = || ayrilan(Share::Critical);
+        let kumeler = [ayrilan(Share::Error), kritik(), kritik()];
+        assert_eq!(acilan(&kumeler, 0), [0, 50, 0]);
+        assert_eq!(acilan(&kumeler, bol), [50, 50, 50]);
+    }
+
+    /// Birkaç yüz kayıttan sonra özetlemeye, birkaç bininde birleştirmeye başlayan sütunlar.
+    fn ozetli(every: Option<i64>, at: Option<crate::datetime::TimePoint>) -> DepoAyarlari {
+        DepoAyarlari {
+            sutunlar: Detail::Summaries(
+                Slices { every, at },
+                Sizes {
+                    chunk: 1_000,
+                    exact: 1,
+                    summaries: 3_000,
+                },
+            ),
+            ..DepoAyarlari::default()
+        }
+    }
+
+    /// Okunurken toplananlar özetlemeden etkilenmez; karşılaştırma ve ani artışlar da: özetler
+    /// sorulan sınırları aşmaz.
+    #[test]
+    fn ozetlenen_kayitlar_ayni_raporu_verir() {
+        use crate::ani_artis::AniArtislar;
+        use crate::datetime::TimePoint;
+        use crate::karsilastirma::Karsilastirma;
+        use crate::rapor::{RaporAyarlari, kaliplari_cikar};
+
+        let mut durum: u64 = 0x5DEE_CE66_D1CE_4E5B;
+        let mut sayi = |ust: i64| {
+            durum ^= durum << 13;
+            durum ^= durum >> 7;
+            durum ^= durum << 17;
+            (durum >> 16) as i64 % ust
+        };
+        let mut artis_sayisi = 0;
+        for deneme in 0..6 {
+            // İki günlük log: zamanlar ileri geri oynar, bir hata bir ara patlar
+            let mut metin = String::new();
+            let mut an = 1_792_800_000;
+            for sira in 0..6_000 {
+                an += sayi(60) - 1;
+                let zaman = DateTime::from_epoch_seconds(an - sayi(3) * sayi(40));
+                let kalip = match (3_000..3_080).contains(&sira) {
+                    true => 5,
+                    false => sayi(12),
+                };
+                let seviye = ["INFO", "WARNING", "ERROR"][kalip as usize % 3];
+                let ad = (0..=kalip).map(|i| format!("ad{} ", (b'a' + i as u8) as char));
+                metin.push_str(&format!(
+                    "[{zaman}] production.{seviye}: Olay {}{}\n",
+                    ad.collect::<String>(),
+                    sayi(1_000)
+                ));
+            }
+            let tam = Depo::doldur(DepoAyarlari::default(), metin.as_bytes()).unwrap();
+            assert!(!tam.kumeleyici.needs_second_pass());
+            let nokta = |metin| TimePoint::parse(metin).unwrap();
+            let tam_nokta = TimePoint::Full(DateTime::from_epoch_seconds(an - 40_000 - deneme));
+            for (dakika, at) in [
+                (1, nokta("03:20:10")),
+                (7, tam_nokta),
+                (60, nokta("23:59:59")),
+                (1_440, nokta("00:00")),
+            ] {
+                let ayarlar = ozetli(Some(i64::from(dakika) * 60), Some(at));
+                let ozet = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
+                // Dakikada iki kayıt özetlenmez, saatte yüz kayıt özetlenir
+                let ozetlendi = ozet.kayit_ozetleri().count() < 6_000;
+                assert!(ozetlendi || dakika < 60, "{dakika} dk");
+                assert_eq!(ozet.kayit_sayisi(), 6_000);
+                let raporu = |depo: &Depo| {
+                    let analiz = kaliplari_cikar(depo, &RaporAyarlari::default());
+                    let girdi = std::io::Cursor::new(metin.as_bytes());
+                    let dizin = depo.dizin().clone();
+                    let mut kaynak = okuyucu::YenidenOkuyucu::new(girdi, dizin, None, None);
+                    let ani = AniArtislar::hesapla(depo, &analiz, dakika, &mut kaynak).unwrap();
+                    (
+                        ani.artislar.len(),
+                        format!("{ani:?} {:?}", Karsilastirma::hesapla(depo, &analiz, at)),
+                    )
+                };
+                let (artis, beklenen) = raporu(&tam);
+                assert_eq!(raporu(&ozet).1, beklenen, "deneme {deneme}, {dakika} dk");
+                artis_sayisi += artis;
+            }
+        }
+        assert!(artis_sayisi > 0);
+    }
+
+    /// İkinci tur özetlenen kayıtlarda, kayıtları parçaların içinde yer değiştirmiş bir logun ikinci
+    /// turudur: özetler açılıp kayıtlar teker teker kümelenince aynı kümeler çıkar.
+    #[test]
+    fn ozetlenen_kayitlarin_ikinci_turu_kesin_bir_turdur() {
+        let (mut ikinci_turlu, mut ozetlenen, mut bolunen, mut eksik) = (0, 0, 0, 0);
+        let sinirsiz = (siraya_bagli_loglar(10).into_iter()).map(|metin| (metin, usize::MAX));
+        let sinirli = (0..6).map(|no| {
+            let metin = zorlu_log(0x9E37_79B9 + no * 7919, 1_500);
+            (metin, [20_000, 200_000, 600_000][no as usize % 3])
+        });
+        for (deneme, (metin, sinir)) in sinirsiz.chain(sinirli).enumerate() {
+            let oku = || {
+                let mut depo = Depo::new(DepoAyarlari {
+                    bellek_siniri: Some(sinir),
+                    ..DepoAyarlari::default()
+                });
+                let bicim = SatirBicimi::default();
+                let sonuc = okuyucu::oku(metin.as_bytes(), &bicim, &mut depo).unwrap();
+                (depo, sonuc)
+            };
+            let (mut ozet, sonuc) = oku();
+            // Dar bütçede yüzüncü değer saklanmayabilir
+            if !ozet.kumeleyici.needs_second_pass() {
+                continue;
+            }
+            ikinci_turlu += 1;
+            let (mut acik, _) = oku();
+            ozet.columns = ozet.columns.summarized_by([40, 300, 3_000][deneme % 3]);
+            ozetlenen += usize::from(ozet.columns.iter().any(|kayitlar| kayitlar.count > 1));
+            let mut sutunlar = RecordColumns::default();
+            for kayitlar in ozet.columns.iter() {
+                sutunlar.push(kayitlar.min_time, kayitlar.subgroup);
+                for _ in 1..kayitlar.count {
+                    sutunlar.push(kayitlar.max_time, kayitlar.subgroup);
+                }
+            }
+            acik.columns = sutunlar;
+            let onceki = ozet.alt_gruplar.len();
+            ozet.okuma_bitti(sonuc);
+            acik.okuma_bitti(sonuc);
+            bolunen += usize::from(ozet.alt_gruplar.len() != onceki);
+            eksik += ozet.eksikler().map_or(0, |eksik| eksik.degersiz);
+
+            let kumeler = |depo: &Depo| -> Vec<(String, usize)> {
+                let kumeler = depo.kumeler().iter();
+                kumeler.map(|kume| (kume.shown(), kume.count)).collect()
+            };
+            assert_eq!(kumeler(&ozet), kumeler(&acik), "deneme {deneme}");
+            let gruplar = |depo: &Depo| -> Vec<_> {
+                let gruplar = depo.alt_gruplar.iter();
+                gruplar
+                    .map(|alt| (alt.anahtar, alt.adet, alt.ilk, alt.son))
+                    .collect()
+            };
+            assert_eq!(gruplar(&ozet), gruplar(&acik), "deneme {deneme}");
+            let toplam: usize = ozet.alt_gruplar.iter().map(AltGrup::adet).sum();
+            assert_eq!(toplam, ozet.kayit_sayisi(), "deneme {deneme}");
+            // Sütunlar yeni numaralarla yazıldı: alt grupların sayıları onlardan da çıkar
+            let mut adetler = vec![0; ozet.alt_gruplar.len()];
+            for kayitlar in ozet.columns.iter() {
+                adetler[kayitlar.subgroup as usize] += kayitlar.count;
+            }
+            assert!(ozet.alt_gruplar.iter().map(|alt| alt.adet).eq(adetler));
+        }
+        assert!(
+            ikinci_turlu >= 8 && ozetlenen >= 6 && bolunen > 0 && eksik > 0,
+            "{ikinci_turlu} {ozetlenen} {bolunen} {eksik}"
+        );
     }
 }

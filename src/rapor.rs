@@ -1385,6 +1385,10 @@ pub fn guven_metni(guven: Guven) -> &'static str {
             "zayıf (yakın geçmişindeki düzeye yakın)",
             "weak (close to its recent level)",
         ),
+        Guven::Trafik => lang::pick(
+            "zayıf (trafikle birlikte artıyor)",
+            "weak (rises with the traffic)",
+        ),
         Guven::Yinelenen => lang::pick("zayıf (sık yineleniyor)", "weak (repeats often)"),
     }
 }
@@ -3775,6 +3779,100 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
             .collect()
     }
 
+    /// Yaprağın payından çok kritik hata da kendi satırını açar: payı INFO seli değil, kendileri
+    /// doldurmuştur. Bir kez görülenleri de.
+    #[test]
+    fn selden_sonra_gelen_kritik_hatalarin_hepsi_kendi_satirini_bulur() {
+        const NADIR: usize = 1_600;
+        let mut satirlar = ilgisiz_sel(3_000, "INFO");
+        for no in 0..NADIR {
+            let kelime = ilgisiz_kelime(1_000_000 + no);
+            let satir = format!(
+                "[2026-10-24 23:00:00] local.CRITICAL: nadir{kelime} b{kelime} c{kelime} d{kelime} e{kelime} f{kelime}\n"
+            );
+            satirlar.extend(vec![satir; 1 + no % 2]);
+        }
+        let metin = satirlar.concat();
+        let ozet = Ozet::metinden("ornek.log", &metin, &RaporAyarlari::default()).unwrap();
+        let bulunan = baslayanlar(&ozet, "nadir");
+        assert_eq!(bulunan.len(), NADIR);
+        assert_eq!(
+            bulunan.iter().map(|&(_, adet, _)| adet).sum::<usize>(),
+            NADIR + NADIR / 2
+        );
+        let toplam: usize = ozet.analiz.satirlar.iter().map(|satir| satir.adet).sum();
+        assert_eq!(toplam, satirlar.len());
+        // Selin kendisi karışık satırda kalır
+        assert_eq!(ozet.analiz.karisiklar().map(|k| k.satir), Some(1));
+
+        // Bellek bütçesi dolmuşsa yeni satır açılmaz: sınır aşılmaz, sayılar yine tamdır
+        let ayarlar = RaporAyarlari {
+            bellek_siniri: Some(400_000),
+            ..RaporAyarlari::default()
+        };
+        let dar = Ozet::metinden("ornek.log", &metin, &ayarlar).unwrap();
+        assert!(baslayanlar(&dar, "nadir").len() < NADIR);
+        let toplam: usize = dar.analiz.satirlar.iter().map(|satir| satir.adet).sum();
+        assert_eq!(toplam, satirlar.len());
+    }
+
+    /// Çoğu konumu joker olan bir kalıba düşen önemli hatalar kendi satırlarını açar; yoksa bütün satır
+    /// CRITICAL görünür, hatanın kendisi görünmezdi.
+    #[test]
+    fn gevsek_kalibin_onemli_azinligi_ayrilir() {
+        let satir = |seviye: &str, mesaj: &str| {
+            format!("[2026-10-24 23:00:00] local.{seviye}: Islem {mesaj}\n")
+        };
+        let olagan: String = (0..2_000)
+            .map(|no| {
+                let kelime = ilgisiz_kelime(no);
+                satir("INFO", &format!("a{kelime} b{kelime} c{kelime}"))
+            })
+            .collect();
+        let satirlari = |ek: &[String]| -> Vec<(String, usize, Seviye)> {
+            let metin = olagan.clone() + &ek.concat();
+            let ozet = Ozet::metinden("a.log", &metin, &RaporAyarlari::default()).unwrap();
+            (ozet.analiz.satirlar.iter())
+                .map(|satir| (satir.kalip.clone(), satir.adet, satir.seviye))
+                .collect()
+        };
+        let gevsek = |adet, seviye| ("Islem <*> <*> <*>".to_owned(), adet, seviye);
+        let diski = satir("CRITICAL", "disk doldu durdu");
+        let kuyrugu = satir("ERROR", "kuyruk doldu bekliyor");
+        assert_eq!(satirlari(&[]), [gevsek(2_000, Seviye::Info)]);
+        assert_eq!(
+            satirlari(&[diski.clone(), kuyrugu.clone(), kuyrugu]),
+            [
+                ("Islem disk doldu durdu".to_owned(), 1, Seviye::Critical),
+                ("Islem kuyruk doldu bekliyor".to_owned(), 2, Seviye::Error),
+                gevsek(2_000, Seviye::Info),
+            ]
+        );
+        // Aynı mesaj INFO olarak da yazılmış: aynı olaydır
+        let info = satir("INFO", "disk doldu durdu");
+        let birlikte = [gevsek(2_002, Seviye::Critical)];
+        assert_eq!(satirlari(&[diski.clone(), info]), birlikte);
+        // Kayıtların yirmide birinden çoğu: azınlık değil
+        let cok = vec![diski; 106];
+        assert_eq!(satirlari(&cok), [gevsek(2_106, Seviye::Critical)]);
+        // Yüzden çok farklı hali olan bir hata da değişken bir kalıptır
+        let farkli: Vec<String> = (0..101)
+            .map(|no| {
+                satir(
+                    "ERROR",
+                    &format!("disk {} doldu", ilgisiz_kelime(5_000 + no)),
+                )
+            })
+            .collect();
+        assert_eq!(satirlari(&farkli), [gevsek(2_101, Seviye::Error)]);
+
+        // Kendisinden önemli kayıtların içindeki bir hata ayrılmaz: satır onu zaten küçük göstermez
+        let kritik_sel =
+            olagan.replace("INFO", "CRITICAL") + &satir("ERROR", "kuyruk doldu bekliyor");
+        let ozet = Ozet::metinden("a.log", &kritik_sel, &RaporAyarlari::default()).unwrap();
+        assert_eq!(ozet.analiz.satirlar.len(), 1);
+    }
+
     #[test]
     fn ayni_seviyedeki_selde_nadir_hata_kendi_satirini_bulur() {
         // Yaprak nadir hatalar gelmeden dolar; hepsi iki kez görülür. 100'den fazladırlar: her
@@ -4006,6 +4104,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
                 maskeler: ayarlar.maskeler.clone(),
                 guvenli: ayarlar.guvenli,
                 bellek_siniri: ayarlar.bellek_siniri,
+                ..DepoAyarlari::default()
             };
             let mut depo = Depo::doldur(depo_ayarlari, log_metni.as_bytes()).unwrap();
             let mut kaynak = YenidenOkuyucu::new(

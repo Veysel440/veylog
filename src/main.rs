@@ -680,6 +680,14 @@ fn depo_ayarlari(
         maskeler: rapor.maskeler.clone(),
         guvenli: rapor.guvenli,
         bellek_siniri: rapor.bellek_siniri,
+        // Zamanları yalnızca karşılaştırma ve ani artışlar sorar, ikisi de belli sınırlarla
+        sutunlar: columns::Detail::Summaries(
+            columns::Slices {
+                every: rapor.ani_artis.map(|dakika| i64::from(dakika) * 60),
+                at: rapor.karsilastir,
+            },
+            columns::Sizes::default(),
+        ),
     })
 }
 

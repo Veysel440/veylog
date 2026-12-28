@@ -586,9 +586,34 @@ kullanılmaz. Bir taşma kümesinden en çok 1 000 mesaj ayrılır: önce çok g
 Ayrılanlar kendi aralarında yeniden kümelenir, bu kez değişken konum aranmadan: birbiriyle ilgisiz yüz hata her
 konumu değişken gösterir ve hepsi yeniden tek kalıpta birleşirdi.
 
+**Boş yerin dağıtılması.** Yaprağın payları (CRITICAL'a 1 000, ERROR'a 500 küme) okurken dağıtılır ve ne
+geleceği bilinmediği için küçüktür. Okuma bitince raporda ve [bellek bütçesinde](#bellek-sınırı) ne kadar yer
+kaldığı bellidir; o yer, taşan CRITICAL ve ERROR mesajlarına kendi satırlarını açar (`depo::yer_dagit`):
+
+- Bir taşma kümesinin **birden çok kez görülen** mesajları bir gruptur, **bir kez görülenleri** ayrı bir grup.
+- Bir grup ya bütünüyle açılır ya hiç. Sığmayan grup selin kendisidir; bir kısmını seçmek gelişigüzel satırlar
+  açardı.
+- Yer: tekrar edenlere rapor başına 50 000, bir kez görülenlere 10 000 satır, ikisi de bellek bütçesinde kalan
+  yer kadar. Önce CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
+- Açılan mesajlar birbirleriyle karşılaştırılır. Bu iş raporda en çok 40 milyar kelime çiftidir (birkaç saniye):
+  50 000 mesaj 16 kelimeye, 10 000 mesaj 400 kelimeye kadar açılır; daha uzunları karışık satırda kalır.
+- Bir kez görülen ERROR'lar bir kümede 500'ü geçerse açılmaz: her satırı başka olan bir ERROR seli, her
+  çalıştırmada yeni satırlar açıp `--hafiza`nın "ilk kez" listesini doldururdu.
+
 İstisnası olan kayıtlara bakılmaz; onları parmak izi zaten ayırır. Selin kelimeleriyle yazılmış ve bir kez
-görülmüş bir hatayı selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
+görülmüş bir hatayı büyük bir selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
 çizimde o ana kadar okunanla (süre sınırı varsa penceredekilerle) yeniden yapılır.
+
+#### Gevşek kalıptaki önemli hatalar
+
+Konumlarının yarısından çoğu joker olan bir kalıp (`Islem <*> <*> <*>`) birçok olayı toplayabilir. İçine tek bir
+CRITICAL düşerse satırın tamamı CRITICAL görünür: "150 001 kayıt, CRITICAL". Bu yüzden böyle bir kümede daha
+önemli olan azınlık okuma bitince kendi satırlarına çıkarılır (`Depo::onemli_azinliklar`): önce CRITICAL ve
+üstü, sonra ERROR. Şu durumlarda ayrılmaz:
+
+- Kendi seviyesindeki ve daha önemsiz kayıtların yirmide birinden çoğuysa: azınlık değildir.
+- Aynı mesaj daha düşük bir seviyede de yazılmışsa: aynı olaydır.
+- 100'den çok farklı mesajı varsa: kendisi de değişken bir kalıptır.
 
 ### Kategorik konumlar
 
@@ -1106,8 +1131,8 @@ Her kayıttan özet için gerekenler bir depoya alınır:
 | Alt gruplar: maskeli mesajı, Drain kümesi, istisnası (konumun gösterilen satırıyla) ve seviyesi aynı olan kayıtlar; her birinin kayıt sayısı, ilk kaydının mesajı, ilk ve son zamanı, en geç kaydının sırası | farklı alt grup başına | Kalıp tablosu |
 | Her farklı maskeli mesaj, bir kez; Drain'in o mesaj için son bulduğu küme | farklı mesaj başına | Drain |
 | Drain'in kalıpları: kümeyi açan maskeli mesajın metni (yukarıdakiyle paylaşılır) ve belirteçlerinin yerleri | kalıbın belirteci başına 8 bayt | Kalıp tablosu |
-| Kayıt sütunları: her kaydın zamanı ve alt grubu | kayıt başına 1–3 bayt | İkinci tur, karşılaştırma, ani artışlar |
-| Seyrek dizin: her 1024 kayıtta bir kaydın dosyadaki yeri | 1024 kayıtta 8 bayt | Bir kaydın mesajını yeniden okumak |
+| Kayıt sütunları: kayıtların zamanı ve alt grubu | kayıt başına 1–3 bayt, 64 MB'tan sonra özetlenir | İkinci tur, karşılaştırma, ani artışlar |
+| Seyrek dizin: her 1024 kayıtta bir (çok uzun loglarda daha seyrek) kaydın dosyadaki yeri | en fazla birkaç MB | Bir kaydın mesajını yeniden okumak |
 | Parmak izleri, proje kökleri, kökü bekleyen istisnalar | farklı istisna başına | Konum sütunu |
 | Farklı ham mesaj sayısı | en fazla 4–8 MB, sonra 64 KB | "45 farklı mesaj" |
 
@@ -1180,13 +1205,31 @@ Sütunlar 1 MB'lık parçalarda tutulur. Tek bir dizi dolunca iki katı büyükl
 kopyalanırdı ve kopyalama sürerken ikisi de bellekte olurdu. İkinci tur sütunları yeniden
 yazarken de okunan parçalar bırakılır.
 
+**Özetlenen kayıtlar.** Kayıt başına bir bayt da bir milyar kayıtta bir gigabayttır. İlk 64 parça (on
+milyonlarca kayıt, birkaç GB log) olduğu gibi durur. Ondan sonra dolan her parça alt grup başına tek bir
+özete çevrilir: kaç kayıt, ilki ve sonuncusu kaçıncı kayıt, en erken ve en geç zaman. Özetlerin toplamı 32
+MB'ı geçince komşu parçalar birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir özet
+kalır, alt grupların sayısını da [bellek sınırı](#bellek-sınırı) sınırlar.
+
+- **Sayılar, ilk ve son zamanlar** tamdır: bu özetler birleştirilirken hiçbir şey kaybetmez.
+- **Karşılaştırma ve ani artışlar** da birebir aynıdır. Kaydın noktanın hangi yanında, hangi dakikada olduğunu
+  sorarlar ve ikisi de okumadan önce bellidir: farklı yandaki kayıtlar tek özete girmez. Bu yüzden
+  `--ani-artis` ile özetler dolu dakika sayısıyla büyümeyi sürdürür.
+- **İkinci tur** kayıtların sırasını ister, özet ise sırayı yalnızca ilk kaydına kadar bilir. Parçadaki
+  kayıtlar kümeleri değiştirmiyorsa sonuç yine birebir aynıdır (bir mesajın tekrarı o zaman ilk kaydının
+  kümesine düşer). Değiştiriyorsa sonuç, kayıtları o parçanın içinde yer değiştirmiş bir logun kesin
+  sonucudur: toplamlar tam kalır, sınırdaki bir mesaj başka bir satırda sayılabilir.
+- **Canlı izleme** her kaydı saklar: kayan pencere herhangi bir saniyede başlayabilir.
+
 **Örneği yeniden okumak.** Bir ani artışın örneği, artışın ilk kaydının mesajıdır. O kayıt
 bir alt grubun ilk kaydıysa mesajı depodadır; değilse dosyadan yeniden okunur: seyrek
-dizindeki en yakın konuma atlanır, oradan en fazla 1024 kayıt okunur. Bulunan kaydın maskeli
-mesajı ve seviyesi depodakiyle karşılaştırılır. Dosya okunduktan sonra değiştiyse (ör. log
-döndürülürken `copytruncate` ile kesilip yeniden yazıldıysa) o sırada başka bir kayıt vardır;
-o kayıt örnek olmaz, yerine alt grubunun örneği (maskeli mesajı, seviyesi ve istisnası aynı
-ilk kaydın mesajı) yazılır ve bir uyarı çıkar.
+dizindeki en yakın konuma atlanır, oradan aranan kayda kadar okunur: en fazla 1024 kayıt.
+Dizin 65 536 konuma varınca aralık iki katına çıkar, konumların yarısı atılır; 870 milyon
+kayıtta aralık 16 384'tür. Bulunan kaydın maskeli mesajı ve seviyesi depodakiyle
+karşılaştırılır. Dosya okunduktan sonra değiştiyse (ör. log döndürülürken `copytruncate` ile
+kesilip yeniden yazıldıysa) o sırada başka bir kayıt vardır; o kayıt örnek olmaz, yerine alt
+grubunun örneği (maskeli mesajı, seviyesi ve istisnası aynı ilk kaydın mesajı) yazılır ve bir
+uyarı çıkar.
 
 Borudan gelen standart girdi yalnızca bir kez okunabildiği için `--ani-artis` verildiyse
 okunurken geçici bir dosyaya kopyalanır (dosyaya yönlendirilmiş standart girdi kopyalanmaz,
@@ -1280,7 +1323,8 @@ Hesap yaklaşıktır: gerçek bellek yedekle birlikte bu log türlerinde en çok
 her kaydı başka bir istisna olan ve kalıbı neredeyse bütünüyle jokerden oluşan bir logda ölçüldü:
 200 000 kayıtta 675 MB (Linux, `--format json --all`). O logda her istisna kendi satırını açar, satır
 da her joker için bir değer listesi tutar.
-Kayıt sütunları (kayıt başına 1–3 bayt) sınıra dahil değildir: atılsalardı sayılar yanlış olurdu.
+Kayıt sütunları sınıra dahil değildir: atılsalardı sayılar yanlış olurdu. Onların sınırı ayrıdır
+(yukarıda, "Özetlenen kayıtlar"): yaklaşık 100 MB.
 
 Dev satırlara ve kayıtlara karşı sınırlar:
 

@@ -324,8 +324,8 @@ veylog --bicim json --ani-artis 10 ornekler/laravel.log | jq '.spikes.rows[] | {
   kayıtların en yüksek seviyesi, ilk ve son kayıt, ilk kaydın mesajı (`sample`), zirve dilim
   ve puanı (`peak`). `confidence` artışın
   [etiketidir](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar): `strong` ya da `weak`.
-  `weak_reason` zayıf bir artışta `recent_level` (yakın geçmişindeki düzeye yakın) ya da `repeats`
-  (sık yineleniyor), güçlüde `null`'dır. Satırın kendi `level`, `first`, `last` ve `sample` alanları bütün
+  `weak_reason` zayıf bir artışta `recent_level` (yakın geçmişindeki düzeye yakın), `traffic`
+  (trafikle birlikte artıyor) ya da `repeats` (sık yineleniyor), güçlüde `null`'dır. Satırın kendi `level`, `first`, `last` ve `sample` alanları bütün
   kalıbındır; artışta yalnızca WARNING ve üstündeki kayıtlar sayıldığı için ikisi farklı
   olabilir.
 

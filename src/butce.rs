@@ -20,8 +20,8 @@
 //! olsun diye. Sabitler, raporun kurulması dahil gerçek bellekle karşılaştırılarak seçildi
 //! (`docs/nasil-calisir.md`, "Bellek sınırı").
 //!
-//! Kayıt sütunları bütçede değildir: kayıt başına 1–3 bayttır ve atılırlarsa sayılar yanlış
-//! olurdu.
+//! Kayıt sütunları bütçede değildir. Atılırlarsa sayılar yanlış olurdu; onların sınırı ayrıdır
+//! (`columns`): yaklaşık 100 MB, `--ani-artis` ile ve canlı izlemede daha çok.
 
 use crate::kayit::Seviye;
 
@@ -52,6 +52,11 @@ pub fn mesaj_payi(metin: &str) -> usize {
 /// Bir Drain kümesi: belirteçlerinin yerleri, yapraktaki izleri, rapordaki kalıbı ve örneği.
 pub fn kume_payi(metin: &str) -> usize {
     400 + 2 * metin.len() + 10 * metin.split_whitespace().count()
+}
+
+/// Taşma kümesinden ayrılan bir mesaj: kendi kümesi ve raporda kendi satırı.
+pub fn ayrilan_payi(metin: &str) -> usize {
+    400 + kume_payi(metin) + 2 * metin.len()
 }
 
 /// Bir istisna ya da taslağı; `boy` metinlerinin boyu.
@@ -88,6 +93,11 @@ impl Butce {
     pub fn sigar(&self, pay: usize, seviye: Seviye) -> bool {
         let yedek = self.sinir / YEDEK / 4 * yedek_payi(seviye);
         self.harcanan.saturating_add(pay) <= self.sinir.saturating_add(yedek)
+    }
+
+    /// Yedekle birlikte kalan yer.
+    pub fn kalan(&self) -> usize {
+        (self.sinir.saturating_add(self.sinir / YEDEK)).saturating_sub(self.harcanan)
     }
 
     pub fn harca(&mut self, pay: usize) {
