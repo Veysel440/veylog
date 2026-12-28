@@ -84,6 +84,17 @@
 //!   okunduğu için böyle bir kaydın istisnası bir taslak olarak saklanır (`IstisnaTaslagi`);
 //!   parmak izi, logun bütün kökleri bilinince çıkarılır.
 //!
+//! Sınıf ve konum iki durumda yetmez; kimliğe birer şey daha katılır:
+//!
+//! - **HTTP durumu.** `HTTP request returned status code 404` ile `500` aynı sınıftan, aynı yerden
+//!   gelir ve sayılar maskelendiği için aynı kalıptadır; ama biri eksik bir kayıt, öteki çökmüş bir
+//!   servistir. İstisnanın kodu bir HTTP hatasıysa (400–599) kimliğe katılır. Başka kodlar
+//!   katılmaz: bir uygulama koda sipariş numarası da yazabilir.
+//! - **Konu.** Hatanın uygulama kodunda yeri yoksa mesajdaki ilk sınıf adı: `App\Jobs\FaturaGonder has
+//!   been attempted too many times.` Kuyruk hataları hep vendor içinde oluşur; konu olmasa bütün
+//!   işlerinki tek satırda toplanırdı. Yığın izi yazmayan JSON'da `No query results for model
+//!   [App\Models\Siparis]` de böyledir.
+//!
 //! Derlenmiş şablonlar uygulama kodu sayılmaz. Şablondaki sıradan bir hata `ViewException` olarak
 //! loglanır; derlenmiş şablonda kalan hatalar yalnızca ölümcül hatalardır (`Maximum execution
 //! time of 30 seconds exceeded`) ve yerleri rastgeledir: süre o an nerede dolduysa.
@@ -334,6 +345,11 @@ pub struct ParmakIzi {
     sinif: String,
     /// Uygulama kodundaki ilk satır. Hata tamamen vendor içinde oluştuysa None.
     konum: Option<Yer>,
+    /// İstisnanın kodu bir HTTP hatasıysa o: 404.
+    http_durumu: Option<u16>,
+    /// Konum yoksa mesajdaki ilk sınıf adı (`konuyu_bul`). Gösterilmez: kalıpta ya da değerlerinde
+    /// zaten yazar.
+    konu: Option<String>,
 }
 
 impl ParmakIzi {
@@ -377,9 +393,36 @@ impl ParmakIzi {
         self.konum.as_ref().map(ToString::to_string)
     }
 
+    /// İstisnanın kodu bir HTTP hatasıysa o.
+    pub fn http_durumu(&self) -> Option<u16> {
+        self.http_durumu
+    }
+
+    /// Gösterilen sınıf: `QueryException`, HTTP hatasıysa durumuyla: `RequestException 404`.
+    pub fn sinif_metni(&self) -> String {
+        match self.http_durumu {
+            Some(durum) => format!("{} {durum}", self.kisa_sinif()),
+            None => self.kisa_sinif().to_owned(),
+        }
+    }
+
+    /// Aynısı sınıfın tam adıyla: `Illuminate\Http\Client\RequestException 404`.
+    pub fn tam_sinif_metni(&self) -> String {
+        match self.http_durumu {
+            Some(durum) => format!("{} {durum}", self.sinif),
+            None => self.sinif.clone(),
+        }
+    }
+
+    /// Konumu olmayan bir hatanın konusunu mesajından bulur.
+    pub fn konuyu_bul(&mut self, mesaj: &str) {
+        if self.konum.is_none() {
+            self.konu = ad_alanli_sinif(mesaj).map(str::to_owned);
+        }
+    }
+
     /// Konumun kimliğe katılan parçaları: dosya, sınıfsız fonksiyon adı ve (konum satırla
-    /// belirleniyorsa) satır. İki parmak izi, sınıfları ve bu parçaları aynıysa eşittir. Hafıza
-    /// bunları saklar.
+    /// belirleniyorsa) satır. Hafıza bunları saklar; HTTP durumunu ve konuyu saklamaz.
     pub fn kimlik_yeri(&self) -> Option<(&str, Option<&str>, Option<u32>)> {
         let konum = self.konum.as_ref()?;
         Some((&konum.dosya, konum.uye.as_deref(), konum.kimlik_satiri))
@@ -403,7 +446,7 @@ impl ParmakIzi {
 /// Güvenli rapor (`--guvenli`) için parmak izlerinin adları yerine numaralar: `<CLASS-1>`,
 /// `<FILE-1>`. Hangi kayıtların aynı sınıftan ve aynı yerden olduğu kalır, adları kalmaz; her
 /// uygulamada aynı olan sınıflar (`safe::is_common_class`) adlarıyla yazılır. Eşit parmak izleri
-/// eşit, farklıları farklı kalır.
+/// eşit kalır; yalnızca HTTP durumu ya da konusu farklı olanlar da eşit olur.
 #[derive(Debug, Default)]
 pub struct Adsizlastirici {
     siniflar: HashMap<String, usize>,
@@ -432,7 +475,14 @@ impl Adsizlastirici {
                 satir: Gosterilen(None),
             }
         });
-        ParmakIzi { sinif, konum }
+        ParmakIzi {
+            sinif,
+            konum,
+            // Kod da konu da logun bir değeridir: rapor onlara göre değişirse gizlenen metinden
+            // bağımsız olmaz (`safe`, 3. teorem)
+            http_durumu: None,
+            konu: None,
+        }
     }
 }
 
@@ -440,7 +490,7 @@ impl Adsizlastirici {
 impl fmt::Display for ParmakIzi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.konum {
-            Some(konum) => write!(f, "{konum} ({})", self.kisa_sinif()),
+            Some(konum) => write!(f, "{konum} ({})", self.sinif_metni()),
             None => write!(
                 f,
                 "{} ({})",
@@ -448,7 +498,7 @@ impl fmt::Display for ParmakIzi {
                     "uygulama kodunda bulunamadı",
                     "not found in application code"
                 ),
-                self.kisa_sinif()
+                self.sinif_metni()
             ),
         }
     }
@@ -463,6 +513,7 @@ pub struct Istisna<'k> {
     adaylar: Vec<Aday<'k>>,
     /// İstisna bir view hatasıysa şablonun yolu.
     sablon: Option<Cow<'k, str>>,
+    http_durumu: Option<u16>,
 }
 
 impl<'k> Istisna<'k> {
@@ -491,8 +542,8 @@ impl<'k> Istisna<'k> {
         // 1. İstisna başlığı: "[object] (Sınıf(code: 0): mesaj at /yol/Dosya.php:88)"
         //    `find_map` yineleyiciyi tüketmez, ödünç alır (`&mut`): bulduğu satırda durur,
         //    kalan satırlar aşağıdaki döngüye kalır.
-        let (sinif, mut baslik_sonu) =
-            satirlar.find_map(|satir| sinif_bul(satir).map(|sinif| (sinif, satir)))?;
+        let ((sinif, kod), mut baslik_sonu) =
+            satirlar.find_map(|satir| sinif_bul(satir).map(|bulunan| (bulunan, satir)))?;
 
         // 2. Başlık "[stacktrace]" satırına kadar sürer: istisna mesajı da çok satırlı
         //    olabilir ve fırlatıldığı yer başlığın son satırının sonundadır. Ardından yığın
@@ -527,6 +578,7 @@ impl<'k> Istisna<'k> {
             sinif,
             adaylar: adaylari_kur(firlatildigi_yer(baslik_sonu), &cerceveler, true),
             sablon,
+            http_durumu: http_hatasi(kod),
         })
     }
 
@@ -564,10 +616,16 @@ impl<'k> Istisna<'k> {
             .filter(|_| view_hatasi_mi(&sinif))
             .map(metni_coz);
 
+        let http_durumu = match istisna.alan("code") {
+            Some(Deger::Sayi(kod)) => http_hatasi(kod),
+            _ => None,
+        };
+
         Some(Istisna {
             sinif,
             adaylar,
             sablon,
+            http_durumu,
         })
     }
 
@@ -590,6 +648,8 @@ impl<'k> Istisna<'k> {
             sinif: Cow::Borrowed(metin.sinif),
             adaylar: adaylari_kur(Some(firlatildigi), &cerceveler, false),
             sablon,
+            // PHP'nin istisna metninde kod yazmaz
+            http_durumu: None,
         }
     }
 
@@ -661,6 +721,8 @@ impl<'k> Istisna<'k> {
         ParmakIzi {
             sinif: self.sinif.to_string(),
             konum,
+            http_durumu: self.http_durumu,
+            konu: None,
         }
     }
 
@@ -679,6 +741,7 @@ impl<'k> Istisna<'k> {
                 })
                 .collect(),
             sablon: self.sablon.as_deref().map(str::to_owned),
+            http_durumu: self.http_durumu,
         }
     }
 }
@@ -691,6 +754,7 @@ pub struct IstisnaTaslagi {
     sinif: String,
     adaylar: Vec<TaslakAdayi>,
     sablon: Option<String>,
+    http_durumu: Option<u16>,
 }
 
 /// Taslaktaki bir aday: `Aday`ın satırlardan bağımsız kopyası.
@@ -729,6 +793,7 @@ impl IstisnaTaslagi {
                 })
                 .collect(),
             sablon: self.sablon.as_deref().map(Cow::Borrowed),
+            http_durumu: self.http_durumu,
         }
     }
 }
@@ -958,13 +1023,36 @@ fn sablon_yolu(metin: &str) -> Option<&str> {
     (!yol.contains("(View: ")).then_some(yol)
 }
 
-/// İstisna başlığından sınıf adını alır, logda yazıldığı gibi (kaçışlı):
-/// `{"exception":"[object] (ErrorException(code: 0): ...` → `ErrorException`
-fn sinif_bul(satir: &str) -> Option<&str> {
+/// İstisna başlığından sınıf adını ve kodunu alır, logda yazıldığı gibi (kaçışlı):
+/// `{"exception":"[object] (ErrorException(code: 0): ...` → `ErrorException`, `0`
+fn sinif_bul(satir: &str) -> Option<(&str, &str)> {
     // İstisnası olmayan her kaydın her satırına bakılır
     let (_, sonrasi) = bol(satir, "[object] (")?;
-    let (sinif, _) = bol(sonrasi, "(code: ")?;
-    sinif_gecerli(sinif).then_some(sinif)
+    let (sinif, kalan) = bol(sonrasi, "(code: ")?;
+    let kod = kalan.split_once(')').map_or("", |(kod, _)| kod);
+    sinif_gecerli(sinif).then_some((sinif, kod))
+}
+
+/// Kod bir HTTP hatasının durumuysa (400–599) o: `404`. SQLSTATE (`23000`, `42S02`), MySQL'in
+/// numaraları (`2002`) ve olağan `0` değildir.
+fn http_hatasi(kod: &str) -> Option<u16> {
+    if kod.len() != 3 {
+        return None;
+    }
+    kod.parse().ok().filter(|durum| (400..600).contains(durum))
+}
+
+/// Mesajdaki ad alanlı ilk sınıf: `No query results for model [App\Models\Siparis] 5` →
+/// `App\Models\Siparis`. Her parçası bir harfle ya da `_` ile, ilki büyük harfle başlar; bir Windows
+/// yolu (`C:\Users\...`) sınıf değildir.
+fn ad_alanli_sinif(mesaj: &str) -> Option<&str> {
+    let disinda = |harf: char| !(harf.is_alphanumeric() || matches!(harf, '_' | '\\'));
+    mesaj.split(disinda).find(|ad| {
+        ad.contains('\\')
+            && ad.starts_with(|harf: char| harf.is_ascii_uppercase())
+            && (ad.split('\\'))
+                .all(|parca| parca.starts_with(|harf: char| harf.is_alphabetic() || harf == '_'))
+    })
 }
 
 /// PHP sınıf adı harf, rakam, _ ve ad alanı ayracı \ içerir; anonim sınıflar
@@ -1701,11 +1789,62 @@ mod testler {
     }
 
     #[test]
+    fn yalnizca_http_hatalarinin_kodu_kimlige_katilir() {
+        for (kod, durum) in [("404", Some(404)), ("599", Some(599)), ("400", Some(400))] {
+            assert_eq!(http_hatasi(kod), durum);
+        }
+        for kod in [
+            "0", "200", "399", "600", "2002", "23000", "42S02", "", "4e2", "+40",
+        ] {
+            assert_eq!(http_hatasi(kod), None, "{kod}");
+        }
+        let kayit = |kod: &str| {
+            format!(
+                r#"[2026-10-24 10:00:00] local.ERROR: x {{"exception":"[object] (Illuminate\Http\Client\RequestException(code: {kod}): x at /var/www/app/vendor/a/B.php:9)
+[stacktrace]
+#0 /var/www/app/app/Odeme.php(12): B->c()
+#1 {{main}}
+"}}"#
+            )
+        };
+        let [yok, hata, siparis] = ["404", "500", "1042"].map(|kod| iz(&kayit(kod)).unwrap());
+        assert_ne!(yok, hata);
+        assert_eq!(yok.konum(), hata.konum());
+        assert_eq!(yok.to_string(), "app/Odeme.php:12 (RequestException 404)");
+        assert_eq!(siparis.to_string(), "app/Odeme.php:12 (RequestException)");
+    }
+
+    #[test]
+    fn konusu_mesajdaki_ilk_sinif_adidir() {
+        for (mesaj, sinif) in [
+            (
+                r"App\Jobs\FaturaGonder has been attempted too many times.",
+                Some(r"App\Jobs\FaturaGonder"),
+            ),
+            (
+                r"No query results for model [App\Models\Siparis] <NUM>",
+                Some(r"App\Models\Siparis"),
+            ),
+            (r"C:\Users\Ali\kod.php yok", None),
+            (r"App\ ve \Kod", None),
+            (r"satir\n sonu", None),
+            ("CSRF token mismatch.", None),
+        ] {
+            assert_eq!(ad_alanli_sinif(mesaj), sinif, "{mesaj}");
+        }
+        // Konumu bilinen bir hatanın konusuna bakılmaz: yeri onu zaten ayırır
+        let mut yerli = iz(VENDORDA_FIRLATILAN).unwrap();
+        let once = yerli.clone();
+        yerli.konuyu_bul(r"App\Jobs\FaturaGonder has timed out.");
+        assert_eq!(yerli, once);
+    }
+
+    #[test]
     fn istisna_olmayan_object_ifadesi_sinif_sayilmaz() {
         assert_eq!(sinif_bul("[object] (Monolog bir şey yazdı(code: 1)"), None);
         assert_eq!(
             sinif_bul(r#"{"exception":"[object] (class@anonymous(code: 0): x"#),
-            Some("class@anonymous")
+            Some(("class@anonymous", "0"))
         );
     }
 
@@ -2217,6 +2356,7 @@ mod testler {
                 metot: None,
             }],
             sablon: None,
+            http_durumu: None,
         };
         let kokler = |kokler: &[&str]| -> BTreeSet<String> {
             kokler.iter().map(|kok| kok.to_string()).collect()

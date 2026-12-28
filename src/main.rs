@@ -25,6 +25,8 @@ mod karsilastirma;
 mod kayit;
 mod komut_satiri;
 mod lang;
+#[cfg(test)]
+mod laravel_lab;
 mod markdown;
 mod mask;
 mod metin;

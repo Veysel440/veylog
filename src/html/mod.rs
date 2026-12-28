@@ -775,7 +775,7 @@ fn write_memory(
     scale: &Scale,
 ) -> io::Result<()> {
     let groups = &ozet.analiz.satirlar;
-    let title = memory.basligi(source_name(&memory.dosya), groups.len());
+    let title = memory.basligi(source_name(&memory.dosya));
     writeln!(
         cikti,
         "<section class=\"section\" id=\"memory\" aria-labelledby=\"memory-title\">\n<h2 id=\"memory-title\">{}</h2>",
@@ -904,7 +904,7 @@ fn write_cells(
             cikti,
             "<dt>{}</dt><dd class=\"find\">{}</dd>",
             text(pick("İstisna", "Exception")),
-            breakable(&fingerprint.sinif())
+            breakable(&fingerprint.tam_sinif_metni())
         )?;
     }
     write!(cikti, "<dt>{}</dt>", text(pick("Dosya", "File")))?;
@@ -952,7 +952,7 @@ fn write_cells(
         None => write!(cikti, "<p class=\"place none\">{}</p>", text(no_place))?,
     }
     if let Some(fingerprint) = fingerprint {
-        let class = fingerprint.sinif();
+        let class = fingerprint.tam_sinif_metni();
         let name = class.rsplit('\\').next().unwrap_or(&class);
         write!(cikti, "<p class=\"kind\">{}</p>", untrusted(name))?;
     }

@@ -66,6 +66,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- HTTP errors with different status codes, and failures of different queue jobs, have rows of their own.
+  `HTTP request returned status code 404` and `500` from the same place used to share one, and so did
+  every job's `has been attempted too many times`. The status is written next to the class:
+  `RequestException 404`; JSON has `http_status` in `exception` only then. A pattern with several
+  statuses can now have several rows, which `--compare` and `--top` count apart. A `--safe` report
+  has neither: both are values of the log.
 - Memory no longer grows with the number of records. After the first tens of millions the records are
   kept as summaries, one for each group: how many, the first, the earliest and the latest.
   All counts and times, `--compare` and `--spikes` give the same numbers as before. Only when a log is
