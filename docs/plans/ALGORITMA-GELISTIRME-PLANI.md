@@ -29,6 +29,17 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 
 ## Kaldığımız yer (28 Aralık 2026)
 
+**PR 28–35 main'e birleştirildi (`a548d33`); CI'ın beş işi de geçti.** Aşağıdaki tablo birleştirmeden önceki sıradır.
+
+**Açık soru: 100 GB'ta yavaşlama.** Üç koşuda da yeni sürüm yavaş: +%1,9 (yalnız PR 29), +%4,1 ve +%9,7 (birleşik,
+`hacim-100-202612281936-968900`, EPYC 9V45: 629 → 690 sn, işlemci +%12,1). 10 GB'ta sekiz dizilişle +%0,7.
+
+- Tek tekrarlı koşularda `main` hep önce, yeni sürüm hep sonra çalışır; makinenin zamanla yavaşlaması farka karışabilir.
+  Sırası ters koşu: `hacim-100-202612282004-8dfe39` ("test" eski `28a3807`, "taban" yeni `a548d33`).
+- Kayıt sütunları tek başına, yerelde, 300 milyon kayıt: özetleme yazarken kayıt başına ~11 ns pahalı, sonda okurken ~11 ns
+  ucuz. 100 GB'ta en çok ~10 sn eder; görülen fark 19–61 sn.
+- Yeni sürüm ters sırada da yavaşsa neden bulunup düzeltilecek; değilse ölçüm betiği düzeltilecek. Son rapor bundan sonra.
+
 | PR | Dal | Not |
 |---|---|---|
 | 28 | `test/diger-siniri` | Test altyapısı |
@@ -41,9 +52,6 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 | 35 | `test/uzun-sureli-kararlilik` | 28'in üstünde; önce 28 |
 | yok | `feat/anlamsal-kodlar` | Kapalı deneysel özellik; PR açılmayacak, kanıt yetmedi |
 | yok | `test/birlesik` | Deneme: 29–33 birlikte. Bütün testler geçti |
-
-Birleştirme kullanıcının onayını bekler. 29 ile 30 `src/depo.rs`'te yalnızca testlerde, 29 ile `istisna-ayrimi`
-CHANGELOG'da çakışır; ikisinin çözümü `test/birlesik` dalındadır.
 
 Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uzun-sureli-kararlilik` dalında):
 
