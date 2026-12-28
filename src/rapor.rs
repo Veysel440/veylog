@@ -3783,6 +3783,43 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
             .collect()
     }
 
+    /// Yaprağın payından çok kritik hata da kendi satırını açar: payı INFO seli değil, kendileri
+    /// doldurmuştur. Bir kez görülenleri de.
+    #[test]
+    fn selden_sonra_gelen_kritik_hatalarin_hepsi_kendi_satirini_bulur() {
+        const NADIR: usize = 1_600;
+        let mut satirlar = ilgisiz_sel(3_000, "INFO");
+        for no in 0..NADIR {
+            let kelime = ilgisiz_kelime(1_000_000 + no);
+            let satir = format!(
+                "[2026-10-24 23:00:00] local.CRITICAL: nadir{kelime} b{kelime} c{kelime} d{kelime} e{kelime} f{kelime}\n"
+            );
+            satirlar.extend(vec![satir; 1 + no % 2]);
+        }
+        let metin = satirlar.concat();
+        let ozet = Ozet::metinden("ornek.log", &metin, &RaporAyarlari::default()).unwrap();
+        let bulunan = baslayanlar(&ozet, "nadir");
+        assert_eq!(bulunan.len(), NADIR);
+        assert_eq!(
+            bulunan.iter().map(|&(_, adet, _)| adet).sum::<usize>(),
+            NADIR + NADIR / 2
+        );
+        let toplam: usize = ozet.analiz.satirlar.iter().map(|satir| satir.adet).sum();
+        assert_eq!(toplam, satirlar.len());
+        // Selin kendisi karışık satırda kalır
+        assert_eq!(ozet.analiz.karisiklar().map(|k| k.satir), Some(1));
+
+        // Bellek bütçesi dolmuşsa yeni satır açılmaz: sınır aşılmaz, sayılar yine tamdır
+        let ayarlar = RaporAyarlari {
+            bellek_siniri: Some(400_000),
+            ..RaporAyarlari::default()
+        };
+        let dar = Ozet::metinden("ornek.log", &metin, &ayarlar).unwrap();
+        assert!(baslayanlar(&dar, "nadir").len() < NADIR);
+        let toplam: usize = dar.analiz.satirlar.iter().map(|satir| satir.adet).sum();
+        assert_eq!(toplam, satirlar.len());
+    }
+
     #[test]
     fn ayni_seviyedeki_selde_nadir_hata_kendi_satirini_bulur() {
         // Yaprak nadir hatalar gelmeden dolar; hepsi iki kez görülür. 100'den fazladırlar: her
