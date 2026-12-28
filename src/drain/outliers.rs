@@ -99,37 +99,52 @@ impl TokenCounts {
             .saturating_mul(4)
             .min(MOST_SLOTS)
             .next_power_of_two();
-        let mut counts = TokenCounts(vec![0; slots]);
+        let mut counts = vec![0_u8; slots];
         for member in members {
-            for (position, token) in member.message.split_whitespace().enumerate() {
-                let slot = counts.slot(position, token);
-                counts.0[slot] = counts.0[slot].saturating_add(1);
+            for hash in token_hashes(member.message) {
+                let count = &mut counts[slot(hash, slots)];
+                *count = count.saturating_add(1);
             }
         }
-        counts
-    }
-
-    fn slot(&self, position: usize, token: &str) -> usize {
-        const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
-        let mut hash = (position as u64 + 1).wrapping_mul(FACTOR) ^ token.len() as u64;
-        for chunk in token.as_bytes().chunks(8) {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            hash = (hash.rotate_left(23) ^ u64::from_le_bytes(word)).wrapping_mul(FACTOR);
-        }
-        // The high bits are the well mixed ones; the number of slots is a power of two
-        (hash >> 40) as usize & (self.0.len() - 1)
+        TokenCounts(counts)
     }
 
     /// Are more than half of the message's tokens rare?
     fn is_foreign(&self, message: &str) -> bool {
         let (mut tokens, mut rare) = (0, 0);
-        for (position, token) in message.split_whitespace().enumerate() {
+        for hash in token_hashes(message) {
             tokens += 1;
-            rare += usize::from(self.0[self.slot(position, token)] <= RARE);
+            rare += usize::from(self.0[slot(hash, self.0.len())] <= RARE);
         }
         2 * rare > tokens
     }
+}
+
+/// The slot of a hash; the number of slots is a power of two.
+fn slot(hash: u64, slots: usize) -> usize {
+    // The high bits are the well mixed ones
+    (hash >> 40) as usize & (slots - 1)
+}
+
+/// A hash of each token and its position. The message is read once, byte by byte: a flood has
+/// hundreds of thousands of them. Tokens are split at ASCII whitespace; a message with other
+/// whitespace has fewer of them here than in the tree, which changes nothing but how it is weighed.
+fn token_hashes(message: &str) -> impl Iterator<Item = u64> {
+    const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut bytes = message.bytes();
+    let mut position = 0_u64;
+    std::iter::from_fn(move || {
+        let mut byte = bytes.find(|byte| !byte.is_ascii_whitespace())?;
+        position += 1;
+        let mut hash = position.wrapping_mul(FACTOR);
+        loop {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(FACTOR);
+            match bytes.next() {
+                Some(next) if !next.is_ascii_whitespace() => byte = next,
+                _ => return Some(hash),
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -239,6 +254,20 @@ mod tests {
         assert_eq!(expected, [3, 1_000]);
         members.reverse();
         assert_eq!(firsts(&members), expected);
+    }
+
+    #[test]
+    fn a_hash_stands_for_a_token_at_its_position() {
+        let hashes = |message: &str| token_hashes(message).collect::<Vec<u64>>();
+        assert_eq!(hashes("disk  is\tfull "), hashes("disk is full"));
+        assert_eq!(hashes(" ödeme alındı").len(), 2);
+        assert!(hashes("").is_empty() && hashes("  ").is_empty());
+        // Nearly every token of a flood has its own slot
+        let slots: std::collections::HashSet<usize> = (0..1_000)
+            .flat_map(|i| hashes(&format!("a{i} {i} a{i} {i}")))
+            .map(|hash| slot(hash, 1 << 20))
+            .collect();
+        assert!(slots.len() > 3_950, "{}", slots.len());
     }
 
     #[test]
