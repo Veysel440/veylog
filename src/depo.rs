@@ -64,6 +64,7 @@ use crate::parmak_izi::{
     Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi,
 };
 use crate::satir_bicimi::SatirBicimi;
+use crate::tanik::Taniklar;
 
 /// Bellek sınırından sonra hiçbir yere sığmayan kayıtların mesajı.
 pub const DIGER: &str = "<OTHER>";
@@ -267,6 +268,8 @@ pub struct Depo {
     alt_grup_sirasi: HashMap<AltGrupAnahtari, u32>,
     butce: Butce,
     eksikler: EksikKayitlar,
+    /// `DIGER` satırındaki mesaj türlerinden izlenenler.
+    taniklar: Taniklar,
     /// Sınırdan sonra farklı maskeli mesajların sayısı: hepsi `maskeliler`de değildir.
     maskeli_sayaci: Option<DistinctCounter>,
     /// Sınırdan sonra: Drain kümesi → saklanan bir mesajı. İkinci turdan sonra yeniden kurulur.
@@ -322,7 +325,7 @@ impl KayitAlici for Depo {
                 if !self.maskeli_sirasi.contains_key(&*maskeli) {
                     self.maskeli_say(&maskeli);
                 }
-                self.digerine_yaz(kayit, sira, zaman)
+                self.digerine_yaz(kayit, &maskeli, sira, zaman)
             });
         self.columns.push(zaman.epoch_seconds(), no);
         if self.yeni_girdi || sira.is_multiple_of(DIZIN_ARALIGI) {
@@ -422,6 +425,7 @@ impl Depo {
             alt_grup_sirasi: HashMap::new(),
             butce: Butce::new(ayarlar.bellek_siniri.unwrap_or(BELLEK_SINIRI)),
             eksikler: EksikKayitlar::default(),
+            taniklar: Taniklar::default(),
             maskeli_sayaci: None,
             kume_uyesi: None,
         }
@@ -543,6 +547,7 @@ impl Depo {
             };
             columns.push(saniye, no);
         }
+        let taniklar = self.taniklar.pencere(&filtre);
         let depo = Depo {
             maskeleyici: self.maskeleyici.clone(),
             kumeleyici: self.kumeleyici.clusters_only(),
@@ -575,6 +580,7 @@ impl Depo {
             alt_grup_sirasi: HashMap::new(),
             butce: self.butce,
             eksikler: self.eksikler,
+            taniklar,
             maskeli_sayaci: self.maskeli_sayaci.clone(),
             kume_uyesi: None,
         };
@@ -861,6 +867,11 @@ impl Depo {
         (self.eksikler != EksikKayitlar::default()).then_some(self.eksikler)
     }
 
+    /// `DIGER` satırındaki mesaj türlerinden izlenenler; satır yoksa boş.
+    pub fn taniklar(&self) -> &Taniklar {
+        &self.taniklar
+    }
+
     /// Numarası verilen maskeli mesaj (`AltGrup::maskeli`).
     pub fn maskeli_mesaj(&self, no: usize) -> &str {
         &self.maskeliler[no]
@@ -1062,8 +1073,21 @@ impl Depo {
 
     /// Bütçeye sığmayan kaydı `DIGER` satırında, kendi seviyesinde sayar. En fazla seviye sayısı
     /// kadar alt grup açar.
-    fn digerine_yaz(&mut self, kayit: &Kayit<'_>, sira: usize, zaman: DateTime) -> u32 {
+    fn digerine_yaz(
+        &mut self,
+        kayit: &Kayit<'_>,
+        maskeli: &str,
+        sira: usize,
+        zaman: DateTime,
+    ) -> u32 {
         self.eksikler.diger += 1;
+        // Güvenli raporda sınıf adları numaralıdır; numarası olmayan bir ad yazılamaz
+        let istisna = match self.maskeleyici.safe {
+            true => None,
+            false => Istisna::kayittan(kayit),
+        };
+        let sinif = istisna.as_ref().map(Istisna::sinif);
+        self.taniklar.ekle(maskeli, sinif, kayit.seviye(), zaman);
         let maskeli = match self.maskeli_sirasi.get(DIGER) {
             Some(&no) => no,
             None => self.maskeli_ekle(DIGER),
@@ -2291,6 +2315,51 @@ mod testler {
                 }
             }
         }
+    }
+
+    #[test]
+    fn diger_satirinin_icindeki_turler_izlenir() {
+        // Sel belleği doldurur; sonra birbirine benzeyen iki hata türü başlar, ikisi de sığmaz
+        let mut metin = nadir_hatali_sel(900, "ERROR", 1, "ERROR", 40);
+        for (no, kelime) in ["yaz", "kis", "bahar", "guz"].iter().enumerate() {
+            metin += &format!(
+                "[2026-10-24 11:00:0{no}] local.ERROR: Kupon {kelime} geçersiz {{\"exception\":\"[object] \
+                 (App\\\\KuponHatasi(code: 0): x at /srv/app/{kelime}.php:3)\"}}\n\
+                 [2026-10-24 11:00:1{no}] local.ERROR: Zxq {kelime} password=gizli{no} yok\n"
+            );
+        }
+        for guvenli in [false, true] {
+            // Güvenli raporda selin bütün mesajları aynıdır: sınıra ancak yer yoksa ulaşılır
+            let depo = sinirli(&metin, if guvenli { 0 } else { 1_000_000 }, guvenli);
+            let eksik = depo.eksikler().expect("sınıra ulaşıldı");
+            let turler = depo.taniklar().sec();
+            assert!(turler.iter().map(|tur| tur.adet).sum::<usize>() <= eksik.diger);
+            let yazilan: Vec<_> = (turler.iter())
+                .map(|tur| (&*tur.kalip, tur.sinif.as_deref(), tur.adet))
+                .collect();
+            if guvenli {
+                // Yalnızca listedeki kelimeler; sınıf adı da yazılmaz
+                assert!(turler.iter().all(|tur| tur.sinif.is_none()));
+                for ozel in ["Kupon", "Zxq", "gizli", "bahar"] {
+                    assert!(
+                        !yazilan.iter().any(|(kalip, ..)| kalip.contains(ozel)),
+                        "{yazilan:?}"
+                    );
+                }
+            } else {
+                assert_eq!(turler.len(), crate::tanik::GOSTERILEN);
+                assert!(
+                    yazilan.contains(&("Kupon <*> geçersiz", Some("App\\KuponHatasi"), 4)),
+                    "{yazilan:?}"
+                );
+                assert!(
+                    yazilan.contains(&("Zxq <*> password=<SECRET> yok", None, 4)),
+                    "{yazilan:?}"
+                );
+            }
+        }
+        // Sınıra ulaşılmadıysa hiçbir şey izlenmez
+        assert!(metinden(&metin).taniklar().sec().is_empty());
     }
 
     #[test]

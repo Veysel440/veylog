@@ -20,7 +20,8 @@ use crate::rapor::{
     Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
     bellek_aciklamasi, degerler_metni, dilim_araligi, gorunur, guvenli_aciklamasi,
     karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
-    karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa, zaman_goster,
+    karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu,
+    zaman_goster,
 };
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
@@ -383,7 +384,8 @@ fn ornek(ornek: &str, kalip: &str) -> String {
 /// `` `giriş` ×6, `çıkış` ×3, +2 başka ``. Birden çok `<*>` varsa konum sırasıyla:
 /// `` 2: `ahmet` ×4; 4: `giriş` ×5 ``. Kalıpta `<*>` yoksa boş.
 ///
-/// Karışık bir satırda değerlerden önce bunun açıklaması yazar.
+/// Karışık bir satırda değerlerden önce bunun açıklaması, `<OTHER>` satırında içindeki mesaj türleri
+/// yazar.
 fn degerler(satir: &KalipSatiri) -> String {
     let degerler = degerler_metni(&satir.degiskenler, |deger| {
         kod(&kisalt(
@@ -393,6 +395,17 @@ fn degerler(satir: &KalipSatiri) -> String {
     });
     if satir.karisik {
         format!("*{}:* {}. {degerler}", karisik_etiketi(), karisik_notu())
+    } else if !satir.taniklar.is_empty() {
+        let turler = satir.taniklar.iter().map(|tanik| {
+            let kalip = lang::placeholders(&gorunur(&tanik.kalip)).into_owned();
+            format!(
+                "{} ({})",
+                kod(&kisalt(&kalip, KALIP_GENISLIGI)),
+                tanik_notu(tanik)
+            )
+        });
+        let turler: Vec<String> = turler.collect();
+        format!("*{}:* {}", tanik_etiketi(), turler.join("; "))
     } else {
         degerler
     }

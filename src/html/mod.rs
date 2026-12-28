@@ -31,7 +31,7 @@ use crate::rapor::{
     KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi, ani_artis_basligi,
     artis_yaz, bellek_aciklamasi, guven_metni, guvenli_aciklamasi, karisik_aciklamasi,
     karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, ondalik,
-    ondalik_kisa, zaman_goster,
+    ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -41,7 +41,7 @@ const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "/7hErQUqNvha83gP2Av9a0OJFpmaGDKhT7J//gCR4F0=";
+const STYLE_HASH: &str = "XBWEA0XoxYCx3RVe8mIIXIH8yxLUEawdV8G0Z2LSYOQ=";
 const SCRIPT_HASH: &str = "OkD4PInV4gRdU7XoI4mveKU4hlYUJl+UPm+IYl+umNg=";
 
 /// Groups named at the top of the page.
@@ -889,7 +889,9 @@ fn write_cells(
     )?;
     let fingerprint = row.parmak_izi.as_ref();
     let file = fingerprint.and_then(shown_file);
-    let no_place = if fingerprint.is_some() {
+    let no_place = if !row.taniklar.is_empty() {
+        pick("birbirinden farklı hatalar", "different errors")
+    } else if fingerprint.is_some() {
         pick(
             "uygulama kodunda bulunamadı",
             "not found in application code",
@@ -931,6 +933,19 @@ fn write_cells(
     if row.karisik {
         let note = format!("{}: {}", karisik_etiketi(), karisik_notu());
         write!(cikti, "<p class=\"change\">{}</p>", text(&note))?;
+    }
+    for (index, kind) in row.taniklar.iter().enumerate() {
+        let label = match index {
+            0 => format!("{}: ", tanik_etiketi()),
+            _ => String::new(),
+        };
+        write!(
+            cikti,
+            "<p class=\"inside\">{}<code class=\"find\">{}</code> ({})</p>",
+            text(&label),
+            marked(&kind.kalip),
+            text(tanik_notu(kind))
+        )?;
     }
     match &file {
         Some(file) => write!(cikti, "<p class=\"place\">{}</p>", breakable(file))?,

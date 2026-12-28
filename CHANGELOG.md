@@ -13,6 +13,9 @@ All notable changes to this project are documented in this file. The format is b
   is the same and `--fail-on spike` still counts all of them. JSON has `spikes.strong` (how many), and
   `confidence` (`strong`, `weak`) and `weak_reason` (`recent_level`, `repeats` or null) in each
   `spike`.
+- The `<OTHER>` row, where records go that no longer fit in memory, lists up to five kinds of messages
+  in it, with their level, exception class and count. The count says `at least` when earlier records of
+  the kind may have been forgotten. JSON has `includes` only on that row.
 - `--memory <file>` (`--hafiza`): remembers the error groups of earlier reports in a file and lists
   the ones seen for the first time, in every format. `--fail-on first-seen` (`--hata-ver ilk-kez`)
   exits with 3 when there is one, `--memory-read-only` leaves the file as it is. The file has

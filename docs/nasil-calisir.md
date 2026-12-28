@@ -1222,6 +1222,34 @@ kaydın eksik saklandığını bütün biçimlerde söyler. Maskeli mesajların 
 farklı olanlarının sayısı ham mesajlarınki gibi özetlerden bulunur. `--hafiza` `<DIGER>` satırını
 hatırlamaz ve her zaman ilk kez görülmüş sayar: içinde bilinmeyen bir hata olabilir.
 
+`<DIGER>` satırının altında, içindeki mesaj türlerinden en çok beşi yazar (`src/tanik.rs`):
+
+```text
+  içinde: Kupon <*> geçersiz (ERROR, KuponHatasi, 412 kayıt)
+          Ödeme servisi yanıt vermiyor: <*> (ERROR, en az 38 kayıt)
+```
+
+- **Tür:** sınıfı ve kelime sayısı aynı, kelimelerinin en az yarısı ortak olan mesajlar.
+- **Bellek:** Her seviye için en çok 64 tür izlenir, her birinin en çok 400 baytı saklanır. Log büyüse
+  de bu artmaz.
+- **Yer açma:** Yerlerin yarısı bir kez görülmüş türlere, yarısı tekrar edenlere kalır. Hep değişen bir
+  sel tekrar eden hataları silemez, eski türler de yeni başlayan bir hatayı dışarıda bırakmaz.
+- **Seçim:** Önce her seviyenin en çok görüleni, sonra kalanların en çok görülenleri.
+- **Sayı:** O seviyede bir tür silindiyse sayı alt sınırdır, `en az` diye yazar.
+
+Birbirine benzemeyen 75 000 mesajın içine konan bir hatanın göründüğü deneme sayısı (13 deneme):
+
+| Hatanın kaydı | Dağınık | Art arda |
+|---|---:|---:|
+| 3 | 0 | 13 |
+| 10 | 0 | 13 |
+| 30 | 5 | 13 |
+| 100 | 13 | 13 |
+| 300 | 13 | 13 |
+
+Dağınık gelen birkaç kayıt bu yüzden kaçabilir. İzleme yalnızca bu satıra düşen kayıtlarda çalışır;
+yüz binlerce kaydın hepsi buraya düştüğünde kayıt başına yaklaşık 0,75 µs ekledi.
+
 İkinci tur mesajları baştan kümeler, saklanmamış bir mesaj ise kümelenemez. Yerine, sayıldığı eski
 kümenin saklanan bir mesajı geçer; düştüğü yeni kümenin kalıbı, eski kalıbın kapsadığı her şeyi
 kapsayacak kadar genişletilir (`Cluster::widen`, kanıtı yanında). Böylece bir kalıp, saydığı her

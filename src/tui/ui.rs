@@ -22,7 +22,9 @@ use crate::datetime::DateTime;
 use crate::izle::aralik_yaz;
 use crate::kayit::Seviye;
 use crate::lang;
-use crate::rapor::{KalipSatiri, Siralama, degerler_metni, gorunur, karisik_notu, zaman_goster};
+use crate::rapor::{
+    KalipSatiri, Siralama, degerler_metni, gorunur, karisik_notu, tanik_notu, zaman_goster,
+};
 
 /// From this width on the details are beside the list.
 const WIDE: u16 = 110;
@@ -611,6 +613,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         lang::pick("Kalıp", "Pattern"),
         lang::pick("Örnek", "Sample"),
         lang::pick("Değerler", "Values"),
+        lang::pick("İçinde", "Includes"),
     ];
     let [
         records,
@@ -623,6 +626,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         pattern,
         sample,
         values,
+        includes,
     ] = labels;
     let column = labels.iter().map(|label| cells(label)).max().unwrap_or(0) + 2;
     let mut field = |label: &'static str, text: &str, style: Style| {
@@ -702,6 +706,16 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
     field(pattern, &pattern_text(row), Style::new());
     if row.karisik {
         field("", karisik_notu(), BOLD);
+    }
+    for (index, kind) in row.taniklar.iter().enumerate() {
+        let label = if index == 0 { includes } else { "" };
+        let pattern = gorunur(&kind.kalip);
+        let pattern = lang::placeholders(&pattern);
+        field(
+            label,
+            &format!("{pattern} ({})", tanik_notu(kind)),
+            Style::new(),
+        );
     }
 
     if app.sample_shown {

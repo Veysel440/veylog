@@ -197,7 +197,9 @@ bir iştir.
   [bellek sınırı](nasil-calisir.md#bellek-sınırı)). Olağan bir log buna yaklaşmaz; sınır yüz
   binlerce birbirinden farklı mesajda aşılır. O zaman rapor bunu söyler: kayıt, seviye ve zaman
   sayıları tam kalır, ama sonra gelen mesajların değerleri listelenmez ve hiçbir yere sığmayan
-  kayıtlar tek bir `<DIGER>` satırında toplanır. O satırda birbirinden farklı hatalar vardır.
+  kayıtlar tek bir `<DIGER>` satırında toplanır. O satırda birbirinden farklı hatalar vardır; altında
+  en çok beş türü yazar. Hepsi bu kadar değildir: logun her yerine dağılmış birkaç kayıtlık bir hata
+  orada görünmeyebilir.
 - Kullanıcının maskeleri (`--maskele`) mesajlara uygulanır; bir yer tutucunun içine uygulanmaz.
   Çok geniş bir desen farklı hataları tek kalıpta birleştirir.
 - `--son` ve yalnızca saat verilmiş filtre sınırları için log iki kez okunur: önce en yeni

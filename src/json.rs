@@ -487,6 +487,22 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
     if satir.karisik {
         alanlar.push(("mixed", Json::Mantiksal(true)));
     }
+    // Yalnızca `<OTHER>` satırında
+    if !satir.taniklar.is_empty() {
+        let turler = satir.taniklar.iter().map(|tanik| {
+            Json::Nesne(vec![
+                ("level", metin(tanik.seviye.ad())),
+                ("pattern", metin(&tanik.kalip)),
+                (
+                    "exception_class",
+                    tanik.sinif.as_deref().map_or(Json::Yok, metin),
+                ),
+                ("count", Json::Sayi(tanik.adet)),
+                ("count_exact", Json::Mantiksal(tanik.tam)),
+            ])
+        });
+        alanlar.push(("includes", Json::Dizi(turler.collect())));
+    }
     alanlar
 }
 
