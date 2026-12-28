@@ -20,8 +20,8 @@
 //! olsun diye. Sabitler, raporun kurulması dahil gerçek bellekle karşılaştırılarak seçildi
 //! (`docs/nasil-calisir.md`, "Bellek sınırı").
 //!
-//! Kayıt sütunları bütçede değildir: kayıt başına 1–3 bayttır ve atılırlarsa sayılar yanlış
-//! olurdu.
+//! Kayıt sütunları bütçede değildir. Atılırlarsa sayılar yanlış olurdu; onların sınırı ayrıdır
+//! (`columns`): yaklaşık 100 MB, `--ani-artis` ile ve canlı izlemede daha çok.
 
 use crate::kayit::Seviye;
 

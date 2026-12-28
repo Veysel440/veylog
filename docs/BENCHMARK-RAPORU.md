@@ -210,6 +210,11 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 - Görevler: `iz-202612280738-5b99fd`, `iz-202612280738-2a8672`, `iz-202612280748-7d2d93`,
   `hiz-202612280748-b419e3`.
 
+## Kayıt sayısından bağımsız bellek
+
+100 GB'lık olağan logda tepe bellek 1.372 → 81 MB (−%94), süre +%1,9 (tek koşu); 10 GB'ta 144 → 79 MB, süre
++%3,2 (üç koşu). Bütün ölçümler ve yöntem: [bellek analizi](BELLEK-ANALIZI.md#ölçümler).
+
 ## Kalan yavaşlamanın nedeni
 
 17 Aralık (`2566837`) ile 28 Aralık'taki `main` (`28a3807`), olağan 500 MB, disk:
@@ -244,6 +249,5 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 
 ## Bundan sonrası için öneriler
 
-Bunlar hedef ya da fikirdir, ölçülmedi:
-
-- **Kayıt sütunlarına gerçek bir üst sınır.** PR 23 kayıt başına düşen yeri azaltır ama büyümeyi durdurmaz.
+Bu raporun iki önerisi de ele alındı: kayıt sütunlarının üst sınırı ([bellek analizi](BELLEK-ANALIZI.md)) ve
+[kalan yavaşlamanın nedeni](#kalan-yavaşlamanın-nedeni).

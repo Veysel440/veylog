@@ -155,20 +155,30 @@ impl Karsilastirma {
         let mut sonra_kayit = 0;
         // Yarıların sınırını belirleyen kayıtların satırları: zamanı ilk kaydınkine eşit olan
         // ilk kayıt ve zamanı son kaydınkine eşit olan son kayıt (logdaki sırayla)
-        let (mut ilk_satiri, mut son_satiri) = (None, None);
-        for (saniye, alt_grup) in depo.kayitlar() {
-            let satir = analiz.alt_grup_satiri[alt_grup as usize];
-            if saniye >= nokta_saniye {
-                sonra_kayit += 1;
-                sonra_adetleri[satir] += 1;
+        let mut ilk_kayit = None;
+        let mut son_kayit = None;
+        for kayitlar in depo.kayit_ozetleri() {
+            let satir = analiz.alt_grup_satiri[kayitlar.subgroup as usize];
+            // Bir özetin kayıtları noktanın aynı yanındadır (`columns::Slices`)
+            if kayitlar.min_time >= nokta_saniye {
+                sonra_kayit += kayitlar.count;
+                sonra_adetleri[satir] += kayitlar.count;
+            } else {
+                debug_assert!(kayitlar.max_time < nokta_saniye);
             }
-            if saniye == ilk_saniye && ilk_satiri.is_none() {
-                ilk_satiri = Some(satir);
+            if kayitlar.min_time == ilk_saniye
+                && ilk_kayit.is_none_or(|(sira, _)| kayitlar.earliest < sira)
+            {
+                ilk_kayit = Some((kayitlar.earliest, satir));
             }
-            if saniye == son_saniye {
-                son_satiri = Some(satir);
+            if kayitlar.max_time == son_saniye
+                && son_kayit.is_none_or(|(sira, _)| kayitlar.latest > sira)
+            {
+                son_kayit = Some((kayitlar.latest, satir));
             }
         }
+        let [ilk_satiri, son_satiri] =
+            [ilk_kayit, son_kayit].map(|kayit| kayit.map(|(_, satir)| satir));
         // Son kaydın saniyesi de sonra yarısına dahil olduğu için bir saniye eklenir
         let once = Pencere {
             baslangic: ilk,
