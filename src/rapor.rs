@@ -25,7 +25,7 @@ use std::sync::Arc;
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_duration_full};
 use crate::depo::{AltGrup, Depo, DilimSayilari, EksikKayitlar};
-use crate::drain::{Settings, Wildcard};
+use crate::drain::{Cluster, Settings, Wildcard};
 use crate::filtre::Filtre;
 use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{
@@ -430,11 +430,14 @@ impl<'d> Grup<'d> {
 /// Alt grupları kalıp satırlarına toplar: küme ve parmak izine göre birleştirir, satırları
 /// ayarlardaki sıraya dizer.
 pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
-    // Kayıtlar okunurken kümelendi; kalıplar bütün kayıtlar kümelenince son hallerindedir
-    let kumeler = depo.kumeler();
     // Parmak izleri de bütün log okununca çıkarılır: bir kaydın proje kökü başka kayıtlardan
     // bulunabilir
     let parmak_izleri = depo.parmak_izleri();
+    // Kayıtlar okunurken kümelendi; kalıplar bütün kayıtlar kümelenince son hallerindedir. Taşma
+    // kümelerinde selden ayrılanlar kendi kümeleriyle sona eklenir
+    let ayrilanlar = depo.ayrilanlar(&parmak_izleri);
+    let drain_kumeleri = depo.kumeler().len();
+    let kumeler: Vec<&Cluster> = depo.kumeler().iter().chain(&ayrilanlar.kumeler).collect();
 
     // Her kümenin kalıbındaki `<*>`lar; kalıplar son hallerinde
     let jokerler: Vec<Vec<Wildcard>> = kumeler
@@ -446,8 +449,11 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
     // (küme numarası, parmak izi) → grubun `gruplar` listesindeki sırası
     let mut grup_sirasi: HashMap<(usize, Option<&ParmakIzi>), usize> = HashMap::new();
     let mut alt_grup_grubu = Vec::with_capacity(depo.alt_gruplar().len());
-    for (alt_grup, parmak_izi) in depo.alt_gruplar().iter().zip(&parmak_izleri) {
-        let kume = alt_grup.kume();
+    for (no, (alt_grup, parmak_izi)) in depo.alt_gruplar().iter().zip(&parmak_izleri).enumerate() {
+        let kume = match ayrilanlar.kume(no) {
+            Some(ayrilan) => drain_kumeleri + ayrilan,
+            None => alt_grup.kume(),
+        };
         let parmak_izi = parmak_izi.as_ref();
         // Bu küme ve parmak izi ilk kez görülüyorsa yeni bir grup aç, sonra alt grubu ona kat
         let sira = *grup_sirasi.entry((kume, parmak_izi)).or_insert_with(|| {
@@ -1843,7 +1849,7 @@ const EMOJILER: [(char, char); 22] = [
 #[cfg(test)]
 mod testler {
     use super::*;
-    use crate::ani_artis::{deneme_logu, karisik_seviyeli_log};
+    use crate::ani_artis::{deneme_logu, ilgisiz_kelime, ilgisiz_sel, karisik_seviyeli_log};
     use crate::depo::{self, DepoAyarlari};
     use crate::okuyucu::YenidenOkuyucu;
     use std::io::Cursor;
@@ -3661,35 +3667,90 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1
         assert!(!yazilan(&|cikti| crate::json::yaz(cikti, &ozet)).contains("memory_limit"));
     }
 
+    /// Kalıbı `bas` ile başlayan satırların kalıbı, sayısı ve seviyesi.
+    fn baslayanlar<'o>(ozet: &'o Ozet, bas: &str) -> Vec<(&'o str, usize, Seviye)> {
+        (ozet.analiz.satirlar.iter())
+            .filter(|satir| satir.kalip.starts_with(bas))
+            .map(|satir| (&*satir.kalip, satir.adet, satir.seviye))
+            .collect()
+    }
+
+    #[test]
+    fn ayni_seviyedeki_selde_nadir_hata_kendi_satirini_bulur() {
+        // Yaprak nadir hatalar gelmeden dolar; hepsi iki kez görülür. 100'den fazladırlar: her
+        // konumda yüzden çok değer olsa da yeniden tek kalıpta birleşmezler
+        const NADIR: usize = 150;
+        let mut satirlar = ilgisiz_sel(6_000, "ERROR");
+        let nadir = |no: usize| {
+            let kelime = ilgisiz_kelime(1_000_000 + no);
+            format!(
+                "[2026-10-24 23:00:00] local.ERROR: nadir{kelime} b{kelime} c{kelime} d{kelime} e{kelime} f{kelime}\n"
+            )
+        };
+        for no in 0..NADIR {
+            satirlar.insert(2_000 + 20 * no, nadir(no));
+            satirlar.push(nadir(no));
+        }
+        let ayarlar = RaporAyarlari::default();
+        let ozet = Ozet::metinden("ornek.log", &satirlar.concat(), &ayarlar).unwrap();
+        let bulunan = baslayanlar(&ozet, "nadir");
+        assert_eq!(bulunan.len(), NADIR);
+        assert!(
+            (bulunan.iter()).all(|&(kalip, adet, seviye)| !kalip.contains("<*>")
+                && (adet, seviye) == (2, Seviye::Error))
+        );
+        // Hiçbir kayıt kaybolmaz, iki kez de sayılmaz; kalanlar karışık satırdadır
+        let toplam: usize = ozet.analiz.satirlar.iter().map(|satir| satir.adet).sum();
+        assert_eq!(toplam, 6_000 + 2 * NADIR);
+        let karisik = Karisiklar {
+            satir: 1,
+            kayit: 6_000 - 1_099,
+        };
+        assert_eq!(ozet.analiz.karisiklar(), Some(karisik));
+        assert_eq!(ozet.analiz.kalip_sayisi, 1_099 + 1 + NADIR);
+        // Alt grupların satırları da ayrılanları gösterir (karşılaştırma ve ani artış)
+        let mut sayilan = vec![0; ozet.analiz.satirlar.len()];
+        let depo = depo::metinden(&satirlar.concat());
+        for (alt, &satir) in depo.alt_gruplar().iter().zip(&ozet.analiz.alt_grup_satiri) {
+            sayilan[satir] += alt.adet();
+        }
+        let adetler: Vec<usize> = ozet
+            .analiz
+            .satirlar
+            .iter()
+            .map(|satir| satir.adet)
+            .collect();
+        assert_eq!(sayilan, adetler);
+    }
+
+    #[test]
+    fn istisnasi_olan_hata_selden_ayrilirken_bolunmez() {
+        // Aynı yerdeki istisnanın mesajları başka başka; biri iki kez görülür. Parmak izi onları
+        // zaten tek satırda toplar
+        let istisna = |mesaj: &str| {
+            format!(
+                "[2026-10-24 23:00:00] local.ERROR: {mesaj} {{\"exception\":\"[object] (RuntimeException(code: 0): {mesaj} at /var/www/app/A.php:7)\n\"}}\n"
+            )
+        };
+        let mut satirlar = ilgisiz_sel(3_000, "ERROR");
+        for sira in [0, 1, 2, 2] {
+            let k = ilgisiz_kelime(2_000_000 + sira);
+            satirlar.push(istisna(&format!("a{k} b{k} c{k} d{k} e{k} f{k}")));
+        }
+        let ayarlar = RaporAyarlari::default();
+        let ozet = Ozet::metinden("ornek.log", &satirlar.concat(), &ayarlar).unwrap();
+        let adetler: Vec<usize> = (ozet.analiz.satirlar.iter())
+            .filter(|satir| satir.parmak_izi.is_some())
+            .map(|satir| satir.adet)
+            .collect();
+        assert_eq!(adetler, [4]);
+    }
+
     #[test]
     fn karisik_satirlar_her_bicimde_aciklanir() {
-        // Hiçbiri ötekine benzemeyen mesajlar: ilk 99'u kendi yaprağını alır (ilk kelimesi), ötekilerin
-        // ortak yaprağı 1000 kümede dolar, kalan 101'i toplanır
-        let kelime = |sayi: usize| -> String {
-            let mut kalan = (sayi * 7_654_321 + 11) % 26usize.pow(5);
-            (0..5)
-                .map(|_| {
-                    let harf = char::from(b'a' + (kalan % 26) as u8);
-                    kalan /= 26;
-                    harf
-                })
-                .collect()
-        };
-        let sel = |adet: usize| -> String {
-            (0..adet)
-                .map(|sira| {
-                    let kelimeler: Vec<String> = (0..6).map(|i| kelime(sira * 6 + i)).collect();
-                    let dakika = sira / 60;
-                    format!(
-                        "[2026-10-24 {:02}:{:02}:{:02}] local.INFO: {}\n",
-                        10 + dakika / 60,
-                        dakika % 60,
-                        sira % 60,
-                        kelimeler.join(" ")
-                    )
-                })
-                .collect()
-        };
+        // İlk 99 mesaj kendi yaprağını alır (ilk kelimesi), ötekilerin ortak yaprağı 1000 kümede
+        // dolar, kalan 101'i toplanır
+        let sel = |adet| ilgisiz_sel(adet, "INFO").concat();
         let ayarlar = RaporAyarlari {
             ilk: None,
             ..RaporAyarlari::default()

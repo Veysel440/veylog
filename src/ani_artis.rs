@@ -361,6 +361,32 @@ pub fn karisik_seviyeli_log() -> String {
     satirlar.join("\n")
 }
 
+/// Hiçbir yerde yinelenmeyen beş harfli bir kelime; numarası aynı olan aynıdır.
+#[cfg(test)]
+pub fn ilgisiz_kelime(sayi: usize) -> String {
+    let mut kalan = (sayi * 7_654_321 + 11) % 26usize.pow(5);
+    (0..5)
+        .map(|_| {
+            let harf = char::from(b'a' + (kalan % 26) as u8);
+            kalan /= 26;
+            harf
+        })
+        .collect()
+}
+
+/// Bir selin satırları, saniyede bir: hiçbiri ötekine benzemeyen altı kelimelik mesajlar.
+#[cfg(test)]
+pub fn ilgisiz_sel(adet: usize, seviye: &str) -> Vec<String> {
+    let ilk = DateTime::from_record("2026-10-24 10:00:00").epoch_seconds();
+    (0..adet)
+        .map(|sira| {
+            let kelimeler: Vec<String> = (0..6).map(|i| ilgisiz_kelime(sira * 6 + i)).collect();
+            let an = DateTime::from_epoch_seconds(ilk + sira as i64);
+            format!("[{an}] local.{seviye}: {}\n", kelimeler.join(" "))
+        })
+        .collect()
+}
+
 /// Rapor, JSON ve Markdown testlerinin ortak logu: iki saat (10:00–11:59) ve üç ani artış.
 ///
 /// - "Kuyruk dolu" (ERROR): on dakikada bir kayıt (olağan 0); 10:30'da 6, 10:31'de 9, 10:32'de 7

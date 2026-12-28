@@ -544,7 +544,7 @@ kaybolmamalıdır. Bu yüzden dolu bir yaprakta da her seviyenin kendi payı ve 
 vardır: DEBUG, INFO ve NOTICE birlikte 250, WARNING 250, ERROR 500, CRITICAL ve üstü 1 000 küme
 (`drain::Share`). Bir seviyenin seli ötekinin payını kullanamaz. Bir yaprakta en çok 2 750 küme olur.
 Dolmamış yapraklarda pay yoktur; kümeler paysız olacaklarıyla aynıdır. Nadir hata selle aynı
-seviyedeyse ayırt edilemez, pay onu korumaz.
+seviyedeyse pay onu korumaz; onu [selden ayırma](#selden-ayırma) arar.
 
 8'den fazla kümesi olan bir yaprakta kalıpların belirteçlerinin 4 baytlık özetleri de yan yana
 tutulur. Mesaj önce bu özetlerle karşılaştırılır; seçilmesi artık mümkün olmayan kümelerin metni
@@ -572,6 +572,23 @@ Taşma kümesindeki mesajların ortak yanı neredeyse yalnızca uzunluklarıdır
 görünürler ama aynı hata olmayabilirler. Rapor bunu gizlemez: başında kaç kaydın kaç satırda
 toplandığını, satırın kendisinde de karışık olduğunu yazar. Kümede tek bir mesaj varsa satır karışık
 sayılmaz. Hangi mesajların toplandığı logda aranabilir; örnek ve en sık değerler satırda durur.
+
+#### Selden ayırma
+
+Selle aynı seviyedeki nadir bir hata da taşma kümesine düşer. Okuma bitince sel artık tarif edilebilir;
+ona benzemeyenler kendi satırlarına çıkarılır (`drain::outliers`). Bir mesaj şu iki durumda ayrılır:
+
+- **Tekrar ediyorsa:** kümedeki ortanca mesajın en az iki katı kadar görülmüştür.
+- **Yabancıysa:** kelimelerinin yarısından çoğu, kendi konumunda en çok 5 farklı mesajda geçer.
+
+Bir ölçüt kümedeki mesajların yirmide birinden çoğunu seçiyorsa selin kendisini tarif ediyordur; o ölçüt
+kullanılmaz. Bir taşma kümesinden en çok 1 000 mesaj ayrılır: önce çok görülenler, eşitse önce gelenler.
+Ayrılanlar kendi aralarında yeniden kümelenir, bu kez değişken konum aranmadan: birbiriyle ilgisiz yüz hata her
+konumu değişken gösterir ve hepsi yeniden tek kalıpta birleşirdi.
+
+İstisnası olan kayıtlara bakılmaz; onları parmak izi zaten ayırır. Selin kelimeleriyle yazılmış ve bir kez
+görülmüş bir hatayı selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
+çizimde o ana kadar okunanla (süre sınırı varsa penceredekilerle) yeniden yapılır.
 
 ### Kategorik konumlar
 

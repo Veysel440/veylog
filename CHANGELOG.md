@@ -67,8 +67,13 @@ All notable changes to this project are documented in this file. The format is b
   each level now has a guaranteed share and an overflow cluster of its own, and the memory reserve
   opens in steps: INFO can fill a quarter of it, WARNING half, ERROR three quarters, CRITICAL and
   above all of it. Before, 200,000 different INFO and ERROR messages of one length left 6 of 200
-  rare CRITICAL patterns in the report. An error in a flood of its own level still cannot be told
-  apart. Logs that fill no leaf and do not reach the memory limit give the same report as before.
+  rare CRITICAL patterns in the report. Logs that fill no leaf and do not reach the memory limit give
+  the same report as before.
+- A rare error in a flood of its own level gets its own row. It used to be counted in the mixed row,
+  because nothing told it from the flood. After reading, the messages of a mixed row that are
+  repeated more than the flood or are written in other words are taken out of it. In a flood of
+  200,000 errors, 200 of 200 rare errors seen twice now have a row; it was 1. A message seen once in
+  the flood's own words still cannot be told apart. Reports without a mixed row do not change.
 - 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5. Ordinary logs
   take 0.01 to 0.07 s longer per 100,000 records, for the search for secrets.
 - A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of

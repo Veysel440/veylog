@@ -1120,6 +1120,7 @@ fn dosyayi_yaz(yol: &Path, icerik: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod testler {
     use super::*;
+    use crate::ani_artis::ilgisiz_sel;
     use crate::rapor::Ozet;
 
     const ORNEK_LOG: &str = include_str!("../ornekler/laravel.log");
@@ -1248,6 +1249,23 @@ mod testler {
         assert!(
             metin.contains("Kullanıcı <EMAIL> <NUM> giriş yaptı"),
             "{metin}"
+        );
+    }
+
+    #[test]
+    fn selden_ayrilan_hata_buyuyen_logda_yeniden_ilk_kez_sayilmaz() {
+        let nadir = |ad: &str| satir(0, "ERROR", &format!("{ad} b{ad} c{ad} d{ad} e{ad} f{ad}"));
+        let sel = ilgisiz_sel(3_000, "ERROR");
+        // Hata iki kez görülünce selden ayrılır; sonra sel büyür
+        let ilk = sel[..2_000].concat() + &nadir("diskdolu") + &nadir("diskdolu");
+        let buyuyen = ilk.clone() + &sel[2_000..].concat();
+        assert!(ilk_kez(&[&ilk], &buyuyen).is_empty());
+        assert!(ilk_kez(&[&buyuyen], &buyuyen).is_empty());
+        // Sele yeni karışan bir hata bilinmiyordu
+        let yeni = buyuyen + &nadir("kuyrukdurdu") + &nadir("kuyrukdurdu");
+        assert_eq!(
+            ilk_kez(&[&ilk], &yeni),
+            ["kuyrukdurdu bkuyrukdurdu ckuyrukdurdu dkuyrukdurdu ekuyrukdurdu fkuyrukdurdu"]
         );
     }
 
