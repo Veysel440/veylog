@@ -188,9 +188,19 @@ impl AniArtislar {
         // Her satırın WARNING ve üstündeki kayıtlarının dolu dilimleri. Kayıt sütunlardan logdaki
         // sırayla okunur. Seviyeye kalıp satırının değil kaydın kendisine (alt grubuna) bakılır.
         let mut dilimler: HashMap<(usize, i64), DoluDilim> = HashMap::new();
+        // Öteki kayıtlar da dilim dilim: artış trafikle birlikte mi?
+        let mut trafik: HashMap<i64, usize> = HashMap::new();
+        // Ardışık kayıtlar çoğunlukla aynı dilimdedir; tabloya dilim değişince yazılır
+        let mut son_trafik = (ilk_dilim, 0);
         for kayitlar in depo.kayit_ozetleri() {
             let seviye = depo.alt_grup_seviyesi(kayitlar.subgroup);
             if seviye < EN_DUSUK_SEVIYE {
+                let numara = dilim(kayitlar.min_time);
+                if numara != son_trafik.0 {
+                    *trafik.entry(son_trafik.0).or_default() += son_trafik.1;
+                    son_trafik = (numara, 0);
+                }
+                son_trafik.1 += kayitlar.count;
                 continue;
             }
             let satir = analiz.alt_grup_satiri[kayitlar.subgroup as usize];
@@ -208,6 +218,23 @@ impl AniArtislar {
         for ((satir, _), dolu) in dilimler {
             satir_dilimleri[satir].push(dolu);
         }
+
+        *trafik.entry(son_trafik.0).or_default() += son_trafik.1;
+        // Log ilk dilimle başlar: fark eksi olamaz
+        let sirasi = |numara: i64| usize::try_from(numara - ilk_dilim).unwrap_or(0);
+        let mut trafik: Vec<guven::Dilim> = trafik
+            .into_iter()
+            .map(|(numara, adet)| guven::Dilim {
+                sira: sirasi(numara),
+                adet,
+            })
+            .collect();
+        trafik.sort_unstable_by_key(|dilim| dilim.sira);
+        let zemin = guven::Zemin {
+            dilim_dakika,
+            toplam: sonuc.dilim_sayisi,
+            trafik: &trafik,
+        };
 
         // Artışların ilk kayıtları: örnekleri en sonda topluca bulunur
         let mut ornek_kayitlari = Vec::new();
@@ -252,6 +279,7 @@ impl AniArtislar {
                 sicramalar.push(guven::Sicrama {
                     ilk: sirali_grup[0].0,
                     son: sirali_grup[sirali_grup.len() - 1].0,
+                    zirve: zirve.adet,
                     fazla: zirve.adet as f64 - olagan.median,
                 });
                 sonuc.artislar.push(AniArtis {
@@ -285,18 +313,13 @@ impl AniArtislar {
             let satirin_dilimleri: Vec<guven::Dilim> = dolu
                 .iter()
                 .map(|dilim| guven::Dilim {
-                    // Log ilk dilimle başlar: fark eksi olamaz
-                    sira: usize::try_from(dilim.numara - ilk_dilim).unwrap_or(0),
+                    sira: sirasi(dilim.numara),
                     adet: dilim.adet,
                 })
                 .collect();
-            let etiketler = guven::etiketle(
-                dilim_dakika,
-                sonuc.dilim_sayisi,
-                &satirin_dilimleri,
-                &sicramalar,
-                |adet| puan(adet) > ESIK,
-            );
+            let etiketler = guven::etiketle(&zemin, &satirin_dilimleri, &sicramalar, |adet| {
+                puan(adet) > ESIK
+            });
             for (artis, guven) in sonuc.artislar[satirin_ilk_artisi..]
                 .iter_mut()
                 .zip(etiketler)

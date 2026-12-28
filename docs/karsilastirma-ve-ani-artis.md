@@ -264,38 +264,78 @@ da inişi çıkışı bol bir trafikte olağan bir dakika da 3,5'i geçebilir. B
    Poisson dağılımına göre o tabanla tesadüfen görülme ihtimali %1 / (dilim sayısı)'nın altında
    kalmalıdır. Dilim sayısına bölmek (Bonferroni düzeltmesi) olasılığı bütün log için %1'de tutar:
    1 440 dakikaya bakan biri, binde birlik bir dakikayı her gün görür. Artışın sıçrayan dilimlerinden
-   birinin koşulu sağlaması yeter. Önünde 10 dilim yoksa taban artıştan sonraki dilimlerdendir.
-   Sağlamıyorsa: `zayıf (yakın geçmişindeki düzeye yakın)`.
-2. **Kalıbın alışkanlığı değil.** Log 24 eşit parçaya bölünür (bir günlük logda saatler). Olağanı en
-   az onda yedisi kadar aşan başka bir artış en az 6 başka parçada varsa artış yineleniyordur:
-   `zayıf (sık yineleniyor)`. Saatte bir uyarılarını toplu yazan bir iş böyledir. Artışlar değil
-   parçalar sayıldığı için, bir saat boyunca kesilip yeniden başlayan tek bir olay kendini "sık"
-   göstermez. Önceki 6 parçada benzeri yoksa bu koşul aranmaz: bir dağıtımdan sonra başlayıp bütün
-   gün süren bir hatanın ilk artışı güçlü kalır.
+   birinin koşulu sağlaması yeter. Önünde 10 dilim yoksa taban artıştan sonraki dilimlerdendir; artış logun
+   sonuna kadar sürüyorsa trafik önündeki dilimlerle karşılaştırılır.
+   Sağlamıyorsa: `zayıf (yakın geçmişindeki düzeye yakın)`. İki düzeltme yapılır:
+   - *Trafik.* Aynı dilimde WARNING'in altındaki kayıtlar kaç katına çıktıysa taban da o kadar
+     (en çok 10 kat) büyür. Trafik beş katına, hata da beş katına çıktıysa hata oranı değişmemiştir:
+     `zayıf (trafikle birlikte artıyor)`. Logda INFO ve DEBUG yoksa ya da filtre onları elediyse
+     trafik bilinmez, bu düzeltme yapılmaz.
+   - *Dalga.* Bazı kalıpların kayıtları kümeler hâlinde gelir ve sayıları Poisson'un izin verdiğinden çok
+     oynar. Log 24 parçaya bölünür, her parçada varyansın ortalamaya oranı bulunur; bu oranların medyanı φ
+     (en az 1), sayı ve taban φ'ye bölünerek hesaba katılır (*quasi-Poisson*). Medyan olduğu için logun
+     yarısından azına sığan bir olay kendini dalga göstermez. Yalnızca bu yüzden elenen bir artış:
+     `zayıf (sık yineleniyor)`.
+2. **Kalıbın alışkanlığı değil.** Log 24 eşit parçaya bölünür (bir günlük logda saatler). Benzer bir artış en
+   az 6 başka parçada varsa artış yineleniyordur: `zayıf (sık yineleniyor)`. Saatte bir uyarılarını toplu
+   yazan bir iş böyledir. Benzer: olağanı en az onda yedisi kadar aşan bir artış, ya da aradaki farkı
+   tesadüf olabilecek bir artış (ihtimali %1 / 24'ten büyük; yalnızca kendisi de binde birden seyrek olanlar
+   sayılır). Artışlar değil parçalar sayıldığı için, bir saat boyunca kesilip yeniden başlayan tek bir
+   olay kendini "sık" göstermez. Önceki 6 parçada benzeri yoksa bu koşul aranmaz: bir dağıtımdan sonra
+   başlayıp bütün gün süren bir hatanın ilk artışı güçlü kalır.
 
-İkinci koşul kalıbın kendi geçmişine bakar; bu yüzden kayıtların birbirinden bağımsız gelmediği
-(Poisson'a uymayan) loglarda da yanlışların çoğunu yakalar. Araştırma raporunda önerilen negatif
-binom tabanı da denendi: saatlik işin artışlarının neredeyse hepsine "güçlü" dedi.
+Etiketler, sabitlerin seçiminde kullanılmamış tohum ve sıklıklarla (dakikada 0,15, 1,5 ve 9 kayıt) bir günlük
+yapay loglarda ölçüldü; her durum 120 log, dilim uzunluğu başına 2 280 log. *Doğruluk*, güçlü denen artışların
+gerçek bir olaya denk gelen kısmı; *bulunan*, olayların güçlü bir artışla yakalanan kısmı (iki saatte
+yavaşça yükselen durum sayılmadan):
 
-Etiketler, sabitlerin seçiminde kullanılmamış yapay loglarda ölçüldü. Her logda beş kalıp ve bir
-gün vardır; kalıplardan birine 10 dakikalık bir olay eklenmiştir. Her satır 15 logdur:
+| Dilim | Doğruluk, önce | sonra | Bulunan, önce | sonra | F1, önce | sonra | Yanlış güçlü (kalıp başına günde), önce | sonra |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 dk | %60,1 | **%90,4** | %77,8 | %75,2 | 67,8 | **82,1** | 0,31 | **0,05** |
+| 5 dk | %49,2 | **%87,1** | %91,4 | %90,8 | 64,0 | **88,9** | 0,55 | **0,08** |
+| 10 dk | %56,2 | **%91,5** | %88,6 | %87,6 | 68,8 | **89,5** | 0,41 | **0,05** |
 
-| Trafik | Dilim | Olay dışı artış (günde) | Bunlardan güçlü denen | Olayı güçlü denen log |
-|---|---:|---:|---:|---:|
-| Düzgün, dakikada 4 | 1 dk | 57,5 | 0,1 | 15 / 15 |
-| | 10 dk | 0,5 | 0 | 15 / 15 |
-| Gündüz artan | 1 dk | 25,1 | 0 | 15 / 15 |
-| | 10 dk | 4,3 | 0,5 | 15 / 15 |
-| Çok dalgalı | 1 dk | 301,9 | 6,5 | **10 / 15** |
-| | 10 dk | 3,4 | **2,9** | 15 / 15 |
-| Seyrek hata | 1 ve 10 dk | 0 | 0 | 15 / 15 |
-| Saatte bir toplu yazan iş | 1 dk | 119,9 | 0 | 15 / 15 |
-| | 10 dk | 119,5 | 0 | 15 / 15 |
+"Önce", trafik ve dalga düzeltmeleri olmadan ve yalnızca onda yedi kuralıyla. Yanlış güçlüler durum durum
+(5 dakikalık dilim, kalıp başına günde):
 
-Kalın yazılanlar zayıf yanlarıdır. Çok dalgalı trafikte gerçek bir olay, kalıbın olağan
-sıçramalarından ayırt edilemeyip zayıf sayılabilir; "zayıf", "olay değil" demek değildir. Uzun
-dilimlerde ise bir günde yalnızca birkaç sıçrama olur ve bir alışkanlık olduğu görülemez. Gerçek bir
-Laravel logunda ölçülmedi.
+| Durum | Önce | Sonra | Bulunan, sonra |
+|---|---:|---:|---:|
+| Normal dalgalanma, günlük periyot, düşük trafik, kayıtsız saatler | ≤ 0,03 | ≤ 0,02 | |
+| Trafik artıyor, hata oranı sabit | 0,83 | 0,01 | |
+| Trafik ve hata birlikte dalgalı | 2,35 | 0 | |
+| **Yalnızca kalıp dalgalı** | 2,48 | **0,66** | |
+| Saatlik iş | 0,65 | 0,11 | |
+| 10 dakikalık olay, dağıtımdan sonra geçici artış, trafik sabitken artan oran | 0,02–0,03 | 0,02 | %95–99 |
+| Dalgalı trafikte olay | 1,88 | 0 | %97 |
+| Bir dakikalık patlama | 0,02 | 0,01 | %91 |
+| **Saatlerce süren kritik durum** | 0 | 0 | **%29** |
+| **İki saatte yavaşça yükselme** | 0 | 0 | **%4** |
+
+Kalın yazılanlar zayıf yanlarıdır. Kendi başına çok dalgalanan bir kalıpta yanlışlar tam bitmez; %5'in altında
+yanlış hedefine bu yüzden ulaşılmadı. Logun büyük bölümünü kaplayan bir sorun ise olağan seviyenin kendisi olur:
+medyan yükselir, sıçrama kalmaz; onu [`--karsilastir`](#zaman-aralıklarını-karşılaştırma) gösterir. Gerçek bir
+Laravel logunda ölçülmedi. Bir olay INFO kayıtlarını da on katına yakın çoğaltıyorsa hatanın artışı "trafikle
+birlikte" sayılabilir; bu yüzden zayıf artışlar da listede durur ve `--hata-ver ani-artis` ikisini de sayar.
+
+**Denenen öteki yöntemler.** Aynı loglarda (1 ve 10 dakikalık dilim), doğruluk / bulunan / F1:
+
+| Yöntem | 1 dk | 10 dk | |
+|---|---|---|---|
+| Medyan + MAD, etiketsiz | 16 / 87 / 27 | 31 / 92 / 46 | Birinci adım; etiketin elediği artışlar |
+| Ortalama + 3σ (Welford) | 39 / 100 / 56 | 39 / 99 / 56 | Ortalama yavaş değişir, bütün gün alarm |
+| EWMA (üstel düzeltme) | 12 / 85 / 21 | 50 / 97 / 66 | Seyrek kalıpta her kayıt sapma |
+| CUSUM (Poisson) | 16 / 100 / 28 | 41 / 93 / 57 | Trafikle artışı ve saatlik işi olay sayar |
+| Page-Hinkley | 65 / 98 / 78 | 60 / 88 / 71 | Günde 2–9 yanlış alarm |
+| Kayan medyan + MAD | 19 / 77 / 31 | 39 / 96 / 55 | |
+| Yerel Poisson | 15 / 84 / 26 | 40 / 94 / 56 | |
+| Yerel negatif binom | 39 / 71 / 51 | 71 / 91 / 80 | Dalgayı tek saatten ölçer; kısa pencerede oynak |
+| ADWIN benzeri | 72 / 89 / 80 | 61 / 18 / 28 | 10 dakikalık dilimde veri yetmiyor |
+| **Seçilen** | **90 / 75 / 82** | **92 / 88 / 90** | |
+
+Öteki yöntemlerin sabitleri bu loglara göre ince ayarlanmadı, sonuçları kaba bir karşılaştırmadır. Mevsimsel taban
+(haftanın aynı saati) denenmedi: bir haftadan uzun log ister. Seçilen yöntem bilinen parçaların (medyan/MAD,
+quasi-Poisson, Bonferroni, maruziyete göre oranlama) Veylog'a uyarlanmış birleşimidir. Benzetimdeki hesap, 171 log
+ve dilim çiftinde programın kendi etiketleriyle karşılaştırıldı: eski ve yeni sürümde 342 sonucun hepsi aynı.
 
 ### Yalnızca WARNING ve üstü
 

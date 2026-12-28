@@ -1389,6 +1389,10 @@ pub fn guven_metni(guven: Guven) -> &'static str {
             "zayıf (yakın geçmişindeki düzeye yakın)",
             "weak (close to its recent level)",
         ),
+        Guven::Trafik => lang::pick(
+            "zayıf (trafikle birlikte artıyor)",
+            "weak (rises with the traffic)",
+        ),
         Guven::Yinelenen => lang::pick("zayıf (sık yineleniyor)", "weak (repeats often)"),
     }
 }
