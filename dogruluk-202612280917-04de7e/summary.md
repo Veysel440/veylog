@@ -1,0 +1,135 @@
+# dogruluk-202612280917-04de7e
+
+Profil: dogruluk
+
+
+| Senaryo | Nadir | Biçim | Sürüm | Korunan |
+|---|---:|---|---|---:|
+| info-seli | 200 | dar | taban | 200 |
+| info-seli | 200 | dar | test | 200 |
+| info-seli | 200 | genis | taban | 200 |
+| info-seli | 200 | genis | test | 200 |
+| info-seli | 1000 | dar | taban | 999 |
+| info-seli | 1000 | dar | test | 999 |
+| info-seli | 1000 | genis | taban | 1000 |
+| info-seli | 1000 | genis | test | 1000 |
+| info-seli | 10000 | dar | taban | 1003 |
+| info-seli | 10000 | dar | test | 1003 |
+| info-seli | 10000 | genis | taban | 10000 |
+| info-seli | 10000 | genis | test | 10000 |
+| info-seli-error | 200 | dar | taban | 200 |
+| info-seli-error | 200 | dar | test | 200 |
+| info-seli-error | 200 | genis | taban | 200 |
+| info-seli-error | 200 | genis | test | 200 |
+| info-seli-error | 1000 | dar | taban | 499 |
+| info-seli-error | 1000 | dar | test | 499 |
+| info-seli-error | 1000 | genis | taban | 1000 |
+| info-seli-error | 1000 | genis | test | 1000 |
+| info-seli-error | 10000 | dar | taban | 504 |
+| info-seli-error | 10000 | dar | test | 504 |
+| info-seli-error | 10000 | genis | taban | 9912 |
+| info-seli-error | 10000 | genis | test | 9912 |
+| error-seli-error | 200 | dar | taban | 1 |
+| error-seli-error | 200 | dar | test | 200 |
+| error-seli-error | 200 | genis | taban | 188 |
+| error-seli-error | 200 | genis | test | 200 |
+| error-seli-error | 1000 | dar | taban | 5 |
+| error-seli-error | 1000 | dar | test | 1000 |
+| error-seli-error | 1000 | genis | taban | 942 |
+| error-seli-error | 1000 | genis | test | 1000 |
+| error-seli-error | 10000 | dar | taban | 52 |
+| error-seli-error | 10000 | dar | test | 1052 |
+| error-seli-error | 10000 | genis | taban | 9415 |
+| error-seli-error | 10000 | genis | test | 10000 |
+| error-seli-kritik | 200 | dar | taban | 200 |
+| error-seli-kritik | 200 | dar | test | 200 |
+| error-seli-kritik | 200 | genis | taban | 200 |
+| error-seli-kritik | 200 | genis | test | 200 |
+| error-seli-kritik | 1000 | dar | taban | 999 |
+| error-seli-kritik | 1000 | dar | test | 999 |
+| error-seli-kritik | 1000 | genis | taban | 1000 |
+| error-seli-kritik | 1000 | genis | test | 1000 |
+| error-seli-kritik | 10000 | dar | taban | 1003 |
+| error-seli-kritik | 10000 | dar | test | 1003 |
+| error-seli-kritik | 10000 | genis | taban | 10000 |
+| error-seli-kritik | 10000 | genis | test | 10000 |
+| kritik-sel | 200 | dar | taban | 1 |
+| kritik-sel | 200 | dar | test | 200 |
+| kritik-sel | 200 | genis | taban | 188 |
+| kritik-sel | 200 | genis | test | 200 |
+| kritik-sel | 1000 | dar | taban | 5 |
+| kritik-sel | 1000 | dar | test | 1000 |
+| kritik-sel | 1000 | genis | taban | 942 |
+| kritik-sel | 1000 | genis | test | 1000 |
+| kritik-sel | 10000 | dar | taban | 52 |
+| kritik-sel | 10000 | dar | test | 1052 |
+| kritik-sel | 10000 | genis | taban | 9415 |
+| kritik-sel | 10000 | genis | test | 10000 |
+| degisen-kalip | 200 | dar | taban | 45 |
+| degisen-kalip | 200 | dar | test | 200 |
+| degisen-kalip | 200 | genis | taban | 56 |
+| degisen-kalip | 200 | genis | test | 200 |
+| degisen-kalip | 1000 | dar | taban | 193 |
+| degisen-kalip | 1000 | dar | test | 193 |
+| degisen-kalip | 1000 | genis | taban | 280 |
+| degisen-kalip | 1000 | genis | test | 1000 |
+| degisen-kalip | 10000 | dar | taban | 745 |
+| degisen-kalip | 10000 | dar | test | 745 |
+| degisen-kalip | 10000 | genis | taban | 2553 |
+| degisen-kalip | 10000 | genis | test | 2553 |
+| yuksek-tekil | 200 | dar | taban | 200 |
+| yuksek-tekil | 200 | dar | test | 200 |
+| yuksek-tekil | 200 | genis | taban | 200 |
+| yuksek-tekil | 200 | genis | test | 200 |
+| yuksek-tekil | 1000 | dar | taban | 1000 |
+| yuksek-tekil | 1000 | dar | test | 1000 |
+| yuksek-tekil | 1000 | genis | taban | 1000 |
+| yuksek-tekil | 1000 | genis | test | 1000 |
+| yuksek-tekil | 10000 | dar | taban | 1099 |
+| yuksek-tekil | 10000 | dar | test | 1099 |
+| yuksek-tekil | 10000 | genis | taban | 10000 |
+| yuksek-tekil | 10000 | genis | test | 10000 |
+| bozuk-satir | 200 | dar | taban | 199 |
+| bozuk-satir | 200 | dar | test | 199 |
+| bozuk-satir | 200 | genis | taban | 200 |
+| bozuk-satir | 200 | genis | test | 200 |
+| bozuk-satir | 1000 | dar | taban | 999 |
+| bozuk-satir | 1000 | dar | test | 999 |
+| bozuk-satir | 1000 | genis | taban | 1000 |
+| bozuk-satir | 1000 | genis | test | 1000 |
+| bozuk-satir | 10000 | dar | taban | 1004 |
+| bozuk-satir | 10000 | dar | test | 1004 |
+| bozuk-satir | 10000 | genis | taban | 10000 |
+| bozuk-satir | 10000 | genis | test | 10000 |
+| cok-satirli | 200 | dar | taban | 200 |
+| cok-satirli | 200 | dar | test | 200 |
+| cok-satirli | 200 | genis | taban | 200 |
+| cok-satirli | 200 | genis | test | 200 |
+| cok-satirli | 1000 | dar | taban | 999 |
+| cok-satirli | 1000 | dar | test | 999 |
+| cok-satirli | 1000 | genis | taban | 1000 |
+| cok-satirli | 1000 | genis | test | 1000 |
+| cok-satirli | 10000 | dar | taban | 1003 |
+| cok-satirli | 10000 | dar | test | 1003 |
+| cok-satirli | 10000 | genis | taban | 10000 |
+| cok-satirli | 10000 | genis | test | 10000 |
+| uzun-satir | 200 | dar | taban | 200 |
+| uzun-satir | 200 | dar | test | 200 |
+| uzun-satir | 200 | genis | taban | 200 |
+| uzun-satir | 200 | genis | test | 200 |
+| uzun-satir | 1000 | dar | taban | 1000 |
+| uzun-satir | 1000 | dar | test | 1000 |
+| uzun-satir | 1000 | genis | taban | 1000 |
+| uzun-satir | 1000 | genis | test | 1000 |
+| bellek-siniri | 200 | dar | taban | 200 |
+| bellek-siniri | 200 | dar | test | 200 |
+| bellek-siniri | 1000 | dar | taban | 1000 |
+| bellek-siniri | 1000 | dar | test | 1000 |
+| bellek-siniri | 10000 | dar | taban | 1098 |
+| bellek-siniri | 10000 | dar | test | 1098 |
+
+- birim: 847 geçti, 0 kaldı
+
+- laboratuvar: 209 geçti, 0 kaldı
+
+- tam-dogruluk: 1 geçti, 0 kaldı
