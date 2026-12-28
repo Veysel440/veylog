@@ -46,7 +46,44 @@
     "hacim": [],
     "talimat": [{ "tur": "olagan", "mb": 20 }],
     "iz": [{ "tur": "olagan", "mb": 20 }],
+    "ornekleme": [{ "tur": "olagan", "mb": 500, "tekrar": 15 }],
     "dogruluk": [],
+    "testler": []
+  },
+  "yerlesim": {
+    "sure_dk": 75,
+    "hacim": [],
+    "talimat": [{ "tur": "olagan", "mb": 20 }],
+    "yerlesim": [{ "tur": "olagan", "mb": 500, "dizilis": 8, "tekrar": 5 }],
+    "dogruluk": [],
+    "testler": []
+  },
+  "yerlesim-10": {
+    "sure_dk": 120,
+    "hacim": [],
+    "yerlesim": [{ "tur": "olagan", "mb": 10000, "dizilis": 8, "tekrar": 2 }],
+    "dogruluk": [],
+    "testler": []
+  },
+  "kararlilik-30": {
+    "sure_dk": 50,
+    "hacim": [],
+    "dogruluk": [],
+    "kararlilik": [{ "dakika": 30, "hiz": 2000 }],
+    "testler": []
+  },
+  "kararlilik-60": {
+    "sure_dk": 80,
+    "hacim": [],
+    "dogruluk": [],
+    "kararlilik": [{ "dakika": 60, "hiz": 2000 }],
+    "testler": []
+  },
+  "kararlilik-120": {
+    "sure_dk": 140,
+    "hacim": [],
+    "dogruluk": [],
+    "kararlilik": [{ "dakika": 120, "hiz": 2000 }],
     "testler": []
   },
   "diger": {

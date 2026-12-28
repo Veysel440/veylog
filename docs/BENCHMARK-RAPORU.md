@@ -204,11 +204,31 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 | Sel 500 MB | disk | 5 | 4,73 [4,71–4,79] | 5,07 [5,02–5,11] | +%7,1 | 223 → 228 MB |
 
 - Talimat farkı olağan logda +%0,3, selde +%1,7. Süre farkı kapanmadı: aynı sayıda talimat yaklaşık %7 daha
-  uzun sürüyor. Nedeni ölçülmedi; dal tahmini ve önbellek ıskaları bu sayıma girmez.
+  uzun sürüyor. Nedeni sonradan ölçüldü: [kalan yavaşlama](#kalan-yavaşlamanın-nedeni).
 - Önceki +%26,6 başka bir işlemcide ölçüldü, bu yüzden iki yüzde doğrudan çıkarılamaz. PR 23'e göre süre
   ayrıca ölçülmedi.
 - Görevler: `iz-202612280738-5b99fd`, `iz-202612280738-2a8672`, `iz-202612280748-7d2d93`,
   `hiz-202612280748-b419e3`.
+
+## Kalan yavaşlamanın nedeni
+
+17 Aralık (`2566837`) ile 28 Aralık'taki `main` (`28a3807`), olağan 500 MB, disk:
+
+| Ölçüm | 17 Aralık | main | Fark |
+|---|---:|---:|---:|
+| İşlemci süresi, 8 dizilişin ortancası (Xeon 6975P-C) | 2,476 sn | 2,605 sn | **+%5,2** |
+| Süre örneklemesi, 15 koşu (EPYC 9V74) | 2.847 ms | 2.955 ms | +%3,8 |
+| Talimat (20 MB) | 1.410 milyon | 1.414 milyon | +%0,3 |
+| L1 önbellek ıskası (20 MB, benzetim) | 2,2 milyon | 1,9 milyon | −%15 |
+| Yanlış tahmin edilen dal (20 MB, benzetim) | 10,8 milyon | 11,2 milyon | +%4,3 |
+
+- Yavaşlama gerçektir: kodun bellekteki yerinden gelen oynama (%1,9–4,0) ortancalarda büyük ölçüde elenir. Önbellek neden değildir.
+- Süre örneklerinde en büyük yeni kalem **gizli veri ön taramasıdır** (`secrets::possible`): 123 ms, mesaj başına yaklaşık
+  28 ns. Farkın tamamı (108 ms) kadardır. Öteki artışlar (farklı mesaj sayımı, istisna çözümlemesi) ve azalmalar (metin
+  araması, kümeleme) birbirini götürür. Fonksiyonlar iki sürümde ayrı bölündüğü için kalemler birebir eşlenemez.
+- Yerelde iki ucuz tarama denendi: 64 baytlık bloklarla bit maskesi (32 → 64 ns, yavaş) ve artık baytsız döngü
+  (32 → 28 ns, toplamda yaklaşık %0,7). İkisi de eklenmedi. Bedel, parolaları ve anahtarları gizlemenin karşılığıdır.
+- Görevler: `yerlesim-202612281819-6788b4`, `iz-202612281851-f79839`, `iz-202612281933-ab7d46`.
 
 ## Yapılmayan ve tamamlanmayan testler
 
@@ -219,7 +239,7 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 - 100 GB koşusunun bellek eğrisi baş kısımda seyrektir (ölçüm aracındaki kusur sonradan düzeltildi); tepe
   değer çekirdekten geldiği için bundan etkilenmez.
 - 100 GB diskten okuma: makinenin diski yetmez, yalnızca akışla ölçüldü.
-- Saatlerce süren sabit yük testi yapılmadı; en uzun kesintisiz koşu 100 GB'lık akıştır.
+- Sabit yük altında en uzun koşu iki saattir: [kararlılık raporu](KARARLILIK-RAPORU.md).
 - Gerçek log kullanılmadı. Bütün oranlar sentetik veriye aittir.
 
 ## Bundan sonrası için öneriler
@@ -227,5 +247,3 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 Bunlar hedef ya da fikirdir, ölçülmedi:
 
 - **Kayıt sütunlarına gerçek bir üst sınır.** PR 23 kayıt başına düşen yeri azaltır ama büyümeyi durdurmaz.
-- **Kalan yaklaşık %7 yavaşlama.** Talimat sayısı artık aynı; neden dal tahmini ya da önbellek sayaçlarıyla
-  aranabilir.

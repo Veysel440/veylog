@@ -22,6 +22,8 @@ import sys
 import threading
 import time
 
+import kararlilik
+
 BURASI = os.path.dirname(os.path.abspath(__file__))
 DAL = "bulut-sonuclari"
 DEPO = "Veysel440/veylog"
@@ -79,10 +81,13 @@ def json_metni(veri):
 
 def callgrind_oku(satirlar, kok):
     """Instructions of a callgrind file by source line, file and function, callees left out. Code
-    that was inlined counts for the file and line it was written in."""
+    that was inlined counts for the file and line it was written in. With the cache and branch
+    simulation on, also the total of each event and the functions behind the first level cache
+    misses and the mispredicted branches."""
     adlar, dosya, islev, satir, cagri = {}, "?", "?", 0, False
-    beklenen = None
-    toplam = {"satirlar": {}, "dosyalar": {}, "islevler": {}}
+    olaylar, beklenen, olay_toplami = [], None, []
+    toplam = {"satirlar": {}, "dosyalar": {}, "islevler": {}, "onbellek": {}, "dallar": {}}
+    iskalar = {"onbellek": ("I1mr", "D1mr", "D1mw"), "dallar": ("Bcm", "Bim")}
 
     def ad(tur, metin):
         no, _, yazi = metin.partition(" ")
@@ -112,21 +117,32 @@ def callgrind_oku(satirlar, kok):
         elif ham.startswith("calls="):
             cagri = True
         elif ham.startswith("totals:"):
-            beklenen = int(ham.split()[1])
-        elif eslesme := re.match(r"([+-]?\d+|\*)(?: (\d+))?$", ham):
-            yer, sayi = eslesme[1], int(eslesme[2] or 0)
+            beklenen = [int(n) for n in ham.split()[1:]]
+        elif ham.startswith("events:"):
+            olaylar = ham.split()[1:]
+            olay_toplami = [0] * len(olaylar)
+        elif eslesme := re.match(r"([+-]?\d+|\*)((?: \d+)*)$", ham):
+            # Zeros at the end of a line are left out
+            yer, sayilar = eslesme[1], [int(n) for n in eslesme[2].split()]
+            sayi = sayilar[0] if sayilar else 0
             satir = satir if yer == "*" else satir + int(yer) if yer[0] in "+-" else int(yer)
             if not cagri:
                 for tur, anahtar in (("satirlar", f"{dosya}:{satir}"), ("dosyalar", dosya),
                                      ("islevler", islev)):
                     toplam[tur][anahtar] = toplam[tur].get(anahtar, 0) + sayi
+                for i, n in enumerate(sayilar):
+                    olay_toplami[i] += n
+                for tur, adlari in iskalar.items():
+                    if iska := sum(n for olay, n in zip(olaylar, sayilar) if olay in adlari):
+                        toplam[tur][islev] = toplam[tur].get(islev, 0) + iska
             cagri = False
     # The file has its own total: a line read wrongly would show here
-    if sum(toplam["satirlar"].values()) != beklenen:
+    if not olaylar or olay_toplami != beklenen + [0] * (len(olaylar) - len(beklenen)):
         raise RuntimeError("callgrind dosyasının toplamı tutmuyor")
-    return {tur: [[ad[-160:], sayi] for ad, sayi in
-                  sorted(hepsi.items(), key=lambda x: -x[1])[:90]]
-            for tur, hepsi in toplam.items()}
+    return {"olaylar": [list(cift) for cift in zip(olaylar, olay_toplami)],
+            **{tur: [[ad[-160:], sayi] for ad, sayi in
+                     sorted(hepsi.items(), key=lambda x: -x[1])[:90]]
+               for tur, hepsi in toplam.items()}}
 
 
 class Olcum:
@@ -208,7 +224,7 @@ class Kosu:
         self.son = time.monotonic() + self.plan["sure_dk"] * 60
         self.programlar = {}
         self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "diger": [],
-                      "testler": []}
+                      "kararlilik": [], "yerlesim": [], "ornekleme": [], "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -273,20 +289,62 @@ class Kosu:
                     os.remove(yol)
 
     def iz(self):
-        """Where the instructions go, by line, file and function."""
+        """Where the instructions, the cache misses and the mispredicted branches go. The misses
+        come from callgrind's model of the machine's caches, not from its counters."""
         yol, cikti = f"{CALISMA}/iz.log", f"{CALISMA}/iz.callgrind"
         for is_ in self.plan.get("iz", []):
             with open(yol, "wb") as dosya:
                 self.uretec("hacim", is_["tur"], is_["mb"] * MB, TOHUM, cikti=dosya).communicate()
             for surum, program in self.programlar.items():
                 subprocess.run(
-                    ["valgrind", "--tool=callgrind", f"--callgrind-out-file={cikti}", program,
-                     "--format", "json", "--all", yol], check=True, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, timeout=self.kalan())
+                    ["valgrind", "--tool=callgrind", "--cache-sim=yes", "--branch-sim=yes",
+                     f"--callgrind-out-file={cikti}", program, "--format", "json", "--all", yol],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=self.kalan())
                 with open(cikti, encoding="utf-8", errors="replace") as dosya:
                     self.sonuc["iz"].append(
                         {"surum": surum, **is_, **callgrind_oku(dosya, f"{CALISMA}/{surum}")})
                 os.remove(cikti)
+            os.remove(yol)
+
+    def ornekleme(self):
+        """In which function the time goes: `perf` looks at the running program a thousand times a
+        second. By the clock, because the machine's own counters are closed to a virtual one."""
+        isler = self.plan.get("ornekleme", [])
+        if not isler:
+            return
+        surum_adi = os.uname().release
+        for komut in (["apt-get", "update", "-qq"],
+                      ["apt-get", "install", "-y", "-qq", f"linux-tools-{surum_adi}"],
+                      ["sysctl", "-q", "kernel.perf_event_paranoid=-1"]):
+            subprocess.run(["sudo", *komut], check=True, stdout=subprocess.DEVNULL,
+                           timeout=self.kalan())
+        yol, veri = f"{CALISMA}/ornek.log", f"{CALISMA}/ornek.perf"
+        for is_ in isler:
+            with open(yol, "wb") as dosya:
+                self.uretec("hacim", is_["tur"], is_["mb"] * MB, TOHUM, cikti=dosya).communicate()
+            sayilar = {surum: {} for surum in self.programlar}
+            for tekrar in range(is_["tekrar"]):
+                sira = list(self.programlar.items())
+                for surum, program in sira if tekrar % 2 == 0 else reversed(sira):
+                    subprocess.run(
+                        ["perf", "record", "-q", "-e", "cpu-clock", "-F", "1000", "-o", veri, "--",
+                         program, "--format", "json", "--all", yol], check=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=self.kalan())
+                    satirlar = subprocess.run(
+                        ["perf", "script", "-i", veri, "-F", "ip,sym", "--no-inline"], check=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                        errors="replace", timeout=self.kalan()).stdout.splitlines()
+                    for satir in satirlar:
+                        if parcalar := satir.split(None, 1):
+                            ad = parcalar[1].strip()[-160:] if len(parcalar) > 1 else "?"
+                            sayilar[surum][ad] = sayilar[surum].get(ad, 0) + 1
+                    os.remove(veri)
+            for surum, hepsi in sayilar.items():
+                self.sonuc["ornekleme"].append({
+                    "surum": surum, **is_, "ornek": sum(hepsi.values()),
+                    "islevler": [list(cift) for cift in
+                                 sorted(hepsi.items(), key=lambda x: -x[1])[:90]]})
             os.remove(yol)
 
     def talimat(self):
@@ -430,6 +488,46 @@ class Kosu:
                     print(json.dumps(self.sonuc["diger"][-1]), flush=True)
                 os.remove(yol)
 
+    def yerlesim(self):
+        """How much of the time comes from where the functions land in the program? The same source
+        is linked several times, its functions in another order each time."""
+        yol = f"{CALISMA}/yerlesim.log"
+        for is_ in self.plan.get("yerlesim", []):
+            programlar = {}
+            for surum in self.surumler:
+                kaynak, ozetler = f"{CALISMA}/{surum}", set()
+                for dizilis in range(1, is_["dizilis"] + 1):
+                    subprocess.run(
+                        ["cargo", "rustc", "--release", "--locked", "--quiet", "--bin", "veylog", "--",
+                         "-C", f"link-arg=-Wl,--shuffle-sections=.text*={dizilis}"], cwd=kaynak,
+                        check=True, timeout=self.kalan())
+                    program = f"{CALISMA}/veylog-{surum}-{dizilis}"
+                    shutil.copy(f"{kaynak}/target/release/veylog", program)
+                    programlar[surum, dizilis] = program
+                    with open(program, "rb") as dosya:
+                        ozetler.add(hashlib.sha256(dosya.read()).hexdigest())
+                if len(ozetler) != is_["dizilis"]:
+                    raise RuntimeError("dizilişler aynı programı verdi")
+            with open(yol, "wb") as dosya:
+                self.uretec("hacim", is_["tur"], is_["mb"] * MB, TOHUM, cikti=dosya).communicate()
+            for tekrar in range(is_["tekrar"]):
+                sira = list(programlar)
+                for surum, dizilis in sira if tekrar % 2 == 0 else reversed(sira):
+                    olculen = Olcum(programlar[surum, dizilis], ["--format", "json", "--all", yol],
+                                    subprocess.DEVNULL, subprocess.DEVNULL).bekle(self.kalan())
+                    self.sonuc["yerlesim"].append({
+                        "surum": surum, "tur": is_["tur"], "mb": is_["mb"], "dizilis": dizilis,
+                        "tekrar": tekrar + 1, "sure_sn": olculen["sure_sn"],
+                        "cpu_sn": olculen["cpu_sn"]})
+            os.remove(yol)
+
+    def kararlilik(self):
+        for is_ in self.plan.get("kararlilik", []):
+            self.sonuc["kararlilik"] += kararlilik.calistir(
+                self.programlar, CALISMA, is_["dakika"], is_["hiz"], self.kalan)
+            for k in self.sonuc["kararlilik"][-2:]:
+                print(json.dumps({a: v for a, v in k.items() if a != "bellek_egrisi"}), flush=True)
+
     def testler(self):
         komutlar = {
             "birim": ["--bin", "veylog", "--test", "accuracy", "--test", "cli", "--test", "html",
@@ -492,6 +590,9 @@ class Kosu:
                             f"{d['korunan']} |")
         for d in self.sonuc["diger"]:
             satirlar += ["", f"- DIGER {d['tekrar']}, {d['surum']}: {d['gorunen']}"]
+        for k in self.sonuc["kararlilik"]:
+            satirlar += ["", f"- Kararlılık {k['dakika']} dk, {k['surum']}: {k['sayilan']}/{k['yazilan']} "
+                         f"kayıt, {k['artis_mb_saat']} MB/saat"]
         for t in self.sonuc["testler"]:
             satirlar += ["", f"- {t['ad']}: {t['gecen']} geçti, {t['kalan']} kaldı"]
         return "\n".join(satirlar) + "\n"
@@ -504,9 +605,12 @@ class Kosu:
             self.derle()
             self.talimat()
             self.iz()
+            self.ornekleme()
             self.hacim()
+            self.yerlesim()
             self.dogruluk()
             self.diger()
+            self.kararlilik()
             self.testler()
         except (SureDoldu, subprocess.TimeoutExpired):
             durum, hata = "TIMED_OUT", "süre sınırı doldu"

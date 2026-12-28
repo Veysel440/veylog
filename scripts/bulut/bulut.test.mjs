@@ -94,10 +94,23 @@ test("talimat sayımı profilde varsa istenir ve denetlenir", () => {
 test("talimatların yeri profilde varsa istenir ve karşılaştırılır", () => {
   const izli = { ...plan, iz: [{ tur: "olagan", mb: 20 }] };
   const dene = (iz) => { const g = gecerli(); g.sonuc.iz = iz; return dogrula(gorev, dosyala(g), izli); };
-  const [taban, test_] = [2e6, 5e6].map((n, i) => ({ surum: ["taban", "test"][i], tur: "olagan", mb: 20, satirlar: [["src/a.rs:1", n]], dosyalar: [["src/a.rs", n]], islevler: [["a", n]] }));
+  const [taban, test_] = [2e6, 5e6].map((n, i) => ({ surum: ["taban", "test"][i], tur: "olagan", mb: 20, olaylar: [["Ir", n], ["D1mr", n / 100]], satirlar: [["src/a.rs:1", n]], dosyalar: [["src/a.rs", n]], islevler: [["a", n]], onbellek: [["a", n / 100]], dallar: [["a", n / 1000]] }));
   assert.ok(karsilastir(dene([taban, test_])).some((s) => s.includes("src/a.rs: 2.0 → 5.0 milyon")));
+  assert.ok(karsilastir(dene([taban, test_])).some((s) => s.includes("a: 0.02 → 0.05 milyon L1 ıskası")));
   assert.throws(() => dene([taban]), /eksik ya da fazla/);
   assert.throws(() => dene([taban, { ...test_, satirlar: [["a\u001b", 1]] }]), /satirlar/);
+});
+
+test("örnekleme profilde varsa istenir ve milisaniye olarak karşılaştırılır", () => {
+  const p = { ...plan, ornekleme: [{ tur: "olagan", mb: 500, tekrar: 2 }] };
+  const olcum = (surum, n) => ({ surum, tur: "olagan", mb: 500, tekrar: 2, ornek: 2 * n, islevler: [["a", n]] });
+  const g = gecerli();
+  assert.throws(() => dogrula(gorev, dosyala(g), p), /eksik ya da fazla/);
+  g.sonuc.ornekleme = [olcum("taban", 100), olcum("test", 150)];
+  const satirlar = karsilastir(dogrula(gorev, dosyala(g), p));
+  assert.ok(satirlar.some((s) => s.includes("100 → 150 ms")) && satirlar.some((s) => s.includes("a: 50 → 75 ms")), satirlar.join("\n"));
+  g.sonuc.ornekleme[0].ornek = 10;
+  assert.throws(() => dogrula(gorev, dosyala(g), p), /tutarsız/);
 });
 
 test("DIGER satırının türleri profilde varsa istenir ve denetlenir", () => {
@@ -110,6 +123,29 @@ test("DIGER satırının türleri profilde varsa istenir ve denetlenir", () => {
   assert.ok(satirlar.some((s) => s.includes("Kupon (3 kayıt) 0/1 → 1/1 koşuda göründü; sayısı 3–3")), satirlar.join("\n"));
   g.sonuc.diger[1].kayit = 1000;
   assert.throws(() => dogrula(gorev, dosyala(g), digerli), /kayıt sayısı tutmuyor/);
+});
+
+test("yerleşim ölçümünde dizilişlerin ortancaları karşılaştırılır", () => {
+  const p = { ...plan, yerlesim: [{ tur: "olagan", mb: 500, dizilis: 2, tekrar: 1 }] };
+  const olcum = (surum, dizilis, cpu_sn) => ({ surum, tur: "olagan", mb: 500, dizilis, tekrar: 1, sure_sn: cpu_sn, cpu_sn });
+  const g = gecerli();
+  g.sonuc.yerlesim = [olcum("taban", 1, 2), olcum("taban", 2, 2.2), olcum("test", 1, 2.1)];
+  assert.throws(() => dogrula(gorev, dosyala(g), p), /eksik ya da fazla/);
+  g.sonuc.yerlesim.push(olcum("test", 2, 2.1));
+  const satir = karsilastir(dogrula(gorev, dosyala(g), p)).find((s) => s.startsWith("yerleşim"));
+  assert.ok(satir.includes("açıklık %10.0") && satir.endsWith("(+0.0%)"), satir);
+});
+
+test("kararlılık ölçümü denetlenir, eksik sayılan kayıt kusurdur", () => {
+  const uzun = { ...plan, kararlilik: [{ dakika: 2, hiz: 10 }] };
+  const olcum = (surum, sayilan) => ({ surum, dakika: 2, hiz: 10, yazilan: 1202, sayilan, cizim: 100, olay: 8, yeni_hata: 2, gorulen_hata: 2, gecikme_ortanca_sn: 1, gecikme_en_cok_sn: 2, cpu_ceyrek: [["ceyrek1", 1], ["ceyrek2", 1], ["ceyrek3", 1], ["ceyrek4", 1]], tepe_rss_mb: 9, son_rss_mb: 9, artis_mb_saat: 0.1, bellek_egrisi: [[0, 8], [120, 9]] });
+  const g = gecerli();
+  assert.throws(() => dogrula(gorev, dosyala(g), uzun), /eksik ya da fazla/);
+  g.sonuc.kararlilik = [olcum("taban", 1202), olcum("test", 1200)];
+  const satirlar = karsilastir(dogrula(gorev, dosyala(g), uzun)).filter((s) => s.includes("kararlılık"));
+  assert.ok(!satirlar[0].startsWith("KUSUR") && satirlar[1].startsWith("KUSUR") && satirlar[1].includes("fark 2"), satirlar.join("\n"));
+  g.sonuc.kararlilik[0].yazilan = 1000;
+  assert.throws(() => dogrula(gorev, dosyala(g), uzun), /profile uymuyor/);
 });
 
 test("dal adı GitHub'daki sürüme çözülür, eski yerel dal kullanılmaz", () => {
