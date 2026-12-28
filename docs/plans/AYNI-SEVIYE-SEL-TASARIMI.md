@@ -10,10 +10,10 @@ yapıldı. Loglar yapaydır. Uygulamanın tasarımdan farkları ve kendi ölçü
   satırında duruyor. Ötekiler sayılıyor ama karışık satırın içinde görünmüyor.
 - **Öneri:** Okuma bitince karışık satıra bir kez daha bakmak ve selden belirgin biçimde ayrılan mesajları kendi
   satırına çıkarmak.
-- **Sonuç:** Prototipte 1 / 200 yerine **200 / 200**. Süre 3,79 saniyeden 4,04 saniyeye çıktı (+%7); sel
-  olmayan loglarda ek iş yok denecek kadar az.
-- **Sınır:** **Bir kez** görülen ve kelimeleri selden ayrılmayan hata yine kaybolur. Onu
-  selden ayıran bir bilgi yoktur.
+- **Sonuç:** Prototipte 1 / 200 yerine **200 / 200**. Uygulamada süre 61 senaryoda en çok %5
+  arttı; sel olmayan loglarda ek iş yok denecek kadar az.
+- **Sınır:** **Bir kez** görülen ve kelimeleri selden ayrılmayan hata yine kaybolur. Onu selden ayıran bir
+  bilgi yoktur. Nadir hatalar taşma kümesinin %5'ini aşarsa da ayrılmazlar.
 
 ## Kayıp nerede oluyor
 
@@ -111,28 +111,31 @@ Tasarımdan farkları:
 - **İstisnası olan kayıtlar ayrılmaz.** Parmak izi onları zaten tek satırda toplar; ayrılsalardı aynı yerdeki tek
   bir hata birkaç satıra bölünürdü.
 - **Önbellek ve seyrek yenileme yok.** Canlı izlemede ayırma, 200.000 kayıtlık bir selin çiziminde 0,13 saniye
-  sürüyor; aynı çizimin öteki işleri yaklaşık 2 saniye.
+  sürüyordu (hızlandırmadan önce); aynı çizimin öteki işleri yaklaşık 2 saniye.
 - **20'den az mesajı olan** taşma kümesine bakılmaz.
 
-Ölçümler:
+Ölçümler. Uzaktakiler GitHub Actions'ta, main'in `d3988c9` sürümüyle karşılaştırılarak yapıldı:
 
-- **Korunan hatalar:** Yukarıdaki iki tablonun bütün satırları aynı çıktı.
-- **Testler:** 1.092 test geçti. Yenileri ölçütleri, %5 kuralını, 1.000 tavanını, 100'den fazla ayrılan
+- **Korunan hatalar:** 61 senaryonun 15'inde arttı, hiçbirinde azalmadı. Toplam 215.200 nadir hatadan korunan
+  109.198 → **115.915**. Yukarıdaki iki tablonun bütün satırları da yerelde aynı çıktı.
+- **Normal log:** 20 MB'ta komut sayısı 1.414,3 → 1.414,4 milyon (+%0,01; ilk sürümde ölçüldü).
+- **Testler:** 1.095 test yerelde geçti. Yenileri ölçütleri, %5 kuralını, 1.000 tavanını, 100'den fazla ayrılan
   mesajı, istisnaları, `--memory`yi ve canlı izlemeyi sınar.
 - **`--memory`:** Ayrılmış bir hata, sel büyüyünce yeniden "ilk kez" sayılmıyor.
-- **Bellek:** En yüksek kullanım 160 → 161 MB.
-- **Süre**, gerçek yayın ayarıyla derlenmiş iki sürüm:
+- **Bellek:** En yüksek kullanım en çok %2,8 arttı.
+- **Süre:** İlk sürüm (`fb424a5`) hedefi aşıyordu. Kelimelerin özeti artık mesaj tek kez taranırken çıkarılıyor
+  (`e30fc75`): 200.000 mesajda 120 → 37 milisaniye.
 
-| Log (200.000 kayıt) | Önce | Sonra | Fark |
-|---|---:|---:|---:|
-| ERROR seli, 1. koşu | 2,52 sn | 2,81 sn | +%11 |
-| ERROR seli, 2. koşu | 2,66 sn | 2,85 sn | +%7 |
-| Selsiz (tek kalıbın 200.000 hali), 1. koşu | 0,91 sn | 0,95 sn | +%4 |
-| Selsiz, 2. koşu | 0,91 sn | 0,95 sn | +%5 |
+| Senaryolar (her birinin ortancası; en kötüsü) | İlk sürüm | Son sürüm |
+|---|---:|---:|
+| ERROR seli → ERROR | +%10,4; +%11,7 | +%1,5; +%3,0 |
+| CRITICAL seli → CRITICAL | +%10,9; +%13,7 | +%2,6; +%4,5 |
+| INFO seli → CRITICAL | +%8,0; +%10,3 | +%1,4; +%3,1 |
+| 61 senaryonun en kötüsü | +%13,7 | +%5,0 |
 
-**Süre koşulu henüz sağlanmış sayılmaz.** Yeni kod selde 0,14 saniye, selsiz logda 1 milisaniyeden az sürüyor.
-Geri kalan fark, kaynağı değişmeyen okuma aşamasında çıkıyor. Derleyicinin kodu başka yerleştirmesi olabilir;
-bu bir tahmindir. Uzaktaki komut sayımı (`iz`) ve 61 senaryoluk doğruluk koşusu yapılmadı.
+İki koşu farklı işlemcilere düştü (Intel, AMD); iyileşmenin ne kadarının koddan geldiği bu yüzden tam
+bilinmiyor. Hiç ayırma yapılmayan uzun satır senaryosunda fark ilk koşuda −%1,6, ikincisinde +%3,3: birkaç
+yüzdelik farklar ölçüm gürültüsüdür.
 
 ## Uygulama planı
 
@@ -147,11 +150,13 @@ bu bir tahmindir. Uzaktaki komut sayımı (`iz`) ve 61 senaryoluk doğruluk koş
 
 ## Riskler
 
-1. **`--memory` ile "ilk kez görüldü".** Bir mesaj bir raporda karışık satırda, ötekinde kendi satırında
+1. **%5 kuralı küçük taşma kümelerinde erken devreye girer.** Sel birçok uzunluğa ve seviyeye dağılmışsa her
+   kümede az mesaj olur: "sürekli değişen kalıp, dar" senaryosunda 1.000 nadir hatadan korunan 193'te kaldı.
+2. **`--memory` ile "ilk kez görüldü".** Bir mesaj bir raporda karışık satırda, ötekinde kendi satırında
    olabilir ve yanlışlıkla yeni sayılabilir. Uygulamada ayrıca sınanmalı; `--fail-on first-seen` buna bağlı.
-2. **Boşuna satır.** Doğal dile benzeyen sellerde küme başına yüz kadar gereksiz satır çıkabilir. Tablo yine
+3. **Boşuna satır.** Doğal dile benzeyen sellerde küme başına yüz kadar gereksiz satır çıkabilir. Tablo yine
    ilk 10'u gösterir, ama `--all` ve JSON uzar.
-3. **Eşikler (2 kat, 5 mesaj, %5, 1.000) yapay loglarla seçildi.** Gerçek bir sel logunda denenmedi.
+4. **Eşikler (2 kat, 5 mesaj, %5, 1.000) yapay loglarla seçildi.** Gerçek bir sel logunda denenmedi.
 
 ## Kabul koşulları
 
