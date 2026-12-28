@@ -244,6 +244,11 @@ impl Kalip<'_> {
     /// kayıtta rastgele bir artış bir hatayı gizlemesin diye sayının iki standart sapma altı alınır.
     fn trafigin_kati(&self, sira: usize, bas: usize, son: usize) -> f64 {
         let trafik = self.zemin.trafik;
+        // Artış logun sonuna kadar sürüyorsa ardında dilim yoktur: önündekiler, az da olsa
+        let (bas, son) = if bas < son { (bas, son) } else { (0, sira) };
+        if bas == son {
+            return 1.0;
+        }
         let Ok(yer) = trafik.binary_search_by_key(&sira, |dilim| dilim.sira) else {
             return 1.0;
         };
@@ -254,7 +259,9 @@ impl Kalip<'_> {
 
 /// Ortalaması `taban` olan sayıların `adet`e ulaşma ihtimali; Poisson'dan `dalga` kat geniş.
 fn kuyruk(adet: usize, taban: f64, dalga: f64) -> f64 {
-    poisson_upper_tail((adet as f64 / dalga) as usize, taban / dalga)
+    // Tam çıkması gereken bölümün küsuratı onu bir eksiltmesin
+    let bolum = (adet as f64 / dalga * (1.0 + 1e-9)) as usize;
+    poisson_upper_tail(bolum, taban / dalga)
 }
 
 /// `bas..son` dilimlerindeki sayıların medyanı; dizide olmayan dilimler 0'dır.
@@ -502,6 +509,47 @@ mod testler {
         let sel = |sira| if sira == 700 { 100_000 } else { 40 };
         let cok_buyuk = |sira| if sira == 700 { 200 } else { 4 };
         assert_eq!(gunun_etiketleri(4, cok_buyuk, sel), [(700, Guven::Guclu)]);
+    }
+
+    /// Artış logun sonuna kadar sürüyorsa ardında dilim yoktur; bu, trafik yoktu demek değildir.
+    #[test]
+    fn sona_kadar_suren_artisin_duz_trafigi_artmis_sayilmaz() {
+        let etiket = |adet: usize, trafik: fn(usize) -> usize| {
+            let dilimler: Vec<Dilim> = (6..10).map(|sira| Dilim { sira, adet }).collect();
+            let trafik: Vec<Dilim> = (0..10)
+                .map(|sira| Dilim {
+                    sira,
+                    adet: trafik(sira),
+                })
+                .collect();
+            let sicrama = Sicrama {
+                ilk: 0,
+                son: 3,
+                zirve: adet,
+                fazla: adet as f64,
+            };
+            let zemin = Zemin {
+                trafik: &trafik,
+                ..zemin(1, 10)
+            };
+            etiketle(&zemin, &dilimler, &[sicrama], sicradi)
+        };
+        for adet in [10, 15, 20] {
+            assert_eq!(etiket(adet, |_| 100), [Guven::Guclu], "{adet}");
+        }
+        // Trafik gerçekten on katına çıktıysa artış yine zayıftır
+        let artan = |sira| if sira < 6 { 100 } else { 2_000 };
+        assert_eq!(etiket(10, artan), [Guven::Trafik]);
+    }
+
+    /// Parçasında tek kaydı olan bir kalıbın dalgası 1'dir; hesabın küsuratı sayıdan bir kayıt düşürmez.
+    #[test]
+    fn dalga_kusurati_sayiyi_azaltmaz() {
+        for adet in 1..1_000 {
+            let yaklasik = kuyruk(adet, 0.5, 1.0 + 2.0 * f64::EPSILON);
+            let tam = kuyruk(adet, 0.5, 1.0);
+            assert!((yaklasik - tam).abs() <= tam * 1e-6, "{adet}");
+        }
     }
 
     /// Bütün gün dalgalanan bir kalıpta olağan dalgalardan biri güçlü değildir; onları aşan bir olay

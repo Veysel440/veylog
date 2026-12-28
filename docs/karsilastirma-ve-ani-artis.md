@@ -264,7 +264,8 @@ da inişi çıkışı bol bir trafikte olağan bir dakika da 3,5'i geçebilir. B
    Poisson dağılımına göre o tabanla tesadüfen görülme ihtimali %1 / (dilim sayısı)'nın altında
    kalmalıdır. Dilim sayısına bölmek (Bonferroni düzeltmesi) olasılığı bütün log için %1'de tutar:
    1 440 dakikaya bakan biri, binde birlik bir dakikayı her gün görür. Artışın sıçrayan dilimlerinden
-   birinin koşulu sağlaması yeter. Önünde 10 dilim yoksa taban artıştan sonraki dilimlerdendir.
+   birinin koşulu sağlaması yeter. Önünde 10 dilim yoksa taban artıştan sonraki dilimlerdendir; artış logun
+   sonuna kadar sürüyorsa trafik önündeki dilimlerle karşılaştırılır.
    Sağlamıyorsa: `zayıf (yakın geçmişindeki düzeye yakın)`. İki düzeltme yapılır:
    - *Trafik.* Aynı dilimde WARNING'in altındaki kayıtlar kaç katına çıktıysa taban da o kadar
      (en çok 10 kat) büyür. Trafik beş katına, hata da beş katına çıktıysa hata oranı değişmemiştir:
