@@ -43,7 +43,7 @@
 //! satırında sayılır. Hiçbir kayıt atılmaz; kayıt, seviye ve zaman sayıları tam kalır.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead};
@@ -376,6 +376,11 @@ const BIR_KEZ_GORULENLERE_YER: usize = 10_000;
 /// Bir kez görülen ERROR'lar bir taşma kümesinde bundan çoksa selin kendisidir. O kadarı, başka
 /// seviyeler yaprağı doldurmasaydı ERROR'un payıyla birlikte yaprağa sığardı.
 const BIR_KEZ_GORULEN_ERROR: usize = 500;
+/// Selden ayrılanlara bellek bütçesi dolmuş olsa da bu kadar yer vardır (16 MB, on binlerce kısa mesaj).
+const AYRILANLARA_BELLEK: usize = 16 << 20;
+/// Açılan mesajlar birbirleriyle karşılaştırılır; bütün raporda en çok bu kadar kelime çifti, birkaç
+/// saniye. 50 000 mesaj 16 kelimeye kadar sığar; yüzlerce kelimelik on binlerce mesaj dakikalar sürerdi.
+const KARSILASTIRMAYA_YER: u64 = 40_000_000_000;
 
 /// Bir seviyenin kayıtları kümedekilerin en çok bu kadarda biriyse azınlıktır
 /// (`Depo::onemli_azinliklar`).
@@ -396,25 +401,38 @@ struct TasmaKumesi<'a> {
 
 /// Hangi mesajlar karışık satırdan çıkıp kendi satırını açacak? (Taşma kümesi, üyesi) çiftleri.
 ///
-/// 1. Selden ayrılanlar (`drain::outliers`), her seviyede.
+/// 1. Selden ayrılanlar (`drain::outliers`), her seviyede; bellek bütçesi dolmuşsa da, bir sınıra kadar.
 /// 2. ERROR ve üstünün geri kalanı, raporda ve bellek bütçesinde yer varsa. Yaprağın payı okurken
 ///    dağıtılır ve sonra gelecekler bilinmediği için küçüktür; okuma bitince ne kadar yer kaldığı
 ///    bellidir. Bir kümenin tekrar edenleri ve bir kez görülenleri ayrı birer gruptur. Bir grup ya
 ///    bütünüyle açılır ya hiç: sığmayan grup selin kendisidir, bir kısmını seçmek gelişigüzel
-///    satırlar açardı. Önce CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
+///    satırlar açardı; karşılaştırması uzun sürecek çok kelimeli grup da açılmaz. Önce CRITICAL ve
+///    üstü, sonra ERROR; içlerinde önce küçük gruplar.
 fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, usize)> {
     let mut acilan = Vec::new();
-    for (no, kume) in kumeler.iter().enumerate() {
-        acilan.extend(kume.ayrilan.iter().map(|&uye| (no, uye)));
-    }
     let payi = |no: usize, uyeler: &[usize]| -> usize {
         let metin = |&uye: &usize| kumeler[no].uyeler[uye].message;
         (uyeler.iter().map(metin).map(butce::ayrilan_payi)).sum()
     };
-    for (no, kume) in kumeler.iter().enumerate() {
-        butce = butce.saturating_sub(payi(no, &kume.ayrilan));
+    let mut ayrilanlara = butce.max(AYRILANLARA_BELLEK);
+    let mut sirali: Vec<usize> = (0..kumeler.len()).collect();
+    sirali.sort_by_key(|&no| Reverse(kumeler[no].pay as u8));
+    for no in sirali {
+        let ayrilan = &kumeler[no].ayrilan;
+        let bayt = payi(no, ayrilan);
+        if bayt <= ayrilanlara {
+            ayrilanlara -= bayt;
+            butce = butce.saturating_sub(bayt);
+            acilan.extend(ayrilan.iter().map(|&uye| (no, uye)));
+        }
     }
 
+    // Bir kümenin mesajları aynı sayıda kelimedir ve hepsi aynı yaprakta karşılaştırılır
+    let mut is_butcesi = KARSILASTIRMAYA_YER;
+    let mut acik: Vec<u64> = kumeler
+        .iter()
+        .map(|kume| kume.ayrilan.len() as u64)
+        .collect();
     let mut yerler = [
         (true, TEKRAR_EDENLERE_YER),
         (false, BIR_KEZ_GORULENLERE_YER),
@@ -437,7 +455,14 @@ fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, usize
                 let bayt = payi(no, &uyeler);
                 let sel =
                     pay == Share::Error && !*tekrar_eden && uyeler.len() > BIR_KEZ_GORULEN_ERROR;
-                if !sel && uyeler.len() <= *yer && bayt <= butce {
+                let adet = uyeler.len() as u64;
+                let kelime = (uyeler.first()).map_or(0, |&uye| {
+                    kumeler[no].uyeler[uye].message.split_whitespace().count()
+                });
+                let is = (adet * (acik[no] + adet)).saturating_mul(kelime as u64);
+                if !sel && uyeler.len() <= *yer && bayt <= butce && is <= is_butcesi {
+                    is_butcesi -= is;
+                    acik[no] += adet;
                     *yer -= uyeler.len();
                     butce -= bayt;
                     acilan.extend(uyeler.into_iter().map(|uye| (no, uye)));
@@ -942,7 +967,10 @@ impl Depo {
             let uyeler = self.uyeler(&azinlik);
             let kayit =
                 |uyeler: &[drain::Member<'_>]| uyeler.iter().map(|uye| uye.count).sum::<usize>();
-            let hepsi = kayit(&self.uyeler(&mesajlar));
+            // Azınlık kendinden önemlilere göre değil, önemsizlere göre azınlıktır
+            let mut hepsi = mesajlar.clone();
+            hepsi.retain(|mesaj| pay_of(mesaj) <= Some(pay as u8));
+            let hepsi = kayit(&self.uyeler(&hepsi));
             if uyeler.is_empty()
                 || uyeler.len() > EN_COK_AZINLIK
                 || kayit(&uyeler) * AZINLIK > hepsi
@@ -2753,6 +2781,17 @@ mod testler {
         ];
         assert_eq!(acilan(&kumeler, bol), [0, 25_000, 5_000, 20_000]);
 
+        // Uzun mesajların karşılaştırması iş sınırını aşar; sırası sonra gelen kısalar yine açılır
+        let uzun = ["kelime"; 350].join(" ");
+        let uzunlar = |adet| {
+            let mut kume = tasma(Share::Critical, &vec![2; adet]);
+            kume.uyeler.iter_mut().for_each(|uye| uye.message = &uzun);
+            kume
+        };
+        let kumeler = [uzunlar(12_000), tasma(Share::Error, &[2; 30_000])];
+        assert_eq!(acilan(&kumeler, bol), [0, 30_000]);
+        assert_eq!(acilan(&[uzunlar(10_000)], bol), [10_000]);
+
         // Düşük seviyeler yer almaz; selden ayrılanlar yer de bellek de beklemez
         let mut uyari = tasma(Share::Warning, &[1; 100]);
         assert_eq!(acilan(&[uyari], bol), [0]);
@@ -2766,5 +2805,18 @@ mod testler {
         assert_eq!(acilan(&kumeler, 10 * pay), [2, 2, 6]);
         assert_eq!(acilan(&kumeler, 12 * pay), [2, 10, 0]);
         assert_eq!(acilan(&kumeler, 0), [2, 2, 0]);
+
+        // Ama bütçe dolmuşken onların yeri de sınırlıdır: önce kritiklere, kümeleri bölünmeden
+        let uzun = "k".repeat(50_000);
+        let ayrilan = |pay| {
+            let mut kume = tasma(pay, &[1; 50]);
+            kume.uyeler.iter_mut().for_each(|uye| uye.message = &uzun);
+            kume.ayrilan = (0..50).collect();
+            kume
+        };
+        let kritik = || ayrilan(Share::Critical);
+        let kumeler = [ayrilan(Share::Error), kritik(), kritik()];
+        assert_eq!(acilan(&kumeler, 0), [0, 50, 0]);
+        assert_eq!(acilan(&kumeler, bol), [50, 50, 50]);
     }
 }

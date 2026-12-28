@@ -19,7 +19,7 @@ bütçesinde ne kadar yer kaldığı bellidir. Kalan yer ERROR ve üstüne grupl
 
 | | |
 |---|---|
-| Süre | O(k²) en kötü, k: açılan mesaj (≤ 60.000); taşma yoksa sıfır |
+| Süre | O(k²) en kötü, k: açılan mesaj (≤ 60.000); taşma yoksa sıfır. En çok 40 milyar kelime çifti: 350 kelimelik 50.000 mesajda sınırsız > 60 sn |
 | Bellek | O(k), bütçede kalan yerle sınırlı |
 | Sayılar | tam; bir mesaj yalnızca satır değiştirir |
 | Ne zaman yetmez | Büyük bir selin kelimeleriyle yazılmış, **bir kez** görülen hata; bellek bütçesi dolmuşsa; selle aynı ilk kelimeyi taşıyıp öteki konumları değişken sayılan kısa mesajlar |
