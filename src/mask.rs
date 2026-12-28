@@ -172,6 +172,26 @@ const IP: u16 = 1 << 7;
 const NUMBER: u16 = 1 << 8;
 const IPV6: u16 = 1 << 9;
 
+/// The kinds of bytes `signs` stops at.
+const SIGN_START: u8 = 1;
+const DIGIT: u8 = 1 << 1;
+
+static BYTE_KINDS: [u8; 256] = {
+    let mut kinds = [0; 256];
+    let starts = b":(/@-.";
+    let mut i = 0;
+    while i < starts.len() {
+        kinds[starts[i] as usize] = SIGN_START;
+        i += 1;
+    }
+    let mut digit = b'0';
+    while digit <= b'9' {
+        kinds[digit as usize] = DIGIT;
+        digit += 1;
+    }
+    kinds
+};
+
 /// Which rules could match the message, found in one pass over its bytes. A sign is a short run
 /// of characters every match of the rule contains: `://` for a URL, `@` for an email address.
 /// Most messages have only numbers; running each pattern just to find nothing took about a third
@@ -185,11 +205,23 @@ fn signs(message: &str) -> u16 {
     let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
     let mut found = 0;
     let mut colons = 0;
-    for (i, &byte) in bytes.iter().enumerate() {
+    // Only the bytes a sign begins with are looked at closely: hardly any byte of a message is
+    // one. Digits are frequent and all say the same: only the first is looked at
+    let mut wanted = SIGN_START | DIGIT;
+    let mut from = 0;
+    while let Some(skipped) = bytes[from..]
+        .iter()
+        .position(|&byte| BYTE_KINDS[usize::from(byte)] & wanted != 0)
+    {
+        let i = from + skipped;
+        from = i + 1;
         // The byte before, if there is one
         let before = i.checked_sub(1).map(|i| bytes[i]);
-        match byte {
-            b'0'..=b'9' => found |= NUMBER,
+        match bytes[i] {
+            b'0'..=b'9' => {
+                found |= NUMBER;
+                wanted = SIGN_START;
+            }
             b':' => {
                 // An IPv6 address has `::`, or at least six colons (`1:2:3:4:5:6:192.0.2.1`)
                 colons += 1;
@@ -1417,5 +1449,78 @@ mod tests {
             masker.mask("connect mysql://app:hunter2@db.example.com/x"),
             "connect mysql://<SECRET>@db.example.com/x"
         );
+    }
+
+    /// `signs` as it is described: every byte is looked at.
+    fn signs_of_every_byte(message: &str) -> u16 {
+        let bytes = message.as_bytes();
+        let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
+        let after = |i: usize, what: &str| bytes[i..].starts_with(what.as_bytes());
+        let mut found = 0;
+        for i in 0..bytes.len() {
+            let before = i.checked_sub(1).map(|i| bytes[i]);
+            let colons = bytes[..=i].iter().filter(|&&byte| byte == b':').count();
+            let colon = bytes[i] == b':';
+            let start = before.is_none_or(|b| b"\t\n\x0b\x0c\r ([\'\"=,".contains(&b) || b >= 0x80);
+            for (sign, there) in [
+                (NUMBER, digit(i)),
+                (IPV6, colon && colons >= 6 || after(i, "::")),
+                (URL, after(i, "://")),
+                (
+                    DRIVE,
+                    (after(i, ":/") || after(i, ":\\"))
+                        && before.is_some_and(|b| b.is_ascii_alphabetic()),
+                ),
+                (
+                    TIME,
+                    colon && digit(i + 1) && digit(i + 2) && bytes.get(i + 3) == Some(&b':'),
+                ),
+                (VIEW, after(i, "(View: ")),
+                (PATH, bytes[i] == b'/' && start),
+                (EMAIL, bytes[i] == b'@'),
+                (UUID, bytes[i] == b'-' && bytes.get(i + 5) == Some(&b'-')),
+                (
+                    IP,
+                    bytes[i] == b'.' && before.is_some_and(|b| b.is_ascii_digit()) && digit(i + 1),
+                ),
+            ] {
+                if there {
+                    found |= sign;
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn no_sign_is_skipped() {
+        const PIECES: [&str; 16] = [
+            ":", "/", "\\", "(View: ", "(", "@", "-", ".", "1", "23", "a", " ", "ş", "=", "::",
+            "abcd",
+        ];
+        // All texts of up to four pieces, then longer ones
+        let mut texts = vec![String::new()];
+        let mut start = 0;
+        for _ in 0..4 {
+            let end = texts.len();
+            for i in start..end {
+                for piece in PIECES {
+                    texts.push(format!("{}{piece}", texts[i]));
+                }
+            }
+            start = end;
+        }
+        let mut seed = 20_261_228_u64;
+        for _ in 0..50_000 {
+            let mut text = String::new();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                text.push_str(PIECES[(seed >> 60) as usize]);
+            }
+            texts.push(text);
+        }
+        for text in &texts {
+            assert_eq!(signs(text), signs_of_every_byte(text), "{text:?}");
+        }
     }
 }
