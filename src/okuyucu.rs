@@ -34,19 +34,37 @@ use crate::satir_bicimi::SatirBicimi;
 /// altındadır. Sınır, satır sonu olmayan dev bir dosyanın belleği doldurmasını önler.
 pub const SATIR_SINIRI: usize = 256 << 20;
 
-/// Seyrek dizinin aralığı: her bu kadar kayıtta bir kaydın konumu saklanır.
+/// Seyrek dizinin ilk aralığı: her bu kadar kayıtta bir kaydın konumu saklanır.
 pub const DIZIN_ARALIGI: usize = 1024;
+/// Dizin bu kadar kayda varınca aralık iki katına çıkar. İlk aralıkla 67 milyon kayıt.
+const DIZIN_YERI: usize = 1 << 16;
 
 /// Seyrek dizin: bazı kayıtların depodaki sıra numarası ve başlık satırının girdideki konumu,
-/// sıra numarasına göre artan. Her `DIZIN_ARALIGI` kayıtta bir kayıt girer; canlı izlemede
+/// sıra numarasına göre artan. Her `aralik` kayıtta bir kayıt girer; canlı izlemede
 /// döndürülen dosyanın ilk kaydı da (`Depo::yeni_girdi`): konumlar yeni dosyada sıfırdan
 /// sayılır, onun bloğundaki kayıtlar eski dosyanın konumlarıyla aranamaz. Birden çok dosya
 /// okunurken her dosyanın ilk kaydı da girer (`Depo::yeni_dosya`) ve her dizin kaydı hangi
 /// dosyada olduğunu bilir: bir blok hep tek bir dosyadadır. Bir kayıt, sırası
 /// ondan büyük olmayan en son dizin kaydından başlanarak bulunur.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// Dizin logla birlikte büyümez: `DIZIN_YERI` kayda varınca aralık iki katına çıkar, dizin kayıtlarının
+/// yarısı atılır. Bir kaydı bulmak için okunan blok o kadar uzar.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeyrekDizin {
     kayitlar: Vec<DizinKaydi>,
+    aralik: usize,
+    /// `kayitlar` bu boya varınca seyreltilir.
+    yer: usize,
+}
+
+impl Default for SeyrekDizin {
+    fn default() -> Self {
+        SeyrekDizin {
+            kayitlar: Vec::new(),
+            aralik: DIZIN_ARALIGI,
+            yer: DIZIN_YERI,
+        }
+    }
 }
 
 /// Dizindeki bir kayıt ve okumaya ondan başlamak için gerekenler. Satırın nasıl okunacağı
@@ -56,6 +74,8 @@ struct DizinKaydi {
     sira: usize,
     /// Kaydın dosyası: okunma sırasıyla kaçıncı.
     dosya: usize,
+    /// Bir girdinin ilk kaydı mı? Seyreltilirken kalır: blok başka bir dosyadan başlayamaz.
+    girdi_basi: bool,
     konum: u64,
     /// Kaydın satırındaki yeri: aynı satırda ondan önce başka kayıtlar olabilir.
     parca: u32,
@@ -65,13 +85,26 @@ struct DizinKaydi {
 }
 
 impl SeyrekDizin {
+    /// Sırası bu olan kaydın konumu, dosyanın ilk kaydı olmasa da saklanır mı?
+    pub fn sirasi_geldi(&self, sira: usize) -> bool {
+        sira.is_multiple_of(self.aralik)
+    }
+
     /// Bir kaydı ekler; sıra numaraları artarak eklenir. `dosya`: kaydın okunan kaçıncı
-    /// dosyada olduğu.
-    pub fn ekle(&mut self, sira: usize, dosya: usize, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+    /// dosyada olduğu. `girdi_basi`: kayıt o girdinin ilk kaydı mı?
+    pub fn ekle(
+        &mut self,
+        sira: usize,
+        dosya: usize,
+        girdi_basi: bool,
+        kayit: &Kayit<'_>,
+        bilgi: KayitBilgisi,
+    ) {
         let zaman = if kayit.bozuk() { kayit.zaman() } else { "" };
         self.dizine(DizinKaydi {
             sira,
             dosya,
+            girdi_basi,
             konum: bilgi.konum,
             parca: bilgi.parca,
             baglam: bilgi.baglam,
@@ -86,6 +119,14 @@ impl SeyrekDizin {
                 .is_none_or(|onceki| onceki.sira < kayit.sira),
             "dizin sıraya göre artmalı"
         );
+        if self.kayitlar.len() >= self.yer {
+            self.aralik *= 2;
+            let aralik = self.aralik;
+            self.kayitlar
+                .retain(|kayit| kayit.girdi_basi || kayit.sira.is_multiple_of(aralik));
+            // Çok sayıda dosyanın ilk kayıtları atılamaz: her eklemede yeniden denenmez
+            self.yer = DIZIN_YERI.max(2 * self.kayitlar.len());
+        }
         self.kayitlar.push(kayit);
     }
 
@@ -917,6 +958,49 @@ mod testler {
         assert!(!kaynak.degisti());
     }
 
+    /// Dizin büyüyünce seyrelir: yeri aşmaz, girdilerin ilk kayıtları kalır, her kaydın bloğu yine
+    /// kendi dosyasında ve kayıttan öncedir.
+    #[test]
+    fn dizin_kayit_sayisiyla_buyumez() {
+        let mut dizin = SeyrekDizin::default();
+        // Üç dosya: ikincisi ve üçüncüsü aralığın ortasında başlar
+        let baslar = [0, 70_000_001, 200_000_123];
+        let dosyasi = |sira| baslar.partition_point(|&bas| bas <= sira) - 1;
+        for sira in (0..400_000_000_usize).step_by(DIZIN_ARALIGI) {
+            for bas in baslar {
+                if bas > sira.saturating_sub(DIZIN_ARALIGI) && bas < sira {
+                    dizin.dizine(DizinKaydi {
+                        sira: bas,
+                        dosya: dosyasi(bas),
+                        girdi_basi: true,
+                        ..DizinKaydi::default()
+                    });
+                }
+            }
+            if dizin.sirasi_geldi(sira) {
+                dizin.dizine(DizinKaydi {
+                    sira,
+                    dosya: dosyasi(sira),
+                    ..DizinKaydi::default()
+                });
+            }
+        }
+        assert!(dizin.kayitlar.len() < DIZIN_YERI);
+        assert_eq!(dizin.aralik, 8 * DIZIN_ARALIGI);
+        for sira in (0..400_000_000)
+            .step_by(1_234_567)
+            .chain(baslar)
+            .chain(baslar.map(|bas| bas + 1))
+        {
+            let blok = dizin.blok(sira).unwrap();
+            assert!(
+                blok.sira <= sira && sira - blok.sira < dizin.aralik,
+                "{sira}"
+            );
+            assert_eq!(blok.dosya, dosyasi(sira), "{sira}");
+        }
+    }
+
     /// Her kaydı ayrı bir blok olarak dizine yazan alıcı.
     #[derive(Default)]
     struct HerKayitDizinde {
@@ -926,7 +1010,7 @@ mod testler {
 
     impl KayitAlici for HerKayitDizinde {
         fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
-            self.dizin.ekle(self.kayitlar.len(), 0, kayit, bilgi);
+            self.dizin.ekle(self.kayitlar.len(), 0, false, kayit, bilgi);
             self.kayitlar.push((
                 kayit.mesaj().to_owned(),
                 kayit.seviye(),

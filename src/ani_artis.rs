@@ -37,6 +37,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::io;
 
+use crate::columns::Summary;
 use crate::datetime::DateTime;
 use crate::depo::Depo;
 use crate::guven::{self, Guven};
@@ -125,28 +126,27 @@ struct DoluDilim {
 }
 
 impl DoluDilim {
-    fn new(numara: i64, saniye: i64, kayit: usize, alt_grup: u32, seviye: Seviye) -> DoluDilim {
+    fn new(numara: i64, kayitlar: &Summary, seviye: Seviye) -> DoluDilim {
         DoluDilim {
             numara,
-            adet: 1,
-            ilk: saniye,
-            son: saniye,
-            ilk_kayit: kayit,
-            ilk_alt_grup: alt_grup,
+            adet: kayitlar.count,
+            ilk: kayitlar.min_time,
+            son: kayitlar.max_time,
+            ilk_kayit: kayitlar.earliest,
+            ilk_alt_grup: kayitlar.subgroup,
             seviye,
         }
     }
 
-    /// Kaydı dilime katar. Kayıtlar logdaki sırayla geldiği için zamanı ilkininkiyle aynı olan
-    /// bir kayıt ilk olamaz.
-    fn ekle(&mut self, saniye: i64, kayit: usize, alt_grup: u32, seviye: Seviye) {
-        self.adet += 1;
-        if saniye < self.ilk {
-            self.ilk = saniye;
-            self.ilk_kayit = kayit;
-            self.ilk_alt_grup = alt_grup;
+    /// Kayıtları dilime katar. Aynı andaki kayıtların ilki, logda önce gelenidir.
+    fn ekle(&mut self, kayitlar: &Summary, seviye: Seviye) {
+        self.adet += kayitlar.count;
+        if (kayitlar.min_time, kayitlar.earliest) < (self.ilk, self.ilk_kayit) {
+            self.ilk = kayitlar.min_time;
+            self.ilk_kayit = kayitlar.earliest;
+            self.ilk_alt_grup = kayitlar.subgroup;
         }
-        self.son = self.son.max(saniye);
+        self.son = self.son.max(kayitlar.max_time);
         self.seviye = self.seviye.max(seviye);
     }
 }
@@ -188,17 +188,19 @@ impl AniArtislar {
         // Her satırın WARNING ve üstündeki kayıtlarının dolu dilimleri. Kayıt sütunlardan logdaki
         // sırayla okunur. Seviyeye kalıp satırının değil kaydın kendisine (alt grubuna) bakılır.
         let mut dilimler: HashMap<(usize, i64), DoluDilim> = HashMap::new();
-        for (kayit, (saniye, alt_grup)) in depo.kayitlar().enumerate() {
-            let seviye = depo.alt_grup_seviyesi(alt_grup);
+        for kayitlar in depo.kayit_ozetleri() {
+            let seviye = depo.alt_grup_seviyesi(kayitlar.subgroup);
             if seviye < EN_DUSUK_SEVIYE {
                 continue;
             }
-            let satir = analiz.alt_grup_satiri[alt_grup as usize];
-            let numara = dilim(saniye);
+            let satir = analiz.alt_grup_satiri[kayitlar.subgroup as usize];
+            // Bir özetin kayıtları tek bir dilimdedir (`columns::Slices`)
+            let numara = dilim(kayitlar.min_time);
+            debug_assert_eq!(numara, dilim(kayitlar.max_time));
             dilimler
                 .entry((satir, numara))
-                .and_modify(|dolu| dolu.ekle(saniye, kayit, alt_grup, seviye))
-                .or_insert_with(|| DoluDilim::new(numara, saniye, kayit, alt_grup, seviye));
+                .and_modify(|dolu| dolu.ekle(&kayitlar, seviye))
+                .or_insert_with(|| DoluDilim::new(numara, &kayitlar, seviye));
         }
         // Satır satır, dilimlerin sırasıyla. Satırda böyle bir kayıt yoksa (bütün kayıtları
         // INFO) satırın dilimi de yoktur.

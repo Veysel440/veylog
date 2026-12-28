@@ -12,8 +12,9 @@
 //!   mesajın tekrarlarında ağaç değişmediyse önceki sonuç kullanılır; arama yapılmaz.
 //! - **Kayıt sütunları.** Her kaydın zamanı ve alt grubu, sıkıştırılmış olarak (`columns`
 //!   modülü): kayıt başına çoğunlukla 1–3 bayt. İkinci tur, karşılaştırma ve ani artış bunları
-//!   okur.
-//! - **Seyrek dizin.** Her `DIZIN_ARALIGI` kayıtta bir kaydın girdideki konumu: bir kaydın
+//!   okur. Logun ilk on milyonlarca kaydından sonrası teker teker değil, alt grup alt grup
+//!   özetlenerek saklanır (`columns::Detail`).
+//! - **Seyrek dizin.** Her 1024 kayıtta bir (çok uzun loglarda daha seyrek) kaydın girdideki konumu: bir kaydın
 //!   mesajı sonradan gerekirse girdinin yalnızca o kısmı yeniden okunur.
 //! - **İstisnalar.** Parmak izleri ve projelerin kökleri. Kökü kendi yollarında olmayan bir
 //!   kaydın istisnası taslak olarak saklanır; parmak izi okuma bitince çıkarılır. Konum
@@ -35,15 +36,14 @@
 //! Filtre verildiyse (`filtre` modülü) filtreye uymayan kayıt depoya hiç girmez; yalnızca
 //! sayılır. Depodaki kayıtların sıra numaraları da yalnızca filtreye uyanlar arasındadır.
 //!
-//! Bellek böylece dosyanın boyuyla değil, farklı mesajların ve alt grupların sayısıyla büyür;
-//! kayıt sayısıyla yalnızca sütunlar büyür.
+//! Bellek böylece dosyanın boyuyla ya da kayıt sayısıyla değil, farklı mesajların ve alt grupların
+//! sayısıyla büyür. Kayıt sayısıyla yalnızca canlı izlemenin ve ani artış aramasının sütunları büyür.
 //!
 //! O büyümenin de bir sınırı vardır (`butce`). Sınırdan sonra bilinen bir kalıba uyan yeni bir mesaj
 //! saklanmaz: kaydı, kalıbın `eksik` bir alt grubunda sayılır. Yedek de bitince kayıt `DIGER`
 //! satırında sayılır. Hiçbir kayıt atılmaz; kayıt, seviye ve zaman sayıları tam kalır.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead};
@@ -52,14 +52,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::butce::{self, BELLEK_SINIRI, Butce};
-use crate::columns::{ColumnsIter, RecordColumns};
+use crate::columns::{Detail, RecordColumns, Summary};
 use crate::datetime::{DateTime, RecordZone, TimeZone, ZoneConverter};
 use crate::distinct::DistinctCounter;
 use crate::drain::{self, Cluster, Clusterer, Share};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::mask::{CustomMask, Masker};
-use crate::okuyucu::{self, DIZIN_ARALIGI, OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
+use crate::okuyucu::{self, OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::parmak_izi::{
     Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi,
 };
@@ -193,6 +193,15 @@ impl AltGrup {
     pub fn son_kayit(&self) -> usize {
         self.son_kayit
     }
+
+    /// Alt grubun ilk kaydından sonraki kayıtları katar.
+    fn kat(&mut self, kayitlar: &Summary) {
+        self.adet += kayitlar.count;
+        self.ilk = (self.ilk).min(DateTime::from_epoch_seconds(kayitlar.min_time));
+        let son = DateTime::from_epoch_seconds(kayitlar.max_time);
+        // Aynı andaki kayıtlardan logda sonra gelen daha yenidir
+        (self.son, self.son_kayit) = (self.son, self.son_kayit).max((son, kayitlar.latest));
+    }
 }
 
 /// Kayıtların saat dilimleri: raporun dilimine nasıl alındıkları.
@@ -232,7 +241,7 @@ pub struct Depo {
     sayilar: SatirSayilari,
     gecersiz_utf8: bool,
     columns: RecordColumns,
-    /// Her `DIZIN_ARALIGI` kayıtta bir kaydın girdideki konumu.
+    /// Bazı kayıtların girdideki konumu.
     dizin: SeyrekDizin,
     /// Girdi baştan başladı (`yeni_girdi`): gelen ilk kaydın konumu da dizine yazılır.
     yeni_girdi: bool,
@@ -328,8 +337,9 @@ impl KayitAlici for Depo {
                 self.digerine_yaz(kayit, &maskeli, sira, zaman)
             });
         self.columns.push(zaman.epoch_seconds(), no);
-        if self.yeni_girdi || sira.is_multiple_of(DIZIN_ARALIGI) {
-            self.dizin.ekle(sira, self.dosya, kayit, bilgi);
+        if self.yeni_girdi || self.dizin.sirasi_geldi(sira) {
+            self.dizin
+                .ekle(sira, self.dosya, self.yeni_girdi, kayit, bilgi);
             self.yeni_girdi = false;
         }
     }
@@ -354,6 +364,8 @@ pub struct DepoAyarlari {
     pub guvenli: bool,
     /// Bellek sınırı, bayt olarak; None ise `BELLEK_SINIRI`.
     pub bellek_siniri: Option<usize>,
+    /// Kayıtların zamanları ne kadar ayrıntılı saklanacak; varsayılanı teker teker.
+    pub sutunlar: Detail,
 }
 
 /// Yarıda kalan ikinci tur (`Depo::ikinci_tur`): `Depo::bolerek_kur` buradan sürer.
@@ -363,6 +375,7 @@ struct Kaldigi {
     /// kaydı görülmediyse yok.
     kumeler: Vec<Option<u32>>,
     /// Alt grubunun öteki kayıtlarından başka bir kümeye düşen ilk kayıt; o da kümelendi.
+    /// Özetlenmiş kayıtlarda özetin ilk kaydı.
     sira: usize,
     /// O kaydın kümesi.
     kume: u32,
@@ -403,7 +416,7 @@ impl Depo {
             dilimler: DilimSayilari::default(),
             sayilar: SatirSayilari::default(),
             gecersiz_utf8: false,
-            columns: RecordColumns::default(),
+            columns: RecordColumns::new(ayarlar.sutunlar),
             dizin: SeyrekDizin::default(),
             yeni_girdi: false,
             dosya: 0,
@@ -506,7 +519,7 @@ impl Depo {
         let mut yeni_no: Vec<Option<u32>> = vec![None; self.alt_gruplar.len()];
         let mut seviye_sayilari = [0; 8];
         let (mut en_eski, mut en_yeni) = (None, None);
-        for (sira, (saniye, eski_no)) in self.columns.iter().enumerate() {
+        for (sira, (saniye, eski_no)) in self.columns.records().enumerate() {
             let eski = &self.alt_gruplar[eski_no as usize];
             let seviye = eski.anahtar.seviye;
             if !filtre.gecer(saniye, seviye) {
@@ -589,7 +602,7 @@ impl Depo {
 
     /// İkinci kümeleme turu: kayıtlar, logdaki sırasıyla, ilk turda öğrenilen değişken
     /// konumlarla baştan kümelenir. Her kaydın maskeli mesajı sütunlardaki alt grubundan
-    /// bilinir.
+    /// bilinir. Özetlenmiş kayıtlar özetin yerinde, birlikte kümelenir (`columns`, "Summaries").
     ///
     /// Her alt grubun bütün kayıtları ikinci turda da aynı kümeye düşüyorsa (neredeyse her
     /// zaman) yalnızca alt grupların küme numaraları değişir. Değilse alt gruplar bölünür
@@ -603,7 +616,8 @@ impl Depo {
     fn ikinci_tur(&mut self) {
         let mut kumeleyici = self.kumeleyici.second_pass();
         let mut kumeler: Vec<Option<u32>> = vec![None; self.alt_gruplar.len()];
-        for (sira, (_, no)) in self.columns.iter().enumerate() {
+        for kayitlar in self.columns.iter() {
+            let no = kayitlar.subgroup;
             let anahtar = &self.alt_gruplar[no as usize].anahtar;
             let metin = &self.maskeliler[anahtar.maskeli as usize];
             let kume = numara(kumeleyici.add_as(
@@ -615,6 +629,7 @@ impl Depo {
                 let eski = &self.kumeleyici.clusters()[anahtar.kume as usize];
                 kumeleyici.widen(kume as usize, eski, metin);
             }
+            kumeleyici.add_repeats(kume as usize, kayitlar.count - 1);
             match kumeler[no as usize] {
                 None => kumeler[no as usize] = Some(kume),
                 Some(onceki) if onceki == kume => {}
@@ -623,7 +638,7 @@ impl Depo {
                     let kaldigi = Kaldigi {
                         kumeleyici,
                         kumeler,
-                        sira,
+                        sira: kayitlar.first,
                         kume,
                     };
                     return self.bolerek_kur(kaldigi);
@@ -668,15 +683,14 @@ impl Depo {
         let mut kumeleyici = kaldigi.kumeleyici;
         let mut alt_gruplar: Vec<AltGrup> = Vec::new();
         let mut sirasi: HashMap<AltGrupAnahtari, u32> = HashMap::new();
-        let mut columns = RecordColumns::default();
-        // Okunan parçalar bırakılır: eski ve yeni sütunlar aynı anda bütün olarak bellekte olmaz
-        for (sira, (saniye, eski_no)) in mem::take(&mut self.columns).drain().enumerate() {
+        let columns = mem::take(&mut self.columns).renumber(|kayitlar| {
+            let eski_no = kayitlar.subgroup;
             let eski = &self.alt_gruplar[eski_no as usize];
             let maskeli = eski.anahtar.maskeli;
-            let kume = match sira.cmp(&kaldigi.sira) {
-                Ordering::Less => kaldigi.kumeler[eski_no as usize].expect(KAYDI_VAR),
-                Ordering::Equal => kaldigi.kume,
-                Ordering::Greater => {
+            let kume = match kayitlar.first {
+                sira if sira < kaldigi.sira => kaldigi.kumeler[eski_no as usize].expect(KAYDI_VAR),
+                sira if sira == kaldigi.sira => kaldigi.kume,
+                _ => {
                     let metin = &self.maskeliler[maskeli as usize];
                     let pay = yaprak_payi(eski.anahtar.seviye);
                     let kume = kumeleyici.add_as(maskeli as usize, metin, pay);
@@ -684,6 +698,7 @@ impl Depo {
                         let onceki = &self.kumeleyici.clusters()[eski.anahtar.kume as usize];
                         kumeleyici.widen(kume, onceki, metin);
                     }
+                    kumeleyici.add_repeats(kume, kayitlar.count - 1);
                     numara(kume)
                 }
             };
@@ -691,36 +706,28 @@ impl Depo {
                 kume,
                 ..eski.anahtar
             };
-            let zaman = DateTime::from_epoch_seconds(saniye);
-            let no = match sirasi.get(&anahtar) {
+            match sirasi.get(&anahtar) {
                 Some(&no) => {
-                    let alt = &mut alt_gruplar[no as usize];
-                    alt.adet += 1;
-                    alt.ilk = alt.ilk.min(zaman);
-                    if zaman >= alt.son {
-                        alt.son_kayit = sira;
-                    }
-                    alt.son = alt.son.max(zaman);
+                    alt_gruplar[no as usize].kat(kayitlar);
                     no
                 }
                 None => {
                     let no = numara(alt_gruplar.len());
                     alt_gruplar.push(AltGrup {
                         anahtar,
-                        adet: 1,
-                        ilk_kayit: sira,
+                        adet: kayitlar.count,
+                        ilk_kayit: kayitlar.first,
                         ornek: Rc::clone(&eski.ornek),
-                        ornek_kesin: eski.ornek_kesin && eski.ilk_kayit == sira,
-                        ilk: zaman,
-                        son: zaman,
-                        son_kayit: sira,
+                        ornek_kesin: eski.ornek_kesin && eski.ilk_kayit == kayitlar.first,
+                        ilk: DateTime::from_epoch_seconds(kayitlar.min_time),
+                        son: DateTime::from_epoch_seconds(kayitlar.max_time),
+                        son_kayit: kayitlar.latest,
                     });
                     sirasi.insert(anahtar, no);
                     no
                 }
-            };
-            columns.push(saniye, no);
-        }
+            }
+        });
         self.kumeleyici = kumeleyici;
         self.alt_gruplar = alt_gruplar;
         self.columns = columns;
@@ -834,7 +841,15 @@ impl Depo {
     }
 
     /// Kayıtlar logdaki sırayla: (zaman, alt grup numarası). Zaman 1970'ten bu yana saniyedir.
-    pub fn kayitlar(&self) -> ColumnsIter<'_> {
+    #[cfg(test)]
+    pub fn kayitlar(&self) -> impl Iterator<Item = (i64, u32)> + '_ {
+        self.columns.records()
+    }
+
+    /// Kayıtlar logdaki sırayla; büyük bir logun ilk kısmından sonrası alt grup alt grup özetlenmiş
+    /// olabilir. Bir özetin kayıtları karşılaştırma noktasının aynı yanında ve aynı ani artış
+    /// dilimindedir (`columns::Slices`).
+    pub fn kayit_ozetleri(&self) -> impl Iterator<Item = Summary> + '_ {
         self.columns.iter()
     }
 
@@ -997,7 +1012,7 @@ impl Depo {
         self.dilim_kapsami.unwrap_or_else(|| self.kayit_sayisi())
     }
 
-    /// Seyrek dizin: her `DIZIN_ARALIGI` kayıtta bir kaydın girdideki konumu.
+    /// Seyrek dizin: her `SeyrekDizin::aralik` kayıtta bir kaydın girdideki konumu.
     pub fn dizin(&self) -> &SeyrekDizin {
         &self.dizin
     }
@@ -1334,7 +1349,9 @@ pub fn metinden_ayarlarla(metin: &str, ayarlar: &drain::Settings) -> Depo {
 #[cfg(test)]
 mod testler {
     use super::*;
+    use crate::columns::{Sizes, Slices};
     use crate::filtre::Filtre;
+    use crate::okuyucu::DIZIN_ARALIGI;
 
     /// `DateTime` olarak: "2026-10-24 10:00:00"
     fn zaman(metin: &str) -> DateTime {
@@ -1954,8 +1971,9 @@ mod testler {
         );
         let istek = |sira: usize| OrnekIstegi {
             sira,
-            maskeli: &depo.maskeliler
-                [depo.alt_gruplar[depo.columns.iter().nth(sira).unwrap().1 as usize].maskeli()],
+            maskeli: &depo.maskeliler[depo.alt_gruplar
+                [depo.columns.iter().nth(sira).unwrap().subgroup as usize]
+                .maskeli()],
             seviye: Seviye::Error,
         };
         let bulunan = kaynak.mesajlar(&[istek(3), istek(4)]).unwrap();
@@ -2030,11 +2048,9 @@ mod testler {
         assert!(pencere.alt_gruplar().iter().all(AltGrup::ornek_kesin));
     }
 
-    #[test]
-    fn ikinci_turdan_sonra_alt_gruplarin_anahtarlari_tekildir() {
-        // Drain sıraya bağlıdır: aynı maskeli mesaj ilk turda iki kümeye düşebilir (arada
-        // kalıplar değişti). İkinci turda ikisi aynı kümeye düşerse iki alt grubun anahtarı
-        // aynı olur; alt gruplar o zaman birleştirilmelidir.
+    /// Kümeleri kayıtların sırasına bağlı loglar: kelimelerin bir kısmı birkaç, bir kısmı yüzlerce değer
+    /// alır. İkinci turda alt gruplar bölünür ve birleşir.
+    fn siraya_bagli_loglar(adet: usize) -> Vec<String> {
         let mut tohum: u64 = 0x1234_5678_9ABC_DEF1;
         let mut sayi = |ust: usize| {
             tohum ^= tohum >> 12;
@@ -2049,8 +2065,8 @@ mod testler {
                 .collect()
         };
         let kucuk = ["sepet", "ödeme", "kargo", "web"];
-        let mut birlesen = 0;
-        for deneme in 0..10 {
+        let mut loglar = Vec::new();
+        for _ in 0..adet {
             let uzunluk = 4 + sayi(3);
             let buyuk_konum: Vec<usize> = (1..uzunluk).filter(|_| sayi(2) == 0).collect();
             let ad_sayisi = 100 + sayi(300);
@@ -2074,6 +2090,18 @@ mod testler {
                     parcalar.join(" ")
                 ));
             }
+            loglar.push(metin);
+        }
+        loglar
+    }
+
+    #[test]
+    fn ikinci_turdan_sonra_alt_gruplarin_anahtarlari_tekildir() {
+        // Drain sıraya bağlıdır: aynı maskeli mesaj ilk turda iki kümeye düşebilir (arada
+        // kalıplar değişti). İkinci turda ikisi aynı kümeye düşerse iki alt grubun anahtarı
+        // aynı olur; alt gruplar o zaman birleştirilmelidir.
+        let mut birlesen = 0;
+        for (deneme, metin) in siraya_bagli_loglar(10).iter().enumerate() {
             let mut depo = Depo::new(DepoAyarlari::default());
             let sonuc = okuyucu::oku(metin.as_bytes(), &SatirBicimi::default(), &mut depo).unwrap();
             let ilk_tur = depo.alt_gruplar.len();
@@ -2562,5 +2590,161 @@ mod testler {
         for (no, alt) in depo.alt_gruplar().iter().enumerate() {
             assert_eq!(depo.alt_grup_sirasi.get(&alt.anahtar), Some(&numara(no)));
         }
+    }
+
+    /// Birkaç yüz kayıttan sonra özetlemeye, birkaç bininde birleştirmeye başlayan sütunlar.
+    fn ozetli(every: Option<i64>, at: Option<crate::datetime::TimePoint>) -> DepoAyarlari {
+        DepoAyarlari {
+            sutunlar: Detail::Summaries(
+                Slices { every, at },
+                Sizes {
+                    chunk: 1_000,
+                    exact: 1,
+                    summaries: 3_000,
+                },
+            ),
+            ..DepoAyarlari::default()
+        }
+    }
+
+    /// Okunurken toplananlar özetlemeden etkilenmez; karşılaştırma ve ani artışlar da: özetler
+    /// sorulan sınırları aşmaz.
+    #[test]
+    fn ozetlenen_kayitlar_ayni_raporu_verir() {
+        use crate::ani_artis::AniArtislar;
+        use crate::datetime::TimePoint;
+        use crate::karsilastirma::Karsilastirma;
+        use crate::rapor::{RaporAyarlari, kaliplari_cikar};
+
+        let mut durum: u64 = 0x5DEE_CE66_D1CE_4E5B;
+        let mut sayi = |ust: i64| {
+            durum ^= durum << 13;
+            durum ^= durum >> 7;
+            durum ^= durum << 17;
+            (durum >> 16) as i64 % ust
+        };
+        let mut artis_sayisi = 0;
+        for deneme in 0..6 {
+            // İki günlük log: zamanlar ileri geri oynar, bir hata bir ara patlar
+            let mut metin = String::new();
+            let mut an = 1_792_800_000;
+            for sira in 0..6_000 {
+                an += sayi(60) - 1;
+                let zaman = DateTime::from_epoch_seconds(an - sayi(3) * sayi(40));
+                let kalip = match (3_000..3_080).contains(&sira) {
+                    true => 5,
+                    false => sayi(12),
+                };
+                let seviye = ["INFO", "WARNING", "ERROR"][kalip as usize % 3];
+                let ad = (0..=kalip).map(|i| format!("ad{} ", (b'a' + i as u8) as char));
+                metin.push_str(&format!(
+                    "[{zaman}] production.{seviye}: Olay {}{}\n",
+                    ad.collect::<String>(),
+                    sayi(1_000)
+                ));
+            }
+            let tam = Depo::doldur(DepoAyarlari::default(), metin.as_bytes()).unwrap();
+            assert!(!tam.kumeleyici.needs_second_pass());
+            let nokta = |metin| TimePoint::parse(metin).unwrap();
+            let tam_nokta = TimePoint::Full(DateTime::from_epoch_seconds(an - 40_000 - deneme));
+            for (dakika, at) in [
+                (1, nokta("03:20:10")),
+                (7, tam_nokta),
+                (60, nokta("23:59:59")),
+                (1_440, nokta("00:00")),
+            ] {
+                let ayarlar = ozetli(Some(i64::from(dakika) * 60), Some(at));
+                let ozet = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
+                // Dakikada iki kayıt özetlenmez, saatte yüz kayıt özetlenir
+                let ozetlendi = ozet.kayit_ozetleri().count() < 6_000;
+                assert!(ozetlendi || dakika < 60, "{dakika} dk");
+                assert_eq!(ozet.kayit_sayisi(), 6_000);
+                let raporu = |depo: &Depo| {
+                    let analiz = kaliplari_cikar(depo, &RaporAyarlari::default());
+                    let girdi = std::io::Cursor::new(metin.as_bytes());
+                    let dizin = depo.dizin().clone();
+                    let mut kaynak = okuyucu::YenidenOkuyucu::new(girdi, dizin, None, None);
+                    let ani = AniArtislar::hesapla(depo, &analiz, dakika, &mut kaynak).unwrap();
+                    (
+                        ani.artislar.len(),
+                        format!("{ani:?} {:?}", Karsilastirma::hesapla(depo, &analiz, at)),
+                    )
+                };
+                let (artis, beklenen) = raporu(&tam);
+                assert_eq!(raporu(&ozet).1, beklenen, "deneme {deneme}, {dakika} dk");
+                artis_sayisi += artis;
+            }
+        }
+        assert!(artis_sayisi > 0);
+    }
+
+    /// İkinci tur özetlenen kayıtlarda, kayıtları parçaların içinde yer değiştirmiş bir logun ikinci
+    /// turudur: özetler açılıp kayıtlar teker teker kümelenince aynı kümeler çıkar.
+    #[test]
+    fn ozetlenen_kayitlarin_ikinci_turu_kesin_bir_turdur() {
+        let (mut ikinci_turlu, mut ozetlenen, mut bolunen, mut eksik) = (0, 0, 0, 0);
+        let sinirsiz = (siraya_bagli_loglar(10).into_iter()).map(|metin| (metin, usize::MAX));
+        let sinirli = (0..6).map(|no| {
+            let metin = zorlu_log(0x9E37_79B9 + no * 7919, 1_500);
+            (metin, [20_000, 200_000, 600_000][no as usize % 3])
+        });
+        for (deneme, (metin, sinir)) in sinirsiz.chain(sinirli).enumerate() {
+            let oku = || {
+                let mut depo = Depo::new(DepoAyarlari {
+                    bellek_siniri: Some(sinir),
+                    ..DepoAyarlari::default()
+                });
+                let bicim = SatirBicimi::default();
+                let sonuc = okuyucu::oku(metin.as_bytes(), &bicim, &mut depo).unwrap();
+                (depo, sonuc)
+            };
+            let (mut ozet, sonuc) = oku();
+            // Dar bütçede yüzüncü değer saklanmayabilir
+            if !ozet.kumeleyici.needs_second_pass() {
+                continue;
+            }
+            ikinci_turlu += 1;
+            let (mut acik, _) = oku();
+            ozet.columns = ozet.columns.summarized_by([40, 300, 3_000][deneme % 3]);
+            ozetlenen += usize::from(ozet.columns.iter().any(|kayitlar| kayitlar.count > 1));
+            let mut sutunlar = RecordColumns::default();
+            for kayitlar in ozet.columns.iter() {
+                sutunlar.push(kayitlar.min_time, kayitlar.subgroup);
+                for _ in 1..kayitlar.count {
+                    sutunlar.push(kayitlar.max_time, kayitlar.subgroup);
+                }
+            }
+            acik.columns = sutunlar;
+            let onceki = ozet.alt_gruplar.len();
+            ozet.okuma_bitti(sonuc);
+            acik.okuma_bitti(sonuc);
+            bolunen += usize::from(ozet.alt_gruplar.len() != onceki);
+            eksik += ozet.eksikler().map_or(0, |eksik| eksik.degersiz);
+
+            let kumeler = |depo: &Depo| -> Vec<(String, usize)> {
+                let kumeler = depo.kumeler().iter();
+                kumeler.map(|kume| (kume.shown(), kume.count)).collect()
+            };
+            assert_eq!(kumeler(&ozet), kumeler(&acik), "deneme {deneme}");
+            let gruplar = |depo: &Depo| -> Vec<_> {
+                let gruplar = depo.alt_gruplar.iter();
+                gruplar
+                    .map(|alt| (alt.anahtar, alt.adet, alt.ilk, alt.son))
+                    .collect()
+            };
+            assert_eq!(gruplar(&ozet), gruplar(&acik), "deneme {deneme}");
+            let toplam: usize = ozet.alt_gruplar.iter().map(AltGrup::adet).sum();
+            assert_eq!(toplam, ozet.kayit_sayisi(), "deneme {deneme}");
+            // Sütunlar yeni numaralarla yazıldı: alt grupların sayıları onlardan da çıkar
+            let mut adetler = vec![0; ozet.alt_gruplar.len()];
+            for kayitlar in ozet.columns.iter() {
+                adetler[kayitlar.subgroup as usize] += kayitlar.count;
+            }
+            assert!(ozet.alt_gruplar.iter().map(|alt| alt.adet).eq(adetler));
+        }
+        assert!(
+            ikinci_turlu >= 8 && ozetlenen >= 6 && bolunen > 0 && eksik > 0,
+            "{ikinci_turlu} {ozetlenen} {bolunen} {eksik}"
+        );
     }
 }
