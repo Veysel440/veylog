@@ -1,0 +1,24 @@
+{
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "ornekleme": [],
+ "run_id": "gercek-202612291642-52e7c1",
+ "sema": 1,
+ "talimat": [],
+ "testler": [
+  {
+   "ad": "gercek-programlar",
+   "gecen": 19,
+   "gecti": false,
+   "kalan": 1,
+   "kalan_adlar": [
+    "kapsayicilar: docker-laravel.log: patterns"
+   ],
+   "sure_sn": 84.8
+  }
+ ],
+ "yerlesim": []
+}
