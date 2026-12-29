@@ -104,7 +104,7 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
   arasındaki süre farkı kodun bellekteki yerinden gelir; bir değişikliğin yavaşlatıp yavaşlatmadığı
   dizilişlerin ortancasından okunur. `yerlesim-10` aynısını 10 GB ile yapar: kayıtların özetlenmesi 500 MB'ta
   başlamaz.
-- `gercek` profili makinede hazır bulunan programlara (Java, Python, PHP, Go, Ruby, .NET, nginx, Apache,
+- `gercek` profili makinede hazır bulunan programlara (Java, Python, PHP, Go, Ruby, Node, .NET, nginx, Apache,
   PostgreSQL, MySQL, systemd, Docker, cloud-init) log yazdırır, sıkıştırma araçlarıyla ve tar'la dosya hazırlar ve raporu
   bilinen sayılarla karşılaştırır (`gercek.py`). Hiçbir şey indirilmez; makineden yalnızca denetimlerin adı ve
   kalma nedeni çıkar.

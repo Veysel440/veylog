@@ -305,6 +305,28 @@ impl<'a> Kayit<'a> {
     }
 }
 
+/// Metni alt satırlarda olan bir kaydın gövdesini tamamlar (`GenelKayit::metin_altta`).
+fn alttaki_metni_al(govde: &mut String, satirlar: &[&str]) {
+    if yigin_izi::etiketsiz(govde).is_empty() {
+        // Rails: `[istek-no] Sinif (mesaj):`, yığın izi onun altında
+        let metin = satirlar
+            .iter()
+            .map(|satir| yigin_izi::etiketsiz(satir))
+            .find(|satir| !satir.is_empty());
+        if let Some(metin) = metin {
+            govde.clear();
+            govde.push_str(yigin_izi::rails_basligi(metin).map_or(metin, |(_, mesaj)| mesaj));
+        }
+    } else if let Some(metin) = satirlar
+        .first()
+        .and_then(|satir| satir.strip_prefix("      "))
+    {
+        // .NET metni altı boşluk içeriden yazar
+        govde.push_str(": ");
+        govde.push_str(metin.trim());
+    }
+}
+
 /// Tamamlanan bir kaydın logdaki yeri.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KayitBilgisi {
@@ -819,13 +841,8 @@ impl KayitToplayici {
             }
             Bekleyen::Genel(bilgi, seviye) => {
                 let devam_satirlari = devam_satirlari();
-                // .NET metni altı boşluk içeriden yazar
-                if self.genel_metni_altta
-                    && let Some(metin) = devam_satirlari.first()
-                    && let Some(metin) = metin.strip_prefix("      ")
-                {
-                    self.genel_govde.push_str(": ");
-                    self.genel_govde.push_str(metin.trim());
+                if self.genel_metni_altta {
+                    alttaki_metni_al(&mut self.genel_govde, &devam_satirlari);
                 }
                 let govde = Cow::Borrowed(bayt_siniri(&self.genel_govde, BASLIK_SINIRI));
                 let mut kayit = Kayit {

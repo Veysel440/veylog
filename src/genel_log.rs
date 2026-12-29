@@ -9,7 +9,8 @@
 //!   olabilir (`json_blok`).
 //! - **syslog** (`syslog` modülü).
 //! - **Zamanı ve seviyesi yazan metin logları** (`metin_logu`): PHP, Apache'nin hata logu, Java, Python.
-//!   Yalnızca saat yazıyorlarsa günü dosyanın tarihinden bulunur (`saatli`).
+//!   Yalnızca saat yazıyorlarsa günü dosyanın tarihinden bulunur (`saatli`). Go'nun `log` paketi seviye
+//!   yazmaz, zamanının yazılışından tanınır.
 //! - **`anahtar=değer` çiftleri** (`logfmt`).
 //!
 //! Bu satırlar bir Laravel kaydının içinde de geçebilir (bir istek gövdesi, bir komutun çıktısı).
@@ -44,7 +45,8 @@ pub struct GenelKayit<'a> {
     pub taninmayan_seviye: bool,
     /// Ardından gelen satırlar bu kaydın yığın izi olabilir.
     pub devamli: bool,
-    /// Metin alttaki satırda; `mesaj` yalnızca modülün adıdır (.NET).
+    /// Metin alttaki satırda; `mesaj` yalnızca modülün adı (.NET) ya da isteğin etiketleridir
+    /// (Rails).
     pub metin_altta: bool,
     /// Kaydın bir alanında yazan yığın izi (JSON).
     pub yigin: Option<Cow<'a, str>>,
@@ -244,15 +246,23 @@ pub const SEVIYE: [&str; 9] = [
     "LogLevel",
 ];
 /// Yığın izinin metni. `exc_info`: Python; `exception`: structlog; `stack_trace`: Logback ve
-/// Log4j'nin JSON'u; `error.stack_trace`: Elastic; `@x`: Serilog.
-const YIGIN: [&str; 6] = [
+/// Log4j'nin JSON'u; `error.stack_trace`: Elastic; `@x`: Serilog; `stack`: winston;
+/// `stacktrace`: zap.
+const YIGIN: [&str; 8] = [
     "exc_info",
     "exception",
     "stack_trace",
     "error.stack_trace",
     "@x",
     "Exception",
+    "stack",
+    "stacktrace",
 ];
+/// İstisnayı bir nesne olarak yazanlar: `err`: pino ve bunyan; `error`: winston, Datadog;
+/// `exception`: Ruby'nin semantic_logger'ı.
+const ISTISNA: [&str; 3] = ["err", "error", "exception"];
+const ISTISNA_SINIFI: [&str; 4] = ["type", "class", "name", "kind"];
+const ISTISNA_YIGINI: [&str; 4] = ["stack", "stack_trace", "stacktrace", "backtrace"];
 
 /// Bir zamanı ve bir mesajı olan JSON nesnesi.
 pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
@@ -269,9 +279,34 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
         seviye: okunan.flatten().unwrap_or(Seviye::Info),
         mesaj,
         taninmayan_seviye: okunan == Some(None),
-        yigin: YIGIN.iter().find_map(|ad| deger.alan(ad)?.metin()),
+        yigin: YIGIN
+            .iter()
+            .find_map(|ad| deger.alan(ad)?.metin())
+            .or_else(|| {
+                ISTISNA
+                    .iter()
+                    .find_map(|ad| istisna_nesnesi(deger.alan(ad)?))
+            }),
         ..GenelKayit::yeni(zaman)
     })
+}
+
+/// `{"type":"TypeError","message":"...","stack":"..."}`: yığın izinin metni. Çerçeveler bir dizi de
+/// olabilir. İz sınıfla başlamıyorsa sınıf önüne eklenir.
+fn istisna_nesnesi<'a>(deger: &Deger<'a>) -> Option<Cow<'a, str>> {
+    let yigin = ISTISNA_YIGINI.iter().find_map(|ad| {
+        let deger = deger.alan(ad)?;
+        deger.metin().or_else(|| {
+            let satirlar: Vec<_> = deger.ogeler()?.iter().filter_map(Deger::metin).collect();
+            (!satirlar.is_empty()).then(|| Cow::Owned(satirlar.join("\n")))
+        })
+    })?;
+    match ISTISNA_SINIFI.iter().find_map(|ad| deger.alan(ad)?.metin()) {
+        Some(sinif) if !sinif.is_empty() && !yigin.starts_with(&*sinif) => {
+            Some(Cow::Owned([&sinif, ":\n", &*yigin].concat()))
+        }
+        _ => Some(yigin),
+    }
 }
 
 fn json_seviyesi(deger: &Deger<'_>) -> Option<Seviye> {

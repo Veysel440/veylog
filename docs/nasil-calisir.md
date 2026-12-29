@@ -353,6 +353,10 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   - `java.util.logging` kaydı iki satıra yazar: zaman ve yer, altında seviye ve metin. İkisi birlikte bir
     kayıttır; ikinci satır beklenen gibi değilse ilki de kayıt sayılmaz.
   - .NET'in terminal biçimi metni alttaki satıra yazar: kaydın mesajı modülün adı ve o satırdır.
+  - Rails istisnaya boş bir satırla başlar: kaydın mesajı alttaki `Sınıf (mesaj):` satırından gelir. İsteğin
+    etiketleri (`[istek-no]`) orada atılır.
+  - Go'nun `log` paketi seviye yazmaz ama zamanı başka kütüphanelerin yazmadığı biçimdedir
+    (`2026/12/29 10:00:01 metin`). Kaydı INFO'dur, `http: panic serving` ve `panic:` CRITICAL.
 - **Yalnızca saat yazan loglar** (`src/saatli.rs`): `10:00:01.123 [main] ERROR ...`, `[10:00:01 ERR] ...`.
   Log önce bir kez taranır. Saat bir öncekinden bir saatten çok geriye gittiyse gün değişmiştir; daha küçük
   bir geri gidiş karışan satırlar ya da yaz saatinin bitişidir. Son kaydın günü, onu dosyanın son değiştiği
@@ -364,14 +368,18 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     yazıldıkları andan bulunur.
 - **`anahtar=değer` çiftleri** (`src/logfmt.rs`). Satır bir çiftle başlamalı, çiftlerden biri zaman, biri mesaj
   ya da seviye olmalıdır. Adlar JSON'dakilerle aynıdır. Tırnak içindeki kaçışlar (`\n`, `\u015f`) çözülür.
-- **Java, Python ve .NET istisnaları** (`src/yigin_izi.rs`). Kaydın altındaki yığın izinden, JSON'da
-  `exc_info`, `exception`, `stack_trace`, `error.stack_trace` ya da `@x` alanından okunur.
-  - Sınıf, logu yazdıran en dıştaki istisnanındır: Java ve .NET'te ilk satır, Python'da sonuncusu.
-  - Yer, uygulama kodundaki en içteki çerçevedir. Python'da `site-packages` ve standart kütüphane atlanır.
+- **Java, Python, .NET, Node.js, Ruby ve Go istisnaları** (`src/yigin_izi.rs`, `src/yigin_izi/`). Kaydın altındaki
+  yığın izinden, JSON'da `exc_info`, `exception`, `stack_trace`, `error.stack_trace`, `@x`, `stack` ya da
+  `stacktrace` alanından, yoksa `err`, `error` ya da `exception` nesnesinin sınıfından ve `stack`ından okunur.
+  - Sınıf, logu yazdıran en dıştaki istisnanındır: Java, .NET ve Node'da ilk satır, Python'da sonuncusu.
+    Ruby'de `mesaj (Sınıf)`, `Sınıf (mesaj):` ya da `Sınıf: mesaj` satırındadır; hiçbiri yoksa iz okunmaz.
+    Go hatanın türünü yazmaz: sınıfın yerinde `panic` ya da `error` durur.
+  - Yer, uygulama kodundaki en içteki çerçevedir. Python'da `site-packages` ve standart kütüphane atlanır,
+    Node'da `node_modules` ve `node:`, Ruby'de gem'ler, Go'da standart kütüphane ve indirilen modüller.
     Java ve .NET'te yollar yazmaz; yaygın kütüphaneler paket adlarından tanınır (`org.springframework.`,
     `Microsoft.`). Listede olmayan bir kütüphane uygulama sanılırsa yer onunkidir, ama hep aynıdır.
   - Derleyicinin ürettiği adlar sadeleştirilir: `lambda$al$3` → `lambda$al`, `<AlAsync>d__5.MoveNext` →
-    `AlAsync`. Yoksa bir satır eklenince aynı hata başka görünürdü.
+    `AlAsync`, `main.al.func1` → `main.al`. Yoksa bir satır eklenince aynı hata başka görünürdü.
 - **PHP'nin hata logu** ve PHP-FPM'inki. Fatal error ve Parse error CRITICAL, Recoverable fatal error ERROR,
   Warning WARNING, Notice, Deprecated ve Strict Standards NOTICE'tir. Türü mesajda kalır. `error_log()` ile yazılan metin,
   başında bir seviye yoksa INFO'dur. Saat dilimi adla yazıldığı için (`Europe/Istanbul`) yalnızca `UTC`

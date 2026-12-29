@@ -81,6 +81,60 @@ log.info("basladi")
 log.warn("stok az")
 log.debug("bitti")
 """
+RUBY_HATA = r"""
+require "logger"
+module Magaza
+  class OdemeHatasi < StandardError; end
+  def self.al(no) = [no].each { |n| raise OdemeHatasi, "siparis #{n} kaydedilemedi" }
+end
+log = Logger.new(ARGV[0])
+log.info("basladi")
+5.times { |no| begin; Magaza.al(no); rescue => hata; log.error("magaza") { hata }; end }
+log.warn("stok az")
+log.debug("bitti")
+"""
+GO_PANIK = r"""
+package main
+import ("log"; "net/http"; "net/http/httptest"; "os")
+type Odeme struct{}
+func (o *Odeme) Al(no string) { panic("siparis kaydedilemedi") }
+func main() {
+    dosya, _ := os.Create(os.Args[1])
+    log.SetOutput(dosya)
+    log.Print("basladi")
+    sunucu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        (&Odeme{}).Al(r.URL.Path)
+    }))
+    for range 5 { http.Get(sunucu.URL + "/odeme") }
+    sunucu.Close()
+}
+"""
+NODE = r"""
+const fs = require('fs');
+const util = require('util');
+const [, , dosya, tur] = process.argv;
+class OdemeHatasi extends Error { constructor(m) { super(m); this.name = 'OdemeHatasi'; this.kod = 7; } }
+function al(no) { throw new OdemeHatasi('tutar ' + no); }
+const satirlar = [];
+const yaz = (seviye, mesaj, hata) => {
+  const zaman = new Date().toISOString();
+  if (tur === 'metin') {
+    satirlar.push(`${zaman} ${seviye.toUpperCase()} ${util.format(mesaj, ...(hata ? [hata] : []))}`);
+  } else if (tur === 'err') {
+    const err = hata && { type: hata.name, message: hata.message, stack: hata.stack };
+    satirlar.push(JSON.stringify({ level: seviye, time: Date.now(), err, msg: mesaj }));
+  } else {
+    satirlar.push(JSON.stringify({ level: seviye, message: mesaj, stack: hata?.stack, timestamp: zaman }));
+  }
+};
+yaz('info', 'basladi');
+for (let no = 0; no < 5; no++) {
+  try { [no].map(al); } catch (hata) { yaz('error', 'siparis ' + no + ' kaydedilemedi', hata); }
+}
+yaz('warn', 'stok az');
+yaz('debug', 'bitti');
+fs.writeFileSync(dosya, satirlar.join('\n') + '\n');
+"""
 CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net{surum}</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings><UseAppHost>false</UseAppHost></PropertyGroup>
@@ -238,6 +292,31 @@ class Denetim:
         log = self.yol("ruby.log")
         self.calistir("ruby", self.yaz("ruby/magaza.rb", RUBY), log)
         self.magaza(log, "magaza: ")
+
+    def ruby_istisnasi(self):
+        log = self.yol("ruby-hata.log")
+        self.calistir("ruby", self.yaz("ruby/hata.rb", RUBY_HATA), log)
+        self.magaza(log, "magaza: ", "Magaza::OdemeHatasi", "hata.rb")
+
+    def go_panik(self):
+        kaynak = self.yaz("panik/main.go", GO_PANIK)
+        for no, secenek in enumerate(([], ["-trimpath"])):
+            log = self.yol(f"go-panik-{no}.log")
+            self.calistir("go", "run", *secenek, kaynak, log)
+            rapor = self.rapor(log)
+            iste(rapor["levels"] == {"CRITICAL": 5, "INFO": 1}, f"seviyeler {rapor['levels']}")
+            satir = rapor["patterns"]["rows"][0]
+            istisna = satir["exception"] or {}
+            iste(satir["count"] == 5, f"hatalar {satir['count']} kayıtlık")
+            iste(istisna.get("class") == "panic", f"sınıf {istisna.get('class')}")
+            iste(istisna.get("file", "").endswith("main.go"), f"yer {istisna.get('file')}")
+
+    def node_hatalari(self):
+        betik = self.yaz("node/magaza.js", NODE)
+        for tur in ("metin", "err", "winston"):
+            log = self.yol(f"node-{tur}.log")
+            self.calistir("node", betik, log, tur)
+            self.magaza(log, "", "OdemeHatasi", "magaza.js")
 
     def dotnet_konsolu(self):
         surum = ".".join(self.calistir("dotnet", "--version").stdout.split(".")[:2])
@@ -472,8 +551,8 @@ class Denetim:
 
     def hepsi(self):
         """(name, reason or None) of each check."""
-        for ad in ("java_util_logging", "python_logging", "php_hata_logu", "go_slog", "ruby_logger",
-                   "dotnet_konsolu", "nginx", "apache", "postgresql", "mysql", "syslog",
+        for ad in ("java_util_logging", "python_logging", "php_hata_logu", "go_slog", "go_panik",
+                   "ruby_logger", "ruby_istisnasi", "node_hatalari", "dotnet_konsolu", "nginx", "apache", "postgresql", "mysql", "syslog",
                    "docker_gunlugu", "cloud_init", "sikistirma", "zip_dosyalari",
                    "tar_dosyalari"):
             try:

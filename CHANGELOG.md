@@ -18,12 +18,15 @@ grows with the number of records.
   file, as with `--last`.
 - `key=value` lines (logfmt: logrus, slog, go-kit, Prometheus, Grafana, Loki) and the two-line records of
   `java.util.logging` are read without any option.
+- Go's standard `log` package is read without any option. It writes no level: a panic is CRITICAL, everything
+  else INFO.
 - Ruby's `Logger`, .NET's console logger (as text, with a `TimestampFormat`, and as JSON), cloud-init, and the
   `[System]` and `[Note]` lines of MySQL and MariaDB are read without any option.
-- The exceptions of Java, Python and .NET are read from the stack trace below a record, or from a JSON field
-  (`exc_info`, `exception`, `stack_trace`, `error.stack_trace`, `@x`): the class, and the innermost place that
+- The exceptions of Java, Python, .NET, Node.js, Ruby (also Rails) and Go are read from the stack trace below a
+  record, or from a JSON field (`exc_info`, `exception`, `stack_trace`, `error.stack_trace`, `@x`, `stack`,
+  `stacktrace`, and the `err` or `error` object of pino, bunyan and Datadog): the class, and the innermost place that
   belongs to the application. These records are now grouped by them like Laravel's, no longer by the message
-  alone. The class of an uncaught exception in PHP's error log is read too; its pattern is now
+  alone. Go does not write the type of an error; its class is `panic` or `error`. The class of an uncaught exception in PHP's error log is read too; its pattern is now
   `Fatal error: Uncaught connection lost`, with the class in the location.
 - PHP's and PHP-FPM's error logs, Apache's error log and text logs with a time and a level are read without
   any option: Logback, Log4j, Spring Boot, Tomcat, Python's `logging`, Gunicorn, Celery, loguru, Serilog, zap,
