@@ -271,12 +271,13 @@ Laravel'in biçimini tarif eden bir desenle okununca da varsayılanla aynı rapo
 ### Laravel'in yazmadığı loglar
 
 Uygulamanın önündeki sunucunun ve çevresindeki programların logları da çoğu zaman aynı yerdedir.
-Bunların en yaygın üç türü seçeneksiz okunur (`src/genel_log.rs`):
+Bunların en yaygın dört türü seçeneksiz okunur (`src/genel_log.rs`):
 
 ```text
 203.0.113.7 - - [29/Dec/2026:10:00:01 +0300] "GET /siparis/15?a=1 HTTP/1.1" 500 12 "-" "Mozilla/5.0"
 2026/12/29 10:00:01 [error] 12#12: *5 connect() failed (111: Connection refused), client: 203.0.113.7
 {"time":"2026-12-29T10:00:01Z","level":"error","msg":"odeme reddedildi"}
+Dec 29 10:00:01 web1 sshd[812]: Failed password for root
 ```
 
 - **Erişim logunda** (nginx'in `combined`'ı, Apache'nin `common`, `combined` ve `vhost_combined`'ı)
@@ -301,6 +302,22 @@ Bunların en yaygın üç türü seçeneksiz okunur (`src/genel_log.rs`):
   nanosaniye mi olduğu büyüklüğünden anlaşılır. Seviye bir ad, Monolog'un sayısı ya da pino ve
   bunyan'ınkidir (10 … 60). Seviyesi yazmayan kayıt INFO'dur (Serilog olağan seviyeyi yazmaz).
   Yazılı olup da tanınmayan da INFO sayılır, ama kaç tane olduğu bir uyarıyla söylenir.
+
+- **Satırlara yayılmış JSON.** Nesne birden çok satıra yazılmışsa (girintili) ya da nesneler bir dizinin
+  içindeyse de okunur (`src/json_blok.rs`). Satırlar nesne kapanana kadar biriktirilir; metinler atlanıp
+  parantezler sayıldığı için her satıra bir kez bakılır. Yarım kalmış bir nesne ardındaki kayıtları yutmaz:
+  JSON'da metin satır sonunu aşamaz, bir nesnenin içinde `{` yalnızca `:`'dan sonra gelir. Buna uymayan ilk
+  satırda birikenler bırakılır, satır kendi başına okunur. Bir nesne en fazla 1 MB'tır.
+- **syslog** (`src/syslog.rs`) üç yazılışıyla okunur: geleneksel (RFC 3164, `Dec 29 10:00:01`), rsyslog'un
+  ISO 8601 zamanlısı ve RFC 5424. Mesaj programın adı ve metnidir; makinenin adı ve sürecin numarası
+  okunmaz. Seviye `<34>` gibi bir önekten ya da mesajın başındaki seviye adından (`error: `, `<warn> `)
+  gelir, yoksa INFO'dur: "failed" gibi kelimelerden seviye çıkarılmaz.
+
+  **Yazmayan yıl.** Dosyanın son değiştiği an (standart girdide ve canlı izlemede şimdi) logun sonudur.
+  Kaydın yılı, onu bu andan en fazla bir gün sonraya koyan en büyük yıldır; bir gün, saat dilimlerinin
+  payıdır. Dosya 3 Ocak 2027'de yazıldıysa `Jan  2` 2027'dir, `Dec 30` 2026. Sonuç dosyanın son bir yılındaki
+  her kayıt için kesindir: aynı günün bir yıl sonrası sınırı aşar. Önceki satırlara bakılmadığı için logun
+  ortasından okumak da aynı yılı verir.
 
 **Yanlış tanıma.** Bu satırlar bir Laravel kaydının içinde de geçebilir: bir komutun çıktısı, bir
 isteğin gövdesi. Bu yüzden yalnızca Laravel'in hiçbir kaydı okunmamışken denenirler; ilk Laravel

@@ -855,6 +855,7 @@ impl<'a> Izleyici<'a> {
                 }
             }
         }
+        self.toplayici.tarih_ver(crate::simdi());
         self.tampon.ekle(parca, |satir, konum| {
             self.toplayici.satir(satir, konum, &mut self.depo);
         });
@@ -865,17 +866,21 @@ impl<'a> Izleyici<'a> {
     /// tamponlu bir boru (`tail -f | grep | veylog`) satırları ortalarından böler.
     pub fn sessizligi_denetle(&mut self) {
         let sessiz = self.son_veri.elapsed();
-        if !(self.toplayici.bekliyor() || self.tampon.bekleyen_var()) || sessiz < self.aralik {
+        let blok_acik = self.toplayici.blok_acik();
+        if !(blok_acik || self.toplayici.bekliyor() || self.tampon.bekleyen_var())
+            || sessiz < self.aralik
+        {
             return;
         }
         let yarim = sessiz < self.aralik.saturating_mul(YARIM_BEKLEME)
-            && self
-                .tampon
-                .bekleyen_satir()
-                .is_some_and(|satir| self.toplayici.yarim_json_mu(&satir));
+            && (blok_acik
+                || self
+                    .tampon
+                    .bekleyen_satir()
+                    .is_some_and(|satir| self.toplayici.yarim_json_mu(&satir)));
         if !yarim {
             self.bitir();
-        } else if !self.toplayici.metin_bekliyor() {
+        } else if !blok_acik && !self.toplayici.metin_bekliyor() {
             // Bir metin kaydı ise satırıyla birlikte bekler: satır onun devamı olabilir
             self.toplayici.bitir(&mut self.depo);
         }
@@ -938,7 +943,7 @@ impl<'a> Izleyici<'a> {
         let rapor = &self.secenekler.rapor;
         let dizin = self.depo.dizin().clone();
         let (filtre, dilim) = (self.depo.filtre().copied(), self.depo.saat_dilimi());
-        let bicim = self.depo.satir_bicimi().clone();
+        let bicim = self.depo.satir_bicimi().tarihli(crate::simdi());
         let maskeleyici = self.depo.maskeleyici().clone();
         let yeniden_okuyucu = |dosya: File| {
             YenidenOkuyucu::new(
@@ -1606,7 +1611,10 @@ mod testler {
         for satir in [
             r#"203.0.113.7 - - [24/Oct/2026:10:00:05 +0300] "GET /ş HTTP/1.1" 500 12 "-" "-""#,
             r#"{"time":"2026-10-24T10:00:05Z","level":"error","msg":"ş"}"#,
+            "Oct 24 10:00:05 web1 sshd[8]: ş",
+            "{\n  \"time\": \"2026-10-24T10:00:05Z\",\n  \"msg\": \"ş\"\n}",
         ] {
+            let satir_sayisi = satir.lines().count();
             for yer in 1..satir.len() {
                 let mut izleyici = izleyici(&secenekler, &yazilan);
                 izleyici.isle(format!("{satir}\n").as_bytes());
@@ -1619,7 +1627,7 @@ mod testler {
                 let sayilar = izleyici.toplayici.sayilar();
                 assert_eq!(
                     (sayilar.satir, sayilar.kayit, sayilar.devam),
-                    (2, 2, 0),
+                    (2 * satir_sayisi, 2, 2 * (satir_sayisi - 1)),
                     "{yer}: {satir}"
                 );
             }

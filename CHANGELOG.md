@@ -12,6 +12,12 @@ grows with the number of records.
 
 ### Added
 
+- syslog is read without any option: the traditional format, rsyslog's with ISO 8601 times and RFC 5424.
+  The traditional format does not write the year; it is found from the date of the file, or from now for
+  standard input and `--watch`. That is right for every record of the last year of the file. The message is
+  the program and its text; the host name and the process number are left out.
+- JSON logs whose objects are written over several lines, or are in an array, are read like those with one
+  object per line. An object that was cut off does not take the records after it with it.
 - nginx and Apache access logs, the nginx error log and logs with one JSON object per line (zap, logrus,
   slog, pino, structlog, winston, Serilog and others) are read without any option. In an access log the
   message is the method and the path without the query, the level comes from the status (5xx ERROR, 4xx

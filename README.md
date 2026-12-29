@@ -136,8 +136,8 @@ in Turkish; the report around them is in English.
 
 - **Built for real-world logs.** Laravel's text format and Monolog's JSON lines (even mixed in
   one file), ISO 8601 timestamps, Windows paths (Herd, Laragon), standard input, damaged JSON
-  lines and invalid UTF-8. nginx and Apache access logs, the nginx error log and JSON logs of other
-  libraries are read without any option; a different format can be given with `--pattern` and
+  lines and invalid UTF-8. nginx and Apache access logs, the nginx error log, syslog and JSON logs of
+  other libraries are read without any option; a different format can be given with `--pattern` and
   `--time-format`.
 - **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
   records.
@@ -505,7 +505,8 @@ The logs around the application need no option either
 |---|---|
 | nginx and Apache access logs (`combined`, `common`) | The message is the method and the path without the query: `GET /orders/<NUM>`. The level comes from the status: 5xx is ERROR, 4xx WARNING, the rest INFO. Errors have a row for each status (`response: HTTP 500`). Client addresses, users and referrers are not read. |
 | nginx error log | The time, the level and the message up to `, client: ` |
-| One JSON object per line (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
+| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424) | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`<34>`, `error:`), otherwise INFO. |
+| JSON objects, one per line, indented over several lines or in an array (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
 
 They are only looked for until the first record of Laravel: after it, such a line is part of a
 record.
@@ -962,6 +963,8 @@ src/
 ├── kayit.rs         gathers lines into records: header or JSON line, level, message
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
 ├── genel_log.rs     lines Laravel does not write: access logs, the nginx error log, other JSON logs
+├── syslog.rs        syslog lines; the year they do not write, from the date of the file
+├── json_blok.rs     JSON objects written over several lines
 ├── time_format.rs   --time-format: reads times written with a PHP date() format
 ├── depo.rs          what the summary needs from each record, collected while reading: subgroups, columns, roots
 ├── butce.rs         the memory limit: an estimate of the size of everything the store keeps

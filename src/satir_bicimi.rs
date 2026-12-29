@@ -30,7 +30,7 @@ use std::ops::Range;
 
 use regex::Regex;
 
-use crate::datetime;
+use crate::datetime::{self, DateTime};
 use crate::json_okuyucu::{self, Onek};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
@@ -48,6 +48,8 @@ pub struct SatirBicimi {
     desen: Option<Box<Desen>>,
     /// `--zaman-bicimi`; None ise ISO 8601 benzeri.
     zaman: Option<TimeFormat>,
+    /// Log en geç ne zaman yazıldı; zamanında yıl yazmayan loglar için (`syslog`).
+    tarih: Option<DateTime>,
 }
 
 /// Derlenmiş bir desen ve gruplarının numaraları.
@@ -223,7 +225,23 @@ impl SatirBicimi {
             Some(desen) => Some(Box::new(desen_derle(desen, zaman.as_ref())?)),
             None => None,
         };
-        Ok(SatirBicimi { desen, zaman })
+        Ok(SatirBicimi {
+            desen,
+            zaman,
+            tarih: None,
+        })
+    }
+
+    /// Aynı biçim, en geç `tarih`te yazılmış bir log için.
+    pub fn tarihli(&self, tarih: DateTime) -> SatirBicimi {
+        SatirBicimi {
+            tarih: Some(tarih),
+            ..self.clone()
+        }
+    }
+
+    pub fn tarih(&self) -> Option<DateTime> {
+        self.tarih
     }
 
     /// `--desen` verildi mi?

@@ -134,7 +134,7 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Gerçek loglara dayanıklı.** Laravel'in metin biçimi ve Monolog'un JSON satırları (aynı
   dosyada karışık olsalar bile), ISO 8601 zamanlar, Windows yolları (Herd, Laragon),
   standart girdi, bozuk JSON satırları ve geçersiz UTF-8. nginx ve Apache erişim logları, nginx'in
-  hata logu ve başka kütüphanelerin JSON logları da seçeneksiz okunur; başka bir biçim `--desen` ve
+  hata logu, syslog ve başka kütüphanelerin JSON logları da seçeneksiz okunur; başka bir biçim `--desen` ve
   `--zaman-bicimi` ile verilir.
 - **Birden çok dosya, tek rapor.** `veylog "laravel-*.log"` günlük logları kayıtlarının sırasıyla
   okur.
@@ -420,7 +420,8 @@ Uygulamanın çevresindeki loglar da seçenek istemez
 |---|---|
 | nginx ve Apache erişim logları (`combined`, `common`) | Mesaj yöntem ve sorgusuz yoldur: `GET /siparis/<SAYI>`. Seviye durumdan gelir: 5xx ERROR, 4xx WARNING, gerisi INFO. Hataların her durumu ayrı satırdır (`yanıt: HTTP 500`). İstemcinin adresi, kullanıcı ve `Referer` okunmaz. |
 | nginx'in hata logu | Zaman, seviye ve `, client: `'a kadar mesaj |
-| Her satırı bir JSON nesnesi olan loglar (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash...) | Bir zaman (`time`, `timestamp`, `@timestamp`, `ts`...), bir mesaj (`message`, `msg`, `event`...) ve varsa seviye (`level`, `severity`, `levelname`...). Seviyesi yazmayan kayıt INFO'dur. |
+| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 ve 5424) | Program ve mesajı: `sshd: Failed password for root`. Geleneksel biçimde yıl yazmaz: dosyanın tarihinden bulunur, logun son bir yılı için doğrudur. Seviye satırda yazıyorsa (`<34>`, `error:`) okunur, yoksa INFO'dur. |
+| JSON nesneleri: satır başına bir tane, birden çok satıra yayılmış ya da bir dizide (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash...) | Bir zaman (`time`, `timestamp`, `@timestamp`, `ts`...), bir mesaj (`message`, `msg`, `event`...) ve varsa seviye (`level`, `severity`, `levelname`...). Seviyesi yazmayan kayıt INFO'dur. |
 
 Bunlara Laravel'in ilk kaydına kadar bakılır: ondan sonra böyle bir satır bir kaydın parçasıdır.
 
@@ -930,6 +931,8 @@ src/
 ├── kayit.rs         satırları kayıtlara toplar: başlık ya da JSON satırı, seviye, mesaj
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
 ├── genel_log.rs     Laravel'in yazmadığı satırlar: erişim logları, nginx'in hata logu, başka JSON logları
+├── syslog.rs        syslog satırları; yazmadıkları yıl, dosyanın tarihinden
+├── json_blok.rs     birden çok satıra yayılmış JSON nesneleri
 ├── time_format.rs   --zaman-bicimi: PHP'nin date() dizgesiyle yazılmış zamanları okur
 ├── depo.rs          okunurken her kayıttan özet için gerekenler: alt gruplar, sütunlar, kökler
 ├── butce.rs         bellek sınırı: deponun sakladığı her şeyin hesaplanan boyu

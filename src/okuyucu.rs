@@ -478,8 +478,8 @@ pub struct YenidenOkuyucu<'d, R> {
     /// bulduğu dilimle başlar; dilim belliyken her kaydın zamanı yalnızca kendisine bağlıdır,
     /// logun ortasından okumaya başlamak sonucu değiştirmez.
     cevirici: ZoneConverter,
-    /// Satırların biçimi: ilk okumadaki gibi.
-    bicim: SatirBicimi,
+    /// Satırların biçimi: ilk okumadaki gibi, dosya dosya.
+    bicimler: Vec<SatirBicimi>,
     /// Bulunan kayıt istenen mi diye mesajı maskeler; depodaki gibi.
     maskeleyici: Masker,
     degisti: bool,
@@ -499,7 +499,7 @@ impl<'d, R: BufRead + Seek> YenidenOkuyucu<'d, R> {
             dizin,
             filtre,
             cevirici: ZoneConverter::new(dilim),
-            bicim: SatirBicimi::default(),
+            bicimler: Vec::new(),
             maskeleyici: Masker::default(),
             degisti: false,
         }
@@ -519,7 +519,7 @@ impl<'d, R: BufRead + Seek> YenidenOkuyucu<'d, R> {
             dizin,
             filtre,
             cevirici: ZoneConverter::new(dilim),
-            bicim: SatirBicimi::default(),
+            bicimler: Vec::new(),
             maskeleyici: Masker::default(),
             degisti: false,
         }
@@ -541,7 +541,12 @@ impl<'d, R: BufRead + Seek> YenidenOkuyucu<'d, R> {
 
     /// Satırları Laravel'inkinden başka bir biçimde okur (`--desen`, `--zaman-bicimi`).
     pub fn bicimle(self, bicim: SatirBicimi) -> Self {
-        YenidenOkuyucu { bicim, ..self }
+        self.bicimlerle(vec![bicim])
+    }
+
+    /// `bicimle`, okunan her dosyanın biçimiyle: dosyaların tarihleri farklıdır.
+    pub fn bicimlerle(self, bicimler: Vec<SatirBicimi>) -> Self {
+        YenidenOkuyucu { bicimler, ..self }
     }
 
     /// Mesajları deponun maskelediği gibi maskeler (`Depo::maskeleyici`).
@@ -628,7 +633,10 @@ impl<R: BufRead + Seek> OrnekKaynagi for YenidenOkuyucu<'_, R> {
             let (_, girdi) = self.acik.as_mut().expect("dosyaya_gec açtı");
             girdi.seek(SeekFrom::Start(ilk.konum))?;
             let mut okuyucu = SatirOkuyucu::konumdan(girdi, ilk.konum);
-            let mut toplayici = KayitToplayici::ortadan(self.bicim.clone(), ilk.baglam, &ilk.zaman);
+            // Tek biçim verildiyse bütün dosyalarındır (canlı izlemede döndürülen dosya)
+            let bicim = self.bicimler.get(ilk.dosya).or(self.bicimler.last());
+            let bicim = bicim.cloned().unwrap_or_default();
+            let mut toplayici = KayitToplayici::ortadan(bicim, ilk.baglam, &ilk.zaman);
             // Alanlar ayrı ayrı ödünç alınır: okuyucu girdiyi, arayan çeviriciyi
             let mut arayan = Arayan {
                 filtre: self.filtre.as_ref(),
@@ -1033,7 +1041,7 @@ mod testler {
                 no % 60
             )
         };
-        for tohum in 1..=120_u64 {
+        for tohum in 1..=240_u64 {
             let mut durum = tohum.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let mut rastgele = |sinir: usize| {
                 durum ^= durum << 13;
@@ -1044,7 +1052,7 @@ mod testler {
             let mut metin = String::new();
             for no in 0..80 {
                 let genel = tohum > 60 && no < 60 + rastgele(20);
-                metin.push_str(&match if genel { 9 + rastgele(7) } else { rastgele(9) } {
+                metin.push_str(&match if genel { 9 + rastgele(15) } else { rastgele(9) } {
                     9 | 10 => format!(
                         r#"203.0.113.7 - - [24/Oct/2026:10:00:{:02} +0000] "GET /a/{no}?b HTTP/1.1" {} 5"#,
                         no % 60,
@@ -1054,6 +1062,14 @@ mod testler {
                     12 => format!("2026/10/24 10:00:{:02} [error] 1#1: *2 hata {no}", no % 60),
                     13 => format!(r#"{{"time":{},"level":50,"ms"#, 1_792_836_000 + no),
                     14 => "    at a.b.C.d(C.java:7)".to_owned(),
+                    16 => format!("Oct 24 10:00:{:02} web1 sshd[{no}]: hata {no}", no % 60),
+                    // Satırlara yayılmış JSON: tam, yarım, dizi, aynı satırda biten ve başlayan
+                    17 | 18 => format!("{{\n  \"time\": {},\n  \"msg\": \"yayılmış {no}\"\n}}", 1_792_836_000 + no),
+                    19 => format!("{{\n  \"time\": {},\n  \"a\": {{", 1_792_836_000 + no),
+                    20 => format!(r#"[{{"time":{},"msg":"dizi {no}"}},{{"b":1}},{{"time":1792836000,"msg":"ikinci {no}"}}]"#, 1_792_836_000 + no),
+                    21 => "}, {".to_owned(),
+                    22 => format!("  \"time\": {}, \"msg\": \"alan {no}\"", 1_792_836_000 + no),
+                    23 => format!(r#""c": 1}}, {{"time":{},"msg":"bitişik {no}"}}"#, 1_792_836_000 + no),
                     15 => format!(r#"203.0.113.7 - - [24/Oct/2026:10:00:01 +0000] "GET /{no}"#),
                     0..=2 => tam(no),
                     3 => tam(no)[..1 + rastgele(60)].to_owned(),
@@ -1065,7 +1081,8 @@ mod testler {
                 });
                 metin.push_str(["", "\n", "\n", "\0\0", "\u{feff}", "\n "][rastgele(6)]);
             }
-            let bicim = SatirBicimi::default();
+            let bicim =
+                SatirBicimi::default().tarihli(DateTime::from_record("2026-12-29 00:00:00"));
             let mut alici = HerKayitDizinde::default();
             oku(metin.as_bytes(), &bicim, &mut alici).unwrap();
             let kayitlar = alici.kayitlar;
@@ -1087,7 +1104,8 @@ mod testler {
                 .map(|kayit| mask(&kayit.0).into_owned())
                 .collect();
             let mut kaynak =
-                YenidenOkuyucu::new(Cursor::new(metin.as_bytes()), alici.dizin, None, None);
+                YenidenOkuyucu::new(Cursor::new(metin.as_bytes()), alici.dizin, None, None)
+                    .bicimle(bicim);
             for (sira, kayit) in kayitlar.iter().enumerate() {
                 let istek = OrnekIstegi {
                     sira,
