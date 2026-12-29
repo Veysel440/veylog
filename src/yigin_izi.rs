@@ -1,4 +1,5 @@
-//! Java'nın, Python'un ve .NET'in yığın izleri: istisnanın sınıfı ve uygulama kodundaki yeri.
+//! PHP dışındaki dillerin yığın izleri: istisnanın sınıfı ve uygulama kodundaki yeri. Java, Python ve
+//! .NET burada; Node.js, Ruby ve Go kendi modüllerinde.
 //!
 //! ```text
 //! java.lang.IllegalStateException: baglanti koptu        Traceback (most recent call last):
@@ -20,11 +21,19 @@
 //!
 //! Her satıra bir kez bakılır.
 
+mod go;
+mod node;
+mod ruby;
+
 use std::borrow::Cow;
+
+use go::Go;
+use ruby::Ruby;
+pub use ruby::{etiketsiz, rails_basligi};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YabanciIstisna<'a> {
-    /// Tam adı: `java.net.ConnectException`, `KeyError`.
+    /// Tam adı: `java.net.ConnectException`, `KeyError`; Go'da `panic` ya da `error`.
     pub sinif: &'a str,
     pub yer: Option<YabanciYer<'a>>,
 }
@@ -99,15 +108,22 @@ pub fn ayristir<'a>(
 ) -> Option<YabanciIstisna<'a>> {
     let mut cerceveli = Cerceveli::default();
     let mut python = Python::default();
+    let (mut go, mut ruby) = (Go::default(), Ruby::default());
     for satir in satirlar {
         if python.satir(satir) {
             continue;
         }
+        go.satir(satir);
+        ruby.satir(satir);
         if cerceveli.satir(mesaj, satir) {
             break;
         }
     }
-    python.bitir().or_else(|| cerceveli.bitir())
+    python
+        .bitir()
+        .or_else(|| go.bitir())
+        .or_else(|| ruby.bitir(mesaj))
+        .or_else(|| cerceveli.bitir())
 }
 
 /// Python: `Traceback` satırı, dıştan içe çerçeveler, sınıf ve mesaj. Zincirleme istisnalarda
@@ -234,12 +250,16 @@ fn ortam_koku(dosya: &str) -> Option<&str> {
     (!matches!(ortam, "/usr" | "/usr/local") && kok.len() > 1).then_some(kok)
 }
 
-/// Java ve .NET: önce sınıf ve mesaj, sonra içten dışa `at` satırları.
+/// Java, .NET ve Node: önce sınıf ve mesaj, sonra içten dışa `at` satırları.
 #[derive(Default)]
 struct Cerceveli<'a> {
     sinif: Option<&'a str>,
+    /// Paketi olmayan bir sınıfın adına benzeyen, ancak Node'un çerçeveleri gelirse sınıf olan ad.
+    node_sinifi: Option<&'a str>,
     cerceve_var: bool,
     yer: Option<YabanciYer<'a>>,
+    /// Projenin klasörü (Node).
+    kok: Option<&'a str>,
 }
 
 impl<'a> Cerceveli<'a> {
@@ -247,6 +267,15 @@ impl<'a> Cerceveli<'a> {
     fn satir(&mut self, mesaj: &'a str, satir: &'a str) -> bool {
         let satir = satir.trim();
         if let Some(cerceve) = satir.strip_prefix("at ") {
+            if let Some(cerceve) = node::cerceve(cerceve) {
+                if !self.cerceve_var {
+                    self.cerceve_var = true;
+                    self.sinif = (self.node_sinifi).or_else(|| node::mesajdaki_sinif(mesaj));
+                }
+                self.kok = self.kok.or(cerceve.kok);
+                self.yer = self.yer.take().or(cerceve.yer);
+                return false;
+            }
             if !self.cerceve_var {
                 self.cerceve_var = true;
                 // Sınıf mesajın içinde de olabilir: `log.error(yigin_izi_metni)`
@@ -263,10 +292,18 @@ impl<'a> Cerceveli<'a> {
                 self.yer = None;
                 return false;
             }
-            return satir.starts_with("Caused by: ") || satir.starts_with("Suppressed: ");
+            return satir.starts_with("Caused by: ")
+                || satir.starts_with("Suppressed: ")
+                || satir.starts_with("[cause]: ");
         }
         if self.sinif.is_none() {
             self.sinif = basliktaki_sinif(satir);
+        }
+        if let Some(sinif) = node::baslik(satir)
+            && !self.node_sinifi.is_some_and(istisna_adi_mi)
+            && (self.node_sinifi.is_none() || istisna_adi_mi(sinif))
+        {
+            self.node_sinifi = Some(sinif);
         }
         false
     }
@@ -275,10 +312,14 @@ impl<'a> Cerceveli<'a> {
     /// `java.lang.NullPointerException: null`.
     fn bitir(self) -> Option<YabanciIstisna<'a>> {
         let sinif = self.sinif?;
-        (self.cerceve_var || istisna_adi_mi(sinif)).then_some(YabanciIstisna {
-            sinif,
-            yer: self.yer,
-        })
+        let yer = self.yer.map(|yer| match (self.kok, yer.dosya) {
+            (Some(kok), Cow::Borrowed(dosya)) => YabanciYer {
+                dosya: Cow::Borrowed(dosya.strip_prefix(kok).unwrap_or(dosya)),
+                ..yer
+            },
+            (_, dosya) => YabanciYer { dosya, ..yer },
+        });
+        (self.cerceve_var || istisna_adi_mi(sinif)).then_some(YabanciIstisna { sinif, yer })
     }
 }
 
@@ -586,6 +627,129 @@ Npgsql.PostgresException (0x80004005): 42P01: yok
     }
 
     #[test]
+    fn node() {
+        denetle(&[
+            (
+                "odeme alinamadi
+TypeError: Cannot read properties of undefined (reading 'tutar')
+    at new Promise (<anonymous>)
+    at Array.map (native)
+    at node:internal/x:9:5
+    at async Object.al [as odeme] (/srv/magaza/src/odeme.js:42:11)
+    at Layer.handle (/srv/magaza/node_modules/express/lib/router/layer.js:95:5)
+    at /srv/magaza/src/sunucu.js:10:5 {
+  code: 'X'
+}",
+                "TypeError | src/odeme.js:42 | al",
+            ),
+            // Adı `Error` ile bitmeyen bir sınıf; adsız fonksiyon; ESM
+            (
+                "a
+Detay: b
+OdemeHatasi: x
+    at file:///srv/a.mjs?t=1:3:4
+    at b (/srv/b.js:1:2)",
+                "Detay | /srv/a.mjs:3 | -",
+            ),
+            (
+                "a\nError [ERR_X]: b\n    at Object.<anonymous> (C:\\m\\a.js:1:2)\n    at x (C:\\m\\node_modules\\y.js:1:2)",
+                "Error | a.js:1 | -",
+            ),
+            // Sınıf mesajda; yalnızca kütüphane kodu
+            (
+                "kaydedilemedi RangeError: x\n    at new Odeme (/srv/o.js:7:1)",
+                "RangeError | /srv/o.js:7 | Odeme",
+            ),
+            (
+                "Odeme: alinamadi OdemeHatasi: Tutar: 5\n    at al (/srv/o.js:7:1)",
+                "OdemeHatasi | /srv/o.js:7 | al",
+            ),
+            (
+                "Error: x\n    at x (/srv/node_modules/a.js:7:1)\n  [cause]: Error: y\n    at b (/srv/b.js:1:1)",
+                "Error",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn ruby() {
+        denetle(&[
+            // Logger, Ruby 3.4
+            (
+                "magaza: baglanti koptu (Magaza::OdemeHatasi)
+/usr/lib/ruby/gems/3.4.0/gems/pg-1.5/lib/pg.rb:9:in 'PG.connect'
+/srv/magaza/odeme.rb:42:in 'block (2 levels) in Odeme#al'
+/srv/magaza/ana.rb:3:in '<main>'",
+                "Magaza::OdemeHatasi | /srv/magaza/odeme.rb:42 | Odeme#al",
+            ),
+            // Rails: etiketli, mesajı alt satırda, şablon satırlarıyla
+            (
+                "[a1-b2]
+[a1-b2] ActionView::Template::Error (undefined method 'ad' for nil (x)):
+[a1-b2]     1: <h1><%= siparis.ad %></h1>
+[a1-b2]
+[a1-b2] app/views/siparis/show.html.erb:1:in `_app_views_siparis_show_html_erb___12_34'
+[a1-b2] app/controllers/siparis_controller.rb:12:in `show'",
+                "ActionView::Template::Error | app/views/siparis/show.html.erb:1 | -",
+            ),
+            // full_message; paketleri kendi içinde olan proje
+            (
+                "a
+/srv/m/vendor/bundle/ruby/3.3.0/gems/x/lib/x.rb:9:in `y': yok (KeyError)
+\tfrom /srv/m/app/odeme.rb:4:in `al'",
+                "KeyError | app/odeme.rb:4 | al",
+            ),
+            // Mesaj çok satırlı; `Sınıf: mesaj`
+            (
+                "ilk\nikinci (Ek) satir\nson (OdemeHatasi)\na.rb:1:in `<main>'",
+                "OdemeHatasi | a.rb:1 | -",
+            ),
+            (
+                "ActiveRecord::RecordNotFound: yok\n/srv/a.rb:1:in `b'",
+                "ActiveRecord::RecordNotFound | /srv/a.rb:1 | b",
+            ),
+        ]);
+        // Sınıf yazmıyor
+        assert_eq!(oku("baglanti koptu\n/srv/a.rb:1:in `b'"), None);
+    }
+
+    #[test]
+    fn go() {
+        denetle(&[
+            (
+                "http: panic serving 127.0.0.1:5: baglanti koptu
+goroutine 18 [running]:
+net/http.(*conn).serve.func1()
+\t/usr/local/go/src/net/http/server.go:1947 +0xbe
+panic({0x6b1f40?, 0xc000012345?})
+\t/usr/local/go/src/runtime/panic.go:785 +0x132
+main.(*Odeme).Al(0xc000012345, {0x1, 0x2})
+\t/srv/magaza/odeme.go:42 +0x1d
+created by net/http.(*Server).Serve in goroutine 1
+\t/usr/local/go/src/net/http/server.go:3360 +0x485",
+                "panic | /srv/magaza/odeme.go:42 | main.(*Odeme).Al",
+            ),
+            // zap; adsız fonksiyon, indirilen bir modül, `-trimpath`
+            (
+                "a
+github.com/x/y.Z
+\tgithub.com/x/y@v1.2.3/z.go:3
+database/sql.(*DB).Query
+\tdatabase/sql/sql.go:9
+example.com/magaza/log.al.func1.2
+\texample.com/magaza/log/al.go:7
+main.main
+\texample.com/magaza/main.go:1",
+                "error | example.com/magaza/log/al.go:7 | log.al",
+            ),
+            (
+                "a\nruntime.goexit\n\t/usr/local/go/src/runtime/asm.s:1\nruntime.main\n\t/usr/local/go/src/runtime/proc.go:271",
+                "error",
+            ),
+        ]);
+    }
+
+    #[test]
     fn istisna_olmayan_satirlar() {
         for metin in [
             "",
@@ -596,6 +760,12 @@ Npgsql.PostgresException (0x80004005): 42P01: yok
             "a\nat noon",
             "a\nException: b",
             "a\nTraceback (most recent call last):",
+            "a\nTypeError: b",
+            "a\nTypeError (b):",
+            "a\nDetay: b\nat noon (yes)",
+            "a\nmain.go:42",
+            "a\nbir\n\tb.go:x",
+            "a\nb.rb:x:in 'c'",
             "a\nTraceback (most recent call last):\n  File \"a.py\", line 1, in b",
             "a\nTraceback (most recent call last):\n  File \"a.py\", line 1, in b\niki kelime?: a!",
         ] {
@@ -610,6 +780,9 @@ Npgsql.PostgresException (0x80004005): 42P01: yok
         for metin in [
             "a: b\njava.lang.X: a\n\tat a//com.m.O$$1.lambda$al$3(O.java:42) ~[c]\nCaused by: x",
             "a\nTraceback (most recent call last):\n  File \"/a/venv/lib/python3/site-packages/x\", line 4, in al\nX: y",
+            "a\nError [E]: b\n    at async O.al [as b] (file:///C:/a.js?x:4:2)\n    at /n/node_modules/b.js:1:2\n[cause]: x",
+            "a\n[b] A::B (c d):\nfrom /a/vendor/bundle/x.rb:4:in `block in A#b': c (D::E)\nA::B: c",
+            "a\ngoroutine 1 [running]:\na/b.(*C).D.func1.2(0x1)\n\t/x/src/a/b/c.go:4 +0x1d\ncreated by m.n in goroutine 1\n\ta@v1/b.go:3",
             "a\nSystem.X (0x8): a\n   at M.O.<Al>d__5.MoveNext() in C:\\O.cs:line 42\n   --- End of inner exception",
         ] {
             for yer in 0..=metin.len() {
