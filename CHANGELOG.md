@@ -12,6 +12,13 @@ grows with the number of records.
 
 ### Added
 
+- nginx and Apache access logs, the nginx error log and logs with one JSON object per line (zap, logrus,
+  slog, pino, structlog, winston, Serilog and others) are read without any option. In an access log the
+  message is the method and the path without the query, the level comes from the status (5xx ERROR, 4xx
+  WARNING) and each status of a path has its own row (`response: HTTP 500`; `response` in JSON, only on
+  those rows). Client addresses are not read. These lines are only looked for until Laravel's first
+  record, so reports of Laravel logs do not change; such a file used to give an empty report and a
+  warning.
 - Spikes are marked strong or weak. A strong one could hardly be chance given the hour before it, and
   the pattern does not jump like that in many other parts of the log. No spike is left out, the order
   is the same and `--fail-on spike` still counts all of them. JSON has `spikes.strong` (how many), and

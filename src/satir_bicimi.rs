@@ -512,7 +512,7 @@ fn bos_ekleri_at(mut mesaj: &str) -> &str {
 /// - bu adların en az üç harflik başları: Monolog'un `setMaxLevelNameLength`'i ve logrus
 ///   `ERRO`, `WARN`, `DEBU` yazar;
 /// - Monolog'un sayıları (`%level%`): `100`–`600`.
-fn seviye_oku(metin: &str) -> Option<Seviye> {
+pub(crate) fn seviye_oku(metin: &str) -> Option<Seviye> {
     const DIGER: [(&str, Seviye); 31] = [
         ("WARN", Seviye::Warning),
         ("WRN", Seviye::Warning),

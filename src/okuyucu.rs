@@ -1022,7 +1022,8 @@ mod testler {
     }
 
     /// Metin, JSON, yarım ve alıntı satırların rastgele bitiştiği loglarda her kayıt, okumaya
-    /// ondan başlanınca da aynı kayıttır; ön tarama da aynı tam kayıtları görür.
+    /// ondan başlanınca da aynı kayıttır; ön tarama da aynı tam kayıtları görür. Logların yarısı
+    /// Laravel'in yazmadığı satırlarla başlar.
     #[test]
     fn her_kayit_kendi_yerinden_yeniden_okunur() {
         let tam = |no: usize| {
@@ -1032,7 +1033,7 @@ mod testler {
                 no % 60
             )
         };
-        for tohum in 1..=60_u64 {
+        for tohum in 1..=120_u64 {
             let mut durum = tohum.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let mut rastgele = |sinir: usize| {
                 durum ^= durum << 13;
@@ -1042,7 +1043,18 @@ mod testler {
             };
             let mut metin = String::new();
             for no in 0..80 {
-                metin.push_str(&match rastgele(9) {
+                let genel = tohum > 60 && no < 60 + rastgele(20);
+                metin.push_str(&match if genel { 9 + rastgele(7) } else { rastgele(9) } {
+                    9 | 10 => format!(
+                        r#"203.0.113.7 - - [24/Oct/2026:10:00:{:02} +0000] "GET /a/{no}?b HTTP/1.1" {} 5"#,
+                        no % 60,
+                        200 + rastgele(399)
+                    ),
+                    11 => format!(r#"{{"time":{},"level":50,"msg":"genel {no}"}}"#, 1_792_836_000 + no),
+                    12 => format!("2026/10/24 10:00:{:02} [error] 1#1: *2 hata {no}", no % 60),
+                    13 => format!(r#"{{"time":{},"level":50,"ms"#, 1_792_836_000 + no),
+                    14 => "    at a.b.C.d(C.java:7)".to_owned(),
+                    15 => format!(r#"203.0.113.7 - - [24/Oct/2026:10:00:01 +0000] "GET /{no}"#),
                     0..=2 => tam(no),
                     3 => tam(no)[..1 + rastgele(60)].to_owned(),
                     4 => format!("\n[2026-10-24 10:00:{:02}] l.ERROR: metin {no}", no % 60),

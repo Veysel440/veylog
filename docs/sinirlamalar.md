@@ -139,9 +139,19 @@ bir iştir.
   dilimsiz bir logdaki zamanları değiştiremez.
 - Saat dilimi adla (`Europe/Istanbul`) verilemez, farkla verilir (`+03:00`); yaz saati
   değişikliğini kayıtlardaki farklar zaten taşır.
-- JSON satırlarında yalnızca Monolog'un alan adları tanınır (`message`, `level_name`,
-  `datetime`); başka bir JSON şeması (ör. Elastic'in ECS'i, `@timestamp`) kayıt sayılmaz.
-  `--desen` yalnızca metin satırları içindir.
+- Laravel'inkinden başka yalnızca üç tür log kendiliğinden tanınır: erişim logları, nginx'in hata
+  logu ve her satırı bir JSON nesnesi olan loglar
+  ([ayrıntılar](nasil-calisir.md#laravelin-yazmadığı-loglar)). Java, Python ya da PHP-FPM'in metin
+  logları `--desen` ister. syslog hiç okunamaz: zamanında yıl yoktur.
+- Başka bir erişim logu biçimi (`log_format` ile değiştirilmiş) ancak `combined` gibi başlıyorsa
+  okunur; sonuna eklenen alanlar (süre gibi) okunmaz.
+- Erişim logunda yolun içindeki adlar (`/urunler/kirmizi-ayakkabi`) maskelenmez: her ürün ayrı bir
+  satır olabilir. Kısa ve harfli bir kimlik de (`/u/ab12cd`) öyledir.
+- Başka kütüphanelerin JSON kayıtlarında istisnanın sınıfı ve yığın izi okunmaz: kayıtlar mesajlarına
+  göre gruplanır. Alan adları tanınanlardan başkaysa satır kayıt sayılmaz; `--desen` yalnızca metin
+  satırları içindir. Yarım kalmış bir satır bir önceki kaydın devamı sayılır.
+- Laravel'in kaydıyla başlayan bir dosyada sonradan gelen başka türden satırlar o kayıtların devam
+  satırı sayılır (`cat laravel.log access.log | veylog -`): dosyaları ayrı ayrı verin.
 - Yarım yazılmış bir JSON satırının mesajı satırın kendisidir (en fazla 1 KB); bağlamının
   okunabilen kısmı da kalıpta ve raporda görünür, HTML raporda da. Zamanı satırın sonunda olduğu
   için önceki kaydınki yazılır. Seviyesi kesilen yerden sonraysa, bağlamında bir istisna
@@ -168,7 +178,7 @@ bir iştir.
 - Bir logda tek bir metin biçimi okunur: `--desen` verilince Laravel'in biçimindeki satırlar
   kayıt başlatmaz. JSON satırları her biçimde okunur.
 - `--zaman-bicimi` yalnızca metin satırlarına uygulanır; JSON satırlarının zamanı ISO 8601
-  olmalıdır. Saat dilimi kısaltmaları (`CET`, `EST`) ve adları (`Europe/Istanbul`) farka
+  olmalıdır (Laravel'in yazmadığı loglarda Unix zamanı da olur). Saat dilimi kısaltmaları (`CET`, `EST`) ve adları (`Europe/Istanbul`) farka
   çevrilmez; o kayıtlar dilimi yazılmamış sayılır.
 - Bir desenle okumak daha yavaştır: her satır düzenli ifadeyle sınanır. 500 MB'lık bir log 3,8
   yerine 6,4 saniyede okundu (0.3.0 ile ölçüldü).

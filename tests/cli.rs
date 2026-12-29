@@ -1475,7 +1475,7 @@ fn kayit_bulunamazsa_uyarilir() {
     for (secenekler, uyari) in [
         (
             &[][..],
-            "içinde Laravel'in biçiminde kayıt yok; log başka bir biçimdeyse --desen ile tanıtılabilir.\n",
+            "içinde tanınan bir biçimde kayıt yok; log başka bir biçimdeyse --desen ile tanıtılabilir.\n",
         ),
         (
             &["--desen", "%datetime% <%level_name%> %message%"][..],
@@ -2338,7 +2338,7 @@ fn ingilizce_arayuzde_turkce_kalmaz() {
     let stderr = metin(&cikti.stderr);
     assert_eq!(
         stderr,
-        "Warning: <standard input> has no records in Laravel's format; if the log has another format, describe it with --pattern.\n"
+        "Warning: <standard input> has no records in a known format; if the log has another format, describe it with --pattern.\n"
     );
     assert!(turkce_kalintilar(&metin(&cikti.stdout)).is_empty());
 }
@@ -2866,7 +2866,7 @@ fn birden_cok_dosya_tek_log_gibi_ozetlenir() {
     assert!(cikti.status.success());
     let hatalar = metin(&cikti.stderr);
     assert!(
-        hatalar.contains("laravel-bos.log içinde Laravel'in biçiminde kayıt yok")
+        hatalar.contains("laravel-bos.log içinde tanınan bir biçimde kayıt yok")
             && hatalar.lines().count() == 1,
         "{hatalar}"
     );
@@ -2925,4 +2925,86 @@ fn hata_ver_kullanim_hatalari() {
         "{}",
         metin(&cikti.stderr)
     );
+}
+
+/// Erişim logu seçeneksiz okunur: seviye durumdan gelir, aynı yolun farklı yanıtları ayrı
+/// satırlardır; adres, sorgu ve kullanıcı hiçbir rapora girmez.
+#[test]
+fn erisim_logu_kendiliginden_okunur() {
+    let mut log = String::new();
+    for (no, durum) in [200, 200, 404, 500, 500, 500].into_iter().enumerate() {
+        log.push_str(&format!(
+            "203.0.113.{no} - ali [29/Dec/2026:10:00:0{no} +0300] \"GET /siparis/{no}?anahtar=deger{no} HTTP/1.1\" {durum} 12 \"https://x.test/geldi\" \"Mozilla/5.0\"\n"
+        ));
+    }
+    let yol = gecici_dosya("erisim.log", log.as_bytes());
+    let yol_metni = yol.to_str().unwrap();
+    for bicim in ["metin", "markdown", "html", "json"] {
+        for guvenli in [&[][..], &["--guvenli"][..]] {
+            let cikti =
+                veylog(&[&["--hepsi", "--bicim", bicim][..], guvenli, &[yol_metni]].concat());
+            assert!(cikti.status.success(), "{bicim}: {}", metin(&cikti.stderr));
+            assert_eq!(metin(&cikti.stderr), "", "{bicim}");
+            let rapor = metin(&cikti.stdout);
+            for gizli in ["203.0.113", "anahtar", "deger", "geldi", "Mozilla", " ali "] {
+                assert!(!rapor.contains(gizli), "{bicim} {guvenli:?}: {gizli}");
+            }
+            let yanit = if guvenli.is_empty() {
+                "HTTP 500"
+            } else {
+                "HTTP 5xx"
+            };
+            assert!(rapor.contains(yanit), "{bicim} {guvenli:?}\n{rapor}");
+            assert!(!rapor.contains("uygulama kodunda bulunamadı"), "{bicim}");
+        }
+    }
+
+    let cikti = veylog(&["--bicim", "json", yol_metni]);
+    let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    let satirlar: Vec<_> = json["patterns"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|satir| {
+            assert_eq!(satir["exception"], serde_json::Value::Null);
+            assert_eq!(satir["pattern"], "GET /siparis/<NUM>");
+            (
+                satir["count"].as_u64().unwrap(),
+                satir["level"].as_str().unwrap().to_owned(),
+                satir["response"].as_str().map(str::to_owned),
+            )
+        })
+        .collect();
+    let satir = |adet, seviye: &str, yanit: Option<&str>| {
+        (adet, seviye.to_owned(), yanit.map(str::to_owned))
+    };
+    assert_eq!(
+        satirlar,
+        [
+            satir(3, "ERROR", Some("HTTP 500")),
+            satir(1, "WARNING", Some("HTTP 404")),
+            satir(2, "INFO", None),
+        ]
+    );
+    fs::remove_file(&yol).ok();
+}
+
+/// Seviyesi yazılı ama tanınmayan bir JSON kaydı atılmaz, INFO sayılır ve bildirilir.
+#[test]
+fn genel_json_logunda_taninmayan_seviye_bildirilir() {
+    let log = "{\"time\":\"2026-12-29T10:00:01Z\",\"level\":\"SUCCESS\",\"msg\":\"a\"}\n\
+               {\"time\":\"2026-12-29T10:00:02Z\",\"level\":\"fatal\",\"msg\":\"b\"}\n";
+    let yol = gecici_dosya("genel.jsonl", log.as_bytes());
+    let cikti = veylog(&["--bicim", "json", yol.to_str().unwrap()]);
+    assert!(cikti.status.success());
+    assert!(
+        metin(&cikti.stderr)
+            .ends_with("içinde 1 kaydın seviyesi tanınmadı; bu kayıtlar INFO sayıldı.\n"),
+        "{}",
+        metin(&cikti.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    assert_eq!(json["levels"]["INFO"], 1);
+    assert_eq!(json["records"], 2);
+    fs::remove_file(&yol).ok();
 }

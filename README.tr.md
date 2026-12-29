@@ -133,8 +133,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 
 - **Gerçek loglara dayanıklı.** Laravel'in metin biçimi ve Monolog'un JSON satırları (aynı
   dosyada karışık olsalar bile), ISO 8601 zamanlar, Windows yolları (Herd, Laragon),
-  standart girdi, bozuk JSON satırları ve geçersiz UTF-8. Başka bir satır ya da tarih biçimi
-  `--desen` ve `--zaman-bicimi` ile verilir.
+  standart girdi, bozuk JSON satırları ve geçersiz UTF-8. nginx ve Apache erişim logları, nginx'in
+  hata logu ve başka kütüphanelerin JSON logları da seçeneksiz okunur; başka bir biçim `--desen` ve
+  `--zaman-bicimi` ile verilir.
 - **Birden çok dosya, tek rapor.** `veylog "laravel-*.log"` günlük logları kayıtlarının sırasıyla
   okur.
 - **Büyük loglar.** 100 GB'lık yapay bir log yaklaşık 12 dakikada, 80 MB bellekle özetlenir
@@ -407,10 +408,21 @@ istisnayı bağlama koymaz, PHP'nin metni olarak yazar (`RuntimeException: ... i
 `Stack trace:`); veylog sınıfı, yeri ve mesajı bu metinden de okur: aynı hata `report($e)` ile
 loglanmış olsa da tek satırdır ([ayrıntılar](docs/nasil-calisir.md#php-istisna-metni)).
 Uygulama Monolog'a başka bir satır biçimi verdiyse (`formatter_with` ile `format` ve
-`dateFormat`) aynı dizgeler `--desen` ve `--zaman-bicimi` ile verilir. Monolog'la yazılmamış
-bir log adlandırılmış gruplu bir düzenli ifadeyle tanıtılır:
+`dateFormat`) aynı dizgeler `--desen` ve `--zaman-bicimi` ile verilir. Başka bir
+metin logu adlandırılmış gruplu bir düzenli ifadeyle tanıtılır:
 `--desen '(?P<zaman>\S+ \S+) (?P<seviye>\w+): (?P<mesaj>.*)'`
 ([ayrıntılar](docs/nasil-calisir.md#log-biçimleri)).
+
+Uygulamanın çevresindeki loglar da seçenek istemez
+([ayrıntılar](docs/nasil-calisir.md#laravelin-yazmadığı-loglar)):
+
+| Log | Ne okunur |
+|---|---|
+| nginx ve Apache erişim logları (`combined`, `common`) | Mesaj yöntem ve sorgusuz yoldur: `GET /siparis/<SAYI>`. Seviye durumdan gelir: 5xx ERROR, 4xx WARNING, gerisi INFO. Hataların her durumu ayrı satırdır (`yanıt: HTTP 500`). İstemcinin adresi, kullanıcı ve `Referer` okunmaz. |
+| nginx'in hata logu | Zaman, seviye ve `, client: `'a kadar mesaj |
+| Her satırı bir JSON nesnesi olan loglar (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash...) | Bir zaman (`time`, `timestamp`, `@timestamp`, `ts`...), bir mesaj (`message`, `msg`, `event`...) ve varsa seviye (`level`, `severity`, `levelname`...). Seviyesi yazmayan kayıt INFO'dur. |
+
+Bunlara Laravel'in ilk kaydına kadar bakılır: ondan sonra böyle bir satır bir kaydın parçasıdır.
 
 ### Hatanın yeri
 
@@ -733,7 +745,8 @@ laravel.log
 ```
 
 1. **Kayıtlara ayırma.** `[2026-10-24 14:03:11] production.ERROR: ...` başlığı (ya da
-   `--desen`'e uyan bir satır) veya Monolog'un bir JSON satırı yeni bir kayıt başlatır; stack
+   `--desen`'e uyan bir satır) veya Monolog'un bir JSON satırı yeni bir kayıt başlatır (erişim
+   logunda ve başka JSON loglarında her satır bir kayıttır); stack
    trace gibi satırlar bir sonraki başlığa kadar o kayda bağlanır. Bir JSON kaydından sonra
    gelen, yazılırken yarım kalmış bir JSON satırı kendi kaydıdır; ona yapışan tam kayıt da
    bulunur. Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın
@@ -916,6 +929,7 @@ src/
 ├── hafiza.rs        --hafiza: önceki raporların grupları bir dosyada; ilk kez görülenler
 ├── kayit.rs         satırları kayıtlara toplar: başlık ya da JSON satırı, seviye, mesaj
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
+├── genel_log.rs     Laravel'in yazmadığı satırlar: erişim logları, nginx'in hata logu, başka JSON logları
 ├── time_format.rs   --zaman-bicimi: PHP'nin date() dizgesiyle yazılmış zamanları okur
 ├── depo.rs          okunurken her kayıttan özet için gerekenler: alt gruplar, sütunlar, kökler
 ├── butce.rs         bellek sınırı: deponun sakladığı her şeyin hesaplanan boyu

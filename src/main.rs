@@ -13,6 +13,7 @@ mod distinct;
 mod drain;
 mod filtre;
 mod gate;
+mod genel_log;
 mod girdiler;
 mod guven;
 mod hafiza;
@@ -633,7 +634,7 @@ fn okuma_uyarilari(
     if sayilar.taninmayan_seviye > 0 {
         eprintln!(
             "{}",
-            taninmayan_seviye_uyarisi(gosterilen_yol, sayilar.taninmayan_seviye)
+            taninmayan_seviye_uyarisi(gosterilen_yol, sayilar.taninmayan_seviye, bicim.desenli())
         );
     }
 }
@@ -747,7 +748,7 @@ pub(crate) fn kayit_yok_uyarisi(gosterilen_yol: &str, bicim: &satir_bicimi::Sati
             "Uyarı: {gosterilen_yol} içinde zamanı --zaman-bicimi'ne uyan kayıt yok; hiçbir kayıt okunmadı."
         ),
         (Lang::Tr, false, false) => format!(
-            "Uyarı: {gosterilen_yol} içinde Laravel'in biçiminde kayıt yok; log başka bir biçimdeyse --desen ile tanıtılabilir."
+            "Uyarı: {gosterilen_yol} içinde tanınan bir biçimde kayıt yok; log başka bir biçimdeyse --desen ile tanıtılabilir."
         ),
         (Lang::En, true, _) => {
             format!("Warning: no line in {gosterilen_yol} matches --pattern; no records were read.")
@@ -756,14 +757,26 @@ pub(crate) fn kayit_yok_uyarisi(gosterilen_yol: &str, bicim: &satir_bicimi::Sati
             "Warning: no record in {gosterilen_yol} has a time matching --time-format; no records were read."
         ),
         (Lang::En, false, false) => format!(
-            "Warning: {gosterilen_yol} has no records in Laravel's format; if the log has another format, describe it with --pattern."
+            "Warning: {gosterilen_yol} has no records in a known format; if the log has another format, describe it with --pattern."
         ),
     }
 }
 
-/// `--desen`'e uyan bazı satırların seviyesi tanınmadı: bu satırlar kayıt sayılmadı.
-pub(crate) fn taninmayan_seviye_uyarisi(gosterilen_yol: &str, sayi: usize) -> String {
+/// `--desen`'e uyan bazı satırların seviyesi tanınmadı: bu satırlar kayıt sayılmadı. Kendiliğinden
+/// tanınan biçimlerde (`genel_log`) böyle bir satır kayıttır.
+pub(crate) fn taninmayan_seviye_uyarisi(
+    gosterilen_yol: &str,
+    sayi: usize,
+    desenli: bool,
+) -> String {
     match lang::current() {
+        Lang::Tr if !desenli => format!(
+            "Uyarı: {gosterilen_yol} içinde {sayi} kaydın seviyesi tanınmadı; bu kayıtlar INFO sayıldı."
+        ),
+        Lang::En if !desenli => format!(
+            "Warning: the level of {} in {gosterilen_yol} was not recognized; they were counted as INFO.",
+            lang::counted(sayi, "kayıt", "record", "records")
+        ),
         Lang::Tr => format!(
             "Uyarı: {gosterilen_yol} içinde --desen'e uyan {sayi} satırın seviyesi tanınmadı; bu satırlar kayıt sayılmadı. Seviye grubu DEBUG, INFO, NOTICE, WARNING, ERROR, CRITICAL, ALERT, EMERGENCY ya da bunların bilinen kısaltmalarından birini (WARN, ERR, FATAL...) yakalamalı."
         ),

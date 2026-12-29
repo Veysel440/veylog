@@ -35,6 +35,7 @@ use std::iter;
 use std::mem;
 
 use crate::datetime;
+use crate::genel_log::{self, GenelKayit};
 use crate::istisna_metni::{self, IstisnaMetni};
 use crate::json_okuyucu::{self, Deger, Onek};
 use crate::metin::son_konumu;
@@ -137,6 +138,8 @@ pub struct Kayit<'a> {
     istisna_metni: bool,
     /// Kayıt bozuk bir JSON satırı mı? Zamanı kendisinden önceki kaydınkidir.
     bozuk: bool,
+    /// Kayıt bir erişim logunun satırıysa ve yanıt bir hataysa durumu (`genel_log`).
+    hata_durumu: Option<u16>,
 }
 
 impl<'a> Kayit<'a> {
@@ -153,7 +156,28 @@ impl<'a> Kayit<'a> {
             json_istisna: None,
             istisna_metni: false,
             bozuk: false,
+            hata_durumu: None,
         }
+    }
+
+    /// Laravel'in yazmadığı bir logun satırı. Kaydın her şeyi bu satırdadır.
+    fn genelden(genel: GenelKayit<'a>) -> Kayit<'a> {
+        let govde = govde_siniri(genel.mesaj);
+        let mut kayit = Kayit {
+            zaman: genel.zaman,
+            seviye: genel.seviye,
+            mesaj: ilk_satir(&govde),
+            baglam: "",
+            govde,
+            devam_satirlari: Vec::new(),
+            json: true,
+            json_istisna: None,
+            istisna_metni: false,
+            bozuk: false,
+            hata_durumu: genel.hata_durumu,
+        };
+        kayit.istisna_metnine_bak();
+        kayit
     }
 
     /// Kaydın zamanı, iç biçimde. İlk 19 karakteri her zaman takvimde var olan bir
@@ -199,6 +223,11 @@ impl<'a> Kayit<'a> {
     /// nesne olarak yazar (`class`, `message`, `file`, belki `trace` ve `previous`).
     pub fn json_istisna(&self) -> Option<&Deger<'a>> {
         self.json_istisna.as_ref()
+    }
+
+    /// Kayıt bir erişim logundansa ve sunucunun yanıtı bir hataysa durumu: 404, 500.
+    pub fn hata_durumu(&self) -> Option<u16> {
+        self.hata_durumu
     }
 
     /// Mesaj PHP'nin istisna metniyse (`Log::error($e)`) en dıştaki istisna.
@@ -269,9 +298,17 @@ pub enum Baglam {
     Yok,
     Metin,
     Json,
+    /// Laravel'in yazmadığı bir log (`genel_log`). Laravel'in ilk kaydından sonra oradaki
+    /// biçimlere bir daha bakılmaz: benzer bir satır o kaydın metnidir.
+    Genel,
 }
 
 impl Baglam {
+    /// Laravel'in hiçbir kaydı okunmadı: satır Laravel'in yazmadığı bir logdan olabilir.
+    fn genel_olabilir(self) -> bool {
+        matches!(self, Baglam::Yok | Baglam::Genel)
+    }
+
     /// Satırın başlığına bakıldıktan sonraki bağlam. Seviyesi tanınmayan ya da yarım kalmış bir
     /// başlık kayıt sayılmaz ama metin biçimindedir: ardındaki satırlar onun devamıdır.
     fn baslikla(self, tanima: &Tanima<'_>, baslik_satiri: &str) -> Baglam {
@@ -435,9 +472,18 @@ impl KayitToplayici {
     }
 
     /// Satır sonu gelmemiş bu satır yazılmakta olan bir JSON kaydının ortasında mı kesiliyor?
-    /// Canlı izlemede devamı gelebilir.
+    /// Canlı izlemede devamı gelebilir. Laravel'in yazmadığı bir logda her satır ayrı bir kayıttır:
+    /// sonu gelmemiş her satır yarım olabilir.
     pub fn yarim_json_mu(&self, satir: &str) -> bool {
         let satir = satir_basi(satir);
+        let genel = match self.baglam {
+            Baglam::Genel => true,
+            Baglam::Yok => satir.starts_with('{') && json_okuyucu::onek(satir) == Onek::Yarim,
+            Baglam::Metin | Baglam::Json => false,
+        };
+        if genel && !self.bicim.desenli() {
+            return true;
+        }
         let baslik_satiri = bayt_siniri(satir, BASLIK_SINIRI);
         let tanima = self.bicim.tani(baslik_satiri);
         if matches!(tanima, Tanima::Baslik(_)) {
@@ -484,12 +530,38 @@ impl KayitToplayici {
                 return;
             }
             Tanima::TaninmayanSeviye => self.sayilar.taninmayan_seviye += 1,
+            Tanima::Degil if self.baglam.genel_olabilir() => {
+                if self.genel_satir(satir, konum, alici) {
+                    return;
+                }
+            }
             Tanima::Degil => {}
         }
         satirin_parcalari(satir, self.baglam, |no, parca| match parca {
             Parca::Kayit(kayit) => self.json_kaydi(&kayit, konum, no, alici),
             Parca::Diger(metin) => self.diger_parca(metin, konum, no, alici),
         });
+    }
+
+    /// Laravel'in yazmadığı bir logun satırı (`genel_kayit`); değilse false. Laravel'in
+    /// loglarında hiç çağrılmaz, `satir`ın içine yerleştirilirse onu yavaşlatır.
+    #[inline(never)]
+    fn genel_satir<A: KayitAlici + ?Sized>(
+        &mut self,
+        satir: &str,
+        konum: u64,
+        alici: &mut A,
+    ) -> bool {
+        let Some((kayit, taninmayan_seviye)) = genel_kayit(&self.bicim, satir) else {
+            return false;
+        };
+        self.bitir(alici);
+        let bilgi = self.yeni_kayit(konum, 0);
+        self.baglam = Baglam::Genel;
+        self.sayilar.taninmayan_seviye += usize::from(taninmayan_seviye);
+        alici.kayit(&kayit, bilgi);
+        self.bekleyen = Bekleyen::Verildi;
+        true
     }
 
     /// Tam bir JSON kaydı.
@@ -600,6 +672,7 @@ impl KayitToplayici {
                     json_istisna: None,
                     istisna_metni: false,
                     bozuk: false,
+                    hata_durumu: None,
                 };
                 kayit.istisna_metnine_bak();
                 alici.kayit(&kayit, bilgi);
@@ -667,6 +740,13 @@ impl<'b> BaslangicTarayici<'b> {
             alan(Kayit::basliktan(baslik));
             return;
         }
+        if self.baglam.genel_olabilir()
+            && let Some((kayit, _)) = genel_kayit(self.bicim, satir)
+        {
+            self.baglam = Baglam::Genel;
+            alan(kayit);
+            return;
+        }
         satirin_parcalari(satir, self.baglam, |_, parca| {
             if let Parca::Kayit(kayit) = parca {
                 self.baglam = Baglam::Json;
@@ -674,6 +754,22 @@ impl<'b> BaslangicTarayici<'b> {
             }
         });
     }
+}
+
+/// Başlık olmayan satır Laravel'in yazmadığı bir logun kaydıysa kayıt; ve seviyesi yazılıp da
+/// tanınmadı mı? `--desen` verildiyse kullanıcı biçimi söylemiştir, bakılmaz.
+#[inline(never)]
+fn genel_kayit<'a>(bicim: &SatirBicimi, satir: &'a str) -> Option<(Kayit<'a>, bool)> {
+    if bicim.desenli() {
+        return None;
+    }
+    let genel = genel_log::ayristir(satir)?;
+    // Monolog'un satırında da bir zaman ve bir mesaj vardır; o Laravel'in kaydıdır
+    if json_satiri_ayristir(satir).is_some() {
+        return None;
+    }
+    let taninmayan_seviye = genel.taninmayan_seviye;
+    Some((Kayit::genelden(genel), taninmayan_seviye))
 }
 
 /// Satır köşeli parantez içinde bir zamanla mı başlıyor: `[2026-10-24 14:03:11] ...`
@@ -783,7 +879,7 @@ fn yapisik_kayit_mi(onu: &str, nesne: &str, ardi: &str, baglam: Baglam) -> bool 
     !ardi.starts_with([',', '}', ']'])
         && match baglam {
             Baglam::Json => true,
-            Baglam::Yok => yarim_satir(),
+            Baglam::Yok | Baglam::Genel => yarim_satir(),
             Baglam::Metin => yarim_satir() && !deger_bekliyor(onu),
         }
         && (onu.starts_with('{') && !deger_bekliyor(onu) || nesne.contains("\"channel\""))
@@ -919,13 +1015,7 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
         return None;
     }
     let seviye = Seviye::ayristir(deger.alan("level_name")?.ham_metin()?)?;
-    let govde = match deger.alan("message")?.metin()? {
-        Cow::Borrowed(govde) => Cow::Borrowed(bayt_siniri(govde, BASLIK_SINIRI)),
-        Cow::Owned(govde) if govde.len() > BASLIK_SINIRI => {
-            Cow::Owned(bayt_siniri(&govde, BASLIK_SINIRI).to_owned())
-        }
-        govde => govde,
-    };
+    let govde = govde_siniri(deger.alan("message")?.metin()?);
     let json_istisna = deger
         .alan("context")
         .and_then(|baglam| baglam.alan("exception"))
@@ -942,9 +1032,21 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
         json_istisna,
         istisna_metni: false,
         bozuk: false,
+        hata_durumu: None,
     };
     kayit.istisna_metnine_bak();
     Some(kayit)
+}
+
+/// Mesajın tamamının en fazla `BASLIK_SINIRI` baytı.
+fn govde_siniri(govde: Cow<'_, str>) -> Cow<'_, str> {
+    match govde {
+        Cow::Borrowed(govde) => Cow::Borrowed(bayt_siniri(govde, BASLIK_SINIRI)),
+        Cow::Owned(govde) if govde.len() > BASLIK_SINIRI => {
+            Cow::Owned(bayt_siniri(&govde, BASLIK_SINIRI).to_owned())
+        }
+        govde => govde,
+    }
 }
 
 /// Satır bozuk bir Monolog satırıysa (onun gibi başlıyor ama geçerli JSON değil) seviyesi.
@@ -1005,6 +1107,7 @@ fn bozuk_kayit<'a>(satir: &'a str, zaman: &'a str, seviye: Seviye) -> Kayit<'a> 
         json_istisna: None,
         istisna_metni: false,
         bozuk: true,
+        hata_durumu: None,
     }
 }
 
@@ -1111,8 +1214,67 @@ mod testler {
                 json_istisna: None,
                 istisna_metni: false,
                 bozuk: false,
+                hata_durumu: None,
             })
         );
+    }
+
+    /// Laravel'in yazmadığı satırlar (`genel_log`).
+    const GENEL: [&str; 3] = [
+        r#"203.0.113.7 - - [24/Oct/2026:10:00:05 +0300] "GET /a/1?t=2 HTTP/1.1" 500 12 "-" "-""#,
+        "2026/10/24 10:00:05 [error] 12#12: *5 a, client: 203.0.113.7",
+        r#"{"time":"2026-10-24T10:00:05Z","level":"error","msg":"a"}"#,
+    ];
+
+    #[test]
+    fn laravelin_yazmadigi_satirlar_da_kayittir() {
+        let (kayitlar, sayilar) = topla(&GENEL.join("\n"));
+        assert_eq!((sayilar.kayit, sayilar.devam, sayilar.yetim), (3, 0, 0));
+        assert!(kayitlar.iter().all(|kayit| kayit.seviye == Seviye::Error));
+        assert_eq!(kayitlar[0].mesaj, "GET /a/1");
+        // Kaydın ardındaki tanınmayan satır onun devamıdır, ilk kayıttan önceki yetimdir
+        let (kayitlar, sayilar) = topla(&format!("önce\n{}\nsonra\n{0}", GENEL[2]));
+        assert_eq!(kayitlar.len(), 2);
+        assert_eq!((sayilar.devam, sayilar.yetim), (1, 1));
+        // JSON'daki çok satırlı mesajın ilk satırı kullanılır
+        let (kayitlar, _) = topla(r#"{"ts":1792836005,"msg":"ilk\nikinci"}"#);
+        assert_eq!(kayitlar[0].mesaj, "ilk");
+    }
+
+    /// Bir Laravel kaydının ardındaki benzer satırlar onun metnidir: bir komutun çıktısı, bir
+    /// isteğin gövdesi. Kullanıcı biçimi söylediyse de bakılmaz.
+    #[test]
+    fn laravel_logunda_genel_satirlar_kayit_degildir() {
+        let metin = "[2026-10-24 10:00:01] local.ERROR: a";
+        let json = r#"{"message":"a","level_name":"ERROR","datetime":"2026-10-24T10:00:01+00:00"}"#;
+        for satir in GENEL {
+            for baslik in [metin, json] {
+                let (kayitlar, sayilar) = topla(&format!("{baslik}\n{satir}\n{satir}"));
+                assert_eq!((kayitlar.len(), sayilar.devam), (1, 2), "{baslik}\n{satir}");
+            }
+            // Seviyesi tanınmayan bir başlık kayıt değildir ama log Laravel'indir
+            let (kayitlar, _) = topla(&format!("[2026-10-24 10:00:01] local.X: a\n{satir}"));
+            assert_eq!(kayitlar.len(), 0, "{satir}");
+            // Laravel'in kaydı genel satırların ardından da okunur; ondan sonra dönülmez
+            let (kayitlar, sayilar) = topla(&format!("{satir}\n{metin}\n{satir}\n{json}\n{satir}"));
+            assert_eq!((kayitlar.len(), sayilar.devam), (3, 2), "{satir}");
+
+            let bicim =
+                SatirBicimi::new(Some("%datetime% <%level_name%> %message%"), None).unwrap();
+            let (kayitlar, sayilar) = topla_bicimle(satir, bicim);
+            assert_eq!((kayitlar.len(), sayilar.yetim), (0, 1), "{satir}");
+        }
+    }
+
+    /// Monolog'un JSON'unda da bir zaman ve bir mesaj vardır: istisnasıyla birlikte Laravel'in
+    /// kaydı olarak okunmalıdır.
+    #[test]
+    fn monolog_satiri_genel_sayilmaz() {
+        let satir = r#"{"message":"a","context":{"exception":{"class":"E","file":"/x/a.php:1"}},"level":400,"level_name":"ERROR","datetime":"2026-10-24T10:00:01+00:00"}"#;
+        for once in ["", GENEL[2]] {
+            let (kayitlar, _) = topla(&format!("{once}\n{satir}"));
+            assert!(kayitlar.last().unwrap().json_istisnali, "{once}");
+        }
     }
 
     #[test]

@@ -136,7 +136,8 @@ in Turkish; the report around them is in English.
 
 - **Built for real-world logs.** Laravel's text format and Monolog's JSON lines (even mixed in
   one file), ISO 8601 timestamps, Windows paths (Herd, Laragon), standard input, damaged JSON
-  lines and invalid UTF-8. A different line or date format can be given with `--pattern` and
+  lines and invalid UTF-8. nginx and Apache access logs, the nginx error log and JSON logs of other
+  libraries are read without any option; a different format can be given with `--pattern` and
   `--time-format`.
 - **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
   records.
@@ -493,10 +494,21 @@ does not put the exception in the context; it writes PHP's string form of the ex
 location and the message from that text too, so the same error logged with `report($e)` ends
 up on the same row ([details](docs/nasil-calisir.md#php-istisna-metni), in Turkish). If the
 application gives Monolog a different line format (`formatter_with` with `format` and
-`dateFormat`), pass the same strings with `--pattern` and `--time-format`. A log that was not
-written by Monolog can be described with a regular expression with named groups:
+`dateFormat`), pass the same strings with `--pattern` and `--time-format`. Any other text log can be described with a regular expression with named groups:
 `--pattern '(?P<time>\S+ \S+) (?P<level>\w+): (?P<message>.*)'`
 ([details](docs/nasil-calisir.md#log-biçimleri), in Turkish).
+
+The logs around the application need no option either
+([details](docs/nasil-calisir.md#laravelin-yazmadığı-loglar), in Turkish):
+
+| Log | What is read |
+|---|---|
+| nginx and Apache access logs (`combined`, `common`) | The message is the method and the path without the query: `GET /orders/<NUM>`. The level comes from the status: 5xx is ERROR, 4xx WARNING, the rest INFO. Errors have a row for each status (`response: HTTP 500`). Client addresses, users and referrers are not read. |
+| nginx error log | The time, the level and the message up to `, client: ` |
+| One JSON object per line (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
+
+They are only looked for until the first record of Laravel: after it, such a line is part of a
+record.
 
 ### Error locations
 
@@ -754,7 +766,8 @@ laravel.log
 ```
 
 1. **Splitting into records.** A header such as `[2026-10-24 14:03:11] production.ERROR: ...`
-   (or a line that matches `--pattern`), or a Monolog JSON line, starts a new record; lines
+   (or a line that matches `--pattern`), or a Monolog JSON line, starts a new record (in an access
+   log or another JSON log, every line is one); lines
    such as stack traces are attached to it until the next header. A JSON line
    that was cut while it was written, after a JSON record, is a record of its own, and a
    complete record glued to it is still found. If the message is PHP's
@@ -948,6 +961,7 @@ src/
 ├── hafiza.rs        --memory: the groups of earlier reports, in a file; the ones seen first
 ├── kayit.rs         gathers lines into records: header or JSON line, level, message
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
+├── genel_log.rs     lines Laravel does not write: access logs, the nginx error log, other JSON logs
 ├── time_format.rs   --time-format: reads times written with a PHP date() format
 ├── depo.rs          what the summary needs from each record, collected while reading: subgroups, columns, roots
 ├── butce.rs         the memory limit: an estimate of the size of everything the store keeps

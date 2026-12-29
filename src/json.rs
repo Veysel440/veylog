@@ -15,6 +15,7 @@ use crate::datetime::DateTime;
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere};
+use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler};
 
 /// Bir JSON değeri. Nesnelerde alanlar eklendikleri sırayla yazılır.
@@ -448,14 +449,17 @@ fn satir_json(satir: &KalipSatiri) -> Json {
     Json::Nesne(satir_alanlari(satir))
 }
 
-/// Bir kalıp satırının alanları. İstisnası olmayan satırlarda "exception" null'dır; istisnanın
+/// Bir kalıp satırının alanları. Erişim logundaki bir hatada "response" sunucunun yanıtıdır
+/// (`HTTP 500`); öteki satırlarda bu alan yazılmaz.
+///
+/// İstisnası olmayan satırlarda "exception" null'dır; istisnanın
 /// uygulama kodunda yeri bulunamadıysa "file", "line" ve "method" null'dır. View hatalarında
 /// konum bir şablondur; şablonun satırı bilinmediği için "line" null'dır. "method" konumun
 /// içinde bulunduğu fonksiyondur; konum satırla belirlendiyse null'dır. Kalıptaki yer
 /// tutucular İngilizce adlarıyladır (`<NUM>`).
 fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
     let istisna = match &satir.parmak_izi {
-        Some(parmak_izi) => {
+        Some(parmak_izi) if parmak_izi.yanit().is_none() => {
             let (dosya, satir_no) = match parmak_izi.konum() {
                 // u32 her zaman usize'a sığar (Rust'ın desteklediği bütün sistemler 32 ya da
                 // 64 bit); `as` burada bilgi kaybettirmez
@@ -476,7 +480,7 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
             }
             Json::Nesne(alanlar)
         }
-        None => Json::Yok,
+        _ => Json::Yok,
     };
 
     let mut alanlar = vec![
@@ -489,6 +493,10 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
         ("variables", degiskenler_json(satir)),
         ("exception", istisna),
     ];
+    let yanit = satir.parmak_izi.as_ref().and_then(ParmakIzi::yanit);
+    if let Some(yanit) = yanit {
+        alanlar.push(("response", metin(yanit)));
+    }
     if satir.karisik {
         alanlar.push(("mixed", Json::Mantiksal(true)));
     }
