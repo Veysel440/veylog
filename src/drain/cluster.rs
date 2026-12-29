@@ -50,6 +50,17 @@ struct Edges {
 }
 
 impl Edges {
+    /// Of the token at `span`, all of it: nothing else has been seen at this position.
+    fn whole(index: usize, (start, end): (u32, u32)) -> Edges {
+        Edges {
+            index: index as u32,
+            start,
+            end,
+            prefix: end - start,
+            suffix: end - start,
+        }
+    }
+
     /// Leaves only what `token` has too. `own`: the token of the opening message.
     fn narrow(&mut self, own: &str, token: &str) {
         let (prefix, suffix) = common_edges(own, token, self.prefix as usize, self.suffix as usize);
@@ -207,18 +218,10 @@ impl Cluster {
             if *span == WILDCARD_SPAN {
                 continue;
             }
-            let (start, end) = *span;
-            let own = &self.origin[start as usize..end as usize];
+            let own = &self.origin[span.0 as usize..span.1 as usize];
             if own != *t {
-                *span = WILDCARD_SPAN;
                 changed = true;
-                let mut edges = Edges {
-                    index: i as u32,
-                    start,
-                    end,
-                    prefix: end - start,
-                    suffix: end - start,
-                };
+                let mut edges = Edges::whole(i, std::mem::replace(span, WILDCARD_SPAN));
                 edges.narrow(own, t);
                 opened.push(edges);
             }
@@ -243,60 +246,40 @@ impl Cluster {
     /// where `other` has a wildcard, this pattern gets one, with only the edges both have. Where
     /// `other` has a token, it is the one of `origin`; this pattern covers `origin`, so here it has the
     /// same token or a wildcard whose edges that token has. ∎
+    ///
+    /// The edges of both are in the order of their positions, so one pass over the pattern finds them:
+    /// its time grows with the number of tokens, not with its product with the number of wildcards.
     pub(super) fn widen(&mut self, other: &Cluster) -> bool {
-        // The edges of `other`: what it shows around each of its wildcards
-        let around: Vec<(Wildcard, &str)> = other
-            .wildcards()
-            .map(|wildcard| {
-                let own = other
-                    .edges
-                    .iter()
-                    .find(|e| e.index as usize == wildcard.index);
-                (
-                    wildcard,
-                    own.map_or("", |e| other.token_text((e.start, e.end))),
-                )
-            })
-            .collect();
         let mut changed = false;
         let mut kept: Vec<Edges> = Vec::with_capacity(self.edges.len());
-        for (wildcard, token) in around {
-            let index = wildcard.index as u32;
-            let span = &mut self.spans[wildcard.index];
-            let old = if *span == WILDCARD_SPAN {
-                self.edges
-                    .iter()
-                    .find(|edges| edges.index == index)
-                    .copied()
+        let mut own_edges = self.edges.iter().peekable();
+        let mut other_edges = other.edges.iter().peekable();
+        for (i, (span, &other_span)) in self.spans.iter_mut().zip(&other.spans).enumerate() {
+            let here = |edges: &&Edges| edges.index as usize == i;
+            let own = own_edges.next_if(here).copied();
+            let around = other_edges.next_if(here);
+            if other_span != WILDCARD_SPAN {
+                // A wildcard only this pattern has keeps its edges
+                kept.extend(own);
+                continue;
+            }
+            let own = if *span == WILDCARD_SPAN {
+                own
             } else {
                 changed = true;
-                let (start, end) = std::mem::replace(span, WILDCARD_SPAN);
-                let (prefix, suffix) = (end - start, end - start);
-                Some(Edges {
-                    index,
-                    start,
-                    end,
-                    prefix,
-                    suffix,
-                })
+                Some(Edges::whole(i, std::mem::replace(span, WILDCARD_SPAN)))
             };
-            let Some(mut edges) = old else { continue };
-            // Nothing of `token` between its edges is constant
-            edges.prefix = edges.prefix.min(wildcard.prefix as u32);
-            edges.suffix = edges.suffix.min(wildcard.suffix as u32);
-            let own = &self.origin[edges.start as usize..edges.end as usize];
-            edges.narrow(own, token);
-            if edges.prefix + edges.suffix > 0 {
-                kept.push(edges);
+            // What both show
+            if let (Some(mut edges), Some(around)) = (own, around) {
+                edges.prefix = edges.prefix.min(around.prefix);
+                edges.suffix = edges.suffix.min(around.suffix);
+                let own = &self.origin[edges.start as usize..edges.end as usize];
+                edges.narrow(own, other.token_text((around.start, around.end)));
+                if edges.prefix + edges.suffix > 0 {
+                    kept.push(edges);
+                }
             }
         }
-        // The wildcards only this pattern has keep their edges
-        kept.extend(
-            self.edges
-                .iter()
-                .filter(|edges| other.spans[edges.index as usize] != WILDCARD_SPAN),
-        );
-        kept.sort_unstable_by_key(|edges| edges.index);
         self.edges = kept.into();
         changed
     }
@@ -401,4 +384,171 @@ pub(super) fn token_bounds(message: &str) -> Vec<(usize, usize)> {
         bounds.push((start, message.len()));
     }
     bounds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same numbers in every run (xorshift).
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, end: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 20) as usize % end
+        }
+
+        fn token(&mut self) -> &'static str {
+            const TOKENS: [&str; 16] = [
+                "user=anna,",
+                "user=anton,",
+                "user=bob;",
+                "user=",
+                "user=(anna),",
+                "paid",
+                "failed",
+                "(12)",
+                "(7)",
+                "(7),",
+                "\"stock\"",
+                "\"şube\"",
+                "[a",
+                "a]",
+                ",",
+                "items[4].price",
+            ];
+            TOKENS[self.below(TOKENS.len())]
+        }
+
+        /// The message with about one token in `one_in` replaced.
+        fn like(&mut self, message: &str, one_in: usize) -> String {
+            let tokens: Vec<&str> = (message.split(' '))
+                .map(|token| {
+                    if self.below(one_in) == 0 {
+                        self.token()
+                    } else {
+                        token
+                    }
+                })
+                .collect();
+            tokens.join(" ")
+        }
+    }
+
+    fn cluster_of(messages: &[String]) -> Cluster {
+        let origin: Rc<str> = Rc::from(&*messages[0]);
+        let mut cluster = Cluster::new(&origin, &token_bounds(&origin));
+        for message in &messages[1..] {
+            cluster.update(&message.split(' ').collect::<Vec<_>>());
+        }
+        cluster
+    }
+
+    /// Has the message what the pattern shows, also around its wildcards?
+    fn covers(cluster: &Cluster, message: &str) -> bool {
+        let mut edges = cluster.edges.iter().peekable();
+        let spans = cluster.spans.iter().enumerate();
+        spans.zip(message.split(' ')).all(|((i, &span), token)| {
+            if span != WILDCARD_SPAN {
+                return cluster.token_text(span) == token;
+            }
+            edges
+                .next_if(|edges| edges.index as usize == i)
+                .is_none_or(|edges| {
+                    let own = cluster.token_text((edges.start, edges.end));
+                    let (prefix, suffix) = (edges.prefix as usize, edges.suffix as usize);
+                    token.len() >= prefix + suffix
+                        && token.starts_with(&own[..prefix])
+                        && token.ends_with(&own[own.len() - suffix..])
+                })
+        })
+    }
+
+    /// `Cluster::widen` as it was first written: it searches the edges of both for every wildcard.
+    fn widen_by_searching(own: &mut Cluster, other: &Cluster) -> bool {
+        let find = |edges: &[Edges], index: usize| -> Option<Edges> {
+            edges.iter().find(|e| e.index as usize == index).copied()
+        };
+        let mut changed = false;
+        let mut kept: Vec<Edges> = Vec::new();
+        for wildcard in other.wildcards() {
+            let around = find(&other.edges, wildcard.index);
+            let token = around.map_or("", |e| other.token_text((e.start, e.end)));
+            let span = &mut own.spans[wildcard.index];
+            let old = if *span == WILDCARD_SPAN {
+                find(&own.edges, wildcard.index)
+            } else {
+                changed = true;
+                let span = std::mem::replace(span, WILDCARD_SPAN);
+                Some(Edges::whole(wildcard.index, span))
+            };
+            let Some(mut edges) = old else { continue };
+            edges.prefix = edges.prefix.min(wildcard.prefix as u32);
+            edges.suffix = edges.suffix.min(wildcard.suffix as u32);
+            let text = &own.origin[edges.start as usize..edges.end as usize];
+            edges.narrow(text, token);
+            if edges.prefix + edges.suffix > 0 {
+                kept.push(edges);
+            }
+        }
+        let constant = |edges: &&Edges| other.spans[edges.index as usize] != WILDCARD_SPAN;
+        kept.extend(own.edges.iter().filter(constant));
+        kept.sort_unstable_by_key(|edges| edges.index);
+        own.edges = kept.into();
+        changed
+    }
+
+    /// Of random patterns, `widen` makes what the search makes; the result covers every message of
+    /// both, and has no wildcard that neither has.
+    #[test]
+    fn widening_covers_both_patterns_and_nothing_else() {
+        let mut random = Random(17);
+        let (mut widened, mut with_edges) = (0, 0);
+        for _ in 0..20_000 {
+            let length = 1 + random.below(12);
+            let first: Vec<&str> = (0..length).map(|_| random.token()).collect();
+            let one_in = 1 + random.below(12);
+            // The first message of `other` is one of `own`: that is how they are brought together
+            let shared = first.join(" ");
+            let mut messages = [
+                vec![random.like(&shared, one_in), shared.clone()],
+                vec![shared],
+            ];
+            for messages in &mut messages {
+                for _ in 0..random.below(4) {
+                    let message = random.like(&messages[messages.len() - 1], one_in);
+                    messages.push(message);
+                }
+            }
+            let [mut own, other] = messages.each_ref().map(|messages| cluster_of(messages));
+            let before: Vec<bool> = own
+                .spans
+                .iter()
+                .map(|&span| span == WILDCARD_SPAN)
+                .collect();
+            let mut expected = own.clone();
+            let changed = widen_by_searching(&mut expected, &other);
+            assert_eq!(own.widen(&other), changed);
+            let parts = |cluster: &Cluster| (cluster.spans.clone(), format!("{:?}", cluster.edges));
+            assert_eq!(parts(&own), parts(&expected), "{messages:?}");
+            for message in messages.iter().flatten() {
+                assert!(covers(&own, message), "{} {message}", own.shown());
+            }
+            for (i, &span) in own.spans.iter().enumerate() {
+                let either = before[i] || other.spans[i] == WILDCARD_SPAN;
+                assert_eq!(span == WILDCARD_SPAN, either, "{messages:?}");
+            }
+            assert!(!own.widen(&other), "a second time changes nothing");
+            assert_eq!(parts(&own), parts(&expected));
+            widened += usize::from(changed);
+            with_edges += usize::from(!own.edges.is_empty());
+        }
+        assert!(
+            widened > 5_000 && with_edges > 5_000,
+            "{widened} {with_edges}"
+        );
+    }
 }
