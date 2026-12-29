@@ -276,6 +276,14 @@ da inişi çıkışı bol bir trafikte olağan bir dakika da 3,5'i geçebilir. B
      (en az 1), sayı ve taban φ'ye bölünerek hesaba katılır (*quasi-Poisson*). Medyan olduğu için logun
      yarısından azına sığan bir olay kendini dalga göstermez. Yalnızca bu yüzden elenen bir artış:
      `zayıf (sık yineleniyor)`.
+   - *Dalganın tepeleri.* Kümeler hâlinde gelen kayıtların en yüksek dilimleri φ'nin düşündürdüğünden de
+     yüksektir. Kalıp dalgalıysa (φ, ölçülmesindeki belirsizliğin iki standart sapmasından çok 1'i
+     aşıyorsa ve bunu trafik açıklamıyorsa) her parçada tabanını en çok aşan dilim bulunur:
+     `ln((sayı + 1) / (taban + 1))`. En büyüklerin dağılımı Gumbel'e yaklaşır (uç değer kuramı); yeri ve
+     ölçeği 24 tepenin çeyreklerinden hesaplanır. Aynı şey art arda 3 dilimin toplamıyla da yapılır, çünkü
+     süren bir olay tek tek dilimleri tepeleri aşmasa da toplamıyla aşabilir. Artış, ikisinden birinde böyle
+     bir tepenin %0,5'ten (ikisi birlikte %1) seyrek ulaşacağı yükseklikte olmalıdır. Değilse:
+     `zayıf (sık yineleniyor)`.
 2. **Kalıbın alışkanlığı değil.** Log 24 eşit parçaya bölünür (bir günlük logda saatler). Benzer bir artış en
    az 6 başka parçada varsa artış yineleniyordur: `zayıf (sık yineleniyor)`. Saatte bir uyarılarını toplu
    yazan bir iş böyledir. Benzer: olağanı en az onda yedisi kadar aşan bir artış, ya da aradaki farkı
@@ -287,35 +295,52 @@ da inişi çıkışı bol bir trafikte olağan bir dakika da 3,5'i geçebilir. B
 Etiketler, sabitlerin seçiminde kullanılmamış tohum ve sıklıklarla (dakikada 0,15, 1,5 ve 9 kayıt) bir günlük
 yapay loglarda ölçüldü; her durum 120 log, dilim uzunluğu başına 2 280 log. *Doğruluk*, güçlü denen artışların
 gerçek bir olaya denk gelen kısmı; *bulunan*, olayların güçlü bir artışla yakalanan kısmı (iki saatte
-yavaşça yükselen durum sayılmadan):
+yavaşça yükselen durum sayılmadan). "Önce", dalganın tepelerine bakılmadan:
 
 | Dilim | Doğruluk, önce | sonra | Bulunan, önce | sonra | F1, önce | sonra | Yanlış güçlü (kalıp başına günde), önce | sonra |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 dk | %60,1 | **%90,4** | %77,8 | %75,2 | 67,8 | **82,1** | 0,31 | **0,05** |
-| 5 dk | %49,2 | **%87,1** | %91,4 | %90,8 | 64,0 | **88,9** | 0,55 | **0,08** |
-| 10 dk | %56,2 | **%91,5** | %88,6 | %87,6 | 68,8 | **89,5** | 0,41 | **0,05** |
+| 1 dk | %91,9 | **%97,4** | %76,1 | %74,6 | 83,2 | **84,5** | 0,040 | **0,012** |
+| 5 dk | %87,8 | **%97,1** | %89,9 | %87,5 | 88,9 | **92,0** | 0,072 | **0,015** |
+| 10 dk | %89,8 | **%97,7** | %86,5 | %84,3 | 88,1 | **90,5** | 0,058 | **0,012** |
 
-"Önce", trafik ve dalga düzeltmeleri olmadan ve yalnızca onda yedi kuralıyla. Yanlış güçlüler durum durum
-(5 dakikalık dilim, kalıp başına günde):
+Trafik ve dalga düzeltmelerinden de önce doğruluk %49–60'tı. Durum durum (5 dakikalık dilim, yanlışlar kalıp
+başına günde):
 
-| Durum | Önce | Sonra | Bulunan, sonra |
-|---|---:|---:|---:|
-| Normal dalgalanma, günlük periyot, düşük trafik, kayıtsız saatler | ≤ 0,03 | ≤ 0,02 | |
-| Trafik artıyor, hata oranı sabit | 0,83 | 0,01 | |
-| Trafik ve hata birlikte dalgalı | 2,35 | 0 | |
-| **Yalnızca kalıp dalgalı** | 2,48 | **0,66** | |
-| Saatlik iş | 0,65 | 0,11 | |
-| 10 dakikalık olay, dağıtımdan sonra geçici artış, trafik sabitken artan oran | 0,02–0,03 | 0,02 | %95–99 |
-| Dalgalı trafikte olay | 1,88 | 0 | %97 |
-| Bir dakikalık patlama | 0,02 | 0,01 | %91 |
-| **Saatlerce süren kritik durum** | 0 | 0 | **%29** |
-| **İki saatte yavaşça yükselme** | 0 | 0 | **%4** |
+| Durum | Yanlış, önce | sonra | Bulunan, önce | sonra |
+|---|---:|---:|---:|---:|
+| Normal dalgalanma, günlük periyot, düşük trafik, kayıtsız saatler | ≤ 0,02 | ≤ 0,02 | | |
+| Trafik artıyor, hata oranı sabit | 0,01 | 0,01 | | |
+| **Yalnızca kalıp dalgalı** | 0,72 | **0,12** | | |
+| **Yalnızca kalıp dalgalı, içinde olay** | 0,42 | **0,03** | %95 | **%68** |
+| Saatlik iş | 0,10 | 0,01 | | |
+| 10 dakikalık olay, dağıtımdan sonra geçici artış, trafik sabitken artan oran | ≤ 0,02 | ≤ 0,02 | %95–100 | %95–100 |
+| Bir dakikalık patlama | 0,01 | 0,01 | %91 | %91 |
 
-Kalın yazılanlar zayıf yanlarıdır. Kendi başına çok dalgalanan bir kalıpta yanlışlar tam bitmez; %5'in altında
-yanlış hedefine bu yüzden ulaşılmadı. Logun büyük bölümünü kaplayan bir sorun ise olağan seviyenin kendisi olur:
-medyan yükselir, sıçrama kalmaz; onu [`--karsilastir`](#zaman-aralıklarını-karşılaştırma) gösterir. Gerçek bir
-Laravel logunda ölçülmedi. Bir olay INFO kayıtlarını da on katına yakın çoğaltıyorsa hatanın artışı "trafikle
-birlikte" sayılabilir; bu yüzden zayıf artışlar da listede durur ve `--hata-ver ani-artis` ikisini de sayar.
+Bedel tek yerdedir: kayıtları zaten kümeler hâlinde gelen bir kalıpta, o kümelerin yüksekliğindeki bir olay artık
+zayıf denir. Öteki durumlarda bulunan olaylar en çok iki puan değişir. Saatlerce süren kritik durumun %70'i
+ve iki saatte yavaşça yükselmenin neredeyse hepsi hâlâ güçlü denmeden kalır: logun büyük bölümünü kaplayan bir
+sorun olağan seviyenin kendisi olur, medyan yükselir, sıçrama kalmaz; onu
+[`--karsilastir`](#zaman-aralıklarını-karşılaştırma) gösterir.
+
+Tepeler yalnızca dalgalı bir kalıpta, sınanacak bir artışı varsa ölçülür. Bilerek kurulan en kötü durumda (30
+günlük log, 1 dakikalık 43 200 dilim, her dakika dalgalanan beş kalıp) rapor 0,35 saniyeden 0,41 saniyeye çıktı
+(yerel, 7 koşunun en hızlısı). `--ani-artis` verilmeyince hiçbir şey hesaplanmaz.
+
+Yöntem dört zor dalga türünde de denendi (gamma dağılımlı, daha sert, saatlerce süren yavaş dalgalar ve
+rastgele kümeler; hepsi kalıbın kendi dalgası, yarısında olay var). Olağan bir logu temsil etmezler. Sayısal
+sabitler bunlara göre seçilmedi, ama tepelerin hangi tabana göre ölçüleceği seçilirken sonuçlarına bakıldı; bu
+yüzden tam bağımsız bir sınav değildir. Aşağıdaki tohumlar yenidir:
+
+| Dilim | Doğruluk, önce | sonra | Bulunan, önce | sonra | Yanlış güçlü, önce | sonra |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 dk | %42 | **%85** | %66 | %49 | 0,50 | **0,05** |
+| 5 dk | %35 | **%81** | %85 | %52 | 0,79 | **0,06** |
+| 10 dk | %35 | **%80** | %87 | %54 | 0,81 | **0,07** |
+
+Yanlışlar on kat azalır, ama böyle kalıplarda gerçek olayların yarısı güçlü denmez. %5'in altında yanlış, ilk
+tablodaki karışım için ölçülmüş bir sonuçtur; her log için bir güvence değildir. Gerçek bir Laravel logunda
+ölçülmedi. Bir olay INFO kayıtlarını da on katına yakın çoğaltıyorsa hatanın artışı "trafikle birlikte" sayılabilir.
+Bu yüzden zayıf artışlar da listede durur ve `--hata-ver ani-artis` ikisini de sayar.
 
 **Denenen öteki yöntemler.** Aynı loglarda (1 ve 10 dakikalık dilim), doğruluk / bulunan / F1:
 
@@ -330,12 +355,15 @@ birlikte" sayılabilir; bu yüzden zayıf artışlar da listede durur ve `--hata
 | Yerel Poisson | 15 / 84 / 26 | 40 / 94 / 56 | |
 | Yerel negatif binom | 39 / 71 / 51 | 71 / 91 / 80 | Dalgayı tek saatten ölçer; kısa pencerede oynak |
 | ADWIN benzeri | 72 / 89 / 80 | 61 / 18 / 28 | 10 dakikalık dilimde veri yetmiyor |
-| **Seçilen** | **90 / 75 / 82** | **92 / 88 / 90** | |
+| Seçilen, tepelere bakmadan | 90 / 75 / 82 | 92 / 88 / 90 | |
+| **Seçilen** | **97 / 75 / 85** | **98 / 84 / 91** | Son iki satırın tohumları farklıdır |
 
 Öteki yöntemlerin sabitleri bu loglara göre ince ayarlanmadı, sonuçları kaba bir karşılaştırmadır. Mevsimsel taban
-(haftanın aynı saati) denenmedi: bir haftadan uzun log ister. Seçilen yöntem bilinen parçaların (medyan/MAD,
-quasi-Poisson, Bonferroni, maruziyete göre oranlama) Veylog'a uyarlanmış birleşimidir. Benzetimdeki hesap, 171 log
-ve dilim çiftinde programın kendi etiketleriyle karşılaştırıldı: eski ve yeni sürümde 342 sonucun hepsi aynı.
+(haftanın aynı saati) denenmedi: bir haftadan uzun log ister. Dalga için iki yol daha denendi: negatif binom
+kuyruğu 5 dakikalık dilimlerde yanlışları azaltmadı; tepeleri parçanın tek bir medyanına göre ölçmek saatlerce süren
+dalgaları gözden kaçırdı. Seçilen yöntem bilinen parçaların (medyan/MAD, quasi-Poisson, Bonferroni, maruziyete
+göre oranlama, parça tepelerine Gumbel uydurma) Veylog'a uyarlanmış birleşimidir. Benzetimdeki hesap, 486 log ve
+dilim çiftinde programın kendi etiketleriyle karşılaştırıldı: hepsi aynı.
 
 ### Yalnızca WARNING ve üstü
 

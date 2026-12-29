@@ -995,6 +995,7 @@ src/
 ├── karsilastirma.rs iki zaman aralığının karşılaştırılması
 ├── ani_artis.rs     dilimler, medyan ve MAD, değiştirilmiş z puanı, çift eşik
 ├── guven.rs         bir artışa ne kadar güvenilir: güçlü ya da zayıf, ve nedeni
+├── guven/           dalgalı bir kalıbın kendi tepeleri ne kadar yükselir (tepeler.rs)
 ├── stats.rs         binom ve Poisson dağılımlarının kuyruğu; seyrek dizilerde medyan ve MAD
 ├── datetime.rs      tarih ve saat hesapları, saat dilimleri
 ├── json.rs          JSON çıktısı

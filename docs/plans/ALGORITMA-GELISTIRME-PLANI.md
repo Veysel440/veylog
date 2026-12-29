@@ -21,7 +21,7 @@
 | 2 | Nadir hataları saklamak | 30 | Bitti; INFO selinde 10.000 kritik hatanın 1.003'ü yerine 9.998'i: [karşılaştırma](../ALGORITMA-KARSILASTIRMA.md) |
 | 3 | Tek bir kritik hata | 32 | Bitti; kalan durumlar [aşağıda](#çözülmeyen-durumlar) |
 | 4 | Hız | 24, 35 | 17 Aralık'tan kalan +%5,2'nin en büyük kalemi gizli veri taraması. Denenen hızlandırma ~%0,7, eklenmedi: [neden](../BENCHMARK-RAPORU.md#kalan-yavaşlamanın-nedeni) |
-| 5 | Ani artış | 31 | Bitti; güçlü etiketin yanlışı %40–51'den %9–13'e indi, %5 hedefine **ulaşılmadı** |
+| 5 | Ani artış | 31, 48 | Bitti; güçlü etiketin yanlışı %40–51'den önce %9–13'e, sonra %2,3–2,9'a indi (yapay loglar; hedef %5). Çok dalgalı kalıplarda gerçek olayların bir kısmı zayıf denir |
 | 6 | Kök neden | 34 | Araştırma bitti, programda yok: [araştırma](KOK-NEDEN-ARASTIRMASI.md) |
 | 7 | Anlamsal kodlar | 33 | İstisnanın HTTP durumu ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), kazancı kanıtlanmadı |
 | 8 | Laravel doğruluk laboratuvarı | 33 | Bitti: 23 aile, 85 hata, ayar ve değerlendirme seti ayrı: [doğruluk](../DOGRULUK-RAPORU.md) |

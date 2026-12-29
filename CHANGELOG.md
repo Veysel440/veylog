@@ -71,8 +71,8 @@ grows with the number of records.
   is the same and `--fail-on spike` still counts all of them. JSON has `spikes.strong` (how many), and
   `confidence` (`strong`, `weak`) and `weak_reason` (`recent_level`, `traffic`, `repeats` or null) in
   each `spike`. A spike is also weak when the records below WARNING rose as much, or when the pattern's
-  counts vary that much all through the log. In synthetic days, 87 to 92% of the strong spikes were real
-  events.
+  counts vary that much all through the log: a pattern that comes in bursts is compared with its own
+  highest bursts. In synthetic days, 97% of the strong spikes were real events.
 - The `<OTHER>` row, where records go that no longer fit in memory, lists up to five kinds of messages
   in it, with their level, exception class and count. The count says `at least` when earlier records of
   the kind may have been forgotten. JSON has `includes` only on that row.

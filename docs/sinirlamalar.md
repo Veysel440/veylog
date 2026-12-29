@@ -349,8 +349,9 @@ bir iştir.
   uyarı yazan saatlik bir iş, dakikalık dilimlerde günde 24 artış verir. Medyan ve MAD
   düzenli tekrarı tanımaz.
 - Artışların [güçlü ve zayıf](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar) etiketi bir
-  tahmindir, yapay loglarla ayarlandı. Çok dalgalı trafikte gerçek bir olay zayıf, olağan bir sıçrama
-  güçlü yazılabilir. Birkaç günde bir yinelenen bir iş kısa bir logda alışkanlık olarak tanınmaz.
+  tahmindir, yapay loglarla ayarlandı. Kayıtları zaten kümeler hâlinde gelen bir kalıpta, o kümelerin
+  yüksekliğindeki gerçek bir olay zayıf yazılır (benzetimde üçte biri, sert dalgalarda yarıdan çoğu); seyrek
+  olarak olağan bir sıçrama da güçlü yazılabilir. Birkaç günde bir yinelenen bir iş kısa bir logda alışkanlık olarak tanınmaz.
   Uzun süren bir olayın kesilip yeniden başlayan sonraki parçaları, olayın kendi düzeyine alışıldığı
   için zayıf yazılır; başı güçlüdür. Uzun dilimlerde (10 dakika ve üstü) az kayıtla başlayıp süren
   bir hatanın başı da zayıf kalabilir. Etiket kayıtların tamamına bakılarak verilir: canlı izlemede

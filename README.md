@@ -1027,6 +1027,7 @@ src/
 ├── karsilastirma.rs comparison of two time ranges
 ├── ani_artis.rs     slices, median and MAD, modified z-score, double threshold
 ├── guven.rs         how far to trust a spike: strong or weak, and why
+├── guven/           how high a bursty pattern's own peaks go (tepeler.rs)
 ├── stats.rs         binomial and Poisson tails; median and MAD over sparse arrays
 ├── datetime.rs      date and time arithmetic, time zones
 ├── json.rs          JSON output
