@@ -50,10 +50,18 @@ gider: başlık, devam ya da yetim.
 - Geçersiz UTF-8 baytları dosyanın tamamını reddetmek yerine `�` ile değiştirilir ve bir
   uyarı yazılır.
 - Dosya adı yerine `-` verilirse log standart girdiden okunur:
-  `zcat laravel-2026-10-24.log.gz | veylog -`.
+  `ssh sunucu 'cat laravel.log' | veylog -`.
+- **Sıkıştırılmış dosya** (gzip ve içinde tek dosya olan zip) okunurken açılır (`src/acici.rs`); adına değil
+  ilk baytlarına bakılır. Açılmış hali diske yazılmaz: bellekte son 32 KB (DEFLATE'in geriye bakabildiği
+  kadarı) ve sıradaki 128 KB durur, dosya ne kadar büyürse büyüsün. Rapor düz dosyanınkiyle aynıdır.
+  - Açılan verinin CRC-32'si ve boyu dosyada yazanla karşılaştırılır. Dosya bozuk ya da yarımsa rapor
+    çıkmaz, çıkış kodu 1'dir: eksik bir log tam gibi gösterilmez.
+  - Ani artışların ve bazı kalıpların örnekleri için logun bir yeri yeniden okunur. Sıkıştırılmış bir
+    dosyanın ortasına gidilemez; başa dönülüp oraya kadar yeniden açılır.
+  - gzip borudan da tanınır (`curl ... | veylog -`). zip'in dizini sonunda olduğu için borudan okunamaz.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
   `--zaman-bicimi` ile tanıtılır ([log biçimleri](#log-biçimleri)). Satırlardan hiçbiri bir
-  kayıt başlatmıyorsa bir uyarı yazılır. Dosya aslında sıkıştırılmışsa ya da UTF-16 ile
+  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (xz, zstd, bzip2) ya da UTF-16 ile
   yazılmışsa (ilk baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
 - Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın mesajıdır
   ([PHP istisna metni](#php-istisna-metni)).
@@ -1104,7 +1112,7 @@ Zamanlar `--karsilastir` gibi yazılır; yalnızca saat verilirse logun son gün
 gerektirir. Kayıtlar her zaman zaman sırasıyla yazılmadığı için en yeni kayıt dosyanın
 sonundaki kayıt olmayabilir: log önce baştan sona taranır. Taramada kayıtlar toplanmaz,
 yalnızca bir kaydın başladığı satırlara bakılır. Bir borudan gelen standart girdi
-(`zcat ... | veylog -`) yalnızca bir kez okunabildiği için tarama sırasında geçici bir dosyaya
+(`ssh ... | veylog -`) yalnızca bir kez okunabildiği için tarama sırasında geçici bir dosyaya
 kopyalanır ve asıl okuma kopyadan yapılır; kopya yazılamazsa (disk dolu) rapor çıkmaz, çıkış
 kodu 1'dir. Dosyaya yönlendirilmiş standart girdi (`veylog - < laravel.log`) kopyalanmaz,
 dosyanın kendisi yeniden okunur. Logda hiç kayıt yoksa sona göre verilen sınırlar (`--son`,

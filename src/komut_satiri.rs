@@ -14,7 +14,7 @@
 //! veylog --izle --son 1sa storage/logs/laravel.log
 //! veylog --hafiza veylog-hafiza.json --hata-ver ilk-kez storage/logs/laravel.log
 //! veylog --lang en --last 2h storage/logs/laravel.log
-//! zcat laravel-2026-10-24.log.gz | veylog -
+//! veylog laravel-2026-10-24.log.gz
 //! ```
 //!
 //! Ayrıştırma kuralları:
@@ -981,7 +981,7 @@ Examples:
   veylog --watch --last 1h storage/logs/laravel.log
   veylog --tui --level error --sort count storage/logs/laravel.log
   veylog --tui --watch --last 1h storage/logs/laravel.log
-  zcat laravel-2026-10-24.log.gz | veylog -
+  veylog storage/logs/laravel-2026-10-24.log.gz
 "
         );
     }
@@ -1124,7 +1124,7 @@ da), {cikis} bir --hata-ver koşulu tuttu.
   veylog --izle --son 1sa storage/logs/laravel.log
   veylog --arayuz --seviye error --siralama adet storage/logs/laravel.log
   veylog --arayuz --izle --son 1sa storage/logs/laravel.log
-  zcat laravel-2026-10-24.log.gz | veylog -
+  veylog storage/logs/laravel-2026-10-24.log.gz
 "
     )
 }

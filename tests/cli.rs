@@ -1512,7 +1512,7 @@ fn duz_metin_olmayan_dosyada_ne_yapilacagi_soylenir() {
         .flat_map(u16::to_le_bytes)
         .collect();
     for (ad, icerik, beklenen) in [
-        ("tur.log.gz", &b"\x1f\x8b\x08\x00\xff\n\xfe"[..], "gzip -dc"),
+        ("tur.log.xz", &b"\xfd7zXZ\x00\xff\n\xfe"[..], "xz -dc"),
         ("tur-utf16.log", &utf16, "UTF-16"),
     ] {
         let dosya = gecici_dosya(ad, icerik);
@@ -1528,6 +1528,106 @@ fn duz_metin_olmayan_dosyada_ne_yapilacagi_soylenir() {
     let hata = metin(&veylog(&[dosya.to_str().unwrap()]).stderr);
     assert_eq!(hata.lines().count(), 2, "{hata}");
     fs::remove_file(dosya).unwrap();
+}
+
+/// Sıkıştırılmadan paketlenmiş (stored) bir gzip dosyası.
+fn gzip(veri: &[u8]) -> Vec<u8> {
+    let mut gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03".to_vec();
+    let mut parcalar = veri.chunks(0xffff).peekable();
+    while let Some(parca) = parcalar.next() {
+        gz.push(u8::from(parcalar.peek().is_none()));
+        let boy = parca.len() as u16;
+        gz.extend(boy.to_le_bytes());
+        gz.extend((!boy).to_le_bytes());
+        gz.extend(parca);
+    }
+    let crc = !veri.iter().fold(!0_u32, |crc, &bayt| {
+        (0..8).fold(crc ^ u32::from(bayt), |crc, _| {
+            crc >> 1 ^ (0xedb8_8320 & (crc & 1).wrapping_neg())
+        })
+    });
+    gz.extend(crc.to_le_bytes());
+    gz.extend((veri.len() as u32).to_le_bytes());
+    gz
+}
+
+/// Sıkıştırılmış dosyanın raporu düz dosyanınkiyle aynıdır: tek başına, ön taramayla, yeniden
+/// okunarak, borudan ve düz bir dosyayla birlikte.
+#[test]
+fn gzip_dosyasi_duz_dosya_gibi_okunur() {
+    let mut log = String::new();
+    for no in 0..6_000 {
+        let (saat, dakika, saniye) = (8 + no / 3600, no / 60 % 60, no % 60);
+        let mesaj = if no % 50 == 0 || (4_000..4_300).contains(&no) {
+            format!("ERROR: odeme {no} reddedildi")
+        } else {
+            format!("INFO: istek {no} bitti")
+        };
+        log.push_str(&format!(
+            "[2026-10-24 {saat:02}:{dakika:02}:{saniye:02}] production.{mesaj}\n"
+        ));
+    }
+    let duz = gecici_dosya("duz.log", log.as_bytes());
+    let sikisik = gecici_dosya("sikisik.log.gz", &gzip(log.as_bytes()));
+    let (duz_ad, sikisik_ad) = (duz.to_str().unwrap(), sikisik.to_str().unwrap());
+    for argumanlar in [
+        &["--bicim", "json"][..],
+        &["--bicim", "json", "--ani-artis", "5"],
+        &["--son", "20dk", "--ani-artis", "1"],
+        &["--hepsi", "--karsilastir", "09:00"],
+    ] {
+        let rapor = |ad| {
+            let cikti = veylog(&[argumanlar, &[ad]].concat());
+            assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+            assert_eq!(metin(&cikti.stderr), "");
+            metin(&cikti.stdout).replace("sikisik.log.gz", "duz.log")
+        };
+        assert_eq!(rapor(sikisik_ad), rapor(duz_ad), "{argumanlar:?}");
+    }
+    let mut cocuk = komut()
+        .args(["--bicim", "json", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut girdi = cocuk.stdin.take().unwrap();
+    girdi.write_all(&gzip(log.as_bytes())).unwrap();
+    drop(girdi);
+    for cikti in [
+        cocuk.wait_with_output().unwrap(),
+        veylog(&["--bicim", "json", sikisik_ad]),
+    ] {
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        assert_eq!(json["records"], 6_000);
+    }
+    let cikti = veylog(&["--bicim", "json", duz_ad, sikisik_ad]);
+    let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    assert_eq!(json["records"], 12_000);
+    fs::remove_file(&duz).ok();
+    fs::remove_file(&sikisik).ok();
+}
+
+/// Bozuk ya da yarım bir dosyanın okunabilen kısmı tam bir log gibi raporlanmaz.
+#[test]
+fn okunamayan_sikistirilmis_dosya_hatadir() {
+    let tam = gzip(b"[2026-10-24 10:00:00] local.ERROR: a\n");
+    let mut bozuk = tam.clone();
+    bozuk[30] ^= 1;
+    for (ad, icerik, secenek, beklenen) in [
+        ("yarim.gz", &tam[..tam.len() - 1], "--hepsi", "yarım"),
+        ("bozuk.gz", &bozuk, "--hepsi", "bozuk"),
+        ("izle.gz", &tam, "--izle", "canlı izlenemez"),
+        ("bos.zip", &b"PK\x03\x04"[..], "--hepsi", "yarım"),
+    ] {
+        let yol = gecici_dosya(ad, icerik);
+        let cikti = veylog(&[secenek, yol.to_str().unwrap()]);
+        assert_eq!(cikti.status.code(), Some(1), "{ad}");
+        assert!(cikti.stdout.is_empty(), "{ad}");
+        let hata = metin(&cikti.stderr);
+        assert!(hata.contains(beklenen), "{hata}");
+        assert_eq!(hata.lines().count(), 1, "{hata}");
+        fs::remove_file(yol).ok();
+    }
 }
 
 /// Binlerce iç içe closure yazılmış bir yığın izi satırı programın yığınını taşırmamalı. Küçük

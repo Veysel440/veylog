@@ -54,6 +54,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::acici;
 use crate::columns::Detail;
 use crate::datetime::format_duration_full;
 use crate::depo::{Depo, DepoAyarlari};
@@ -1184,8 +1185,9 @@ pub fn calistir(
         );
         return izleyici.akis_izle(akis_baslat(io::stdin()));
     }
-    let dosya = dosyayi_ac(&secenekler.dosya).map_err(Hata::Okuma)?;
+    let mut dosya = dosyayi_ac(&secenekler.dosya).map_err(Hata::Okuma)?;
     if duz_dosya_mi(&dosya) {
+        acici::izlenebilir_mi(&mut dosya).map_err(Hata::Okuma)?;
         let kaynak = DosyaKaynagi::new(&secenekler.dosya, dosya);
         let izleyici = Izleyici::new(
             secenekler,

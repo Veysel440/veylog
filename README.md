@@ -139,6 +139,8 @@ in Turkish; the report around them is in English.
   lines and invalid UTF-8. nginx and Apache access logs, the nginx error log, syslog and JSON logs of
   other libraries are read without any option; a different format can be given with `--pattern` and
   `--time-format`.
+- **Compressed logs.** `.gz` files, and `.zip` files with one log in them, are read without extracting them
+  to the disk; plain and compressed files can be mixed.
 - **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
   records.
 - **Large logs.** A synthetic log of 100 GB is summarized in about 12 minutes with 80 MB of memory
@@ -306,8 +308,10 @@ veylog --safe --format html storage/logs/laravel.log > report.html
 # Which errors were never seen before? The file remembers them between runs
 veylog --memory veylog-memory.json storage/logs/laravel.log
 
-# A compressed daily log, or a log on a server: - reads standard input
-zcat laravel-2026-10-24.log.gz | veylog -
+# Compressed daily logs (.gz, or a .zip with one file) are read as they are
+veylog storage/logs/laravel-2026-10-24.log.gz
+
+# A log on a server: - reads standard input
 ssh server 'cat /var/www/shop/storage/logs/laravel.log' | veylog -
 
 # Watch a log live: check every 2 seconds, show the last hour; quit with Ctrl+C
@@ -948,6 +952,7 @@ src/
 ├── komut_satiri.rs  command line: options, help text, error messages, typo suggestions
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── girdiler.rs      several files: * and ? in names, the order of the files
+├── acici.rs         reads gzip and zip files: DEFLATE without a library, checked with CRC-32
 ├── okuyucu.rs       reads the input line by line; sparse index for re-reading a record
 ├── izle.rs          --watch: splits appended bytes into lines, detects rotation, redraws the report
 ├── tui/             --tui: the interactive interface
