@@ -93,6 +93,12 @@
     "diger": [{ "sel": 300000, "tekrar": 10 }],
     "testler": []
   },
+  "gercek": {
+    "sure_dk": 30,
+    "hacim": [],
+    "dogruluk": [],
+    "testler": ["gercek-programlar"]
+  },
   "dogruluk": {
     "sure_dk": 110,
     "hacim": [],

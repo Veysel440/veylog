@@ -220,9 +220,13 @@ bir iştir.
   ([akışlı okuma](nasil-calisir.md#akışlı-okuma-ve-bellek)). İlk 64 KB'ı aynı olan iki dev
   mesaj aynı mesaj sayılır. Gerçek loglarda satırlar bunun çok altındadır.
 - Birden çok dosyada (`veylog "laravel-*.log"`) desen yalnızca dosya adında olabilir, klasör adında
-  olamaz; xz, zstd ve bzip2 dosyaları açılmaz (`xz -dc ... | veylog -`), içinde birden çok
-  dosya olan ya da parolalı bir zip okunmaz, sıkıştırılmış bir dosya canlı izlenemez. Dosyalar bütün olarak
-  sıralanır: iki sunucunun aynı saatlerdeki logları kayıt kayıt iç içe geçirilmez.
+  olamaz. Dosyalar bütün olarak sıralanır: iki sunucunun aynı saatlerdeki logları kayıt kayıt iç içe
+  geçirilmez.
+- 7z, rar ve lz4 dosyaları açılmaz (`lz4 -dc ... | veylog -`). `.tar.gz` açılır ama içindeki dosyalar ayrılmaz:
+  her birinin ilk kaydı tar'ın başlığıyla aynı satırda kaldığı için kaybolur; `tar -xzOf ... | veylog -` ile
+  verin. Parolalı bir zip, LZMA ya da Deflate64 ile yapılmış bir zip, zip'in içindeki zip, sözlükle
+  sıkıştırılmış bir `.zst` ve süzgeç kullanan bir `.xz` okunmaz. Sıkıştırılmış bir dosya canlı izlenemez, zip
+  borudan okunamaz.
 - Gizli veriler biçimlerinden ya da önlerindeki addan tanınır
   ([kurallar](nasil-calisir.md#gizli-veriler)); sıradan bir kelimeye benzeyen bir parola kalır.
   Tersine, `session_id = 4056` gibi zararsız bir değer de `<GIZLI>` olur.

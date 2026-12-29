@@ -117,11 +117,13 @@ fn main() {
         eprintln!("veylog: {hata}");
         process::exit(1);
     });
-    let cok_dosya = dosyalar.len() > 1;
-    if cok_dosya && secenekler.izleme.is_some() {
+    if dosyalar.len() > 1 && secenekler.izleme.is_some() {
         kullanim_hatasi(&SecenekHatasi::IzlemeTekDosyaIzler);
     }
     secenekler.dosya.clone_from(&dosyalar[0]);
+    let dosyalar = girdiler::zipleri_ac(dosyalar);
+    // Bir zip canlı izlenemez; içinde kaç dosya olduğu değil, bu söylenir
+    let cok_dosya = dosyalar.len() > 1 && secenekler.izleme.is_none();
     // `-` standart girdidir: `zcat laravel-2026-10-24.log.gz | veylog -`
     let standart_girdi = !cok_dosya && secenekler.dosya.as_os_str() == "-";
     let yol = if standart_girdi {
@@ -582,7 +584,7 @@ fn ozet_cikar(
 /// Hangi dosyada olduğu bilinen bir hata burada, dosyanın adıyla bildirilir.
 fn coklu_ozet_cikar(
     secenekler: &Secenekler,
-    dosyalar: &[PathBuf],
+    dosyalar: &[girdiler::Secilen],
     yol_metni: &str,
     gosterilen_yol: &str,
 ) -> Result<Ozet, Hata> {
@@ -766,23 +768,23 @@ fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> O
     let mut bas = Vec::with_capacity(4);
     dosya.seek(SeekFrom::Start(0)).ok()?;
     dosya.take(4).read_to_end(&mut bas).ok()?;
-    // gzip ve zip açılmıştır (`acici`); burada görülen, sıkıştırılmış dosyanın içindekidir
+    // gzip, xz, bzip2, zstd ve zip açılmıştır (`acici`)
     let sikistirilmis = [
-        &[0x1f, 0x8b][..],         // gzip
-        &[0x28, 0xb5, 0x2f, 0xfd], // zstd
-        b"BZh",                    // bzip2
-        &[0xfd, b'7', b'z', b'X'], // xz
-        b"PK\x03\x04",             // zip
+        &[b'7', b'z', 0xbc, 0xaf][..], // 7z
+        b"Rar!",                       // rar
+        &[0x04, 0x22, 0x4d, 0x18],     // lz4
+        &[0x1f, 0x9d],                 // compress (.Z)
+        b"LZIP",                       // lzip
     ]
     .iter()
     .any(|imza| bas.starts_with(imza));
     if sikistirilmis {
         return Some(match lang::current() {
             Lang::Tr => format!(
-                "Uyarı: {gosterilen_yol} gzip ve zip dışında bir yolla sıkıştırılmış; açıp standart girdiden verin (ör. xz -dc dosya.log.xz | veylog -)."
+                "Uyarı: {gosterilen_yol} veylog'un açamadığı bir yolla sıkıştırılmış (7z, rar, lz4...); açıp standart girdiden verin (ör. lz4 -dc dosya.log.lz4 | veylog -)."
             ),
             Lang::En => format!(
-                "Warning: {gosterilen_yol} is compressed with something other than gzip or zip; decompress it into standard input (e.g. xz -dc file.log.xz | veylog -)."
+                "Warning: {gosterilen_yol} is compressed in a way veylog cannot read (7z, rar, lz4...); decompress it into standard input (e.g. lz4 -dc file.log.lz4 | veylog -)."
             ),
         });
     }

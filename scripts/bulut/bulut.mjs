@@ -249,7 +249,7 @@ export function karsilastir({ sonuc, ortam }) {
     const eksik = k.yazilan - k.sayilan;
     satirlar.push(`${eksik || k.gorulen_hata < k.yeni_hata ? "KUSUR " : ""}kararlılık ${k.dakika} dk, ${k.surum}: ${k.yazilan} kayıttan ${k.sayilan} sayıldı (fark ${eksik}); ${k.olay} döndürme ve kısaltma; yeni hata ${k.gorulen_hata}/${k.yeni_hata}, gecikme ${k.gecikme_ortanca_sn} sn (en çok ${k.gecikme_en_cok_sn}); tepe RSS ${k.tepe_rss_mb.toFixed(1)}, son ${k.son_rss_mb.toFixed(1)} MB, artış ${k.artis_mb_saat.toFixed(1)} MB/saat (${((k.artis_mb_saat * 1e6) / (3600 * k.hiz)).toFixed(2)} bayt/kayıt); CPU çeyrekler ${k.cpu_ceyrek.map(([, n]) => n.toFixed(1)).join(" / ")} sn`);
   }
-  for (const t of sonuc.testler) satirlar.push(`${t.gecti ? "" : "KALDI "}${t.ad}: ${t.gecen} geçti, ${t.kalan} kaldı (${t.sure_sn} sn)`);
+  for (const t of sonuc.testler) satirlar.push(`${t.gecti ? "" : "KALDI "}${t.ad}: ${t.gecen} geçti, ${t.kalan} kaldı (${t.sure_sn} sn)${t.kalan_adlar.map((ad) => `\n  ${ad}`).join("")}`);
   return satirlar;
 }
 
