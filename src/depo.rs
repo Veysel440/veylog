@@ -724,6 +724,7 @@ impl Depo {
     fn ikinci_tur(&mut self) {
         let mut kumeleyici = self.kumeleyici.second_pass();
         let mut kumeler: Vec<Option<u32>> = vec![None; self.alt_gruplar.len()];
+        let mut bolunen = None;
         for kayitlar in self.columns.iter() {
             let no = kayitlar.subgroup;
             let anahtar = &self.alt_gruplar[no as usize].anahtar;
@@ -741,17 +742,21 @@ impl Depo {
             match kumeler[no as usize] {
                 None => kumeler[no as usize] = Some(kume),
                 Some(onceki) if onceki == kume => {}
-                // Bölünen bir alt grup: tur, alt grupları bölerek sürer
                 Some(_) => {
-                    let kaldigi = Kaldigi {
-                        kumeleyici,
-                        kumeler,
-                        sira: kayitlar.first,
-                        kume,
-                    };
-                    return self.bolerek_kur(kaldigi);
+                    bolunen = Some((kayitlar.first, kume));
+                    break;
                 }
             }
+        }
+        // Bölünen bir alt grup: tur, alt grupları bölerek sürer
+        if let Some((sira, kume)) = bolunen {
+            let kaldigi = Kaldigi {
+                kumeleyici,
+                kumeler,
+                sira,
+                kume,
+            };
+            return self.bolerek_kur(kaldigi);
         }
         let anahtarlar: Vec<AltGrupAnahtari> = self
             .alt_gruplar
