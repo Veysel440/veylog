@@ -59,7 +59,7 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
         _ => {
             let zaman = yili_bul(satir.get(..15)?, tarih?)?;
             (
-                Cow::Owned(zaman.to_string()),
+                Cow::Owned(zamani_yaz(zaman.year(), satir)),
                 satir.get(15..)?.strip_prefix(' ')?,
             )
         }
@@ -89,7 +89,8 @@ fn kayit<'a>(
         ("", "") => return None,
         ("", metin) => Cow::Borrowed(metin),
         (program, "") => Cow::Borrowed(program),
-        (program, metin) => Cow::Owned(format!("{program}: {metin}")),
+        // `format!` her satırda ölçülebilir bir süredir
+        (program, metin) => Cow::Owned([program, ": ", metin].concat()),
     };
     Some(GenelKayit {
         zaman,
@@ -246,6 +247,29 @@ fn yili_bul(metin: &str, tarih: DateTime) -> Option<DateTime> {
         .find(|&zaman| zaman <= sinir)
 }
 
+/// `yili_bul`un okuduğu satır başının iç biçimi: `2026-12-29 10:00:01`. Rakamlar satırdan
+/// kopyalanır; `DateTime`ı biçimlemek her satırda ölçülebilir bir süredir.
+fn zamani_yaz(yil: u16, satir: &str) -> String {
+    let baytlar = satir.as_bytes();
+    let ay = ay_no(&baytlar[..3]).unwrap_or(1);
+    let rakam = |sayi: u16| char::from(b'0' + (sayi % 10) as u8);
+    let mut zaman = String::with_capacity(19);
+    for sayi in [yil / 1000, yil / 100, yil / 10, yil] {
+        zaman.push(rakam(sayi));
+    }
+    zaman.push('-');
+    zaman.push(rakam(ay / 10));
+    zaman.push(rakam(ay));
+    zaman.push('-');
+    zaman.push(if baytlar[4] == b' ' {
+        '0'
+    } else {
+        char::from(baytlar[4])
+    });
+    zaman.push_str(&satir[5..15]);
+    zaman
+}
+
 /// `Jan` → 1
 pub fn ay_no(ad: &[u8]) -> Option<u16> {
     const AYLAR: [&[u8]; 12] = [
@@ -385,6 +409,9 @@ mod testler {
         ] {
             let bulunan = yili_bul(metin, an(tarih)).map(|zaman| zaman.to_string());
             assert_eq!(bulunan.as_deref(), Some(beklenen), "{tarih}: {metin}");
+            let satir = format!("{metin} m a: b");
+            let yazilan = ayristir(&satir, Some(an(tarih))).unwrap();
+            assert_eq!(yazilan.zaman, beklenen, "{tarih}: {metin}");
         }
         assert_eq!(yili_bul("Feb 30 10:00:00", an("2026-12-29 12:00:00")), None);
     }
