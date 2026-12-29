@@ -136,6 +136,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   standart girdi, bozuk JSON satırları ve geçersiz UTF-8. nginx, Apache, PHP ve PHP-FPM
   logları, syslog, Java, Python ve başka programların metin ve JSON logları da seçeneksiz okunur; başka bir biçim `--desen` ve
   `--zaman-bicimi` ile verilir.
+- **Kapsayıcı logları.** Docker'ın, Kubernetes'in ve Podman'ın dosyaları ve `docker compose logs`un çıktısı,
+  canlı izlenirken de, içlerindeki log gibi okunur. PowerShell'in UTF-16 yazdığı dosyalar da okunur.
 - **Sıkıştırılmış loglar.** `.gz`, `.xz`, `.zst`, `.bz2`, `.lz4`, `.zip` ve `.tar` dosyaları diske açılmadan,
   kütüphanesiz okunur. Bir `.zip`'in ya da `.tar.gz`'nin içindeki her dosya ayrı bir logdur; düz ve sıkıştırılmış
   dosyalar birlikte verilebilir.
@@ -303,6 +305,10 @@ veylog --dil tr --guvenli --bicim html storage/logs/laravel.log > rapor.html
 
 # Hangi hatalar daha önce hiç görülmedi? Dosya onları çalıştırmalar arasında hatırlar
 veylog --hafiza veylog-hafiza.json storage/logs/laravel.log
+
+# Bir kapsayıcının logu, dosyasından ya da Docker'dan
+sudo sh -c 'veylog /var/lib/docker/containers/*/*-json.log'
+docker compose logs --no-color app | veylog -
 
 # Sıkıştırılmış loglar (.gz, .xz, .zst, .bz2, .lz4) ve log arşivleri (.zip, .tar.gz...) olduğu gibi okunur
 veylog storage/logs/laravel-2026-10-24.log.gz
@@ -951,6 +957,7 @@ src/
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
 ├── genel_log.rs     Laravel'in yazmadığı satırlar: erişim logları, nginx'in hata logu, başka JSON logları
 ├── metin_logu.rs    zamanı ve seviyesi yazan metin satırları: PHP, Apache'nin hata logu, Java, Python
+├── zarf.rs          her satırın çevresine yazılanlar: Docker, Kubernetes, compose, UTF-16, renkler
 ├── logfmt.rs        anahtar=değer satırları
 ├── saatli.rs        yalnızca saat yazan loglar; günleri, dosyanın tarihinden
 ├── yigin_izi.rs     Java, Python ve .NET'in yığın izleri: istisnanın sınıfı ve uygulamadaki yeri

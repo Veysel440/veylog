@@ -54,7 +54,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::acici;
+use crate::acici::{self, Akis, Okunan};
 use crate::columns::Detail;
 use crate::datetime::format_duration_full;
 use crate::depo::{Depo, DepoAyarlari};
@@ -65,6 +65,7 @@ use crate::lang::{self, Lang};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SATIR_SINIRI, YenidenOkuyucu};
 use crate::rapor::{self, Ozet, OzetHatasi};
 use crate::saatli::{Gunler, gunleri_bul};
+use crate::zarf::CanliSoyucu;
 use crate::{GeciciDosya, Hata, OkunamazKaynak, TAMPON, dosyayi_ac, duz_dosya_mi};
 
 /// `--aralik`ın en küçük değeri: daha sık bakmak işlemciyi boşuna yorar.
@@ -703,6 +704,7 @@ pub struct Izleyici<'a> {
     gosterilen_yol: &'a str,
     depo: Depo,
     toplayici: KayitToplayici,
+    soyucu: CanliSoyucu,
     tampon: SatirTamponu,
     yeniden: Yeniden,
     /// Döndürmeden sonra: bu sıradan önceki kayıtlar artık yeniden okunamaz.
@@ -797,6 +799,7 @@ impl<'a> Izleyici<'a> {
             gosterilen_yol,
             depo,
             toplayici,
+            soyucu: CanliSoyucu::new(rapor.satir_bicimi.desenli()),
             tampon: SatirTamponu::default(),
             yeniden,
             ilk_okunabilir: 0,
@@ -836,6 +839,15 @@ impl<'a> Izleyici<'a> {
     /// kayıtlar depoya gider.
     pub fn isle(&mut self, parca: &[u8]) {
         self.son_veri = Instant::now();
+        let soyulan = self.soyucu.ekle(parca);
+        self.soyulani_isle(&soyulan);
+    }
+
+    /// Zarfları (`zarf`) soyulmuş bir parça.
+    fn soyulani_isle(&mut self, parca: &[u8]) {
+        if parca.is_empty() {
+            return;
+        }
         // Kopyanın konumu örnekler okunurken (`YenidenOkuyucu`, aynı dosya tutamacı) değişir:
         // her parça dosyanın sonuna yazılır
         if let Yeniden::Kopya(gecici) = &self.yeniden {
@@ -877,11 +889,16 @@ impl<'a> Izleyici<'a> {
     pub fn sessizligi_denetle(&mut self) {
         let sessiz = self.son_veri.elapsed();
         let blok_acik = self.toplayici.blok_acik();
-        if !(blok_acik || self.toplayici.bekliyor() || self.tampon.bekleyen_var())
-            || sessiz < self.aralik
-        {
+        let bekleyen = blok_acik
+            || self.toplayici.bekliyor()
+            || self.tampon.bekleyen_var()
+            || self.soyucu.kararsiz();
+        if !bekleyen || sessiz < self.aralik {
             return;
         }
+        let bas = self.soyucu.sessiz();
+        self.soyulani_isle(&bas);
+        let blok_acik = self.toplayici.blok_acik();
         let yarim = sessiz < self.aralik.saturating_mul(YARIM_BEKLEME)
             && (blok_acik
                 || self
@@ -896,9 +913,17 @@ impl<'a> Izleyici<'a> {
         }
     }
 
-    /// Girdi bitti (standart girdi kapandı) ya da sessiz kaldı: bekleyen her şey depoya
-    /// alınır.
+    /// Girdi sonuna kadar okundu: standart girdi kapandı ya da dosya döndürüldü.
+    fn girdi_bitti(&mut self) {
+        let kalan = self.soyucu.bitir();
+        self.soyulani_isle(&kalan);
+        self.bitir();
+    }
+
+    /// Girdi bitti ya da sessiz kaldı: bekleyen her şey depoya alınır.
     pub fn bitir(&mut self) {
+        let bas = self.soyucu.sessiz();
+        self.soyulani_isle(&bas);
         self.tampon.bitir(|satir, konum| {
             self.toplayici.satir(satir, konum, &mut self.depo);
         });
@@ -908,7 +933,7 @@ impl<'a> Izleyici<'a> {
     /// Dosya döndürüldü: eski dosya bitmiştir, bekleyen satırı ve kaydı depoya alınır; yeni
     /// dosyanın konumları sıfırdan sayılır.
     pub fn donduruldu(&mut self) {
-        self.bitir();
+        self.girdi_bitti();
         self.tampon.sifirla();
         self.toplayici.yeni_girdi();
         self.toplayici.canli(None);
@@ -956,23 +981,20 @@ impl<'a> Izleyici<'a> {
         let (filtre, dilim) = (self.depo.filtre().copied(), self.depo.saat_dilimi());
         let bicim = self.toplayici.bicim().tarihli(crate::simdi());
         let maskeleyici = self.depo.maskeleyici().clone();
-        let yeniden_okuyucu = |dosya: File| {
-            YenidenOkuyucu::new(
-                BufReader::with_capacity(TAMPON, dosya),
-                dizin,
-                filtre,
-                dilim,
-            )
-            .bicimle(bicim)
-            .maskeyle(maskeleyici)
+        let yeniden_okuyucu = |girdi: Box<dyn Okunan>| {
+            YenidenOkuyucu::new(girdi, dizin, filtre, dilim)
+                .bicimle(bicim)
+                .maskeyle(maskeleyici)
         };
+        let tamponlu = |dosya| BufReader::with_capacity(TAMPON, dosya);
         let mut kaynak: Box<dyn OrnekKaynagi> = match &self.yeniden {
             Yeniden::Dosya(yol) => match File::open(yol) {
-                Ok(dosya) => Box::new(yeniden_okuyucu(dosya)),
+                Ok(dosya) => Box::new(yeniden_okuyucu(self.soyucu.ac(tamponlu(dosya)))),
                 Err(_) => Box::new(OkunamazKaynak),
             },
+            // Kopyaya soyulmuş metin yazılır
             Yeniden::Kopya(gecici) => match gecici.dosya().try_clone() {
-                Ok(dosya) => Box::new(yeniden_okuyucu(dosya)),
+                Ok(dosya) => Box::new(yeniden_okuyucu(Box::new(tamponlu(dosya)))),
                 Err(_) => Box::new(OkunamazKaynak),
             },
             Yeniden::Yok => Box::new(OkunamazKaynak),
@@ -1147,7 +1169,7 @@ impl<'a> Izleyici<'a> {
                 Ok(Err(hata)) => return Err(Hata::Okuma(hata)),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
-                    self.bitir();
+                    self.girdi_bitti();
                     return self.ciz();
                 }
             }
@@ -1199,8 +1221,10 @@ pub fn calistir(
     if duz_dosya_mi(&dosya) {
         acici::izlenebilir_mi(&mut dosya).map_err(Hata::Okuma)?;
         let bicim = (secenekler.rapor.satir_bicimi).tarihli(crate::son_yazma(&dosya));
-        let gunler =
-            gunleri_bul(BufReader::with_capacity(TAMPON, &dosya), &bicim).map_err(Hata::Okuma)?;
+        let kopyasi = dosya.try_clone().map_err(Hata::Okuma)?;
+        let gunler = Akis::ac(kopyasi, bicim.desenli())
+            .and_then(|girdi| gunleri_bul(girdi, &bicim))
+            .map_err(Hata::Okuma)?;
         dosya.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
         let kaynak = DosyaKaynagi::new(&secenekler.dosya, dosya);
         let mut izleyici = Izleyici::new(
@@ -1660,6 +1684,9 @@ mod testler {
             "[2026-10-24 10:00:05] [ERROR] ş",
             "[24-Oct-2026 10:00:05 UTC] PHP Warning:  ş",
             "{\n  \"time\": \"2026-10-24T10:00:05Z\",\n  \"msg\": \"ş\"\n}",
+            r#"{"log":"[2026-10-24 10:00:05] a.ERROR: ş\n","stream":"stderr","time":"2026-10-24T10:00:05Z"}"#,
+            "2026-10-24T10:00:05.123456789Z stderr F ERROR:root:ş",
+            "app-1  | [2026-10-24 10:00:05] a.ERROR: ş",
         ] {
             let satir_sayisi = satir.lines().count();
             for yer in 1..satir.len() {
@@ -2056,6 +2083,48 @@ mod testler {
             son.contains("Son eski hata") && son.contains("Yeni hata"),
             "{son}"
         );
+        fs::remove_file(&yol).ok();
+        fs::remove_file(&yedek).ok();
+    }
+
+    /// Bir kapsayıcının izlenen logu: parçalar her yerden bölünür, örnekler dosyadan yeniden okunur,
+    /// döndürülen dosyanın yerine gelen sarılı olmayabilir.
+    #[test]
+    fn kapsayici_logu_canli_izlenir() {
+        let secenekler = secenekler(&["--izle", "-a", "1", "deneme.log"]);
+        let yol = gecici_yol("kapsayici.log");
+        let satir = |no: usize| {
+            let zaman = format!("2026-10-24T10:{:02}:{:02}.123456789Z", no / 60, no % 60);
+            let seviye = if no > 1_100 { "ERROR" } else { "INFO" };
+            format!(
+                "{{\"log\":\"{seviye}:magaza:sipariş {no} \\\"x\\\"\\n\",\"stream\":\"stderr\",\"time\":\"{zaman}\"}}\n"
+            )
+        };
+        let log: String = (0..1_200).map(satir).collect();
+        let (bas, son) = log.as_bytes().split_at(log.len() / 2 + 7);
+        fs::write(&yol, bas).unwrap();
+        let yazilan = Yazilan::default();
+        let mut izleyici = dosya_izleyicisi(&secenekler, &yol, &yazilan);
+        let mut kaynak = DosyaKaynagi::ac(&yol).unwrap();
+        izleyici.dosya_adimi(&mut kaynak, true).ok().unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&yol)
+            .unwrap()
+            .write_all(son)
+            .unwrap();
+        izleyici.dosya_adimi(&mut kaynak, false).ok().unwrap();
+        izleyici.bitir();
+        assert_eq!(izleyici.kayit_sayisi(), 1_200);
+        izleyici.ciz().ok().unwrap();
+        let cizilen = yazilan.metin();
+        assert!(cizilen.contains("magaza: sipariş 1101 \"x\""), "{cizilen}");
+        let yedek = gecici_yol("kapsayici.log.1");
+        fs::rename(&yol, &yedek).unwrap();
+        fs::write(&yol, "[2026-10-24 10:30:02] production.ERROR: Yeni hata\n").unwrap();
+        izleyici.dosya_adimi(&mut kaynak, false).ok().unwrap();
+        izleyici.bitir();
+        assert_eq!(izleyici.kayit_sayisi(), 1_201);
         fs::remove_file(&yol).ok();
         fs::remove_file(&yedek).ok();
     }

@@ -1503,31 +1503,126 @@ fn kayit_bulunamazsa_uyarilir() {
     assert!(cikti.stderr.is_empty(), "{}", metin(&cikti.stderr));
 }
 
-/// Sıkıştırılmış ve UTF-16 dosyada sorun logun biçimi değildir: ne yapılacağı söylenir, `--desen`
-/// önerilmez. Çıkış kodu ve rapor değişmez.
+/// Açılamayan bir yolla sıkıştırılmış dosyada sorun logun biçimi değildir: ne yapılacağı söylenir,
+/// `--desen` önerilmez. Çıkış kodu ve rapor değişmez.
 #[test]
 fn duz_metin_olmayan_dosyada_ne_yapilacagi_soylenir() {
-    let utf16: Vec<u8> = "\u{feff}[2026-10-24 10:00:00] local.INFO: a\n"
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    for (ad, icerik, beklenen) in [
-        ("tur.log.7z", &b"7z\xbc\xaf\x27\x1c\n\xfe"[..], "7z x -so"),
-        ("tur-utf16.log", &utf16, "UTF-16"),
-    ] {
-        let dosya = gecici_dosya(ad, icerik);
-        let cikti = veylog(&[dosya.to_str().unwrap()]);
-        assert!(cikti.status.success());
-        let hata = metin(&cikti.stderr);
-        assert!(hata.contains(beklenen), "{hata}");
-        assert_eq!(hata.lines().count(), 1, "{hata}");
-        fs::remove_file(dosya).unwrap();
-    }
+    let dosya = gecici_dosya("tur.log.7z", b"7z\xbc\xaf\x27\x1c\n\xfe");
+    let cikti = veylog(&[dosya.to_str().unwrap()]);
+    assert!(cikti.status.success());
+    let hata = metin(&cikti.stderr);
+    assert!(hata.contains("7z x -so"), "{hata}");
+    assert_eq!(hata.lines().count(), 1, "{hata}");
+    fs::remove_file(dosya).unwrap();
     // Aynı baytlarla başlamayan bir dosyada uyarı eskisi gibi
     let dosya = gecici_dosya("tur-bozuk.log", b"\x1f\xff\n");
     let hata = metin(&veylog(&[dosya.to_str().unwrap()]).stderr);
     assert_eq!(hata.lines().count(), 2, "{hata}");
     fs::remove_file(dosya).unwrap();
+}
+
+/// Docker'ın, Kubernetes'in ve `docker compose`un sardığı bir Laravel logunun raporu, sarılmamış
+/// logunkiyle aynıdır: dosyadan, borudan, arşivden, ön taramayla ve örnekler yeniden okunarak.
+#[test]
+fn kapsayici_logu_icindeki_log_gibi_okunur() {
+    let mut log = String::new();
+    for no in 0..3_000 {
+        let (saat, dakika, saniye) = (8 + no / 3600, no / 60 % 60, no % 60);
+        let (seviye, mesaj) = if no % 50 == 0 || (2_000..2_200).contains(&no) {
+            ("ERROR", format!("Ödeme {no} \"reddedildi\""))
+        } else {
+            ("INFO", format!("istek {no} işlendi"))
+        };
+        log += &format!(
+            "[2026-10-24 {saat:02}:{dakika:02}:{saniye:02}] production.{seviye}: {mesaj} {{\"id\":{no}}}\n"
+        );
+        if seviye == "ERROR" {
+            log += "[stacktrace]\n#0 /srv/app/Odeme.php(42): al()\n\n";
+        }
+    }
+    let sar = |satir: &dyn Fn(&str) -> String| log.lines().map(satir).collect::<String>();
+    let zaman = "2026-10-24T09:00:00.123456789Z";
+    let docker = sar(&|satir| {
+        // Docker uzun satırları böler
+        let kacisli = |metin: &str| metin.replace('\\', "\\\\").replace('"', "\\\"");
+        let yarisi = satir.char_indices().nth(40).map_or(0, |(yer, _)| yer);
+        let (bas, son) = satir.split_at(yarisi);
+        let ek = format!("\",\"stream\":\"stderr\",\"time\":\"{zaman}\"}}\n");
+        let ilk = match bas {
+            "" => String::new(),
+            bas => format!("{{\"log\":\"{}{ek}", kacisli(bas)),
+        };
+        format!("{ilk}{{\"log\":\"{}\\n{ek}", kacisli(son))
+    });
+    let compose = sar(&|satir| format!("laravel.test-1  | {satir}\n"));
+    let utf16 = |metin: &str| -> Vec<u8> {
+        let birimler = "\u{feff}".encode_utf16().chain(metin.encode_utf16());
+        birimler.flat_map(u16::to_le_bytes).collect()
+    };
+    let secenekler = ["--format", "json", "-a", "5", "--son", "30dk"];
+    let rapor = |argumanlar: &[&str], girdi: Option<&[u8]>| {
+        let argumanlar = [&secenekler, argumanlar].concat();
+        let cikti = match girdi {
+            Some(girdi) => veylog_girdiyle(&argumanlar, girdi),
+            None => veylog(&argumanlar),
+        };
+        assert!(cikti.stderr.is_empty(), "{}", metin(&cikti.stderr));
+        let rapor = metin(&cikti.stdout);
+        // İlk alan dosyanın adıdır
+        rapor
+            .split_once("\"records\"")
+            .expect("kayıt sayısı")
+            .1
+            .to_owned()
+    };
+    let beklenen = rapor(&["-"], Some(log.as_bytes()));
+    assert!(
+        beklenen.contains("Ödeme") && beklenen.contains("reddedildi"),
+        "{beklenen}"
+    );
+    for (ad, icerik) in [
+        ("docker.log", docker.clone().into_bytes()),
+        (
+            "cri.log",
+            sar(&|satir| format!("{zaman} stdout F {satir}\n")).into_bytes(),
+        ),
+        ("compose.log", compose.clone().into_bytes()),
+        (
+            "zamanli.log",
+            sar(&|satir| format!("{zaman} {satir}\n")).into_bytes(),
+        ),
+        ("utf16.log", utf16(&log)),
+        ("compose-utf16.log", utf16(&compose)),
+        ("docker.log.gz", gzip(docker.as_bytes())),
+        (
+            "docker.log.tar",
+            tar(&[("a/docker.log", docker.as_bytes())]),
+        ),
+        (
+            "docker.log.zip",
+            zip(&[("a/docker.log", 0, docker.as_bytes())]),
+        ),
+    ] {
+        if !ad.ends_with(".zip") {
+            assert_eq!(rapor(&["-"], Some(&icerik)), beklenen, "{ad}, borudan");
+        }
+        let dosya = gecici_dosya(ad, &icerik);
+        assert_eq!(rapor(&[dosya.to_str().unwrap()], None), beklenen, "{ad}");
+        fs::remove_file(dosya).unwrap();
+    }
+    // Birden çok dosya: iki yarı, biri sarılı
+    let orta = log.find("[2026-10-24 08:25:00]").unwrap();
+    let ilk = gecici_dosya("yari-1.log", utf16(&log[..orta]).as_slice());
+    let son = gecici_dosya("yari-2.log", &log.as_bytes()[orta..]);
+    let yollar = [son.to_str().unwrap(), ilk.to_str().unwrap()];
+    let cikti = metin(&veylog(&[&secenekler[..], &yollar].concat()).stdout);
+    let sayi = |metin: &str| metin.split_once(',').unwrap().0.to_owned();
+    assert_eq!(
+        sayi(cikti.split_once("\"records\"").unwrap().1),
+        sayi(&beklenen)
+    );
+    fs::remove_file(ilk).unwrap();
+    fs::remove_file(son).unwrap();
 }
 
 /// Sıkıştırılmadan paketlenmiş (stored) bir gzip dosyası.

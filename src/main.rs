@@ -47,6 +47,7 @@ mod tanik;
 mod time_format;
 mod tui;
 mod yigin_izi;
+mod zarf;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -427,10 +428,11 @@ fn ozet_cikar(
         Some(dosyayi_ac(&secenekler.dosya).map_err(Hata::Okuma)?)
     };
     let mut tarih = dosya.as_ref().map_or_else(simdi, son_yazma);
+    let desenli = secenekler.rapor.satir_bicimi.desenli();
     // Normal bir dosya değilse (boru, aygıt) standart girdi gibi bir kez okunur
     let (girdi, akis) = match dosya {
         Some(dosya) if duz_dosya_mi(&dosya) => {
-            let girdi = Akis::ac(dosya).map_err(Hata::Okuma)?;
+            let girdi = Akis::ac(dosya, desenli).map_err(Hata::Okuma)?;
             tarih = girdi.tarih().unwrap_or(tarih);
             (Some(girdi), None)
         }
@@ -460,7 +462,9 @@ fn ozet_cikar(
                 Some(akis) => Box::new(BufReader::with_capacity(TAMPON, akis)),
                 None => Box::new(io::stdin().lock()),
             };
-            let mut ic = acici::borudan(ic).map_err(Hata::Okuma)?;
+            let mut ic = acici::borudan(ic)
+                .and_then(|ic| zarf::borudan(ic, desenli))
+                .map_err(Hata::Okuma)?;
             // Yalnızca saat yazan bir logun günleri ancak sonuna bakınca bulunur
             let mut bas = vec![0; saatli::ARAMA_SINIRI];
             let okunan = acici::bas_oku(&mut ic, &mut bas).map_err(Hata::Okuma)?;
@@ -761,9 +765,8 @@ fn kopyayi_bitir<R: io::BufRead, W: Write>(kopyalayan: Kopyalayan<R, W>) -> Resu
         .map_err(Hata::Kopya)
 }
 
-/// Hiç kayıt bulunamayan dosya ilk baytlarına göre sıkıştırılmışsa ya da UTF-16 ise ne
-/// yapılacağını söyleyen uyarı. Döndürülen loglar çoğu zaman sıkıştırılır (`.log.gz`), Windows
-/// PowerShell'in `>` işareti UTF-16 yazar; ikisinde de sorun logun biçimi değildir.
+/// Hiç kayıt bulunamayan dosya ilk baytlarına göre sıkıştırılmışsa ne yapılacağını söyleyen uyarı:
+/// sorun logun biçimi değildir.
 fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> Option<String> {
     let mut bas = Vec::with_capacity(4);
     dosya.seek(SeekFrom::Start(0)).ok()?;
@@ -778,23 +781,13 @@ fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> O
     ]
     .iter()
     .any(|imza| bas.starts_with(imza));
-    if sikistirilmis {
-        return Some(match lang::current() {
+    sikistirilmis.then(|| {
+        match lang::current() {
             Lang::Tr => format!(
                 "Uyarı: {gosterilen_yol} veylog'un açamadığı bir yolla sıkıştırılmış (7z, rar...); açıp standart girdiden verin (ör. 7z x -so loglar.7z | veylog -)."
             ),
             Lang::En => format!(
                 "Warning: {gosterilen_yol} is compressed in a way veylog cannot read (7z, rar...); decompress it into standard input (e.g. 7z x -so logs.7z | veylog -)."
-            ),
-        });
-    }
-    (bas.starts_with(&[0xff, 0xfe]) || bas.starts_with(&[0xfe, 0xff])).then(|| {
-        match lang::current() {
-            Lang::Tr => format!(
-                "Uyarı: {gosterilen_yol} UTF-16 ile yazılmış; veylog UTF-8 okur, dosyayı UTF-8'e çevirin."
-            ),
-            Lang::En => format!(
-                "Warning: {gosterilen_yol} is UTF-16 text; veylog reads UTF-8, convert the file to UTF-8."
             ),
         }
     })

@@ -277,6 +277,11 @@ fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
     let mut kalan = metin;
     for sira in 0..ALAN_SINIRI {
         let (geri, ayracli) = ayraci_atla(kalan);
+        if sira == 0
+            && let Some(python) = python_varsayilani(geri)
+        {
+            return Some(python);
+        }
         if let Some(geri) = geri.strip_prefix('[') {
             let (alan, geri) = geri.split_once(']')?;
             if let Some(seviye) = seviye_adi(alan.trim()) {
@@ -318,6 +323,16 @@ fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
         kalan = geri;
     }
     None
+}
+
+/// Python'un varsayılan biçimi, zamandan sonrası: `ERROR:magaza.odeme:baglanti koptu`.
+fn python_varsayilani(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
+    let (ad, kalan) = metin.split_once(':')?;
+    if ad.len() > 8 || !ad.bytes().all(|bayt| bayt.is_ascii_uppercase()) {
+        return None;
+    }
+    let (modul, metin) = kalan.split_once(':')?;
+    modul_adi_mi(modul).then_some((seviye_adi(ad)?, Some(modul), metin))
 }
 
 /// Baştaki boşluklar ve bir ayraç (`-`, `---`, `|`) atılmış metin; ayraç ya da sekme var mıydı?

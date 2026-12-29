@@ -39,6 +39,7 @@ use std::sync::Arc;
 use crate::TAMPON;
 use crate::datetime::DateTime;
 use crate::lang::{self, Lang};
+use crate::zarf;
 use bzip2::Bzip2;
 use lz4::Lz4;
 use ortak::{Acik, EN_BUYUK_PENCERE};
@@ -169,7 +170,7 @@ pub trait Okunan: BufRead + Seek + Send {}
 
 impl<T: BufRead + Seek + Send> Okunan for T {}
 
-/// Yeniden okunabilen bir log dosyası: düz ya da sıkıştırılmış.
+/// Yeniden okunabilen bir log dosyası: düz ya da açılarak okunan (sıkıştırılmış, zarflı).
 pub enum Akis {
     Duz(BufReader<File>),
     Sikisik(Box<dyn Okunan>, Option<DateTime>),
@@ -204,7 +205,25 @@ impl Tur {
 
 impl Akis {
     /// Dosyanın başında durur. Bir arşivin içinde tek dosya olmalıdır; birden çoksa `arsiv_uyeleri`.
-    pub fn ac(mut dosya: File) -> io::Result<Akis> {
+    /// Açılan logun zarfları da soyulur (`zarf`). `desenli`: `--desen` verildi.
+    pub fn ac(dosya: File, desenli: bool) -> io::Result<Akis> {
+        Akis::zarfli_ac(dosya)?.soy(desenli)
+    }
+
+    fn soy(self, desenli: bool) -> io::Result<Akis> {
+        Ok(match self {
+            Akis::Duz(mut dosya) => match zarf::basina_bak(&mut dosya, desenli)? {
+                Some(zarf) => Akis::Sikisik(zarf::soy(dosya, zarf, desenli)?, None),
+                None => Akis::Duz(dosya),
+            },
+            Akis::Sikisik(mut acik, tarih) => match zarf::basina_bak(&mut *acik, desenli)? {
+                Some(zarf) => Akis::Sikisik(zarf::soy(acik, zarf, desenli)?, tarih),
+                None => Akis::Sikisik(acik, tarih),
+            },
+        })
+    }
+
+    fn zarfli_ac(mut dosya: File) -> io::Result<Akis> {
         let tur = turu(&mut dosya)?;
         if tur == (None, false) {
             return Ok(Akis::Duz(BufReader::with_capacity(TAMPON, dosya)));
@@ -325,11 +344,12 @@ impl ArsivUyesi {
     }
 
     /// Dosyayı okumak için açar. `arsiv`: arşivin dosyasını açar.
-    pub fn ac(&self, arsiv: impl FnOnce() -> io::Result<File>) -> io::Result<Akis> {
+    pub fn ac(&self, arsiv: impl FnOnce() -> io::Result<File>, desenli: bool) -> io::Result<Akis> {
         match self {
             ArsivUyesi::Zip(uye) => Akis::zip_uyesi(arsiv()?, uye),
             ArsivUyesi::Tar(acik, uye) => Akis::tar_uyesi(acik, uye, arsiv),
-        }
+        }?
+        .soy(desenli)
     }
 }
 
