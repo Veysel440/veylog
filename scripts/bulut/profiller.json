@@ -93,6 +93,26 @@
     "diger": [{ "sel": 300000, "tekrar": 10 }],
     "testler": []
   },
+  "benzerler-duman": {
+    "sure_dk": 25,
+    "hacim": [],
+    "dogruluk": [],
+    "benzer": [
+      { "tur": "erisim", "mb": 20, "tekrar": 1, "araclar": ["wc", "veylog-taban", "veylog-test", "goaccess-1", "goaccess-4", "lnav", "agrind"] },
+      { "tur": "olagan", "mb": 5, "tekrar": 1, "araclar": ["wc", "veylog-taban", "veylog-test", "drain3"] }
+    ],
+    "testler": []
+  },
+  "benzerler": {
+    "sure_dk": 110,
+    "hacim": [],
+    "dogruluk": [],
+    "benzer": [
+      { "tur": "erisim", "mb": 1000, "tekrar": 5, "araclar": ["wc", "veylog-taban", "veylog-test", "goaccess-1", "goaccess-4", "lnav", "agrind"] },
+      { "tur": "olagan", "mb": 50, "tekrar": 5, "araclar": ["wc", "veylog-taban", "veylog-test", "drain3"] }
+    ],
+    "testler": []
+  },
   "gercek": {
     "sure_dk": 30,
     "hacim": [],

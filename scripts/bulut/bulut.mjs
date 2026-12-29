@@ -59,6 +59,7 @@ const DOGRULUK = { surum: "s", senaryo: "s", sel_kaydi: "n", kayit: "n", bozuk_s
 const DIGER = { surum: "s", sel: "n", tekrar: "n", kayit: "n", tur_sayisi: "n", gercek: "c", gorunen: "c", hatali_sayi: "n", disarida: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n", satir: "n", drain_kalibi: "n", joker_satiri: "n", joker_kaydi: "n", sinira_ulasti: "b", diger_kaydi: "n", degersiz_kayit: "n" };
 const KARARLILIK = { surum: "s", dakika: "n", hiz: "n", yazilan: "n", sayilan: "n", cizim: "n", olay: "n", yeni_hata: "n", gorulen_hata: "n", gecikme_ortanca_sn: "n", gecikme_en_cok_sn: "n", cpu_ceyrek: "c", tepe_rss_mb: "n", son_rss_mb: "n", artis_mb_saat: "n", bellek_egrisi: "e" };
 const YERLESIM = { surum: "s", tur: "s", mb: "n", dizilis: "n", tekrar: "n", sure_sn: "n", cpu_sn: "n" };
+const BENZER = { arac: "s", tur: "s", mb: "n", tekrar: "n", bayt: "n", kayit: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n" };
 const TALIMAT = { surum: "s", tur: "s", mb: "n", sayi: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
 const ORNEKLEME = { surum: "s", tur: "s", mb: "n", tekrar: "n", ornek: "n", islevler: "c" };
@@ -111,7 +112,8 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   sonuc.kararlilik ??= [];
   sonuc.yerlesim ??= [];
   sonuc.ornekleme ??= [];
-  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "kararlilik", "yerlesim", "ornekleme", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
+  sonuc.benzer ??= [];
+  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "kararlilik", "yerlesim", "ornekleme", "benzer", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
 
   // Beklenen ölçümlerin hepsi, birer kez
   const beklenen = new Set();
@@ -125,6 +127,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     for (const y of plan.yerlesim ?? []) for (let i = 1; i <= y.dizilis; i++) for (let t = 1; t <= y.tekrar; t++) beklenen.add(["y", surum, y.tur, y.mb, i, t].join("|"));
     for (const d of plan.dogruluk) for (const s of d.senaryo) for (const n of d.nadir) for (const b of d.bicim) beklenen.add(["d", surum, s, n, b].join("|"));
   }
+  for (const b of plan.benzer ?? []) for (const a of b.araclar) for (let t = 1; t <= b.tekrar; t++) beklenen.add(["b", a, b.tur, b.mb, t].join("|"));
   for (const t of plan.testler) beklenen.add(`t|${t}`);
   const gelen = [
     ...sonuc.hacim.map((h) => ["h", h?.surum, h?.tur, h?.mb, h?.kaynak, h?.tekrar].join("|")),
@@ -135,6 +138,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     ...sonuc.diger.map((o) => ["o", o?.surum, o?.sel, o?.tekrar].join("|")),
     ...sonuc.kararlilik.map((k) => ["k", k?.surum, k?.dakika, k?.hiz].join("|")),
     ...sonuc.yerlesim.map((y) => ["y", y?.surum, y?.tur, y?.mb, y?.dizilis, y?.tekrar].join("|")),
+    ...sonuc.benzer.map((b) => ["b", b?.arac, b?.tur, b?.mb, b?.tekrar].join("|")),
     ...sonuc.testler.map((t) => `t|${t?.ad}`),
   ];
   iste(new Set(gelen).size === gelen.length, "aynı ölçüm iki kez var");
@@ -158,6 +162,10 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     iste(o.tepe_rss_mb > 1 && o.tepe_rss_mb < ortam.ram_mb, "diger: bellek birimi yanlış olabilir");
   }
   for (const y of sonuc.yerlesim) sema(y, YERLESIM, "yerlesim");
+  for (const b of sonuc.benzer) {
+    sema(b, BENZER, "benzer");
+    iste(b.bayt >= b.mb * 1e6 && b.sure_sn > 0 && b.tepe_rss_mb < ortam.ram_mb, "benzer: ölçüm tutarsız");
+  }
   for (const k of sonuc.kararlilik) {
     sema(k, KARARLILIK, "kararlilik");
     iste(k.yazilan === k.dakika * 60 * k.hiz + k.yeni_hata && k.yeni_hata === k.dakika, "kararlilik: yazılan kayıt profile uymuyor");
@@ -244,6 +252,12 @@ export function karsilastir({ sonuc, ortam }) {
     });
     const yaz = (d) => `${medyan(d).toFixed(3)} [${d[0].toFixed(3)}–${d.at(-1).toFixed(3)}, açıklık %${((d.at(-1) / d[0] - 1) * 100).toFixed(1)}]`;
     satirlar.push(`yerleşim, ${a} MB, ${t.length} diziliş: CPU ${yaz(t)} → ${yaz(y)} sn (${yuzde(medyan(t), medyan(y))})`);
+  }
+  for (const a of new Set(sonuc.benzer.map((b) => [b.tur, b.mb, b.arac].join(" ")))) {
+    const grup = sonuc.benzer.filter((b) => [b.tur, b.mb, b.arac].join(" ") === a);
+    const orta = (alan) => medyan(grup.map((b) => b[alan]));
+    const sureler = grup.map((b) => b.sure_sn);
+    satirlar.push(`benzer, ${a}: ${orta("sure_sn").toFixed(2)} [${Math.min(...sureler).toFixed(2)}–${Math.max(...sureler).toFixed(2)}] sn, ${(grup[0].bayt / 1e6 / orta("sure_sn")).toFixed(0)} MB/sn, ${(grup[0].kayit / 1e3 / orta("sure_sn")).toFixed(0)} bin kayıt/sn; CPU ${orta("cpu_sn").toFixed(2)} sn; tepe RSS ${orta("tepe_rss_mb").toFixed(0)} MB`);
   }
   for (const k of sonuc.kararlilik) {
     const eksik = k.yazilan - k.sayilan;

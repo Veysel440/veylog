@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 
+import benzerler
 import gercek
 import kararlilik
 
@@ -199,7 +200,7 @@ class Olcum:
         self.bitti.set()
         self.izleyen.join()
         if self.surec.returncode != 0:
-            raise RuntimeError(f"veylog {self.surec.returncode} koduyla bitti")
+            raise RuntimeError(f"{self.surec.args[0]}: {self.surec.returncode} koduyla bitti")
         adim = max(1, len(self.egri) // 40)
         return {
             "sure_sn": round(sure, 4),
@@ -225,7 +226,8 @@ class Kosu:
         self.son = time.monotonic() + self.plan["sure_dk"] * 60
         self.programlar = {}
         self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "diger": [],
-                      "kararlilik": [], "yerlesim": [], "ornekleme": [], "testler": []}
+                      "kararlilik": [], "yerlesim": [], "ornekleme": [], "benzer": [],
+                      "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -522,6 +524,38 @@ class Kosu:
                         "cpu_sn": olculen["cpu_sn"]})
             os.remove(yol)
 
+    def benzer(self):
+        """Other tools beside both versions, in turns; the log is on disk and in the page cache."""
+        isler = self.plan.get("benzer", [])
+        if not isler:
+            return
+        klasor, yol, cikti = (f"{CALISMA}/benzer", f"{CALISMA}/benzer.log", f"{CALISMA}/benzer.txt")
+        programlar = benzerler.kur(klasor, {a.split("-")[0] for i in isler for a in i["araclar"]})
+        programlar |= {f"veylog-{ad}": program for ad, program in self.programlar.items()}
+        for is_ in isler:
+            args = (("erisim",) if is_["tur"] == "erisim" else ("hacim", is_["tur"]))
+            with open(yol, "wb") as dosya:
+                gercek_sayi = json.loads(
+                    self.uretec(*args, is_["mb"] * MB, TOHUM, cikti=dosya).communicate()[1])
+            subprocess.run(["wc", "-l", yol], check=True, stdout=subprocess.DEVNULL)
+            for tekrar in range(is_["tekrar"]):
+                for arac in is_["araclar"][:: 1 if tekrar % 2 == 0 else -1]:
+                    program, secenekler = benzerler.komut(arac, programlar, klasor, yol)
+                    with open(yol, "rb") as girdi, open(cikti, "wb") as hedef:
+                        olculen = Olcum(program, secenekler,
+                                        girdi if arac == "agrind" else subprocess.DEVNULL,
+                                        hedef).bekle(self.kalan())
+                    # `wc` counts lines, the others records
+                    kayit = benzerler.okunan(arac, klasor, cikti)
+                    if arac != "wc" and kayit != gercek_sayi["records"]:
+                        raise RuntimeError(f"{arac}: {kayit} / {gercek_sayi['records']} kayıt okudu")
+                    self.sonuc["benzer"].append({
+                        "arac": arac, "tur": is_["tur"], "mb": is_["mb"], "tekrar": tekrar + 1,
+                        "bayt": gercek_sayi["bytes"], "kayit": gercek_sayi["records"],
+                        **{a: olculen[a] for a in ("sure_sn", "cpu_sn", "tepe_rss_mb")}})
+                    print(json.dumps(self.sonuc["benzer"][-1]), flush=True)
+            os.remove(yol)
+
     def kararlilik(self):
         for is_ in self.plan.get("kararlilik", []):
             self.sonuc["kararlilik"] += kararlilik.calistir(
@@ -619,6 +653,7 @@ class Kosu:
             self.ornekleme()
             self.hacim()
             self.yerlesim()
+            self.benzer()
             self.dogruluk()
             self.diger()
             self.kararlilik()
