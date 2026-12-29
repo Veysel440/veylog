@@ -3925,6 +3925,31 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
     }
 
     #[test]
+    fn mesajina_ad_yazan_hata_selden_tek_satirda_ayrilir() {
+        // Aynı hatanın her kaydında başka bir ad vardır: hiçbiri tekrar etmez, her biri bir kez
+        // görülür. Kelimelerinin yarısından çoğu ortaktır
+        for (ad, seviye) in [("ERROR", Seviye::Error), ("WARNING", Seviye::Warning)] {
+            let mut satirlar = ilgisiz_sel(6_000, ad);
+            for no in 0..12 {
+                let urun = ilgisiz_kelime(3_000_000 + no);
+                let satir = format!(
+                    "[2026-10-24 23:00:00] local.{ad}: stok servisi {urun} için yanıt vermedi\n"
+                );
+                satirlar.insert(2_000 + 300 * no, satir);
+            }
+            let ayarlar = RaporAyarlari::default();
+            let ozet = Ozet::metinden("ornek.log", &satirlar.concat(), &ayarlar).unwrap();
+            let bulunan = baslayanlar(&ozet, "stok");
+            assert_eq!(
+                bulunan,
+                [("stok servisi <*> için yanıt vermedi", 12, seviye)]
+            );
+            let toplam: usize = ozet.analiz.satirlar.iter().map(|satir| satir.adet).sum();
+            assert_eq!(toplam, 6_000 + 12);
+        }
+    }
+
+    #[test]
     fn istisnasi_olan_hata_selden_ayrilirken_bolunmez() {
         // Aynı yerdeki istisnanın mesajları başka başka; biri iki kez görülür. Parmak izi onları
         // zaten tek satırda toplar

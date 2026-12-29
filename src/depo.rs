@@ -409,35 +409,39 @@ struct TasmaKumesi<'a> {
     /// Her mesajın alt grupları: (küme, maskeli mesaj, alt grup).
     mesajlar: Vec<&'a [(u32, u32, u32)]>,
     uyeler: Vec<drain::Member<'a>>,
-    /// Selden ayrılan üyeler (`drain::outliers`).
-    ayrilan: Vec<usize>,
+    /// Selden ayrılan satırlar, her biri üyeleriyle (`drain::outliers`).
+    ayrilan: Vec<Vec<usize>>,
 }
 
-/// Hangi mesajlar karışık satırdan çıkıp kendi satırını açacak? (Taşma kümesi, üyesi) çiftleri.
+/// Hangi mesajlar karışık satırdan çıkıp kendi satırını açacak? (Taşma kümesi, satırın üyeleri)
+/// çiftleri.
 ///
-/// 1. Selden ayrılanlar (`drain::outliers`), her seviyede; bellek bütçesi dolmuşsa da, bir sınıra kadar.
+/// 1. Selden ayrılanlar (`drain::outliers`), her seviyede; bellek bütçesi dolmuşsa da, bir sınıra
+///    kadar. Önce ağır seviyeler, içlerinde her kümenin en belirgin satırı, sonra ikincileri: yer
+///    kümelere eşit bölünür, sığmayan satır ötekileri engellemez.
 /// 2. ERROR ve üstünün geri kalanı, raporda ve bellek bütçesinde yer varsa. Yaprağın payı okurken
 ///    dağıtılır ve sonra gelecekler bilinmediği için küçüktür; okuma bitince ne kadar yer kaldığı
 ///    bellidir. Bir kümenin tekrar edenleri ve bir kez görülenleri ayrı birer gruptur. Bir grup ya
 ///    bütünüyle açılır ya hiç: sığmayan grup selin kendisidir, bir kısmını seçmek gelişigüzel
 ///    satırlar açardı; karşılaştırması uzun sürecek çok kelimeli grup da açılmaz. Önce CRITICAL ve
 ///    üstü, sonra ERROR; içlerinde önce küçük gruplar.
-fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, usize)> {
+fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, Vec<usize>)> {
     let mut acilan = Vec::new();
-    let payi = |no: usize, uyeler: &[usize]| -> usize {
-        let metin = |&uye: &usize| kumeler[no].uyeler[uye].message;
-        (uyeler.iter().map(metin).map(butce::ayrilan_payi)).sum()
-    };
+    let payi = |no: usize, uye: usize| butce::ayrilan_payi(kumeler[no].uyeler[uye].message);
     let mut ayrilanlara = butce.max(AYRILANLARA_BELLEK);
-    let mut sirali: Vec<usize> = (0..kumeler.len()).collect();
-    sirali.sort_by_key(|&no| Reverse(kumeler[no].pay as u8));
-    for no in sirali {
-        let ayrilan = &kumeler[no].ayrilan;
-        let bayt = payi(no, ayrilan);
+    let mut satirlar: Vec<(usize, usize)> = (kumeler.iter().enumerate())
+        .flat_map(|(no, kume)| (0..kume.ayrilan.len()).map(move |sira| (no, sira)))
+        .collect();
+    // Eşitlikte küme numarası: sıralama kararlıdır
+    satirlar.sort_by_key(|&(no, sira)| (Reverse(kumeler[no].pay as u8), sira));
+    for (no, sira) in satirlar {
+        let satir = &kumeler[no].ayrilan[sira];
+        // Satırın kalıbı ve örneği birdir; öteki üyeleri yalnızca numaralarıyla yer tutar
+        let bayt = payi(no, satir[0]) + size_of_val(&satir[1..]);
         if bayt <= ayrilanlara {
             ayrilanlara -= bayt;
             butce = butce.saturating_sub(bayt);
-            acilan.extend(ayrilan.iter().map(|&uye| (no, uye)));
+            acilan.push((no, satir.clone()));
         }
     }
 
@@ -456,17 +460,17 @@ fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, usize
             let mut gruplar: Vec<(usize, Vec<usize>)> = (kumeler.iter().enumerate())
                 .filter(|(_, kume)| kume.pay == pay)
                 .map(|(no, kume)| {
-                    let ayrilan: HashSet<usize> = kume.ayrilan.iter().copied().collect();
+                    let mut ayrilan = vec![false; kume.uyeler.len()];
+                    (kume.ayrilan.iter().flatten()).for_each(|&uye| ayrilan[uye] = true);
                     let uygun = |uye: &usize| {
-                        (kume.uyeler[*uye].count > 1) == *tekrar_eden && !ayrilan.contains(uye)
+                        (kume.uyeler[*uye].count > 1) == *tekrar_eden && !ayrilan[*uye]
                     };
                     (no, (0..kume.uyeler.len()).filter(uygun).collect())
                 })
                 .collect();
-            // Eşitlikte küme numarası: sıralama kararlıdır
             gruplar.sort_by_key(|(_, uyeler)| uyeler.len());
             for (no, uyeler) in gruplar {
-                let bayt = payi(no, &uyeler);
+                let bayt: usize = uyeler.iter().map(|&uye| payi(no, uye)).sum();
                 let sel =
                     pay == Share::Error && !*tekrar_eden && uyeler.len() > BIR_KEZ_GORULEN_ERROR;
                 let adet = uyeler.len() as u64;
@@ -479,13 +483,13 @@ fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, usize
                     acik[no] += adet;
                     *yer -= uyeler.len();
                     butce -= bayt;
-                    acilan.extend(uyeler.into_iter().map(|uye| (no, uye)));
+                    acilan.extend(uyeler.into_iter().map(|uye| (no, vec![uye])));
                 }
             }
         }
     }
     // Kümeler numaralarını, içindekiler ilk kayıtlarını izler: sonuç yalnızca loga bağlıdır
-    acilan.sort_by_key(|&(no, uye)| (no, kumeler[no].uyeler[uye].first));
+    acilan.sort_by_key(|(no, satir)| (*no, kumeler[*no].uyeler[satir[0]].first));
     acilan
 }
 
@@ -494,14 +498,17 @@ fn yer_dagit(kumeler: &[TasmaKumesi<'_>], mut butce: usize) -> Vec<(usize, usize
 pub struct Ayrilanlar {
     /// Ayrılanların kendi kümeleri.
     pub kumeler: Vec<Cluster>,
-    /// Alt grubun numarası → `kumeler`deki kümesi.
-    yerler: HashMap<usize, usize>,
+    /// Her alt grubun `kumeler`deki kümesi ya da `AYRILMADI`; hiçbiri ayrılmadıysa boş.
+    yerler: Vec<u32>,
 }
+
+const AYRILMADI: u32 = u32::MAX;
 
 impl Ayrilanlar {
     /// Alt grup ayrıldıysa kümesinin `kumeler`deki sırası.
     pub fn kume(&self, alt_grup: usize) -> Option<usize> {
-        self.yerler.get(&alt_grup).copied()
+        let &kume = self.yerler.get(alt_grup)?;
+        (kume != AYRILMADI).then_some(kume as usize)
     }
 }
 
@@ -934,13 +941,25 @@ impl Depo {
                 }]
             })
             .collect();
-        let mut kumeleyici = self.kumeleyici.for_outliers();
-        let mut yerler = HashMap::new();
         let acilan = yer_dagit(&kumeler, self.butce.kalan());
-        for (sira, (kume, uye)) in acilan.into_iter().enumerate() {
-            let TasmaKumesi { pay, mesajlar, .. } = &kumeler[kume];
-            let yeni = kumeleyici.add_as(sira, &self.maskeliler[mesajlar[uye][0].1 as usize], *pay);
-            yerler.extend(mesajlar[uye].iter().map(|&(.., no)| (no as usize, yeni)));
+        if acilan.is_empty() {
+            return Ayrilanlar::default();
+        }
+        let mut kumeleyici = self.kumeleyici.for_outliers();
+        let mut yerler = vec![AYRILMADI; self.alt_gruplar.len()];
+        for (sira, (kume, satir)) in acilan.into_iter().enumerate() {
+            let TasmaKumesi {
+                pay,
+                mesajlar,
+                uyeler,
+                ..
+            } = &kumeler[kume];
+            let ilk = &self.maskeliler[mesajlar[satir[0]][0].1 as usize];
+            let otekiler = satir[1..].iter().map(|&uye| uyeler[uye].message);
+            let yeni = numara(kumeleyici.add_row(sira, ilk, otekiler, *pay));
+            for &(.., no) in satir.iter().flat_map(|&uye| mesajlar[uye]) {
+                yerler[no as usize] = yeni;
+            }
         }
         Ayrilanlar {
             kumeler: kumeleyici.clusters().to_vec(),
@@ -993,7 +1012,7 @@ impl Depo {
             mesajlar.retain(|mesaj| pay_of(mesaj) != Some(pay as u8));
             ayrilan.push(TasmaKumesi {
                 pay,
-                ayrilan: (0..uyeler.len()).collect(),
+                ayrilan: (0..uyeler.len()).map(|uye| vec![uye]).collect(),
                 mesajlar: azinlik,
                 uyeler,
             });
@@ -2822,7 +2841,7 @@ mod testler {
         let acilan = |kumeler: &[TasmaKumesi<'_>], butce| -> Vec<usize> {
             let acilan = yer_dagit(kumeler, butce);
             assert!(acilan.is_sorted(), "kümelerin ve ilk kayıtların sırasıyla");
-            let adedi = |no| acilan.iter().filter(|&&(kume, _)| kume == no).count();
+            let adedi = |no| acilan.iter().filter(|(kume, _)| *kume == no).count();
             (0..kumeler.len()).map(adedi).collect()
         };
 
@@ -2863,28 +2882,49 @@ mod testler {
         let mut uyari = tasma(Share::Warning, &[1; 100]);
         assert_eq!(acilan(&[uyari], bol), [0]);
         uyari = tasma(Share::Warning, &[1; 100]);
-        uyari.ayrilan = vec![3, 8];
+        uyari.ayrilan = vec![vec![3], vec![8]];
         let pay = butce::ayrilan_payi("a b c");
         let mut ayrilmis = tasma(Share::Critical, &[2; 10]);
-        ayrilmis.ayrilan = vec![0, 4];
+        ayrilmis.ayrilan = vec![vec![0], vec![4]];
         // Bellekte on mesajlık yer: dördü ayrılanların, sekizlik grup altıya sığmaz
         let kumeler = [uyari, ayrilmis, tasma(Share::Error, &[2; 6])];
         assert_eq!(acilan(&kumeler, 10 * pay), [2, 2, 6]);
         assert_eq!(acilan(&kumeler, 12 * pay), [2, 10, 0]);
         assert_eq!(acilan(&kumeler, 0), [2, 2, 0]);
 
-        // Ama bütçe dolmuşken onların yeri de sınırlıdır: önce kritiklere, kümeleri bölünmeden
+        // Ama bütçe dolmuşken onların yeri de sınırlıdır: 16 MB'a 83 satır sığar. Önce kritiklere,
+        // kümelere eşit; sığmayan bir satır sonrakini engellemez
         let uzun = "k".repeat(50_000);
         let ayrilan = |pay| {
             let mut kume = tasma(pay, &[1; 50]);
             kume.uyeler.iter_mut().for_each(|uye| uye.message = &uzun);
-            kume.ayrilan = (0..50).collect();
+            kume.ayrilan = (0..50).map(|uye| vec![uye]).collect();
             kume
         };
         let kritik = || ayrilan(Share::Critical);
         let kumeler = [ayrilan(Share::Error), kritik(), kritik()];
-        assert_eq!(acilan(&kumeler, 0), [0, 50, 0]);
+        assert_eq!(acilan(&kumeler, 0), [0, 42, 41]);
         assert_eq!(acilan(&kumeler, bol), [50, 50, 50]);
+        let mut kisalar = tasma(Share::Error, &[1; 100]);
+        kisalar.ayrilan = (0..100).map(|uye| vec![uye]).collect();
+        assert_eq!(acilan(&[kisalar, kritik(), kritik()], 0), [100, 42, 41]);
+    }
+
+    #[test]
+    fn ortak_satir_bir_satirlik_yer_tutar() {
+        // Kalıbı ve örneği birdir; öteki üyelerinin yalnızca numaraları tutulur
+        let uzun = "k".repeat(50_000);
+        let mut kume = tasma(Share::Warning, &[1; 1_000]);
+        kume.uyeler.iter_mut().for_each(|uye| uye.message = &uzun);
+        kume.ayrilan = vec![(10..1_000).collect(), vec![3]];
+        let kumeler = [kume];
+        let acilan = yer_dagit(&kumeler, 0);
+        assert_eq!(acilan, [(0, vec![3]), (0, (10..1_000).collect())]);
+        // 16 MB'a sığan satırlar, yine
+        let mut kume = tasma(Share::Warning, &[1; 200]);
+        kume.uyeler.iter_mut().for_each(|uye| uye.message = &uzun);
+        kume.ayrilan = (0..100).map(|sira| vec![2 * sira, 2 * sira + 1]).collect();
+        assert_eq!(yer_dagit(&[kume], 0).len(), 83);
     }
 
     /// Birkaç yüz kayıttan sonra özetlemeye, birkaç bininde birleştirmeye başlayan sütunlar.
