@@ -25,23 +25,26 @@
 | 6 | Kök neden | 34 | Araştırma bitti, programda yok: [araştırma](KOK-NEDEN-ARASTIRMASI.md) |
 | 7 | Anlamsal kodlar | 33 | İstisnanın HTTP durumu ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), kazancı kanıtlanmadı |
 | 8 | Laravel doğruluk laboratuvarı | 33 | Bitti: 23 aile, 85 hata, ayar ve değerlendirme seti ayrı: [doğruluk](../DOGRULUK-RAPORU.md) |
-| 9 | Ölçüm matrisi, 100 MB – 100 GB | 28, 35 | Bitti; 100 GB'ın süresi [açık](#açık-soru-100-gbta-süre) |
+| 9 | Ölçüm matrisi, 100 MB – 100 GB | 28, 35 | Bitti; [100 GB'ta süre](#100-gbta-süre) düzeltildi |
 | 10 | Kararlılık | 35 | Bitti; 30 ve 120 dakika temiz: [kararlılık](../KARARLILIK-RAPORU.md) |
 
 Birleştirmeden önce iki bağımsız kod incelemesi altı hata buldu (uzun mesajlarda süre, artış etiketi, sayının bir
 eksilmesi, ayrılan mesajların belleği, sınırdan sonra yanlış satır, hafıza başlığının sayısı). Her biri önce düşen
 bir testle düzeltildi.
 
-## Açık soru: 100 GB'ta süre
+## 100 GB'ta süre
 
-Yeni sürüm 100 GB'ta üç koşuda da daha yavaş çıktı: +%1,9 (yalnız PR 29), +%4,1 ve +%9,7 (hepsi birlikte). 10 GB'ta
+PR 29'dan sonraki sürüm 100 GB'ta üç koşuda da daha yavaş çıktı: +%1,9 (yalnız PR 29), +%4,1 ve +%9,7 (hepsi birlikte). 10 GB'ta
 sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 
-- Tek tekrarlı koşularda önceki sürüm hep önce, yeni sürüm hep sonra çalışır; makinenin zamanla yavaşlaması farka
-  karışabilir. Sırası ters koşu: `hacim-100-202612282004-8dfe39` ("test" önceki `28a3807`, "taban" yeni `a548d33`).
+- Tek tekrarlı koşularda önceki sürüm hep önce çalıştı. Sırası ters koşuda da yeni sürüm yavaştı: süre +%2,5, işlemci
+  +%3,5 (`hacim-100-202612282004-8dfe39`). Yavaşlama ölçümden değil, programdandı.
 - Kayıt sütunları tek başına, yerelde, 300 milyon kayıtla ölçüldü: özetleme yazarken kayıt başına ~11 ns pahalı,
   sonda okurken ~11 ns ucuz. 100 GB'ta en çok ~10 sn eder; görülen fark 19–61 sn.
-- Yeni sürüm ters sırada da yavaşsa neden bulunup düzeltilecek; değilse ölçüm betiği sırayı değiştirecek.
+- Düzeltme: kayıtlar önce yazılıp dolan parça sonra özetlenmek yerine, geldikleri anda özete eklenir. Rapor değişmez
+  (196 çıktının 196'sı aynı). İki tekrarda, iki sırada da ölçüldü: süre −%0,8, işlemci −%0,3, bellek 1.372 → 80 MB
+  (`hacim-100-202612290738-b3588d`).
+- Nedenin ne kadarının bu olduğu ayrıca ölçülmedi; bilinen, düzeltmeden sonra farkın kalmadığıdır.
 
 ## Çözülmeyen durumlar
 
@@ -67,10 +70,10 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 | CI | Linux, macOS, Windows, biçim ve en düşük Rust sürümü geçti (`a548d33`) |
 | Doğruluk | 61 senaryoda gerileme yok |
 | Bellek ve kararlılık | 100 GB'ta 80 MB; iki saatlik izleme temiz |
-| Hız | Önceki `main`'e göre 10 GB'a kadar fark %2'nin altında; 100 GB [açık](#açık-soru-100-gbta-süre) |
+| Hız | Önceki `main`'e göre 10 GB'a kadar fark %2'nin altında, [100 GB'ta](#100-gbta-süre) −%0,8 |
 | Belgeler | README, kullanım belgeleri ve raporlar güncel |
 | Sürüm numarası | `Cargo.toml` 0.4.0; yayımlanan son sürüm 0.3.0 |
 
-Kod sürüme hazır görünüyor; tek açık teknik konu 100 GB'taki süredir, doğruluğu ve belleği etkilemez. Sürüm
+Kod sürüme hazır görünüyor; bilinen açık bir teknik engel yok. Sürüm
 çıkarılırsa önce CHANGELOG'daki `[Unreleased]` ile hiç yayımlanmamış `[0.4.0]` tek başlıkta birleştirilmelidir.
 Etiket ve yayın kullanıcının kararıdır.

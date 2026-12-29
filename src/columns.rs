@@ -24,9 +24,13 @@
 //! goes much lower: which of a hundred patterns comes next takes seven bits. But nobody needs the
 //! records one by one that far into a log (`Detail::Summaries`; live watching does, its window can
 //! start at any second). The first 64 chunks are kept as they are, the tens of millions of records
-//! of a log of several gigabytes. Each chunk after them is replaced, once it is full, by one
-//! `Summary` per subgroup: how many records, the first and the last in the log, the earliest and
-//! the latest. All of these merge without loss, so counts and times stay exact.
+//! of a log of several gigabytes. Each chunk after them has one `Summary` per subgroup: how many
+//! records, the first and the last in the log, the earliest and the latest. All of these merge
+//! without loss, so counts and times stay exact.
+//!
+//! The records are added to the summaries as they come (`Open`). Where that saves nothing, because
+//! hardly any subgroup comes twice in a chunk, the next chunk is written record by record again and
+//! summarized only when it is full, if that makes it smaller.
 //!
 //! - *Comparison and spikes* ask on which side of a moment, or in which minute, a record is. Both
 //!   are known before reading (`Slices`): records on different sides are never in one summary, and
@@ -45,8 +49,6 @@
 //!
 //! The columns can only be read from start to end; everything that needs them goes through them
 //! once, from start to end, anyway.
-
-use std::iter::FlatMap;
 
 use crate::datetime::TimePoint;
 
@@ -144,6 +146,16 @@ impl Summary {
         }
     }
 
+    /// Adds a record that comes after all of them in the log.
+    fn add_later(&mut self, number: usize, time: i64) {
+        self.count += 1;
+        if time >= self.max_time {
+            (self.max_time, self.latest) = (time, number);
+        } else if time < self.min_time {
+            (self.min_time, self.earliest) = (time, number);
+        }
+    }
+
     /// Adds the records of the other summary. The order of the calls does not matter.
     pub fn merge(&mut self, other: &Summary) {
         self.count += other.count;
@@ -184,7 +196,6 @@ pub struct RecordColumns {
     detail: Detail,
     /// A record still fits in the last chunk if it has at most this many bytes.
     room: usize,
-    /// None is empty.
     chunks: Vec<Chunk>,
     count: usize,
     /// The time of the last record added: the next one is written as a difference from it.
@@ -193,6 +204,69 @@ pub struct RecordColumns {
     /// are merged next.
     summarized: usize,
     merge_at: usize,
+    /// The summaries being filled, if the records are not written one by one. They come after all of
+    /// the chunks.
+    open: Option<Open>,
+}
+
+/// A chunk of summaries that the records are added to as they come.
+#[derive(Debug, Clone)]
+struct Open {
+    parts: Parts,
+    slices: Slices,
+    /// The slice of the last record.
+    slice: (i64, i64),
+    /// The number of the first record, the time of the one before it, and how many records there are.
+    first: usize,
+    time: i64,
+    count: usize,
+    /// It is full with so many records.
+    most: usize,
+}
+
+impl Open {
+    fn new(slices: Slices, chunk: usize, first: usize, time: i64) -> Open {
+        Open {
+            parts: Parts::new(chunk / SHORTEST_SUMMARY),
+            slices,
+            slice: slices.of(time),
+            first,
+            time,
+            count: 0,
+            most: chunk,
+        }
+    }
+
+    /// Adds the record; false if there is no room for it. `last_time`: the time of the previous one.
+    #[inline]
+    fn add(&mut self, last_time: i64, time: i64, subgroup: u32) -> bool {
+        if self.count == self.most {
+            return false;
+        }
+        if time != last_time {
+            self.slice = self.slices.of(time);
+        }
+        let number = self.first + self.count;
+        self.count += 1;
+        if let Some(summary) = self.parts.of(subgroup, self.slice) {
+            summary.add_later(number, time);
+            return true;
+        }
+        let record = Summary::of_record(number, time, subgroup);
+        let added = self.parts.add(record, self.slice).is_some();
+        self.count -= usize::from(!added);
+        added
+    }
+
+    /// The summaries as a chunk. The memory is kept for the next one, which begins here.
+    fn close(&mut self, last_time: i64) -> Chunk {
+        let chunk = self.parts.chunk(self.first, self.time);
+        self.parts.clear();
+        self.first += self.count;
+        self.time = last_time;
+        self.count = 0;
+        chunk
+    }
 }
 
 impl RecordColumns {
@@ -209,20 +283,67 @@ impl RecordColumns {
 
     /// Appends a record.
     pub fn push(&mut self, time: i64, subgroup: u32) {
+        if let Some(open) = &mut self.open {
+            if open.add(self.last_time, time, subgroup) {
+                self.last_time = time;
+                self.count += 1;
+                return;
+            }
+            self.close_open();
+            return self.push(time, subgroup);
+        }
         if (self.chunks.last()).is_none_or(|chunk| chunk.bytes.len() > self.room) {
-            self.open_chunk();
+            self.close_records();
+            return self.push(time, subgroup);
         }
         let chunk = self.chunks.last_mut().expect("there is an open chunk");
         write_record(&mut chunk.bytes, &mut self.last_time, time, subgroup);
         self.count += 1;
     }
 
+    /// The last chunk is full of records, or there is none yet: begins the next one. Summarizes the
+    /// full one if it comes after the exact ones.
     #[cold]
-    fn open_chunk(&mut self) {
-        let chunk_size = match self.detail {
-            Detail::EveryRecord => Sizes::default().chunk,
-            Detail::Summaries(_, sizes) => sizes.chunk,
+    fn close_records(&mut self) {
+        let Detail::Summaries(slices, sizes) = self.detail else {
+            return self.begin_records(Sizes::default().chunk);
         };
+        if self.chunks.len() < sizes.exact {
+            return self.begin_records(sizes.chunk);
+        }
+        if self.chunks.len() > sizes.exact {
+            let last = self.chunks.last_mut().expect("it is full");
+            if let Some(summaries) = summarize(std::slice::from_ref(last), &slices) {
+                *last = summaries;
+            }
+            let few = last.summaries && last.bytes.len() < self.count - last.first;
+            self.last_summarized(&slices, sizes);
+            if !few {
+                return self.begin_records(sizes.chunk);
+            }
+        }
+        self.open = Some(Open::new(slices, sizes.chunk, self.count, self.last_time));
+    }
+
+    /// The summaries being filled become a chunk. A record takes at least a byte: if they take more
+    /// than that, the next chunk is of records.
+    #[cold]
+    fn close_open(&mut self) {
+        let (Some(open), Detail::Summaries(slices, sizes)) = (&mut self.open, self.detail) else {
+            return;
+        };
+        let records = open.count;
+        let chunk = open.close(self.last_time);
+        let few = chunk.bytes.len() < records;
+        self.chunks.push(chunk);
+        self.last_summarized(&slices, sizes);
+        if !few {
+            self.open = None;
+            self.begin_records(sizes.chunk);
+        }
+    }
+
+    fn begin_records(&mut self, chunk_size: usize) {
         self.room = chunk_size - LONGEST_RECORD;
         // The first chunk grows as needed: a small log does not take 1 MiB
         let capacity = if self.chunks.is_empty() {
@@ -230,38 +351,20 @@ impl RecordColumns {
         } else {
             chunk_size
         };
-        let bytes = self
-            .close_chunk()
-            .unwrap_or_else(|| Vec::with_capacity(capacity));
         self.chunks.push(Chunk {
-            bytes,
+            bytes: Vec::with_capacity(capacity),
             first: self.count,
             time: self.last_time,
             ..Chunk::default()
         });
     }
 
-    /// The last chunk is full: summarizes it if it comes after the exact ones. Returns its memory for
-    /// the next chunk if it is not needed any more.
-    fn close_chunk(&mut self) -> Option<Vec<u8>> {
-        let Detail::Summaries(slices, sizes) = self.detail else {
-            return None;
-        };
-        if self.chunks.len() <= sizes.exact {
-            return None;
-        }
-        let last = self.chunks.last_mut()?;
-        let mut memory = None;
-        if let Some(summarized) = summarize(std::slice::from_ref(last), &slices) {
-            let mut bytes = std::mem::replace(last, summarized).bytes;
-            bytes.clear();
-            memory = Some(bytes);
-        }
-        self.summarized += last.bytes.len();
+    /// The last chunk, after the exact ones, will not change any more.
+    fn last_summarized(&mut self, slices: &Slices, sizes: Sizes) {
+        self.summarized += self.chunks.last().map_or(0, |chunk| chunk.bytes.len());
         if self.summarized > self.merge_at {
-            self.merge_chunks(&slices, sizes);
+            self.merge_chunks(slices, sizes);
         }
-        memory
     }
 
     /// Merges neighbouring chunks after the exact ones, in ever larger groups, until half of the
@@ -303,7 +406,7 @@ impl RecordColumns {
         self.count
     }
 
-    /// Bytes the columns take in memory.
+    /// Bytes the chunks take in memory.
     #[cfg(test)]
     pub fn byte_count(&self) -> usize {
         self.chunks.iter().map(|chunk| chunk.bytes.len()).sum()
@@ -311,8 +414,12 @@ impl RecordColumns {
 
     /// The records, those of a summarized chunk as summaries. The numbers of their first records
     /// increase.
-    pub fn iter(&self) -> ColumnsIter<'_> {
-        self.chunks.iter().flat_map(Chunk::iter)
+    pub fn iter(&self) -> impl Iterator<Item = Summary> + '_ {
+        let open = self.open.iter().flat_map(|open| &open.parts.summaries);
+        self.chunks
+            .iter()
+            .flat_map(Chunk::iter)
+            .chain(open.copied())
     }
 
     /// The records one by one, in the order they were added: (time, subgroup). Only for columns that
@@ -346,7 +453,10 @@ impl RecordColumns {
 
     /// The same records with new subgroup numbers. Each chunk is freed once it has been read: there
     /// are never two copies in memory.
-    pub fn renumber(self, mut number: impl FnMut(&Summary) -> u32) -> RecordColumns {
+    pub fn renumber(mut self, mut number: impl FnMut(&Summary) -> u32) -> RecordColumns {
+        if self.open.as_ref().is_some_and(|open| open.count > 0) {
+            self.close_open();
+        }
         let chunks = (self.chunks.into_iter())
             .map(|old| {
                 let mut bytes = Vec::with_capacity(old.bytes.len());
@@ -371,10 +481,6 @@ impl RecordColumns {
     }
 }
 
-/// Reads the columns from start to end.
-pub type ColumnsIter<'a> =
-    FlatMap<std::slice::Iter<'a, Chunk>, ChunkIter<'a>, fn(&'a Chunk) -> ChunkIter<'a>>;
-
 /// The chunks as one chunk of summaries; None if that would not be smaller.
 fn summarize(chunks: &[Chunk], slices: &Slices) -> Option<Chunk> {
     let size = chunks.iter().map(|chunk| chunk.bytes.len()).sum();
@@ -383,12 +489,7 @@ fn summarize(chunks: &[Chunk], slices: &Slices) -> Option<Chunk> {
 
 /// The chunks as one chunk of summaries; None if that would take `size` bytes or more.
 fn summarize_below(size: usize, chunks: &[Chunk], slices: &Slices) -> Option<Chunk> {
-    let mut parts = Parts {
-        most: size.div_ceil(SHORTEST_SUMMARY),
-        summaries: Vec::new(),
-        slices: Vec::new(),
-        places: Vec::new(),
-    };
+    let mut parts = Parts::new(size.div_ceil(SHORTEST_SUMMARY));
     for chunk in chunks {
         if chunk.summaries {
             for records in chunk.iter() {
@@ -399,8 +500,7 @@ fn summarize_below(size: usize, chunks: &[Chunk], slices: &Slices) -> Option<Chu
             }
             continue;
         }
-        // Every record of the log goes through here, so the least is done for each: the slice is
-        // looked up when the time changes, and records only get later in the log
+        // The slice is looked up only when the time changes
         let (bytes, mut pos) = (&chunk.bytes[..], 0);
         let (mut time, mut slice) = (chunk.time, slices.of(chunk.time));
         let mut number = chunk.first;
@@ -412,39 +512,18 @@ fn summarize_below(size: usize, chunks: &[Chunk], slices: &Slices) -> Option<Chu
             }
             let subgroup = subgroup_number(head >> 1);
             match parts.of(subgroup, slice) {
-                Some(summary) => {
-                    summary.count += 1;
-                    if time >= summary.max_time {
-                        (summary.max_time, summary.latest) = (time, number);
-                    } else if time < summary.min_time {
-                        (summary.min_time, summary.earliest) = (time, number);
-                    }
-                }
+                Some(summary) => summary.add_later(number, time),
                 None => parts.add(Summary::of_record(number, time, subgroup), slice)?,
             }
             number += 1;
         }
     }
-    let summaries = parts.summaries;
-    let (first, time) = (chunks[0].first, chunks[0].time);
-    let mut bytes = Vec::new();
-    let mut previous = (first, time);
-    for summary in &summaries {
-        write_summary(&mut bytes, &mut previous, summary);
-    }
-    if bytes.len() >= size {
-        return None;
-    }
-    bytes.shrink_to_fit();
-    Some(Chunk {
-        summaries: true,
-        bytes,
-        first,
-        time,
-    })
+    let chunk = parts.chunk(chunks[0].first, chunks[0].time);
+    (chunk.bytes.len() < size).then_some(chunk)
 }
 
-/// The summaries that `summarize` collects.
+/// Summaries being collected.
+#[derive(Debug, Clone)]
 struct Parts {
     /// With so many summaries nothing would be saved.
     most: usize,
@@ -457,6 +536,38 @@ struct Parts {
 }
 
 impl Parts {
+    fn new(most: usize) -> Parts {
+        Parts {
+            most,
+            summaries: Vec::new(),
+            slices: Vec::new(),
+            places: Vec::new(),
+        }
+    }
+
+    /// Keeps the memory.
+    fn clear(&mut self) {
+        self.summaries.clear();
+        self.slices.clear();
+        self.places.fill(0);
+    }
+
+    /// `first`, `time`: as in `Chunk`.
+    fn chunk(&self, first: usize, time: i64) -> Chunk {
+        let mut bytes = Vec::new();
+        let mut previous = (first, time);
+        for summary in &self.summaries {
+            write_summary(&mut bytes, &mut previous, summary);
+        }
+        bytes.shrink_to_fit();
+        Chunk {
+            summaries: true,
+            bytes,
+            first,
+            time,
+        }
+    }
+
     /// The last summary of the subgroup, if it is of this slice.
     fn of(&mut self, subgroup: u32, slice: (i64, i64)) -> Option<&mut Summary> {
         let place = self.places.get(subgroup as usize)?.checked_sub(1)? as usize;
@@ -838,6 +949,41 @@ mod tests {
         }
     }
 
+    /// Hardly any subgroup comes twice, then few subgroups again: the records are written one by one
+    /// only in between, and nothing is lost at the changes.
+    #[test]
+    fn records_are_written_only_where_summaries_save_nothing() {
+        let sizes = Sizes {
+            chunk: 400,
+            exact: 2,
+            summaries: 1 << 20,
+        };
+        let slices = Slices {
+            every: Some(60),
+            at: None,
+        };
+        let mut state = 0x0dd_ba11_cafe_f00d;
+        let mut columns = RecordColumns::new(Detail::Summaries(slices, sizes));
+        let mut records = Vec::new();
+        let mut time = 1_761_300_000;
+        for (subgroups, summarized) in [(5, true), (3_000, false), (5, true), (3_000, false)] {
+            for _ in 0..5_000 {
+                time += random(&mut state, 3) as i64 - i64::from(random(&mut state, 9) == 0);
+                let subgroup = random(&mut state, subgroups) as u32;
+                columns.push(time, subgroup);
+                records.push((time, subgroup));
+            }
+            assert_eq!(columns.open.is_some(), summarized, "{subgroups}");
+            // Never more than the records themselves: at most 5 bytes each here
+            assert!(columns.byte_count() <= 5 * records.len());
+            check_summaries(&columns, &records, &slices);
+            // Written again, more records can still follow
+            columns = columns.renumber(|part| part.subgroup);
+            check_summaries(&columns, &records, &slices);
+        }
+        assert!(columns.chunks.iter().any(|chunk| chunk.summaries));
+    }
+
     #[test]
     fn summaries_do_not_grow_with_the_records() {
         let sizes = Sizes {
@@ -855,6 +1001,10 @@ mod tests {
                 columns.push(1_761_300_000 + i64::from(i / 4), i % subgroups);
                 if i % 512 == 0 {
                     most = most.max(columns.byte_count());
+                    // The summaries being filled have a limit of their own
+                    let open = columns.open.as_ref();
+                    let open = open.map_or(0, |open| open.parts.summaries.len());
+                    assert!(open < sizes.chunk / SHORTEST_SUMMARY, "{subgroups}: {open}");
                 }
             }
             assert!(most < limit, "{subgroups}: {most}");

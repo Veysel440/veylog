@@ -1247,10 +1247,11 @@ kopyalanırdı ve kopyalama sürerken ikisi de bellekte olurdu. İkinci tur süt
 yazarken de okunan parçalar bırakılır.
 
 **Özetlenen kayıtlar.** Kayıt başına bir bayt da bir milyar kayıtta bir gigabayttır. İlk 64 parça (on
-milyonlarca kayıt, birkaç GB log) olduğu gibi durur. Ondan sonra dolan her parça alt grup başına tek bir
-özete çevrilir: kaç kayıt, ilki ve sonuncusu kaçıncı kayıt, en erken ve en geç zaman. Özetlerin toplamı 32
-MB'ı geçince komşu parçalar birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir özet
-kalır, alt grupların sayısını da [bellek sınırı](#bellek-sınırı) sınırlar.
+milyonlarca kayıt, birkaç GB log) olduğu gibi durur. Sonraki parçalarda alt grup başına tek bir özet vardır:
+kaç kayıt, ilki ve sonuncusu kaçıncı kayıt, en erken ve en geç zaman. Kayıt yazılmaz, geldiği anda özetine
+eklenir. Hemen hiçbir alt grubun iki kez geçmediği bir logda özetler kayıtlardan büyük olurdu; orada sonraki
+parça yine kayıt kayıt yazılır, dolunca küçülüyorsa özetlenir. Özetlerin toplamı 32 MB'ı geçince komşu parçalar
+birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir özet kalır, alt grupların sayısını da [bellek sınırı](#bellek-sınırı) sınırlar.
 
 - **Sayılar, ilk ve son zamanlar** tamdır: bu özetler birleştirilirken hiçbir şey kaybetmez.
 - **Karşılaştırma ve ani artışlar** da birebir aynıdır. Kaydın noktanın hangi yanında, hangi dakikada olduğunu

@@ -27,7 +27,7 @@
   },
   "hacim-100": {
     "sure_dk": 115,
-    "hacim": [{ "tur": "olagan", "mb": 100000, "tekrar": 1, "kaynak": ["akis"] }],
+    "hacim": [{ "tur": "olagan", "mb": 100000, "tekrar": 2, "kaynak": ["akis"] }],
     "dogruluk": [],
     "testler": []
   },

@@ -138,7 +138,7 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   `--zaman-bicimi` ile verilir.
 - **Birden çok dosya, tek rapor.** `veylog "laravel-*.log"` günlük logları kayıtlarının sırasıyla
   okur.
-- **Büyük loglar.** 100 GB'lık yapay bir log yaklaşık 12 dakikada, 80 MB bellekle özetlenir
+- **Büyük loglar.** 100 GB'lık yapay bir log işlemciye göre 12–18 dakikada, 80 MB bellekle özetlenir
   ([performans](#performans)).
 - **Dört çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub issue'ları ve
   PR'lar için Markdown, arama, filtreler ve zaman çizelgesiyle tek dosyalık [HTML rapor](#html-rapor).
@@ -808,7 +808,7 @@ GitHub Actions makinelerinde (4 çekirdek, 16 GB, Ubuntu 24.04), yapay loglarla 
 | Farklı mesajlar seli, diskten | 500 MB | 4,4 milyon | 4,5 sn | 228 MB |
 | Olağan, borudan | 10 GB | 87 milyon | 111 sn | 79 MB |
 | Farklı mesajlar seli, borudan | 10 GB | 88 milyon | 122 sn | 463 MB |
-| Olağan, borudan (iki tekil koşu) | 100 GB | 870 milyon | 690 ve 719 sn | 80 MB |
+| Olağan, borudan (2 koşu, 29 Aralık) | 100 GB | 870 milyon | 1.096 sn | 80 MB |
 
 Olağan logda istisnaları ve sayılarıyla yaklaşık 120 kalıp vardır; selde kayıtların onda biri daha önce hiç
 görülmemiş kelimeler taşır. Satırlar farklı işlemcilerde ölçüldü: sürelerini birbiriyle karşılaştırmayın.

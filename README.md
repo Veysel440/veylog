@@ -141,7 +141,7 @@ in Turkish; the report around them is in English.
   `--time-format`.
 - **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
   records.
-- **Large logs.** A synthetic log of 100 GB is summarized in about 12 minutes with 80 MB of memory
+- **Large logs.** A synthetic log of 100 GB is summarized in 12 to 18 minutes, depending on the processor, with 80 MB of memory
   ([performance](#performance)).
 - **Four output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
   for GitHub issues and pull requests, and an [HTML report](#html-report) in one file with search,
@@ -832,7 +832,7 @@ medians of 3 to 9 runs unless noted; memory is the peak resident set size.
 | Flood of different messages, from disk | 500 MB | 4.4 million | 4.5 s | 228 MB |
 | Ordinary, from a pipe | 10 GB | 87 million | 111 s | 79 MB |
 | Flood of different messages, from a pipe | 10 GB | 88 million | 122 s | 463 MB |
-| Ordinary, from a pipe (two single runs) | 100 GB | 870 million | 690 and 719 s | 80 MB |
+| Ordinary, from a pipe (2 runs, 29 December) | 100 GB | 870 million | 1,096 s | 80 MB |
 
 An ordinary log has about 120 patterns with exceptions and numbers; in the flood one record in ten
 carries words never seen before. The rows come from different processors: do not compare their times with each other.
