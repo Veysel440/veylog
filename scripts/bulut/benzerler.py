@@ -32,7 +32,7 @@ miner = TemplateMiner(config=ayar)
 n = 0
 with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
     for satir in log:
-        if satir.startswith("["):
+        if satir.startswith("[20"):  # not `[stacktrace]`
             miner.add_log_message(satir.split(": ", 1)[-1].rstrip("\\n"))
             n += 1
 print(json.dumps({"kayit": n, "kalip": len(miner.drain.clusters)}))
