@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 
+import gercek
 import kararlilik
 
 BURASI = os.path.dirname(os.path.abspath(__file__))
@@ -538,6 +539,16 @@ class Kosu:
         }
         for ad in self.plan["testler"]:
             bas = time.monotonic()
+            if ad == "gercek-programlar":
+                sonuclar = list(gercek.Denetim(self.programlar["test"], f"{CALISMA}/gercek").hepsi())
+                kalan = [f"{a}: {re.sub(r'[^ -~\u00a0-\uffff]', ' ', n)}"[:200]
+                         for a, n in sonuclar if n is not None]
+                self.sonuc["testler"].append({
+                    "ad": ad, "gecti": not kalan, "gecen": len(sonuclar) - len(kalan),
+                    "kalan": len(kalan), "sure_sn": round(time.monotonic() - bas, 1),
+                    "kalan_adlar": kalan})
+                print(json.dumps(self.sonuc["testler"][-1], ensure_ascii=False), flush=True)
+                continue
             sonuc = subprocess.run(
                 ["cargo", "test", "--locked", *komutlar[ad]], cwd=f"{CALISMA}/test",
                 capture_output=True, text=True, timeout=self.kalan())

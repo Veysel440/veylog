@@ -1,0 +1,450 @@
+"""Logs written by real programs: the ones GitHub's Ubuntu image already has. Nothing is installed
+or downloaded. Each check runs a program so that it logs a known number of known records, and
+compares veylog's report with them. A program the image lacks is a failed check, not a silent skip.
+
+Only the names of the checks leave the machine; the logs of the machine itself are never printed.
+"""
+import glob
+import gzip
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import traceback
+import zipfile
+
+JAVA = r"""
+import java.util.logging.*;
+public class Magaza {
+    static final Logger LOG = Logger.getLogger("magaza.odeme");
+    static void al(int no) { throw new IllegalStateException("odeme " + no + " alinamadi"); }
+    public static void main(String[] a) throws Exception {
+        LOG.setUseParentHandlers(false);
+        LOG.setLevel(Level.ALL);
+        FileHandler dosya = new FileHandler(a[0]);
+        dosya.setFormatter(new SimpleFormatter());
+        dosya.setLevel(Level.ALL);
+        LOG.addHandler(dosya);
+        LOG.info("basladi");
+        for (int no = 0; no < 5; no++) {
+            try { al(no); } catch (IllegalStateException hata) {
+                LOG.log(Level.SEVERE, "siparis " + no + " kaydedilemedi", hata);
+            }
+        }
+        LOG.warning("stok az");
+        LOG.fine("bitti");
+    }
+}
+"""
+PYTHON = r"""
+import logging, sys
+logging.basicConfig(filename=sys.argv[1], level=logging.DEBUG, format=sys.argv[2])
+log = logging.getLogger("magaza.odeme")
+def al(no):
+    raise ValueError(f"tutar {no} gecersiz")
+log.info("basladi")
+for no in range(5):
+    try:
+        al(no)
+    except ValueError:
+        log.exception("siparis %d kaydedilemedi", no)
+log.warning("stok az")
+log.debug("bitti")
+"""
+PHP = r"""<?php
+class Odeme { function al(int $no) { throw new RuntimeException("odeme alinamadi"); } }
+echo $tanimsiz;
+trigger_error("eski kullanim", E_USER_DEPRECATED);
+error_log("uygulamanin yazdigi");
+(new Odeme)->al(5);
+"""
+GO = r"""
+package main
+import ("errors"; "log/slog"; "os")
+func main() {
+    dosya, _ := os.Create(os.Args[1])
+    var isleyici slog.Handler = slog.NewTextHandler(dosya, nil)
+    if os.Args[2] == "json" { isleyici = slog.NewJSONHandler(dosya, nil) }
+    log := slog.New(isleyici)
+    log.Info("basladi")
+    for no := range 5 { log.Error("siparis kaydedilemedi", "no", no, "err", errors.New("baglanti koptu")) }
+    log.Warn("stok az")
+}
+"""
+RUBY = r"""
+require "logger"
+log = Logger.new(ARGV[0])
+log.info("basladi")
+5.times { |no| log.error("magaza") { "siparis #{no} kaydedilemedi" } }
+log.warn("stok az")
+log.debug("bitti")
+"""
+CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net{surum}</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><UseAppHost>false</UseAppHost></PropertyGroup>
+  <ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>
+</Project>
+"""
+CSHARP = r"""
+using Microsoft.Extensions.Logging;
+using var fabrika = LoggerFactory.Create(k => {
+    k.SetMinimumLevel(LogLevel.Debug);
+    if (args[0] == "json") k.AddJsonConsole(s => s.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ");
+    else k.AddSimpleConsole(s => {
+        s.TimestampFormat = args[0] == "saat" ? "HH:mm:ss " : "yyyy-MM-dd HH:mm:ss ";
+        s.SingleLine = args[0] == "tek";
+    });
+});
+var log = fabrika.CreateLogger("Magaza.Odeme");
+log.LogInformation("basladi");
+for (var no = 0; no < 5; no++) {
+    try { Odeme.Al(no); }
+    catch (InvalidOperationException hata) { log.LogError(hata, "siparis {No} kaydedilemedi", no); }
+}
+log.LogWarning("stok az");
+log.LogDebug("bitti");
+static class Odeme { public static void Al(int no) => throw new InvalidOperationException($"odeme {no}"); }
+"""
+NGINX = """
+worker_processes 1; pid {k}/nginx.pid; error_log {k}/nginx-hata.log info; daemon on;
+events {{ worker_connections 64; }}
+http {{
+  access_log {k}/nginx-erisim.log combined;
+  client_body_temp_path {k}/t1; proxy_temp_path {k}/t2; fastcgi_temp_path {k}/t3;
+  uwsgi_temp_path {k}/t4; scgi_temp_path {k}/t5;
+  server {{ listen 127.0.0.1:18080; root {k}/www;
+    location /arka {{ proxy_pass http://127.0.0.1:9; }} }}
+}}
+"""
+APACHE = """
+ServerRoot "/etc/apache2"
+Include mods-available/mpm_event.load
+LoadModule authz_core_module /usr/lib/apache2/modules/mod_authz_core.so
+LoadModule cgid_module /usr/lib/apache2/modules/mod_cgid.so
+ServerName localhost
+Listen 127.0.0.1:18081
+PidFile {k}/apache.pid
+ScriptSock {k}/cgisock
+DocumentRoot {k}/www
+LogLevel info
+LogFormat "%h %l %u %t \\"%r\\" %>s %O \\"%{{Referer}}i\\" \\"%{{User-Agent}}i\\"" combined
+ErrorLog {k}/apache-hata.log
+CustomLog {k}/apache-erisim.log combined
+ScriptAlias /cgi {k}/cgi
+<Directory {k}/www>
+Require all granted
+</Directory>
+<Directory {k}/cgi>
+Require all granted
+</Directory>
+"""
+
+
+class Kaldi(Exception):
+    pass
+
+
+def iste(kosul, neden):
+    if not kosul:
+        raise Kaldi(neden)
+
+
+class Denetim:
+    def __init__(self, program, klasor):
+        self.program, self.k = program, klasor
+        os.makedirs(f"{klasor}/www", exist_ok=True)
+
+    def yol(self, ad):
+        return f"{self.k}/{ad}"
+
+    def yaz(self, ad, metin):
+        os.makedirs(os.path.dirname(self.yol(ad)), exist_ok=True)
+        with open(self.yol(ad), "w") as dosya:
+            dosya.write(metin)
+        return self.yol(ad)
+
+    @staticmethod
+    def calistir(*komut, dogrula=True, **ek):
+        return subprocess.run([str(k) for k in komut], check=dogrula, capture_output=True,
+                              text=True, timeout=180, **ek)
+
+    def rapor(self, *yollar, notsuz=True, girdi=None):
+        """The report as JSON; a warning on standard error is a failure too."""
+        with open(girdi or os.devnull, "rb") as akis:
+            sonuc = subprocess.run([self.program, "--format", "json", "--all", *yollar],
+                                   capture_output=True, stdin=akis, timeout=180)
+        hata = sonuc.stderr.decode(errors="replace").strip()
+        iste(sonuc.returncode == 0, f"çıkış kodu {sonuc.returncode}: {hata[:80]}")
+        iste(not notsuz or not hata, f"uyarı: {hata[:80]}")
+        return json.loads(sonuc.stdout)
+
+    def magaza(self, yol, onek="", sinif=None, dosya=None, info=1, debug=1, notsuz=True):
+        """What every little shop program logs: five numbered errors, a warning, a start."""
+        rapor = self.rapor(yol, notsuz=notsuz)
+        seviyeler = {"ERROR": 5, "WARNING": 1, "INFO": info, "DEBUG": debug}
+        iste(rapor["levels"] == {ad: n for ad, n in seviyeler.items() if n},
+             f"seviyeler {rapor['levels']}")
+        satirlar = rapor["patterns"]["rows"]
+        iste(satirlar[0]["count"] == 5, f"hatalar {satirlar[0]['count']} kayıtlık")
+        iste(satirlar[0]["pattern"].startswith(onek + "siparis"), "hatanın mesajı")
+        istisna = satirlar[0]["exception"] or {}
+        iste(istisna.get("class") == sinif, f"sınıf {istisna.get('class')}")
+        iste(dosya is None or istisna.get("file", "").endswith(dosya), f"yer {istisna.get('file')}")
+        iste(rapor["orphan_lines"] <= 1, f"{rapor['orphan_lines']} sahipsiz satır")
+
+    # --- Programming languages ---
+
+    def java_util_logging(self):
+        java = self.yaz("java/Magaza.java", JAVA)
+        for dil in ("en", "tr"):
+            log = self.yol(f"java-{dil}.log")
+            self.calistir("java", f"-Duser.language={dil}", f"-Duser.region={dil.upper()}", java, log)
+            self.magaza(log, "Magaza.main: ",
+                        "java.lang.IllegalStateException", "Magaza.java")
+
+    def python_logging(self):
+        betik = self.yaz("python/magaza.py", PYTHON)
+        for no, bicim in enumerate((
+                "%(asctime)s %(levelname)s %(name)s: %(message)s",
+                "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+                "%(asctime)s [%(process)d] [%(levelname)s] %(name)s: %(message)s",
+                "%(levelname)s %(asctime)s %(name)s: %(message)s")):
+            log = self.yol(f"python-{no}.log")
+            self.calistir("python3", betik, log, bicim)
+            self.magaza(log, "magaza.odeme: ", "ValueError", "magaza.py")
+
+    def php_hata_logu(self):
+        log = self.yol("php.log")
+        betik = self.yaz("php/magaza.php", PHP)
+        self.calistir("php", "-d", "log_errors=1", "-d", "display_errors=0", "-d", "error_reporting=-1",
+                      "-d", f"error_log={log}", betik, dogrula=False)
+        rapor = self.rapor(log)
+        iste(rapor["levels"] == {"CRITICAL": 1, "WARNING": 1, "NOTICE": 1, "INFO": 1},
+             f"seviyeler {rapor['levels']}")
+        istisna = rapor["patterns"]["rows"][0]["exception"] or {}
+        iste(istisna.get("class") == "RuntimeException", f"sınıf {istisna.get('class')}")
+
+    def go_slog(self):
+        kaynak = self.yaz("go/main.go", GO)
+        for tur in ("metin", "json"):
+            log = self.yol(f"go-{tur}.log")
+            self.calistir("go", "run", kaynak, log, tur)
+            self.magaza(log, debug=0)
+
+    def ruby_logger(self):
+        log = self.yol("ruby.log")
+        self.calistir("ruby", self.yaz("ruby/magaza.rb", RUBY), log)
+        self.magaza(log, "magaza: ")
+
+    def dotnet_konsolu(self):
+        surum = ".".join(self.calistir("dotnet", "--version").stdout.split(".")[:2])
+        self.yaz("dotnet/magaza.csproj", CSPROJ.format(surum=surum))
+        self.yaz("dotnet/Program.cs", CSHARP)
+        ortam = {**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1"}
+        self.calistir("dotnet", "build", "-o", self.yol("dotnet/cikti"), cwd=self.yol("dotnet"),
+                      env=ortam)
+        for tur in ("tam", "json", "saat", "tek"):
+            log = self.yaz(f"dotnet-{tur}.log", self.calistir(
+                "dotnet", self.yol("dotnet/cikti/magaza.dll"), tur).stdout)
+            # On one line the exception is part of the text
+            sinif = None if tur == "tek" else "System.InvalidOperationException"
+            self.magaza(log, "" if tur == "json" else "Magaza.Odeme: ", sinif, notsuz=tur != "saat")
+
+    # --- Servers ---
+
+    def istekler(self, kapi):
+        self.yaz("www/index.html", "merhaba")
+        for yol, kez in (("/", 7), ("/yok", 3), ("/arka/1", 2)):
+            for _ in range(kez):
+                self.calistir("curl", "-s", "-o", "/dev/null", f"http://127.0.0.1:{kapi}{yol}?a=1")
+
+    def erisim_logu(self, ad, bozuk):
+        rapor = self.rapor(self.yol(ad))
+        gruplar = {(s["pattern"], s["level"]): s["count"] for s in rapor["patterns"]["rows"]}
+        beklenen = {("GET /", "INFO"): 7, ("GET /yok", "WARNING"): 3, bozuk: 2}
+        iste(gruplar == beklenen, f"gruplar {gruplar}")
+
+    def nginx(self):
+        ayar = self.yaz("nginx.conf", NGINX.format(k=self.k))
+        self.calistir("nginx", "-c", ayar)
+        try:
+            self.istekler(18080)
+        finally:
+            self.calistir("nginx", "-c", ayar, "-s", "quit")
+            time.sleep(1)
+        self.erisim_logu("nginx-erisim.log", ("GET /arka/<NUM>", "ERROR"))
+        rapor = self.rapor(self.yol("nginx-hata.log"))
+        hatalar = {s["level"]: s["count"] for s in rapor["patterns"]["rows"] if s["level"] == "ERROR"}
+        iste(rapor["levels"].get("ERROR") == 5, f"seviyeler {rapor['levels']} {hatalar}")
+        iste(rapor["orphan_lines"] == 0, "sahipsiz satır")
+
+    def apache(self):
+        cgi = self.yaz("cgi/arka", "#!/bin/sh\necho bozuk\n")
+        os.chmod(cgi, 0o755)
+        ayar = self.yaz("apache.conf", APACHE.format(k=self.k))
+        self.calistir("apache2", "-f", ayar, "-k", "start")
+        time.sleep(1)
+        try:
+            self.yaz("www/index.html", "merhaba")
+            for yol, kez in (("/index.html", 7), ("/yok", 3), ("/cgi/arka", 2)):
+                for _ in range(kez):
+                    self.calistir("curl", "-s", "-o", "/dev/null", f"http://127.0.0.1:18081{yol}")
+        finally:
+            self.calistir("apache2", "-f", ayar, "-k", "stop")
+            time.sleep(1)
+        rapor = self.rapor(self.yol("apache-erisim.log"))
+        gruplar = {(s["pattern"], s["level"]): s["count"] for s in rapor["patterns"]["rows"]}
+        iste(gruplar == {("GET /index.html", "INFO"): 7, ("GET /yok", "WARNING"): 3,
+                         ("GET /cgi/arka", "ERROR"): 2}, f"gruplar {gruplar}")
+        rapor = self.rapor(self.yol("apache-hata.log"))
+        iste(rapor["levels"].get("ERROR", 0) >= 2, f"seviyeler {rapor['levels']}")
+        iste(rapor["orphan_lines"] == 0, "sahipsiz satır")
+
+    def postgresql(self):
+        dizin = sorted(glob.glob("/usr/lib/postgresql/*/bin"))[-1]
+        veri, log = self.yol("pg"), self.yol("pg.log")
+        self.calistir(f"{dizin}/initdb", "-D", veri, "-A", "trust", "-U", "magaza")
+        self.calistir("sh", "-c", f"{dizin}/pg_ctl -D {veri} -l {log} -w "
+                      f"-o '-p 15432 -k {self.k}' start >/dev/null 2>&1")
+        try:
+            for no in range(5):
+                self.calistir("psql", "-h", self.k, "-p", 15432, "-U", "magaza", "postgres", "-c",
+                              f"select tutar{no} from siparis", dogrula=False)
+        finally:
+            self.calistir(f"{dizin}/pg_ctl", "-D", veri, "-m", "fast", "-w", "stop")
+        rapor = self.rapor(log)
+        iste(rapor["levels"].get("ERROR") == 5, f"seviyeler {rapor['levels']}")
+        iste(rapor["patterns"]["rows"][0]["count"] == 5, "hatalar ayrı gruplarda")
+        iste(rapor["orphan_lines"] == 0, "sahipsiz satır")
+
+    def mysql(self):
+        self.calistir("sudo", "systemctl", "start", "mysql")
+        self.calistir("sudo", "systemctl", "stop", "mysql")
+        log = self.yol("mysql.log")
+        self.calistir("sudo", "sh", "-c", f"cat /var/log/mysql/error.log > {log}")
+        with open(log) as dosya:
+            satir = [s for s in dosya if re.match(r"\d{4}-", s)]
+        rapor = self.rapor(log)
+        iste(satir and rapor["records"] == len(satir), f"{rapor['records']} / {len(satir)} kayıt")
+
+    # --- The system ---
+
+    def syslog(self):
+        """The machine's own log, in the forms journalctl and rsyslog write."""
+        for no in range(5):
+            self.calistir("logger", "-t", "magaza", "-p", "user.err", f"siparis {no} kaydedilemedi")
+        time.sleep(1)
+        for bicim in ("short", "short-iso", "short-iso-precise"):
+            log = self.yaz(f"journal-{bicim}.log", self.calistir(
+                "sudo", "journalctl", "-t", "magaza", "-t", "systemd", "-o", bicim, "-n", "400",
+                "--no-pager", "-q").stdout)
+            rapor = self.rapor(log)
+            bulunan = [s["count"] for s in rapor["patterns"]["rows"]
+                       if s["pattern"] == "magaza: siparis <NUM> kaydedilemedi"]
+            iste(bulunan == [5], f"{bicim}: {bulunan}")
+            iste(rapor["orphan_lines"] == 0, f"{bicim}: sahipsiz satır")
+        log = self.yol("syslog")
+        self.calistir("sudo", "sh", "-c", f"cat /var/log/syslog > {log}")
+        rapor = self.rapor(log)
+        with open(log, errors="replace") as dosya:
+            satir = sum(1 for _ in dosya)
+        iste(rapor["orphan_lines"] == 0 and rapor["records"] > satir * 0.9,
+             f"{rapor['records']} / {satir} kayıt, {rapor['orphan_lines']} sahipsiz")
+
+    def docker_gunlugu(self):
+        log = self.yaz("docker.log", self.calistir(
+            "sudo", "journalctl", "-u", "docker", "-o", "cat", "--no-pager", "-q").stdout)
+        with open(log) as dosya:
+            satir = sum(1 for s in dosya if s.startswith("time="))
+        rapor = self.rapor(log)
+        iste(satir > 3 and rapor["records"] == satir, f"{rapor['records']} / {satir} kayıt")
+
+    def cloud_init(self):
+        log = self.yol("cloud-init.log")
+        self.calistir("sudo", "sh", "-c", f"cat /var/log/cloud-init.log > {log}")
+        with open(log, errors="replace") as dosya:
+            satir = sum(1 for s in dosya if re.match(r"\d{4}-\d\d-\d\d .*\[[A-Z]+\]: ", s))
+        rapor = self.rapor(log)
+        iste(satir > 100 and rapor["records"] == satir, f"{rapor['records']} / {satir} kayıt")
+
+    # --- Compressed files ---
+
+    def sikistirma(self):
+        """The report of a compressed log is that of the log."""
+        duz = self.yol("siki/a.log")
+        with open(self.yaz("siki/a.log", ""), "w") as dosya:
+            for no in range(120_000):
+                seviye = "ERROR" if no % 97 == 0 else "INFO"
+                dosya.write(f"[2026-12-{1 + no // 5000:02} {no // 250 % 20:02}:{no // 5 % 50 + 10}:"
+                            f"{no % 60:02}] production.{seviye}: siparis {no * 7919 % 100003} "
+                            f"durumu {no % 13}\n")
+        beklenen = self.rapor(duz)
+        beklenen.pop("file")
+        eksik = []
+        for ad, komut in {
+                "gz": "gzip -c", "gz9": "gzip -9c", "pigz.gz": "pigz -c", "xz": "xz -c",
+                "xz9": "xz -9ec", "xzt": "xz -T4 --block-size=1MiB -c", "bz2": "bzip2 -c",
+                "pbz2": "pbzip2 -c", "zst": "zstd -qc", "zst19": "zstd -q -19 --long=27 -c",
+                "zstf": "zstd -q --fast=3 -c", "pzst": "pzstd -qc"}.items():
+            if shutil.which(komut.split()[0]) is None:
+                eksik.append(komut.split()[0])
+                continue
+            yol = f"{duz}.{ad}"
+            self.calistir("sh", "-c", f"{komut} {duz} > {yol}")
+            for rapor in (self.rapor(yol), self.boru(yol)):
+                rapor.pop("file")
+                iste(rapor == beklenen, f"{ad}: rapor başka")
+        iste(set(eksik) <= {"pigz", "pbzip2", "pzstd"}, f"araçlar yok: {eksik}")
+
+    def boru(self, yol):
+        sonuc = subprocess.run(["sh", "-c", f"cat {yol} | {self.program} --format json --all -"],
+                               capture_output=True, timeout=180)
+        iste(sonuc.returncode == 0 and not sonuc.stderr, "boru")
+        return json.loads(sonuc.stdout)
+
+    def zip_dosyalari(self):
+        gunler = []
+        for gun in (1, 2, 3):
+            gunler.append(self.yaz(f"zip/laravel-{gun}.log", "".join(
+                f"[2026-12-0{gun} 10:{no // 60:02}:{no % 60:02}] a.ERROR: siparis {no} gun\n"
+                for no in range(3000))))
+        beklenen = self.rapor(*gunler)
+        with gzip.open(self.yol("zip/laravel-3.log.gz"), "wt") as dosya:
+            dosya.write(open(gunler[2]).read())
+        adlar = [os.path.basename(g) for g in gunler]
+        self.calistir("zip", "-q", "-r", "info-zip.zip", *reversed(adlar), cwd=self.yol("zip"))
+        self.calistir("zip", "-q", "karisik.zip", *adlar[:2], "laravel-3.log.gz", cwd=self.yol("zip"))
+        for ad, yontem in (("deflate", zipfile.ZIP_DEFLATED), ("bzip2", zipfile.ZIP_BZIP2),
+                           ("ham", zipfile.ZIP_STORED)):
+            with zipfile.ZipFile(self.yol(f"zip/py-{ad}.zip"), "w", yontem) as paket:
+                for yol in gunler:
+                    paket.write(yol, os.path.basename(yol))
+        if shutil.which("7z"):
+            for yontem in ("Deflate", "BZip2"):
+                self.calistir("7z", "a", "-tzip", f"-mm={yontem}", f"yedi-{yontem}.zip", *adlar,
+                              cwd=self.yol("zip"))
+        paketler = sorted(glob.glob(self.yol("zip/*.zip")))
+        for yol in paketler:
+            rapor = self.rapor(yol)
+            iste([d["records"] for d in rapor["files"]] == [3000] * 3, f"{yol}: dosyalar")
+            for alan in ("records", "levels", "time_range", "patterns"):
+                iste(rapor[alan] == beklenen[alan], f"{os.path.basename(yol)}: {alan}")
+        iste(len(paketler) >= 5, f"{len(paketler)} zip")
+
+    def hepsi(self):
+        """(name, reason or None) of each check."""
+        for ad in ("java_util_logging", "python_logging", "php_hata_logu", "go_slog", "ruby_logger",
+                   "dotnet_konsolu", "nginx", "apache", "postgresql", "mysql", "syslog",
+                   "docker_gunlugu", "cloud_init", "sikistirma", "zip_dosyalari"):
+            try:
+                getattr(self, ad)()
+                yield ad, None
+            except Kaldi as kaldi:
+                yield ad, str(kaldi)
+            except subprocess.CalledProcessError as hata:
+                yield ad, f"{os.path.basename(hata.cmd[0])} {hata.returncode}: {hata.stderr[-150:]}"
+            except Exception as hata:
+                traceback.print_exc()
+                yield ad, f"{type(hata).__name__}: {hata}"

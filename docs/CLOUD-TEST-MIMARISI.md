@@ -104,6 +104,10 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
   arasındaki süre farkı kodun bellekteki yerinden gelir; bir değişikliğin yavaşlatıp yavaşlatmadığı
   dizilişlerin ortancasından okunur. `yerlesim-10` aynısını 10 GB ile yapar: kayıtların özetlenmesi 500 MB'ta
   başlamaz.
+- `gercek` profili makinede hazır bulunan programlara (Java, Python, PHP, Go, Ruby, .NET, nginx, Apache,
+  PostgreSQL, MySQL, systemd, Docker, cloud-init) log yazdırır, sıkıştırma araçlarıyla dosya hazırlar ve raporu
+  bilinen sayılarla karşılaştırır (`gercek.py`). Hiçbir şey indirilmez; makineden yalnızca denetimlerin adı ve
+  kalma nedeni çıkar.
 - `iz` profili talimatların hangi dosyada ve fonksiyonda çalıştığını iki sürüm için yan yana verir. Önbellek
   ıskalarını ve yanlış tahmin edilen dalları da sayar; bunlar `callgrind`'ın benzetimidir, işlemcinin sayacı
   değildir. Ayrıca `perf` ile saniyede bin örnek alıp sürenin hangi fonksiyonda geçtiğini ölçer.
