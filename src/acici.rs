@@ -1,6 +1,7 @@
 //! Sıkıştırılmış loglar: döndürülen loglar çoğu zaman `.gz`, indirilenler `.zip`tir.
 //!
-//! Dosya okunurken açılır: açılmış hali diske yazılmaz, bellekte yalnızca son `PENCERE + PARCA`
+//! Dosya okunurken açılır: açılmış hali diske yazılmaz (yeniden okunacak bir boru dışında: o düz de olsa
+//! geçici bir dosyaya kopyalanır), bellekte yalnızca son `PENCERE + PARCA`
 //! baytı durur. Türü adından değil ilk baytlarından anlaşılır.
 //!
 //! - **gzip** (RFC 1952): art arda eklenmiş üyeleriyle (`cat a.gz b.gz > c.gz`) birlikte.

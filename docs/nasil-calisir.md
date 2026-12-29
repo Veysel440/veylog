@@ -58,7 +58,8 @@ gider: başlık, devam ya da yetim.
     çıkmaz, çıkış kodu 1'dir: eksik bir log tam gibi gösterilmez.
   - Ani artışların ve bazı kalıpların örnekleri için logun bir yeri yeniden okunur. Sıkıştırılmış bir
     dosyanın ortasına gidilemez; başa dönülüp oraya kadar yeniden açılır.
-  - gzip borudan da tanınır (`curl ... | veylog -`). zip'in dizini sonunda olduğu için borudan okunamaz.
+  - gzip borudan da tanınır (`curl ... | veylog -`). Boru bir kez okunabildiği için `--son` ve `--ani-artis`
+    düz bir borudaki gibi açılmış logu geçici bir dosyaya kopyalar. zip'in dizini sonunda olduğu için borudan okunamaz.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
   `--zaman-bicimi` ile tanıtılır ([log biçimleri](#log-biçimleri)). Satırlardan hiçbiri bir
   kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (xz, zstd, bzip2) ya da UTF-16 ile
