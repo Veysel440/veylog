@@ -886,8 +886,8 @@ Options:
                           --memory, --watch or --tui.
 
 Log format (default: Laravel's; without a Laravel record, nginx's, Apache's, PHP's, syslog,
-JSON with a time and a message, and text lines with a time and a level, such as those of
-Java and Python. Monolog's JSON lines are always read):
+JSON and key=value lines with a time and a message, and text lines with a time and a level,
+such as those of Java and Python. Monolog's JSON lines are always read):
       --pattern <pattern> Format of a line that starts a record: a Monolog format string
                           (\"[%datetime%] %level_name%: %message% %context%\") or a regular
                           expression with named groups: (?P<time>...) and (?P<message>...)
@@ -1026,8 +1026,8 @@ Seçenekler:
                           --arayuz ile kullanılamaz.
 
 Log biçimi (verilmezse Laravel'inki; Laravel kaydı yoksa nginx, Apache, PHP, syslog,
-zamanı ve mesajı olan JSON, zamanı ve seviyesi olan metin satırları: Java, Python gibi.
-Monolog'un JSON satırları her zaman okunur):
+zamanı ve mesajı olan JSON ve anahtar=değer satırları, zamanı ve seviyesi olan metin
+satırları: Java, Python gibi. Monolog'un JSON satırları her zaman okunur):
       --desen <desen>     Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi
                           (\"[%datetime%] %level_name%: %message% %context%\") ya da
                           adlandırılmış gruplu bir düzenli ifade: (?P<zaman>...) ve

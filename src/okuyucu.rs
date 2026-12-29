@@ -341,8 +341,8 @@ pub fn dosyadaki_en_yeni_zaman<R: BufRead>(
     let mut okuyucu = SatirOkuyucu::new(girdi);
     let mut tarayici = BaslangicTarayici::new(bicim);
     let mut en_yeni = None;
-    while let Some((satir, _)) = okuyucu.sonraki()? {
-        tarayici.satir(&satir, |kayit| {
+    while let Some((satir, konum)) = okuyucu.sonraki()? {
+        tarayici.satir(&satir, konum, |kayit| {
             let (zaman, _) = cevirici.convert(kayit.zaman());
             en_yeni = Some(en_yeni.map_or(zaman, |en_yeni: DateTime| en_yeni.max(zaman)));
         });
@@ -360,8 +360,8 @@ pub fn ilk_zaman<R: BufRead>(
     let mut okuyucu = SatirOkuyucu::new(girdi);
     let mut tarayici = BaslangicTarayici::new(bicim);
     let mut ilk = None;
-    while let Some((satir, _)) = okuyucu.sonraki()? {
-        tarayici.satir(&satir, |kayit| {
+    while let Some((satir, konum)) = okuyucu.sonraki()? {
+        tarayici.satir(&satir, konum, |kayit| {
             ilk.get_or_insert_with(|| cevirici.convert(kayit.zaman()).0);
         });
         if ilk.is_some() {
@@ -677,6 +677,7 @@ mod testler {
     use super::*;
     use crate::kayit::deneme::ToplananKayit;
     use crate::mask::mask;
+    use crate::saatli::gunleri_bul;
     use std::io::Cursor;
 
     /// Girdiyi satırlarına ayırır: (satır, konum)
@@ -1041,6 +1042,7 @@ mod testler {
                 no % 60
             )
         };
+        let mut saatli = 0;
         for tohum in 1..=240_u64 {
             let mut durum = tohum.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let mut rastgele = |sinir: usize| {
@@ -1049,10 +1051,10 @@ mod testler {
                 durum ^= durum << 17;
                 usize::try_from(durum % sinir as u64).unwrap()
             };
-            let mut metin = String::new();
+            let (mut metin, mut genel_son) = (String::new(), 0);
             for no in 0..80 {
                 let genel = tohum > 60 && no < 60 + rastgele(20);
-                metin.push_str(&match if genel { 9 + rastgele(15) } else { rastgele(9) } {
+                metin.push_str(&match if genel { 9 + rastgele(18) } else { rastgele(9) } {
                     9 | 10 => format!(
                         r#"203.0.113.7 - - [24/Oct/2026:10:00:{:02} +0000] "GET /a/{no}?b HTTP/1.1" {} 5"#,
                         no % 60,
@@ -1070,6 +1072,9 @@ mod testler {
                     21 => "}, {".to_owned(),
                     22 => format!("  \"time\": {}, \"msg\": \"alan {no}\"", 1_792_836_000 + no),
                     23 => format!(r#""c": 1}}, {{"time":{},"msg":"bitişik {no}"}}"#, 1_792_836_000 + no),
+                    24 => format!("Oct 24, 2026 10:00:{:02} AM a.B c\nSEVERE: iki satırlık {no}", no % 60),
+                    25 => format!("2026-10-24 10:00:{:02} ERROR [a] b.C - izli {no}\nb.D: x\n\tat b.C.d(C.java:7)", no % 60),
+                    26 => format!("{:02}:00:{:02}.5 ERROR saatli {no}", rastgele(24), no % 60),
                     15 => format!(r#"203.0.113.7 - - [24/Oct/2026:10:00:01 +0000] "GET /{no}"#),
                     0..=2 => tam(no),
                     3 => tam(no)[..1 + rastgele(60)].to_owned(),
@@ -1080,17 +1085,34 @@ mod testler {
                     _ => r#"{"message":"Unauthenticated."}"#.to_owned(),
                 });
                 metin.push_str(["", "\n", "\n", "\0\0", "\u{feff}", "\n "][rastgele(6)]);
+                if no == 50 {
+                    genel_son = metin.len();
+                }
             }
-            let bicim =
+            let mut bicim =
                 SatirBicimi::default().tarihli(DateTime::from_record("2026-12-29 00:00:00"));
+            // Bir kısmı yalnızca saat yazan bir log
+            if tohum % 2 == 0 {
+                metin.insert_str(0, "10:00:00 ERROR ilk\n");
+                let bas = &metin.as_bytes()[..genel_son];
+                if let Some(gunler) = gunleri_bul(bas, &bicim).unwrap() {
+                    saatli += 1;
+                    bicim = bicim.gunlu(gunler.into());
+                }
+            }
             let mut alici = HerKayitDizinde::default();
             oku(metin.as_bytes(), &bicim, &mut alici).unwrap();
             let kayitlar = alici.kayitlar;
 
             let mut tarayici = BaslangicTarayici::new(&bicim);
             let mut tamlar = Vec::new();
-            for satir in metin.lines() {
-                tarayici.satir(satir, |kayit| tamlar.push(kayit.zaman().to_owned()));
+            let mut konum = 0;
+            for satir in metin.split_inclusive('\n') {
+                let yazilan = satir.strip_suffix('\n').unwrap_or(satir);
+                tarayici.satir(yazilan, konum, |kayit| {
+                    tamlar.push(kayit.zaman().to_owned())
+                });
+                konum += satir.len() as u64;
             }
             let beklenen: Vec<&String> = kayitlar
                 .iter()
@@ -1117,6 +1139,7 @@ mod testler {
             }
             assert!(!kaynak.degisti());
         }
+        assert!(saatli > 80, "{saatli}");
     }
 
     #[test]

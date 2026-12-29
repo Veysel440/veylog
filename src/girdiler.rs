@@ -20,15 +20,18 @@ use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::acici::Akis;
 use crate::datetime::{TimeZone, ZoneConverter};
 use crate::lang::{self, Lang};
 use crate::okuyucu;
 use crate::rapor::gorunur;
+use crate::saatli::gunleri_bul;
 use crate::satir_bicimi::SatirBicimi;
 use crate::{
-    GeciciDosya, Hata, TAMPON, dosyayi_ac, duz_dosya_mi, simdi, son_yazma, standart_girdi_adi,
+    GeciciDosya, Hata, TAMPON, dosyayi_ac, duz_dosya_mi, saatli_notu, simdi, son_yazma,
+    standart_girdi_adi,
 };
 
 /// Bir ada uyan dosya yok ya da klasör okunamadı.
@@ -230,6 +233,12 @@ pub fn hazirla(
             if let Some(tarih) = acik.tarih() {
                 girdi.bicim = bicim.tarihli(tarih);
             }
+            let mut acik = acik;
+            if let Some(gunler) = gunleri_bul(&mut acik, &girdi.bicim).map_err(Hata::Okuma)? {
+                eprintln!("{}", saatli_notu(&gorunur(&ad), &gunler));
+                girdi.bicim = girdi.bicim.gunlu(Arc::new(gunler));
+            }
+            acik.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
             let ilk = okuyucu::ilk_zaman(acik, &girdi.bicim, &mut cevirici).map_err(Hata::Okuma)?;
             Ok((ilk, girdi))
         })();

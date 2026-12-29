@@ -9,6 +9,8 @@
 //! 2026-12-29T10:00:01.123+03:00 ERROR 12 --- [main] c.m.Odeme : baglanti koptu      Spring Boot
 //! 2026-12-29 10:00:01,123 - magaza.odeme - ERROR - baglanti koptu                   Python
 //! [2026-12-29 10:00:01 +0300] [12] [ERROR] baglanti koptu                           Gunicorn
+//! E, [2026-12-29T10:00:01.123456 #12] ERROR -- magaza: baglanti koptu               Ruby
+//! 2026-12-29 10:00:01 fail: Magaza.Odeme[0]                                         .NET
 //! ```
 //!
 //! **Tek kural.** Her kütüphanenin düzeni ayarlanabilir, hepsini saymak olmaz. Ortak olan şudur:
@@ -20,6 +22,10 @@
 //!
 //! **Mesaj** kaydı yazan modülün adı ve metindir: `magaza.odeme: baglanti koptu`. Sürecin ve iş
 //! parçacığının adı her satırda başkadır, modül adının önündeyse okunmaz.
+//!
+//! **`java.util.logging`** kaydı iki satıra yazar: zaman ve yer, sonra seviye ve metin
+//! (`iki_satirin_basi`, `iki_satirin_sonu`). .NET'in terminal biçiminde zaman, seviye ve modül ilk
+//! satırdadır, metin altında (`GenelKayit::metin_altta`).
 //!
 //! Her satıra bir kez, soldan sağa bakılır: süre satırın boyuyla doğru orantılıdır.
 
@@ -39,12 +45,26 @@ pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
     match satir.as_bytes().first()? {
         b'[' => php(satir)
             .or_else(|| apache(satir))
-            .or_else(|| zamanla_baslayan(satir))
-            .or_else(|| seviyeyle_baslayan(satir)),
-        b'0'..=b'9' => zamanla_baslayan(satir),
-        _ => seviyeyle_baslayan(satir),
+            .or_else(|| zamanla_baslayan(satir, zaman_oku))
+            .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
+        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku),
+        _ => ruby(satir).or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
     }
 }
+
+/// `ayristir` gibi, zamanın yalnızca saati yazan satırlar için: `10:00:01.123 [main] ERROR ...`,
+/// `[10:00:01 ERR] ...`. `gun`: kaydın günü, `2026-12-29`.
+pub fn saatli_ayristir<'a>(satir: &'a str, gun: &str) -> Option<GenelKayit<'a>> {
+    let oku = |metin: &'a str| saat_oku(metin, gun);
+    match satir.as_bytes().first()? {
+        b'[' => zamanla_baslayan(satir, oku).or_else(|| seviyeyle_baslayan(satir, oku)),
+        b'0'..=b'9' => zamanla_baslayan(satir, oku),
+        _ => seviyeyle_baslayan(satir, oku),
+    }
+}
+
+/// Metnin başındaki zamanı okuyan: zaman ve ondan sonrası.
+type ZamanSonucu<'a> = Option<(Cow<'a, str>, &'a str)>;
 
 fn kayit<'a>(
     zaman: Cow<'a, str>,
@@ -54,40 +74,97 @@ fn kayit<'a>(
 ) -> GenelKayit<'a> {
     let metin = metin.trim();
     GenelKayit {
-        zaman,
         seviye,
         mesaj: match modul {
             None => Cow::Borrowed(metin),
             Some(modul) if metin.is_empty() => Cow::Borrowed(modul),
             Some(modul) => Cow::Owned([modul, ": ", metin].concat()),
         },
-        hata_durumu: None,
-        taninmayan_seviye: false,
+        devamli: true,
+        ..GenelKayit::yeni(zaman)
     }
 }
 
 /// `2026-12-29 10:00:01,123 ... ERROR ...` ya da zamanı köşeli parantezde.
-fn zamanla_baslayan(satir: &str) -> Option<GenelKayit<'_>> {
+fn zamanla_baslayan<'a>(
+    satir: &'a str,
+    oku: impl Fn(&'a str) -> ZamanSonucu<'a>,
+) -> Option<GenelKayit<'a>> {
     let (zaman, kalan) = match satir.strip_prefix('[') {
-        None => zaman_oku(satir)?,
+        None => oku(satir)?,
         Some(geri) => {
-            let (zaman, kalan) = zaman_oku(geri)?;
+            let (zaman, kalan) = oku(geri)?;
             // Celery: `[2026-12-29 10:00:01,123: ERROR/MainProcess] ...`
             if let Some(geri) = kalan.strip_prefix(": ") {
                 let (alan, metin) = geri.split_once(']')?;
                 let seviye = seviye_adi(alan.split('/').next()?)?;
                 return Some(kayit(zaman, seviye, None, metin));
             }
+            // Serilog'un terminal biçimi: `[10:00:01 ERR] ...`
+            if let Some(geri) = kalan.strip_prefix(' ') {
+                let (ad, metin) = geri.split_once(']')?;
+                return Some(kayit(zaman, seviye_adi(ad.trim())?, None, metin));
+            }
             (zaman, kalan.strip_prefix(']')?)
         }
     };
+    if let Some((seviye, modul, metin)) = dotnet(kalan) {
+        return Some(GenelKayit {
+            metin_altta: metin.is_empty(),
+            ..kayit(zaman, seviye, Some(modul), metin)
+        });
+    }
     let (seviye, onceki, kalan) = seviyeyi_bul(kalan)?;
     let (modul, metin) = modulu_ayir(kalan);
     Some(kayit(zaman, seviye, modul.or(onceki), metin))
 }
 
+/// .NET'in terminal biçimi, zamandan sonrası: `fail: Magaza.Odeme[0]` ve, tek satıra yazıyorsa,
+/// metin. Köşeli parantezdeki sayı olayın numarasıdır.
+fn dotnet(metin: &str) -> Option<(Seviye, &str, &str)> {
+    let (ad, kalan) = metin.trim_start_matches(' ').split_once(": ")?;
+    let seviye = match ad {
+        "trce" | "dbug" => Seviye::Debug,
+        "info" => Seviye::Info,
+        "warn" => Seviye::Warning,
+        "fail" => Seviye::Error,
+        "crit" => Seviye::Critical,
+        _ => return None,
+    };
+    let (modul, kalan) = kalan.split_once('[')?;
+    let (no, metin) = kalan.split_once(']')?;
+    let no_mu = !no.is_empty() && no.bytes().all(|bayt| bayt.is_ascii_digit() || bayt == b'-');
+    let ayrik = metin.is_empty() || metin.starts_with(' ');
+    (no_mu && ayrik && modul_adi_mi(modul)).then_some((seviye, modul, metin.trim()))
+}
+
+/// Ruby'nin `Logger`ı: `E, [2026-12-29T10:00:01.123456 #12] ERROR -- magaza: baglanti koptu`.
+/// Programın adı boş olabilir.
+fn ruby(satir: &str) -> Option<GenelKayit<'_>> {
+    let (harf, kalan) = satir.split_once(", [")?;
+    if harf.len() != 1 {
+        return None;
+    }
+    let (zaman, kalan) = zaman_oku(kalan)?;
+    let (surec, kalan) = kalan.split_once(']')?;
+    if !surec.trim().starts_with('#') {
+        return None;
+    }
+    let (ad, kalan) = kalan.split_once(" -- ")?;
+    let seviye = match ad.trim() {
+        "ANY" => Seviye::Info,
+        ad => seviye_adi(ad)?,
+    };
+    let (modul, metin) = kalan.split_once(": ")?;
+    let modul = Some(modul).filter(|modul| !modul.is_empty());
+    Some(kayit(zaman, seviye, modul, metin))
+}
+
 /// `ERROR 2026-12-29 10:00:01,123 ...` ya da `[ERROR] [2026-12-29 10:00:01] ...`
-fn seviyeyle_baslayan(satir: &str) -> Option<GenelKayit<'_>> {
+fn seviyeyle_baslayan<'a>(
+    satir: &'a str,
+    oku: impl Fn(&'a str) -> ZamanSonucu<'a>,
+) -> Option<GenelKayit<'a>> {
     let (ad, kalan) = match satir.strip_prefix('[') {
         Some(geri) => geri.split_once(']')?,
         None => satir.split_at(satir.find(|harf: char| !harf.is_ascii_uppercase())?),
@@ -97,13 +174,68 @@ fn seviyeyle_baslayan(satir: &str) -> Option<GenelKayit<'_>> {
     let kalan = kalan.trim_start_matches([' ', '\t']);
     let (zaman, kalan) = match kalan.strip_prefix('[') {
         Some(geri) => {
-            let (zaman, kalan) = zaman_oku(geri)?;
+            let (zaman, kalan) = oku(geri)?;
             (zaman, kalan.strip_prefix(']')?)
         }
-        None => zaman_oku(kalan)?,
+        None => oku(kalan)?,
     };
     let (modul, metin) = modulu_ayir(kalan);
     Some(kayit(zaman, seviye, modul, metin))
+}
+
+/// `java.util.logging`'in bir kaydının ilk satırı: `Dec 29, 2026 10:00:01 AM com.magaza.Odeme al`.
+#[derive(Debug, PartialEq)]
+pub struct IkiSatirinBasi {
+    zaman: String,
+    /// `com.magaza.Odeme.al`
+    yer: String,
+}
+
+/// Ay adı JVM'in dilindedir; İngilizcesi ve Türkçesi tanınır.
+pub fn iki_satirin_basi(satir: &str) -> Option<IkiSatirinBasi> {
+    const TURKCE: [&str; 12] = [
+        "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara",
+    ];
+    let (ay, kalan) = satir.split_once(' ')?;
+    let ay = match ay_no(ay.as_bytes()) {
+        Some(ay) => ay,
+        None => TURKCE.iter().position(|ad| *ad == ay)? as u16 + 1,
+    };
+    let (gun, kalan) = kalan.split_once(", ")?;
+    let (yil, kalan) = kalan.split_once(' ')?;
+    // Java 20'den beri saatle AM arasında dar bir boşluk (U+202F) vardır
+    let (saat, kalan) = kalan.split_once([' ', '\u{202f}'])?;
+    let (yarisi, yer) = kalan.split_once(' ')?;
+    let ogleden_sonra = match yarisi {
+        "AM" | "ÖÖ" => 0,
+        "PM" | "ÖS" => 12,
+        _ => return None,
+    };
+    let (saat, dakika_saniye) = saat.split_once(':')?;
+    let saat: u16 = saat.parse().ok().filter(|saat| (1..=12).contains(saat))?;
+    let saat = saat % 12 + ogleden_sonra;
+    let zaman = format!("{yil}-{ay:02}-{gun:0>2} {saat:02}:{dakika_saniye}");
+    if zaman.len() != 19 || !datetime::is_record_time(&zaman) {
+        return None;
+    }
+    // Sınıf ve metot; sınıf bilinmiyorsa yalnızca kaydedicinin adı
+    let mut adlar = yer.split(' ');
+    let (sinif, metot) = (adlar.next()?, adlar.next());
+    if adlar.next().is_some() || !modul_adi_mi(sinif) {
+        return None;
+    }
+    Some(IkiSatirinBasi {
+        zaman,
+        yer: metot.map_or_else(|| sinif.to_owned(), |metot| format!("{sinif}.{metot}")),
+    })
+}
+
+/// O kaydın ikinci satırı: `SEVERE: baglanti koptu`.
+pub fn iki_satirin_sonu(bas: IkiSatirinBasi, satir: &str) -> Option<GenelKayit<'static>> {
+    let (seviye, metin) = satir.split_once(':')?;
+    let seviye = seviye_adi(seviye)?;
+    let metin = metin.strip_prefix(' ').unwrap_or(metin);
+    Some(kayit(Cow::Owned(bas.zaman), seviye, Some(&bas.yer), metin).sahiplen())
 }
 
 /// Seviye, ondan önce ayraçlar arasında yazan modül adı ve seviyeden sonrası.
@@ -117,12 +249,24 @@ fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
             if let Some(seviye) = seviye_adi(alan.trim()) {
                 return Some((seviye, modul, geri));
             }
+            // MariaDB'nin ve MySQL'in olağan kayıtları: `0 [System] [MY-010116] [Server] ...`
+            if alan == "Note" || (alan == "System" && geri.starts_with(" [MY-")) {
+                return Some((Seviye::Info, modul, geri));
+            }
             kalan = geri;
             continue;
         }
         let son = geri.find([' ', '\t', '|']).unwrap_or(geri.len());
         let (kelime, geri) = geri.split_at(son);
         let ciplak = kelime.strip_suffix(':').unwrap_or(kelime);
+        // cloud-init: ` - util.py[DEBUG]: ...`
+        if ayracli
+            && let Some((ad, seviye)) = ciplak.strip_suffix(']').and_then(|k| k.split_once('['))
+            && modul_adi_mi(ad)
+            && let Some(seviye) = seviye_adi(seviye)
+        {
+            return Some((seviye, Some(ad), geri));
+        }
         // Kelime iki yanından da ayrılmış mı: ` - error - `, `| error |`
         let ayrik = ayracli && (geri.is_empty() || ayraci_atla(geri).1);
         let buyuk = ciplak.bytes().all(|bayt| bayt.is_ascii_uppercase());
@@ -246,7 +390,7 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
 
 /// Metnin başındaki zaman, iç biçimde (`2026-12-29 10:00:01+03:00`), ve ondan sonrası. Saniyenin
 /// kesri okunmaz.
-fn zaman_oku(metin: &str) -> Option<(Cow<'_, str>, &str)> {
+fn zaman_oku(metin: &str) -> ZamanSonucu<'_> {
     let baytlar = metin.as_bytes();
     if !baytlar.first()?.is_ascii_digit() {
         return None;
@@ -276,6 +420,20 @@ fn zaman_oku(metin: &str) -> Option<(Cow<'_, str>, &str)> {
     if an.len() != 19 || !datetime::is_record_time(&an) {
         return None;
     }
+    saniyeden_sonrasi(an, kalan)
+}
+
+/// `zaman_oku`, yalnızca saat yazan bir metin için: `10:00:01.123`.
+fn saat_oku<'a>(metin: &'a str, gun: &str) -> ZamanSonucu<'a> {
+    let an = [gun, " ", metin.get(..8)?].concat();
+    if !datetime::is_record_time(&an) {
+        return None;
+    }
+    saniyeden_sonrasi(Cow::Owned(an), &metin[8..])
+}
+
+/// Zamanın saniyesinden sonrası: kesir, saat dilimi ve kalan metin.
+fn saniyeden_sonrasi<'a>(an: Cow<'a, str>, kalan: &'a str) -> ZamanSonucu<'a> {
     let kalan = match kalan.strip_prefix(['.', ',']) {
         Some(kesir) => {
             let geri = kesir.trim_start_matches(|harf: char| harf.is_ascii_digit());
@@ -350,11 +508,10 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
     let (seviye, metin) = php_mesaji(metin)?;
     let bos = matches!(&metin, Cow::Borrowed(metin) if metin.is_empty());
     (!bos).then_some(GenelKayit {
-        zaman: an,
         seviye,
         mesaj: metin,
-        hata_durumu: None,
-        taninmayan_seviye: false,
+        devamli: true,
+        ..GenelKayit::yeni(an)
     })
 }
 
@@ -424,11 +581,9 @@ fn apache(satir: &str) -> Option<GenelKayit<'_>> {
         None => (seviye, Cow::Borrowed(metin)),
     };
     Some(GenelKayit {
-        zaman: Cow::Owned(zaman),
         seviye,
         mesaj,
-        hata_durumu: None,
-        taninmayan_seviye: false,
+        ..GenelKayit::yeni(Cow::Owned(zaman))
     })
 }
 
@@ -545,6 +700,64 @@ mod testler {
                 "views 12 34 patladi",
             ),
         ]);
+    }
+
+    #[test]
+    fn dotnet_ruby_ve_digerleri() {
+        denetle(&[
+            (
+                "2026-12-29 10:00:01 fail: Magaza.Odeme[0] baglanti koptu",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "Magaza.Odeme: baglanti koptu",
+            ),
+            (
+                "[2026-12-29T10:00:01Z] dbug: Magaza.Odeme[-7]",
+                "2026-12-29T10:00:01Z",
+                Seviye::Debug,
+                "Magaza.Odeme",
+            ),
+            (
+                "E, [2026-12-29T10:00:01.123456 #1234] ERROR -- magaza: odeme: koptu",
+                "2026-12-29T10:00:01",
+                Seviye::Error,
+                "magaza: odeme: koptu",
+            ),
+            (
+                "I, [2026-12-29T10:00:01.123456 #1234]  INFO -- : basladi",
+                "2026-12-29T10:00:01",
+                Seviye::Info,
+                "basladi",
+            ),
+            (
+                "2026-12-29 10:00:01,123 - util.py[WARNING]: yavas",
+                "2026-12-29 10:00:01",
+                Seviye::Warning,
+                "util.py: yavas",
+            ),
+            (
+                "2026-12-29T10:00:01.123456Z 0 [System] [MY-010116] [Server] starting",
+                "2026-12-29T10:00:01Z",
+                Seviye::Info,
+                "[MY-010116] [Server] starting",
+            ),
+            (
+                "2026-12-29 10:00:01 0 [Note] InnoDB: Completed",
+                "2026-12-29 10:00:01",
+                Seviye::Info,
+                "InnoDB: Completed",
+            ),
+        ]);
+        let altta = |satir| ayristir(satir).unwrap().metin_altta;
+        assert!(altta("2026-12-29 10:00:01 fail: Magaza.Odeme[0]"));
+        assert!(!altta("2026-12-29 10:00:01 fail: Magaza.Odeme[0] a"));
+        for satir in [
+            "E, [2026-12-29T10:00:01.123456] ERROR -- a: b",
+            "Ee, [2026-12-29T10:00:01.123456 #1] ERROR -- a: b",
+            "E, [2026-12-29T10:00:01.123456 #1] BASKA -- a: b",
+        ] {
+            assert_eq!(oku(satir), None, "{satir}");
+        }
     }
 
     #[test]
@@ -720,6 +933,48 @@ mod testler {
             "[ERROR",
         ] {
             assert_eq!(oku(satir), None, "{satir}");
+        }
+    }
+
+    #[test]
+    fn iki_satirlik_kayitlar() {
+        for (bas, zaman) in [
+            ("Dec 29, 2026 10:00:01 AM", "2026-12-29 10:00:01"),
+            ("Dec 9, 2026 12:00:01 AM", "2026-12-09 00:00:01"),
+            ("Dec 29, 2026 12:00:01 PM", "2026-12-29 12:00:01"),
+            ("May 29, 2026 1:00:01\u{202f}PM", "2026-05-29 13:00:01"),
+            ("Ağu 29, 2026 1:00:01 ÖS", "2026-08-29 13:00:01"),
+        ] {
+            let basi = iki_satirin_basi(&format!("{bas} com.magaza.Odeme al")).unwrap();
+            let kayit = iki_satirin_sonu(basi, "SEVERE: baglanti: koptu").unwrap();
+            assert_eq!(kayit.zaman, zaman);
+            assert_eq!(kayit.seviye, Seviye::Error);
+            assert_eq!(kayit.mesaj, "com.magaza.Odeme.al: baglanti: koptu");
+        }
+        let basi = || iki_satirin_basi("Dec 29, 2026 10:00:01 AM a.B").unwrap();
+        assert_eq!(iki_satirin_sonu(basi(), "INFO: a").unwrap().mesaj, "a.B: a");
+        for satir in ["", "a", "BASLIK: a", "SEVERE a", "10:00: a"] {
+            assert_eq!(iki_satirin_sonu(basi(), satir), None, "{satir}");
+        }
+        for satir in [
+            "Dec 29, 2026 10:00:01 AM",
+            "Dec 29, 2026 10:00:01 AM uc kelime var",
+            "Dec 29, 2026 13:00:01 PM a.B",
+            "Dec 29, 2026 0:00:01 AM a.B",
+            "Dec 32, 2026 10:00:01 AM a.B",
+            "Dec 29, 2026 10:00:01 XM a.B",
+            "Dec 29, 2026 10:00 AM a.B",
+            "Baz 29, 2026 10:00:01 AM a.B",
+            "Dec 29 10:00:01 web1 a: b",
+        ] {
+            assert_eq!(iki_satirin_basi(satir), None, "{satir}");
+        }
+        let satir = "Ağu 29, 2026 1:00:01\u{202f}ÖS a.B c";
+        for (yer, _) in satir.char_indices() {
+            for ek in ["", "ş", ",", " ", ":", "9"] {
+                iki_satirin_basi(&[&satir[..yer], ek, &satir[yer..]].concat());
+                iki_satirin_basi(&[&satir[..yer], ek].concat());
+            }
         }
     }
 

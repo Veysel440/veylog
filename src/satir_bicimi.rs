@@ -27,6 +27,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use regex::Regex;
 
@@ -35,6 +36,7 @@ use crate::json_okuyucu::{self, Onek};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
 use crate::metin::{bol, sagdan_konumlar};
+use crate::saatli::Gunler;
 use crate::time_format::TimeFormat;
 
 /// `--zaman-bicimi` verilmemiş bir desende `%datetime%`'ın yerine konan ifade: Laravel'in ve
@@ -50,6 +52,8 @@ pub struct SatirBicimi {
     zaman: Option<TimeFormat>,
     /// Log en geç ne zaman yazıldı; zamanında yıl yazmayan loglar için (`syslog`).
     tarih: Option<DateTime>,
+    /// Log yalnızca saat yazıyorsa satırlarının günleri (`saatli`).
+    gunler: Option<Arc<Gunler>>,
 }
 
 /// Derlenmiş bir desen ve gruplarının numaraları.
@@ -229,6 +233,7 @@ impl SatirBicimi {
             desen,
             zaman,
             tarih: None,
+            gunler: None,
         })
     }
 
@@ -242,6 +247,30 @@ impl SatirBicimi {
 
     pub fn tarih(&self) -> Option<DateTime> {
         self.tarih
+    }
+
+    /// Aynı biçim, yalnızca saat yazan bir log için.
+    pub fn gunlu(&self, gunler: Arc<Gunler>) -> SatirBicimi {
+        SatirBicimi {
+            gunler: Some(gunler),
+            ..self.clone()
+        }
+    }
+
+    /// Aynı biçim, zamanları tarihli bir log için.
+    pub fn gunsuz(&self) -> SatirBicimi {
+        SatirBicimi {
+            gunler: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn gunler_mut(&mut self) -> Option<&mut Arc<Gunler>> {
+        self.gunler.as_mut()
+    }
+
+    pub fn gunler(&self) -> Option<&Arc<Gunler>> {
+        self.gunler.as_ref()
     }
 
     /// `--desen` verildi mi?

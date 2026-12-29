@@ -112,6 +112,7 @@ use crate::kayit::Kayit;
 use crate::lang;
 use crate::mask::safe;
 use crate::metin::{bol, konumu, sagdan_konumlar, son_konumu};
+use crate::yigin_izi::YabanciIstisna;
 
 /// Her isteğin ya da komutun geçtiği giriş dosyaları. Yığın izinin en dibinde hep bunlar
 /// bulunur; hatanın nerede oluştuğu hakkında bilgi vermezler. `server.php` Laravel 8 ve
@@ -528,6 +529,8 @@ pub struct Istisna<'k> {
     /// İstisna bir view hatasıysa şablonun yolu.
     sablon: Option<Cow<'k, str>>,
     http_durumu: Option<u16>,
+    /// PHP'nin değil başka bir dilin istisnası (`yigin_izi`): yeri bellidir, kök aranmaz.
+    yabanci: bool,
 }
 
 /// Erişim logundaki bir hatanın sınıfı durumuyla birliktedir: `HTTP 500`. Durum böylece hafızada
@@ -546,7 +549,7 @@ impl<'k> Istisna<'k> {
     }
 
     /// Kayıtta bir istisna yoksa None. Sırayla: JSON bağlamındaki istisna, metin biçimindeki
-    /// bağlamın istisnası, PHP'nin istisna metni.
+    /// bağlamın istisnası, PHP'nin istisna metni, başka bir dilin yığın izi.
     pub fn kayittan(kayit: &'k Kayit<'_>) -> Option<Istisna<'k>> {
         if let Some(durum) = kayit.hata_durumu() {
             return Some(Istisna {
@@ -554,13 +557,33 @@ impl<'k> Istisna<'k> {
                 adaylar: Vec::new(),
                 sablon: None,
                 http_durumu: None,
+                yabanci: false,
             });
         }
         match kayit.json_istisna() {
             Some(istisna) => Self::json_istisnasindan(istisna),
-            None => {
-                Self::metinden(kayit).or_else(|| kayit.istisna_metni().map(Self::php_metninden))
-            }
+            None => Self::metinden(kayit)
+                .or_else(|| kayit.istisna_metni().map(Self::php_metninden))
+                .or_else(|| kayit.yabanci_istisna().map(Self::yabancidan)),
+        }
+    }
+
+    /// Java'nın, Python'un ya da .NET'in istisnası.
+    fn yabancidan(istisna: YabanciIstisna<'k>) -> Istisna<'k> {
+        let yer = istisna.yer.map(|yer| Aday {
+            konum: Konum {
+                dosya: yer.dosya,
+                satir: yer.satir,
+            },
+            iletici: false,
+            metot: yer.metot,
+        });
+        Istisna {
+            sinif: Cow::Borrowed(istisna.sinif),
+            adaylar: yer.into_iter().collect(),
+            sablon: None,
+            http_durumu: None,
+            yabanci: true,
         }
     }
 
@@ -611,6 +634,7 @@ impl<'k> Istisna<'k> {
             adaylar: adaylari_kur(firlatildigi_yer(baslik_sonu), &cerceveler, true),
             sablon,
             http_durumu: http_hatasi(kod),
+            yabanci: false,
         })
     }
 
@@ -658,6 +682,7 @@ impl<'k> Istisna<'k> {
             adaylar,
             sablon,
             http_durumu,
+            yabanci: false,
         })
     }
 
@@ -682,6 +707,7 @@ impl<'k> Istisna<'k> {
             sablon,
             // PHP'nin istisna metninde kod yazmaz
             http_durumu: None,
+            yabanci: false,
         }
     }
 
@@ -691,6 +717,9 @@ impl<'k> Istisna<'k> {
     /// vendor aranır: paylaşılan `storage` klasörü dağıtımın klasörünün dışında olabilir. Yollar
     /// zaten köke göre yazılmışsa ("vendor/laravel/...") kök yoktur, gerek de yoktur.
     pub fn kok(&self) -> Option<&str> {
+        if self.yabanci {
+            return Some("");
+        }
         vendor_koku(self.adaylar.iter().map(|aday| &*aday.konum.dosya)).or_else(|| {
             self.adaylar
                 .iter()
@@ -826,6 +855,8 @@ impl IstisnaTaslagi {
                 .collect(),
             sablon: self.sablon.as_deref().map(Cow::Borrowed),
             http_durumu: self.http_durumu,
+            // Yabancı bir istisnanın kökü hep bellidir, taslağı olmaz
+            yabanci: false,
         }
     }
 }
@@ -1037,9 +1068,10 @@ fn view_hatasi_mi(sinif: &str) -> bool {
     kisa_ad(sinif) == "ViewException"
 }
 
-/// Ad alanı olmadan sınıf adı: `Illuminate\Database\QueryException` → `QueryException`
+/// Ad alanı olmadan sınıf adı: `Illuminate\Database\QueryException` → `QueryException`,
+/// `java.net.ConnectException` → `ConnectException`. PHP'nin adlarında nokta olmaz.
 fn kisa_ad(sinif: &str) -> &str {
-    sinif.rsplit_once('\\').map_or(sinif, |(_, kisa)| kisa)
+    (sinif.rsplit_once(['\\', '.'])).map_or(sinif, |(_, kisa)| kisa)
 }
 
 /// Mesajdaki ilk `(View: ...)` içindeki şablon yolu. Şablon başka bir şablonun içindeyse
@@ -2389,6 +2421,7 @@ mod testler {
             }],
             sablon: None,
             http_durumu: None,
+            yabanci: false,
         };
         let kokler = |kokler: &[&str]| -> BTreeSet<String> {
             kokler.iter().map(|kok| kok.to_string()).collect()

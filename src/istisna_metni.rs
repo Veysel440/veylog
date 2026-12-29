@@ -193,6 +193,11 @@ fn sinif_bul(satir: &str, aciklama_olabilir: bool) -> Option<(&str, &str, Option
     if !aciklama_olabilir {
         return dene(0, false);
     }
+    // PHP'nin kendi logu: yakalanmayan istisna. Adından önceki `error:` bir sınıf değildir
+    const YAKALANMAYAN: &str = "Fatal error: Uncaught ";
+    if satir.starts_with(YAKALANMAYAN) {
+        return dene(YAKALANMAYAN.len(), false);
+    }
     dene(0, true).or_else(|| {
         satir
             .match_indices(' ')
@@ -252,6 +257,19 @@ Stack trace:
 #0 /var/www/magaza/app/Http/Controllers/OdemeController.php(31): App\Services\OdemeServisi->tahsilEt()
 #1 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Routing/Controller.php(54): App\Http\Controllers\OdemeController->odeme()
 #2 {main}  ";
+
+    #[test]
+    fn phpnin_kendi_logundaki_yakalanmayan_istisna() {
+        let metin = ayir(
+            "Fatal error: Uncaught Odeme: a: b in /srv/a.php:3\nStack trace:\n#0 {main}\n  thrown in /srv/a.php on line 3",
+        )
+        .unwrap();
+        assert_eq!(
+            (metin.sinif, metin.dosya, metin.satir),
+            ("Odeme", "/srv/a.php", 3)
+        );
+        assert_eq!(metin.kayit_mesaji(), "Fatal error: Uncaught a: b");
+    }
 
     #[test]
     fn basit_istisna() {

@@ -93,14 +93,12 @@ fn kayit<'a>(
         (program, metin) => Cow::Owned([program, ": ", metin].concat()),
     };
     Some(GenelKayit {
-        zaman,
         seviye: oncelik
             .or_else(|| seviye_adi(program))
             .or_else(|| bastaki_seviye(metin))
             .unwrap_or(Seviye::Info),
         mesaj,
-        hata_durumu: None,
-        taninmayan_seviye: false,
+        ..GenelKayit::yeni(zaman)
     })
 }
 
