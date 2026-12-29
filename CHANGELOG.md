@@ -31,13 +31,14 @@ grows with the number of records.
   the level only fields such as `[main]`, a number or ` - name - ` are allowed, so a sentence that begins with
   a time is not a record. The message is the name of the module and the text; lines without a level, such as
   stack traces, belong to the record before them.
-- Compressed logs are read as they are: `veylog laravel-2026-10-24.log.gz`. gzip, xz, bzip2 and zstd files,
-  also from a pipe, and zip files are recognized by their first bytes and decompressed while reading, without a
+- Compressed logs are read as they are: `veylog laravel-2026-10-24.log.gz`. gzip, xz, bzip2, zstd and lz4 files,
+  also from a pipe, and zip and tar files are recognized by their first bytes and decompressed while reading, without a
   library and without writing the text of a file to the disk. The report is the same as that of the plain file.
   A damaged or cut off file is an error with exit code 1, not a report of what could be read. Before, such a
   file gave an empty report and a warning.
-- A zip with several files in it is read as if they were given one by one: `logs.zip/laravel-1.log` and so on,
-  in the order of their records. Directories and the files macOS adds are left out, and a `.gz` inside is
+- A zip or a tar (`.tar.gz`, `.tar.zst`...) with several files in it is read as if they were given one by one:
+  `logs.zip/laravel-1.log` and so on, in the order of their records. From a pipe the files of a tar are read as
+  one log. Directories and the files macOS adds are left out, and a `.gz` inside is
   decompressed too.
 - syslog is read without any option: the traditional format, rsyslog's with ISO 8601 times and RFC 5424.
   The traditional format does not write the year; it is found from the date of the file, or from now for
