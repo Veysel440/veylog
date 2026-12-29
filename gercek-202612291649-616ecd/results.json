@@ -1,0 +1,24 @@
+{
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "ornekleme": [],
+ "run_id": "gercek-202612291649-616ecd",
+ "sema": 1,
+ "talimat": [],
+ "testler": [
+  {
+   "ad": "gercek-programlar",
+   "gecen": 22,
+   "gecti": false,
+   "kalan": 1,
+   "kalan_adlar": [
+    "kubectl_klog: KeyError: 'last'"
+   ],
+   "sure_sn": 96.1
+  }
+ ],
+ "yerlesim": []
+}
