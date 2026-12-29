@@ -136,8 +136,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   standart girdi, bozuk JSON satırları ve geçersiz UTF-8. nginx, Apache, PHP ve PHP-FPM
   logları, syslog, Java, Python ve başka programların metin ve JSON logları da seçeneksiz okunur; başka bir biçim `--desen` ve
   `--zaman-bicimi` ile verilir.
-- **Sıkıştırılmış loglar.** `.gz`, `.xz`, `.zst`, `.bz2` ve `.zip` dosyaları diske açılmadan, kütüphanesiz
-  okunur. `.zip`'in içindeki her dosya ayrı bir logdur; düz ve sıkıştırılmış dosyalar birlikte verilebilir.
+- **Sıkıştırılmış loglar.** `.gz`, `.xz`, `.zst`, `.bz2`, `.lz4`, `.zip` ve `.tar` dosyaları diske açılmadan,
+  kütüphanesiz okunur. Bir `.zip`'in ya da `.tar.gz`'nin içindeki her dosya ayrı bir logdur; düz ve sıkıştırılmış
+  dosyalar birlikte verilebilir.
 - **Birden çok dosya, tek rapor.** `veylog "laravel-*.log"` günlük logları kayıtlarının sırasıyla
   okur.
 - **Büyük loglar.** 100 GB'lık yapay bir log işlemciye göre 12–18 dakikada, 80 MB bellekle özetlenir
@@ -303,7 +304,7 @@ veylog --dil tr --guvenli --bicim html storage/logs/laravel.log > rapor.html
 # Hangi hatalar daha önce hiç görülmedi? Dosya onları çalıştırmalar arasında hatırlar
 veylog --hafiza veylog-hafiza.json storage/logs/laravel.log
 
-# Sıkıştırılmış loglar (.gz, .xz, .zst, .bz2) ve içinde birden çok log olan .zip olduğu gibi okunur
+# Sıkıştırılmış loglar (.gz, .xz, .zst, .bz2, .lz4) ve log arşivleri (.zip, .tar.gz...) olduğu gibi okunur
 veylog storage/logs/laravel-2026-10-24.log.gz
 veylog aralik-loglari.zip
 
@@ -426,7 +427,7 @@ Uygulamanın çevresindeki loglar da seçenek istemez
 | nginx ve Apache erişim logları (`combined`, `common`) | Mesaj yöntem ve sorgusuz yoldur: `GET /siparis/<SAYI>`. Seviye durumdan gelir: 5xx ERROR, 4xx WARNING, gerisi INFO. Hataların her durumu ayrı satırdır (`yanıt: HTTP 500`). İstemcinin adresi, kullanıcı ve `Referer` okunmaz. |
 | nginx'in hata logu | Zaman, seviye ve `, client: `'a kadar mesaj |
 | PHP'nin ve PHP-FPM'in hata logları, Apache'nin hata logu | Hatanın türü ve mesajı: `Warning: Undefined variable $a in <YOL> on line <SAYI>`. Fatal error ve Parse error CRITICAL, Deprecated NOTICE'tir. Uygulamanın `error_log()` ile yazdığı, başında bir seviye yoksa INFO'dur. İstemci ve `referer` okunmaz. |
-| Zamanı ve seviyesi yazan metin logları: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, terminal günlüğü), Go (zap, slog), Ruby (`Logger`), PostgreSQL, MySQL, MariaDB, Supervisor, cloud-init... | Seviye, modülün adı ve mesaj: `magaza.odeme: baglanti koptu`. Kaydı iki satıra yazan `java.util.logging` de okunur. İstisnanın sınıfı ve uygulamadaki yeri yığın izinden gelir (Java, Python, .NET). Zamanla seviye arasında yalnızca `[main]`, bir sayı ya da ` - ad - ` gibi alanlar bulunabilir. Seviyesi yazmayan satırlar (yığın izleri) bir önceki kaydındır. |
+| Zamanı ve seviyesi yazan metin logları: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, terminal günlüğü), Go (zap, slog, `log`), Ruby (`Logger`, Rails), PostgreSQL, MySQL, MariaDB, Supervisor, cloud-init... | Seviye, modülün adı ve mesaj: `magaza.odeme: baglanti koptu`. Kaydı iki satıra yazan `java.util.logging` de okunur. İstisnanın sınıfı ve uygulamadaki yeri yığın izinden gelir (Java, Python, .NET, Node.js, Ruby, Go). Zamanla seviye arasında yalnızca `[main]`, bir sayı ya da ` - ad - ` gibi alanlar bulunabilir. Seviyesi yazmayan satırlar (yığın izleri) bir önceki kaydındır. |
 | Aynı loglar, yalnızca saatle: Logback'in varsayılanı (`10:00:01.123 [main] ERROR ...`), Serilog'un terminal biçimi (`[10:00:01 ERR] ...`) | Günler dosyanın son değiştiği andan geriye sayılarak bulunur; standart hataya bir not yazılır. 23 saatten uzun bir sessizlik böyle bir logda görülemez. |
 | `anahtar=değer` satırları, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | Bir zaman (`time`, `ts`, `t`...), mesaj (`msg`, `message`, yoksa `err`; hiçbiri yoksa öteki çiftler) ve seviye (`level`, `lvl`...). |
 | syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 ve 5424) | Program ve mesajı: `sshd: Failed password for root`. Geleneksel biçimde yıl yazmaz: dosyanın tarihinden bulunur, logun son bir yılı için doğrudur. Seviye satırda yazıyorsa (`<34>`, `error:`) okunur, yoksa INFO'dur. |
@@ -926,11 +927,13 @@ src/
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
 ├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
 ├── acici.rs         gzip ve zip dosyalarını okur: kütüphanesiz DEFLATE, CRC-32 ile denetlenir
-├── acici/           öteki sıkıştırmalar, onlar da kütüphanesiz
+├── acici/           öteki sıkıştırmalar ve tar, onlar da kütüphanesiz
 │   ├── ortak.rs     ortak yanları: girdi, açılan verinin penceresi, bir yere gitmek
 │   ├── xz.rs        .xz: LZMA2; CRC-32, CRC-64 ve SHA-256 ile
 │   ├── bzip2.rs     .bz2: Huffman kodları ve Burrows–Wheeler dönüşümü
 │   ├── zstd.rs      .zst: FSE ve Huffman kodları; XXH64 ile
+│   ├── lz4.rs       .lz4: çerçeve biçimi; XXH32 ile
+│   ├── tar.rs       bir tar'ın içindeki loglar, açık tek bir akıştan sırayla
 │   └── testler.rs   gerçek araçların yazdığı dosyalar, kesilmiş ve bozulmuş halleri (testler/ornekler.rs)
 ├── okuyucu.rs       girdiyi satır satır okur; bir kaydı yeniden okumak için seyrek dizin
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
@@ -951,6 +954,7 @@ src/
 ├── logfmt.rs        anahtar=değer satırları
 ├── saatli.rs        yalnızca saat yazan loglar; günleri, dosyanın tarihinden
 ├── yigin_izi.rs     Java, Python ve .NET'in yığın izleri: istisnanın sınıfı ve uygulamadaki yeri
+├── yigin_izi/       Node.js, Ruby ve Go'nunkiler (node.rs, ruby.rs, go.rs)
 ├── syslog.rs        syslog satırları; yazmadıkları yıl, dosyanın tarihinden
 ├── json_blok.rs     birden çok satıra yayılmış JSON nesneleri
 ├── time_format.rs   --zaman-bicimi: PHP'nin date() dizgesiyle yazılmış zamanları okur

@@ -18,12 +18,15 @@ grows with the number of records.
   file, as with `--last`.
 - `key=value` lines (logfmt: logrus, slog, go-kit, Prometheus, Grafana, Loki) and the two-line records of
   `java.util.logging` are read without any option.
+- Go's standard `log` package is read without any option. It writes no level: a panic is CRITICAL, everything
+  else INFO.
 - Ruby's `Logger`, .NET's console logger (as text, with a `TimestampFormat`, and as JSON), cloud-init, and the
   `[System]` and `[Note]` lines of MySQL and MariaDB are read without any option.
-- The exceptions of Java, Python and .NET are read from the stack trace below a record, or from a JSON field
-  (`exc_info`, `exception`, `stack_trace`, `error.stack_trace`, `@x`): the class, and the innermost place that
+- The exceptions of Java, Python, .NET, Node.js, Ruby (also Rails) and Go are read from the stack trace below a
+  record, or from a JSON field (`exc_info`, `exception`, `stack_trace`, `error.stack_trace`, `@x`, `stack`,
+  `stacktrace`, and the `err` or `error` object of pino, bunyan and Datadog): the class, and the innermost place that
   belongs to the application. These records are now grouped by them like Laravel's, no longer by the message
-  alone. The class of an uncaught exception in PHP's error log is read too; its pattern is now
+  alone. Go does not write the type of an error; its class is `panic` or `error`. The class of an uncaught exception in PHP's error log is read too; its pattern is now
   `Fatal error: Uncaught connection lost`, with the class in the location.
 - PHP's and PHP-FPM's error logs, Apache's error log and text logs with a time and a level are read without
   any option: Logback, Log4j, Spring Boot, Tomcat, Python's `logging`, Gunicorn, Celery, loguru, Serilog, zap,
@@ -31,13 +34,14 @@ grows with the number of records.
   the level only fields such as `[main]`, a number or ` - name - ` are allowed, so a sentence that begins with
   a time is not a record. The message is the name of the module and the text; lines without a level, such as
   stack traces, belong to the record before them.
-- Compressed logs are read as they are: `veylog laravel-2026-10-24.log.gz`. gzip, xz, bzip2 and zstd files,
-  also from a pipe, and zip files are recognized by their first bytes and decompressed while reading, without a
+- Compressed logs are read as they are: `veylog laravel-2026-10-24.log.gz`. gzip, xz, bzip2, zstd and lz4 files,
+  also from a pipe, and zip and tar files are recognized by their first bytes and decompressed while reading, without a
   library and without writing the text of a file to the disk. The report is the same as that of the plain file.
   A damaged or cut off file is an error with exit code 1, not a report of what could be read. Before, such a
   file gave an empty report and a warning.
-- A zip with several files in it is read as if they were given one by one: `logs.zip/laravel-1.log` and so on,
-  in the order of their records. Directories and the files macOS adds are left out, and a `.gz` inside is
+- A zip or a tar (`.tar.gz`, `.tar.zst`...) with several files in it is read as if they were given one by one:
+  `logs.zip/laravel-1.log` and so on, in the order of their records. From a pipe the files of a tar are read as
+  one log. Directories and the files macOS adds are left out, and a `.gz` inside is
   decompressed too.
 - syslog is read without any option: the traditional format, rsyslog's with ISO 8601 times and RFC 5424.
   The traditional format does not write the year; it is found from the date of the file, or from now for

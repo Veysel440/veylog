@@ -149,7 +149,11 @@ bir iştir.
   kayar, kayıtların arası doğru kalır.
 - Java ve .NET'te hatanın yeri, kütüphaneleri paket adından tanıyan bir listeye dayanır: listede olmayan bir
   kütüphanenin içindeki hatalar uygulamanınki gibi görünür.
-- Ruby, Go ve Node'un yığın izleri okunmaz: o kayıtlar mesajlarına göre gruplanır.
+- Go hatanın türünü yazmaz: sınıfı `panic` ya da `error` görünür. Ruby'de yalnızca `backtrace` yazılmışsa (sınıfın
+  adı hiçbir satırda yoksa) iz okunmaz, kayıt mesajına göre gruplanır. Rails, paketlerin çerçevelerini zaten
+  loglamaz; hatanın uygulamadaki yeri oradan bilinir. Node'da derlenmiş (`dist/`, `webpack`) dosyaların
+  kaynaktaki yeri bulunmaz: `--enable-source-maps` ile yazdırın.
+- Go'nun `log` paketi seviye yazmaz: panikler dışında her kaydı, bir hata bile olsa INFO sayılır.
 - PHP'nin hata logunda saat dilimi `UTC` değilse adı (`Europe/Istanbul`) farka çevrilmez.
 - syslog'un geleneksel biçiminde yıl yazmaz, dosyanın tarihinden bulunur. Bir yıldan eski kayıtlar sonraki
   yıla kayar. Tarihi korunmadan kopyalanmış eski bir dosyada bütün yıllar yanlış olabilir; ay, gün, saat
@@ -162,8 +166,9 @@ bir iştir.
   okunur; sonuna eklenen alanlar (süre gibi) okunmaz.
 - Erişim logunda yolun içindeki adlar (`/urunler/kirmizi-ayakkabi`) maskelenmez: her ürün ayrı bir
   satır olabilir. Kısa ve harfli bir kimlik de (`/u/ab12cd`) öyledir.
-- Başka kütüphanelerin JSON kayıtlarında istisnanın sınıfı ve yığın izi okunmaz: kayıtlar mesajlarına
-  göre gruplanır. Alan adları tanınanlardan başkaysa satır kayıt sayılmaz; `--desen` yalnızca metin
+- Başka kütüphanelerin JSON kayıtlarında yığın izi yalnızca bilinen alanlardan okunur
+  ([liste](nasil-calisir.md#laravelin-yazmadığı-loglar)); yoksa kayıtlar mesajlarına göre gruplanır. Zamanın ve
+  mesajın alan adları tanınanlardan başkaysa satır kayıt sayılmaz; `--desen` yalnızca metin
   satırları içindir. Yarım kalmış bir satır bir önceki kaydın devamı sayılır.
 - Laravel'in kaydıyla başlayan bir dosyada sonradan gelen başka türden satırlar o kayıtların devam
   satırı sayılır (`cat laravel.log access.log | veylog -`): dosyaları ayrı ayrı verin.
@@ -222,11 +227,13 @@ bir iştir.
 - Birden çok dosyada (`veylog "laravel-*.log"`) desen yalnızca dosya adında olabilir, klasör adında
   olamaz. Dosyalar bütün olarak sıralanır: iki sunucunun aynı saatlerdeki logları kayıt kayıt iç içe
   geçirilmez.
-- 7z, rar ve lz4 dosyaları açılmaz (`lz4 -dc ... | veylog -`). `.tar.gz` açılır ama içindeki dosyalar ayrılmaz:
-  her birinin ilk kaydı tar'ın başlığıyla aynı satırda kaldığı için kaybolur; `tar -xzOf ... | veylog -` ile
-  verin. Parolalı bir zip, LZMA ya da Deflate64 ile yapılmış bir zip, zip'in içindeki zip, sözlükle
-  sıkıştırılmış bir `.zst` ve süzgeç kullanan bir `.xz` okunmaz. Sıkıştırılmış bir dosya canlı izlenemez, zip
-  borudan okunamaz.
+- 7z ve rar dosyaları açılmaz (`7z x -so ... | veylog -`). Parolalı bir zip, LZMA ya da Deflate64 ile yapılmış
+  bir zip, bir arşivin içindeki arşiv, delikli dosyası (`tar --sparse`) olan bir tar, sözlükle sıkıştırılmış bir
+  `.zst` ya da `.lz4`, lz4'ün eski biçimi (`lz4 -l`) ve süzgeç kullanan bir `.xz` okunmaz. Sıkıştırılmış bir
+  dosya canlı izlenemez, zip borudan okunamaz. Borudan gelen bir tar'ın içinde sıkıştırılmış dosya olamaz.
+- Sıkıştırılmış bir tar'da loglar kayıtlarının sırasının tersine duruyorsa arşiv her log için baştan açılır.
+  30 log ve 150 MB metinle rapor 3,2 saniye yerine 6 saniye sürdü; süre log sayısıyla daha da uzar. Çok
+  sayıda log varsa arşivi önce çıkarın.
 - Gizli veriler biçimlerinden ya da önlerindeki addan tanınır
   ([kurallar](nasil-calisir.md#gizli-veriler)); sıradan bir kelimeye benzeyen bir parola kalır.
   Tersine, `session_id = 4056` gibi zararsız bir değer de `<GIZLI>` olur.

@@ -51,24 +51,28 @@ gider: başlık, devam ya da yetim.
   uyarı yazılır.
 - Dosya adı yerine `-` verilirse log standart girdiden okunur:
   `ssh sunucu 'cat laravel.log' | veylog -`.
-- **Sıkıştırılmış dosya** (gzip, xz, bzip2, zstd ve zip) okunurken açılır (`src/acici.rs`, `src/acici/`);
+- **Sıkıştırılmış dosya** (gzip, xz, bzip2, zstd, lz4, zip ve tar) okunurken açılır (`src/acici.rs`, `src/acici/`);
   adına değil ilk baytlarına bakılır. Açılmış hali diske yazılmaz. Rapor düz dosyanınkiyle aynıdır.
   - Bellekte açılan verinin yalnızca sonu durur, dosya ne kadar büyürse büyüsün: sıkıştırma ne kadar geriye
     bakabiliyorsa o kadarı. gzip'te 32 KB, bzip2'de bir blok (900 KB), `xz`'nin varsayılanında 8 MB, `zstd`'nin
     varsayılanında 2 MB. En fazla 128 MB saklanır; daha çoğunu isteyen bir dosya (`zstd --ultra --long=31`) hata verir.
-  - Açılan verinin sağlaması (CRC, SHA-256, XXH64) ve boyu dosyada yazanla karşılaştırılır. Dosya bozuk ya da
+  - Açılan verinin sağlaması (CRC, SHA-256, XXH64, XXH32) ve boyu dosyada yazanla karşılaştırılır. Dosya bozuk ya da
     yarımsa rapor çıkmaz, çıkış kodu 1'dir: eksik bir log tam gibi gösterilmez. Sağlaması olmayan bir dosyada
-    (`zstd --no-check`, `xz --check=none`) bazı bozulmalar anlaşılamaz.
-  - **zip'in içindeki** her dosya ayrı bir logdur, tek tek verilmiş gibi: `loglar.zip/laravel-1.log`. Klasörler
-    ve macOS'un eklediği dosyalar (`__MACOSX/`, `.DS_Store`) atlanır.
-  - Açılan veri de sıkıştırılmışsa (zip'in içindeki bir `.gz`) o da açılır, en fazla üç kat.
+    (`zstd --no-check`, `xz --check=none`, `lz4 --no-frame-crc`) bazı bozulmalar anlaşılamaz.
+  - **zip'in ve tar'ın içindeki** her dosya ayrı bir logdur, tek tek verilmiş gibi: `loglar.zip/laravel-1.log`.
+    Klasörler, bağlantılar ve macOS'un eklediği dosyalar (`__MACOSX/`, `._*`, `.DS_Store`) atlanır.
+  - tar'ın dizini yoktur: içindekileri bulmak için arşiv önce bir kez baştan sona açılır (`src/acici/tar.rs`). Loglar
+    sonra tek bir açık akıştan sırayla okunur; arşivdeki sıraları kayıtlarının sırasıysa akış geriye dönmez.
+    Sıra tersse (`logrotate`: en yeni önce) sıkıştırılmış bir arşivde her log için baştan başlanır.
+  - Açılan veri de sıkıştırılmışsa (bir arşivin içindeki `.gz`) o da açılır, en fazla üç kat.
   - Ani artışların ve bazı kalıpların örnekleri için logun bir yeri yeniden okunur. Sıkıştırılmış bir
     dosyanın ortasına gidilemez; başa dönülüp oraya kadar yeniden açılır.
-  - gzip, xz, bzip2 ve zstd borudan da tanınır (`curl ... | veylog -`). Boru bir kez okunabildiği için `--son` ve `--ani-artis`
+  - gzip, xz, bzip2, zstd ve lz4 borudan da tanınır (`curl ... | veylog -`). Borudan gelen bir tar'ın içindeki
+    loglar arşivdeki sırayla art arda, tek bir log gibi okunur. Boru bir kez okunabildiği için `--son` ve `--ani-artis`
     düz bir borudaki gibi açılmış logu geçici bir dosyaya kopyalar. zip'in dizini sonunda olduğu için borudan okunamaz.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
   `--zaman-bicimi` ile tanıtılır ([log biçimleri](#log-biçimleri)). Satırlardan hiçbiri bir
-  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (7z, rar, lz4) ya da UTF-16 ile
+  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (7z, rar) ya da UTF-16 ile
   yazılmışsa (ilk baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
 - Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın mesajıdır
   ([PHP istisna metni](#php-istisna-metni)).
@@ -349,6 +353,10 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   - `java.util.logging` kaydı iki satıra yazar: zaman ve yer, altında seviye ve metin. İkisi birlikte bir
     kayıttır; ikinci satır beklenen gibi değilse ilki de kayıt sayılmaz.
   - .NET'in terminal biçimi metni alttaki satıra yazar: kaydın mesajı modülün adı ve o satırdır.
+  - Rails istisnaya boş bir satırla başlar: kaydın mesajı alttaki `Sınıf (mesaj):` satırından gelir. İsteğin
+    etiketleri (`[istek-no]`) orada atılır.
+  - Go'nun `log` paketi seviye yazmaz ama zamanı başka kütüphanelerin yazmadığı biçimdedir
+    (`2026/12/29 10:00:01 metin`). Kaydı INFO'dur, `http: panic serving` ve `panic:` CRITICAL.
 - **Yalnızca saat yazan loglar** (`src/saatli.rs`): `10:00:01.123 [main] ERROR ...`, `[10:00:01 ERR] ...`.
   Log önce bir kez taranır. Saat bir öncekinden bir saatten çok geriye gittiyse gün değişmiştir; daha küçük
   bir geri gidiş karışan satırlar ya da yaz saatinin bitişidir. Son kaydın günü, onu dosyanın son değiştiği
@@ -360,14 +368,18 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     yazıldıkları andan bulunur.
 - **`anahtar=değer` çiftleri** (`src/logfmt.rs`). Satır bir çiftle başlamalı, çiftlerden biri zaman, biri mesaj
   ya da seviye olmalıdır. Adlar JSON'dakilerle aynıdır. Tırnak içindeki kaçışlar (`\n`, `\u015f`) çözülür.
-- **Java, Python ve .NET istisnaları** (`src/yigin_izi.rs`). Kaydın altındaki yığın izinden, JSON'da
-  `exc_info`, `exception`, `stack_trace`, `error.stack_trace` ya da `@x` alanından okunur.
-  - Sınıf, logu yazdıran en dıştaki istisnanındır: Java ve .NET'te ilk satır, Python'da sonuncusu.
-  - Yer, uygulama kodundaki en içteki çerçevedir. Python'da `site-packages` ve standart kütüphane atlanır.
+- **Java, Python, .NET, Node.js, Ruby ve Go istisnaları** (`src/yigin_izi.rs`, `src/yigin_izi/`). Kaydın altındaki
+  yığın izinden, JSON'da `exc_info`, `exception`, `stack_trace`, `error.stack_trace`, `@x`, `stack` ya da
+  `stacktrace` alanından, yoksa `err`, `error` ya da `exception` nesnesinin sınıfından ve `stack`ından okunur.
+  - Sınıf, logu yazdıran en dıştaki istisnanındır: Java, .NET ve Node'da ilk satır, Python'da sonuncusu.
+    Ruby'de `mesaj (Sınıf)`, `Sınıf (mesaj):` ya da `Sınıf: mesaj` satırındadır; hiçbiri yoksa iz okunmaz.
+    Go hatanın türünü yazmaz: sınıfın yerinde `panic` ya da `error` durur.
+  - Yer, uygulama kodundaki en içteki çerçevedir. Python'da `site-packages` ve standart kütüphane atlanır,
+    Node'da `node_modules` ve `node:`, Ruby'de gem'ler, Go'da standart kütüphane ve indirilen modüller.
     Java ve .NET'te yollar yazmaz; yaygın kütüphaneler paket adlarından tanınır (`org.springframework.`,
     `Microsoft.`). Listede olmayan bir kütüphane uygulama sanılırsa yer onunkidir, ama hep aynıdır.
   - Derleyicinin ürettiği adlar sadeleştirilir: `lambda$al$3` → `lambda$al`, `<AlAsync>d__5.MoveNext` →
-    `AlAsync`. Yoksa bir satır eklenince aynı hata başka görünürdü.
+    `AlAsync`, `main.al.func1` → `main.al`. Yoksa bir satır eklenince aynı hata başka görünürdü.
 - **PHP'nin hata logu** ve PHP-FPM'inki. Fatal error ve Parse error CRITICAL, Recoverable fatal error ERROR,
   Warning WARNING, Notice, Deprecated ve Strict Standards NOTICE'tir. Türü mesajda kalır. `error_log()` ile yazılan metin,
   başında bir seviye yoksa INFO'dur. Saat dilimi adla yazıldığı için (`Europe/Istanbul`) yalnızca `UTC`

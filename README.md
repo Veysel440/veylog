@@ -139,9 +139,9 @@ in Turkish; the report around them is in English.
   lines and invalid UTF-8. The logs of nginx, Apache, PHP and PHP-FPM, syslog, and the text and JSON
   logs of Java, Python and other programs are read without any option; a different format can be given with `--pattern` and
   `--time-format`.
-- **Compressed logs.** `.gz`, `.xz`, `.zst`, `.bz2` and `.zip` files are read without extracting them to
-  the disk, and without a library. Each file in a `.zip` counts as a log of its own; plain and compressed
-  files can be mixed.
+- **Compressed logs.** `.gz`, `.xz`, `.zst`, `.bz2`, `.lz4`, `.zip` and `.tar` files are read without
+  extracting them to the disk, and without a library. Each file in a `.zip` or a `.tar.gz` counts as a log of
+  its own; plain and compressed files can be mixed.
 - **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
   records.
 - **Large logs.** A synthetic log of 100 GB is summarized in 12 to 18 minutes, depending on the processor, with 80 MB of memory
@@ -309,7 +309,7 @@ veylog --safe --format html storage/logs/laravel.log > report.html
 # Which errors were never seen before? The file remembers them between runs
 veylog --memory veylog-memory.json storage/logs/laravel.log
 
-# Compressed logs (.gz, .xz, .zst, .bz2) and a .zip with any number of logs are read as they are
+# Compressed logs (.gz, .xz, .zst, .bz2, .lz4) and archives of logs (.zip, .tar.gz...) are read as they are
 veylog storage/logs/laravel-2026-10-24.log.gz
 veylog logs-of-december.zip
 
@@ -512,7 +512,7 @@ The logs around the application need no option either
 | nginx and Apache access logs (`combined`, `common`) | The message is the method and the path without the query: `GET /orders/<NUM>`. The level comes from the status: 5xx is ERROR, 4xx WARNING, the rest INFO. Errors have a row for each status (`response: HTTP 500`). Client addresses, users and referrers are not read. |
 | nginx error log | The time, the level and the message up to `, client: ` |
 | PHP and PHP-FPM error logs, Apache error log | The kind of the error and its message: `Warning: Undefined variable $a in <PATH> on line <NUM>`. Fatal and parse errors are CRITICAL, deprecations NOTICE. What the application writes with `error_log()` is INFO unless it starts with a level. Clients and referrers are not read. |
-| Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, the console logger), Go (zap, slog), Ruby (`Logger`), PostgreSQL, MySQL, MariaDB, Supervisor, cloud-init... | The level, the name of the module and the message: `shop.payment: connection lost`. Java's `java.util.logging`, which writes a record on two lines, is read too. The class of the exception and its place in the application come from the stack trace (Java, Python, .NET). Only fields like `[main]`, a number or ` - name - ` may stand between the time and the level. Lines without a level, such as stack traces, belong to the record before them. |
+| Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, the console logger), Go (zap, slog, `log`), Ruby (`Logger`, Rails), PostgreSQL, MySQL, MariaDB, Supervisor, cloud-init... | The level, the name of the module and the message: `shop.payment: connection lost`. Java's `java.util.logging`, which writes a record on two lines, is read too. The class of the exception and its place in the application come from the stack trace (Java, Python, .NET, Node.js, Ruby, Go). Only fields like `[main]`, a number or ` - name - ` may stand between the time and the level. Lines without a level, such as stack traces, belong to the record before them. |
 | The same logs with a time of day only: Logback's default (`10:00:01.123 [main] ERROR ...`), Serilog's console (`[10:00:01 ERR] ...`) | The dates are counted back from when the file was last changed; a note on standard error says so. A silence longer than 23 hours cannot be seen in such a log. |
 | `key=value` lines, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | A time (`time`, `ts`, `t`...), the message (`msg`, `message`, otherwise `err`; without them the other pairs) and the level (`level`, `lvl`...). |
 | syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424) | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`<34>`, `error:`), otherwise INFO. |
@@ -959,11 +959,13 @@ src/
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── girdiler.rs      several files: * and ? in names, the order of the files
 ├── acici.rs         reads gzip and zip files: DEFLATE without a library, checked with CRC-32
-├── acici/           the other compressions, without a library either
+├── acici/           the other compressions and tar, without a library either
 │   ├── ortak.rs     what they share: the input, the window of past output, seeking
 │   ├── xz.rs        .xz: LZMA2, with CRC-32, CRC-64 and SHA-256
 │   ├── bzip2.rs     .bz2: Huffman codes and the Burrows–Wheeler transform
 │   ├── zstd.rs      .zst: FSE and Huffman codes, with XXH64
+│   ├── lz4.rs       .lz4: the frame format, with XXH32
+│   ├── tar.rs       the logs in a tar, read one after the other from a single open stream
 │   └── testler.rs   files written by the real tools, cut and damaged ones (testler/ornekler.rs)
 ├── okuyucu.rs       reads the input line by line; sparse index for re-reading a record
 ├── izle.rs          --watch: splits appended bytes into lines, detects rotation, redraws the report
@@ -984,6 +986,7 @@ src/
 ├── logfmt.rs        key=value lines
 ├── saatli.rs        logs with a time of day only; their dates, from the date of the file
 ├── yigin_izi.rs     stack traces of Java, Python and .NET: the class and the place in the application
+├── yigin_izi/       those of Node.js, Ruby and Go (node.rs, ruby.rs, go.rs)
 ├── syslog.rs        syslog lines; the year they do not write, from the date of the file
 ├── json_blok.rs     JSON objects written over several lines
 ├── time_format.rs   --time-format: reads times written with a PHP date() format
