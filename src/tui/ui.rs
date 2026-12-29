@@ -666,6 +666,10 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         level_style(row.seviye),
     );
     match &row.parmak_izi {
+        Some(fingerprint) if fingerprint.yanit().is_some() => {
+            let label = lang::pick("Yanıt", "Response");
+            field(label, &fingerprint.tam_sinif_metni(), BOLD);
+        }
         Some(fingerprint) => {
             field(exception, &gorunur(&fingerprint.tam_sinif_metni()), BOLD);
             match fingerprint.konum() {

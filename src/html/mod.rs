@@ -889,8 +889,11 @@ fn write_cells(
     )?;
     let fingerprint = row.parmak_izi.as_ref();
     let file = fingerprint.and_then(shown_file);
+    let response = fingerprint.and_then(ParmakIzi::yanit);
     let no_place = if !row.taniklar.is_empty() {
         pick("birbirinden farklı hatalar", "different errors")
+    } else if response.is_some() {
+        pick("sunucunun yanıtı", "the server's response")
     } else if fingerprint.is_some() {
         pick(
             "uygulama kodunda bulunamadı",
@@ -903,14 +906,19 @@ fn write_cells(
         write!(
             cikti,
             "<dt>{}</dt><dd class=\"find\">{}</dd>",
-            text(pick("İstisna", "Exception")),
+            text(match response {
+                Some(_) => pick("Yanıt", "Response"),
+                None => pick("İstisna", "Exception"),
+            }),
             breakable(&fingerprint.tam_sinif_metni())
         )?;
     }
-    write!(cikti, "<dt>{}</dt>", text(pick("Dosya", "File")))?;
-    match &file {
-        Some(file) => write!(cikti, "<dd class=\"find\">{}</dd>", breakable(file))?,
-        None => write!(cikti, "<dd>{}</dd>", text(no_place))?,
+    if response.is_none() {
+        write!(cikti, "<dt>{}</dt>", text(pick("Dosya", "File")))?;
+        match &file {
+            Some(file) => write!(cikti, "<dd class=\"find\">{}</dd>", breakable(file))?,
+            None => write!(cikti, "<dd>{}</dd>", text(no_place))?,
+        }
     }
     if let Some(function) = fingerprint.and_then(ParmakIzi::metot) {
         write!(

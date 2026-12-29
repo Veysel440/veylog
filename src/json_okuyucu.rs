@@ -113,6 +113,35 @@ const KAYIT_ALANLARI: &[(&str, Secim)] = &[
     ("context", Secim::Alanlar(&[("exception", Secim::Hepsi)])),
 ];
 
+/// `kayit_oku` gibi, başka kütüphanelerin yazdığı bir kayıt için (`genel_log`).
+pub fn genel_oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
+    tamamini_oku(metin, Secim::Alanlar(GENEL_ALANLAR)).map(|deger| deger.unwrap_or(Deger::Yok))
+}
+
+/// `genel_log`un baktığı alanlar.
+const GENEL_ALANLAR: &[(&str, Secim)] = &[
+    ("time", Secim::Hepsi),
+    ("timestamp", Secim::Hepsi),
+    ("@timestamp", Secim::Hepsi),
+    ("ts", Secim::Hepsi),
+    ("datetime", Secim::Hepsi),
+    ("asctime", Secim::Hepsi),
+    ("@t", Secim::Hepsi),
+    ("message", Secim::Hepsi),
+    ("msg", Secim::Hepsi),
+    ("event", Secim::Hepsi),
+    ("@m", Secim::Hepsi),
+    ("@mt", Secim::Hepsi),
+    ("level", Secim::Hepsi),
+    ("severity", Secim::Hepsi),
+    ("levelname", Secim::Hepsi),
+    ("level_name", Secim::Hepsi),
+    ("log.level", Secim::Hepsi),
+    ("lvl", Secim::Hepsi),
+    ("@l", Secim::Hepsi),
+    ("log", Secim::Alanlar(&[("level", Secim::Hepsi)])),
+];
+
 /// Bozuk bir Monolog satırının (yarım yazılmış ya da başka bir satırla karışmış) bozulduğu yere
 /// kadar okunabilen seviye alanları: `level_name` ve `level`. Bir alan ancak ardından `,` ya da
 /// `}` geliyorsa okunmuş sayılır: satırın sonundaki `"level":40`, 400'ün yarısı olabilir. Satır

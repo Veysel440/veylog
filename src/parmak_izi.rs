@@ -393,6 +393,12 @@ impl ParmakIzi {
         self.konum.as_ref().map(ToString::to_string)
     }
 
+    /// Kayıt bir erişim logundan bir hataysa sunucunun yanıtı: `HTTP 500`. Kaydın bir istisnası
+    /// ve kodda bir yeri yoktur.
+    pub fn yanit(&self) -> Option<&str> {
+        yanit_mi(&self.sinif).then_some(&self.sinif)
+    }
+
     /// İstisnanın kodu bir HTTP hatasıysa o.
     pub fn http_durumu(&self) -> Option<u16> {
         self.http_durumu
@@ -457,7 +463,12 @@ impl Adsizlastirici {
     /// Parmak izinin numaralı hali. Bir ad ilk kez görülüyorsa sıradaki numarayı alır. Fonksiyon
     /// ve satır yazılmaz: numara zaten ikisini de belirtir.
     pub fn uygula(&mut self, iz: &ParmakIzi) -> ParmakIzi {
-        let sinif = if safe::is_common_class(&iz.sinif) {
+        let sinif = if yanit_mi(&iz.sinif) {
+            // Durum, istisnalarınki gibi, logun bir değeridir. İlk basamağı ise kaydın seviyesinden
+            // bellidir (5xx ERROR, 4xx WARNING): onu yazmak rapora yeni bir şey katmaz
+            let basamaklar = HTTP_SINIFI.len() + 2;
+            format!("{}xx", &iz.sinif[..basamaklar])
+        } else if safe::is_common_class(&iz.sinif) {
             iz.sinif.clone()
         } else {
             let siradaki = self.siniflar.len() + 1;
@@ -489,6 +500,9 @@ impl Adsizlastirici {
 /// Raporda gösterilen hali: `app/Services/SepetHesaplayici.php:88, toplam() (ErrorException)`
 impl fmt::Display for ParmakIzi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(yanit) = self.yanit() {
+            return f.write_str(yanit);
+        }
         match &self.konum {
             Some(konum) => write!(f, "{konum} ({})", self.sinif_metni()),
             None => write!(
@@ -516,6 +530,16 @@ pub struct Istisna<'k> {
     http_durumu: Option<u16>,
 }
 
+/// Erişim logundaki bir hatanın sınıfı durumuyla birliktedir: `HTTP 500`. Durum böylece hafızada
+/// da kimliğin parçasıdır. Bir PHP sınıfının adında boşluk olamaz, karışmazlar.
+const HTTP_SINIFI: &str = "HTTP";
+
+fn yanit_mi(sinif: &str) -> bool {
+    sinif
+        .strip_prefix(HTTP_SINIFI)
+        .is_some_and(|kalan| kalan.starts_with(' '))
+}
+
 impl<'k> Istisna<'k> {
     pub fn sinif(&self) -> &str {
         &self.sinif
@@ -524,6 +548,14 @@ impl<'k> Istisna<'k> {
     /// Kayıtta bir istisna yoksa None. Sırayla: JSON bağlamındaki istisna, metin biçimindeki
     /// bağlamın istisnası, PHP'nin istisna metni.
     pub fn kayittan(kayit: &'k Kayit<'_>) -> Option<Istisna<'k>> {
+        if let Some(durum) = kayit.hata_durumu() {
+            return Some(Istisna {
+                sinif: Cow::Owned(format!("{HTTP_SINIFI} {durum}")),
+                adaylar: Vec::new(),
+                sablon: None,
+                http_durumu: None,
+            });
+        }
         match kayit.json_istisna() {
             Some(istisna) => Self::json_istisnasindan(istisna),
             None => {

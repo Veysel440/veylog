@@ -1591,12 +1591,15 @@ fn satir_yaz(
         }
     }
     // Kayıtlar bir istisnadan geliyorsa nerede oluştuğunu göster. Dosya yolu kısaltılmaz:
-    // terminalde tıklanıp doğrudan açılabilsin.
+    // terminalde tıklanıp doğrudan açılabilsin. Erişim logunda sunucunun yanıtı gösterilir.
     if let Some(parmak_izi) = &satir.parmak_izi {
+        let etiket = match parmak_izi.yanit() {
+            Some(_) => lang::pick("yanıt: ", "response: "),
+            None => lang::pick("konum: ", "location: "),
+        };
         writeln!(
             cikti,
-            "{girinti}{}{}",
-            lang::pick("konum: ", "location: "),
+            "{girinti}{etiket}{}",
             gorunur(&parmak_izi.to_string())
         )?;
     }

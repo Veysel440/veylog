@@ -268,6 +268,45 @@ raporu baştan sona aynıdır; JSON'un raporunda yalnızca devam satırı sayıs
 satırdır) ve saat dilimi satırı farklıdır, kalıp tablosu aynıdır. 500 MB'lık sentetik log,
 Laravel'in biçimini tarif eden bir desenle okununca da varsayılanla aynı raporu verir.
 
+### Laravel'in yazmadığı loglar
+
+Uygulamanın önündeki sunucunun ve çevresindeki programların logları da çoğu zaman aynı yerdedir.
+Bunların en yaygın üç türü seçeneksiz okunur (`src/genel_log.rs`):
+
+```text
+203.0.113.7 - - [29/Dec/2026:10:00:01 +0300] "GET /siparis/15?a=1 HTTP/1.1" 500 12 "-" "Mozilla/5.0"
+2026/12/29 10:00:01 [error] 12#12: *5 connect() failed (111: Connection refused), client: 203.0.113.7
+{"time":"2026-12-29T10:00:01Z","level":"error","msg":"odeme reddedildi"}
+```
+
+- **Erişim logunda** (nginx'in `combined`'ı, Apache'nin `common`, `combined` ve `vhost_combined`'ı)
+  seviye yazmaz; sunucunun yanıtından çıkarılır: 5xx ERROR, 4xx WARNING, gerisi INFO. Mesaj yöntem
+  ve yoldur. Yolun `?`'den sonrası okunmaz: her istekte başkadır ve jeton, e-posta taşır. İstemcinin
+  adresi, kullanıcı, `Referer` ve tarayıcı da okunmaz, hiçbir rapora girmez. Boş ya da HTTP olmayan
+  bir istek (ör. 80. kapıya gelen TLS) `invalid request` olur.
+- Yanıt 400 ve üstüyse `HTTP 500` gibi durumu, istisnanın sınıfı gibi, kaydın kimliğine katılır. Aynı
+  yolun 404'leri ve 500'leri böylece ayrı satırlardır; `--hafiza` da ikisini ayrı hatırlar. Güvenli
+  raporda yalnızca ilk basamağı yazılır (`HTTP 5xx`): o zaten seviyeden bellidir.
+- **nginx'in hata logunda** mesaj `, client: `'a kadardır; ondan sonrası isteğin bilgileridir.
+- **JSON satırlarında** bir zaman ve bir mesaj alanı aranır; ikisi de yoksa satır kayıt değildir.
+  Alanlar şu sırayla denenir:
+
+  | Alan | Adları |
+  |---|---|
+  | zaman | `time`, `timestamp`, `@timestamp`, `ts`, `datetime`, `asctime`, `@t` |
+  | mesaj | `message`, `msg`, `event`, `@m`, `@mt` |
+  | seviye | `level`, `severity`, `levelname`, `level_name`, `log.level`, `lvl`, `@l`, `log` içindeki `level` |
+
+  Zaman ISO 8601 ya da 1970'ten bu yana geçen süredir; saniye mi, milisaniye, mikrosaniye ya da
+  nanosaniye mi olduğu büyüklüğünden anlaşılır. Seviye bir ad, Monolog'un sayısı ya da pino ve
+  bunyan'ınkidir (10 … 60). Seviyesi yazmayan kayıt INFO'dur (Serilog olağan seviyeyi yazmaz).
+  Yazılı olup da tanınmayan da INFO sayılır, ama kaç tane olduğu bir uyarıyla söylenir.
+
+**Yanlış tanıma.** Bu satırlar bir Laravel kaydının içinde de geçebilir: bir komutun çıktısı, bir
+isteğin gövdesi. Bu yüzden yalnızca Laravel'in hiçbir kaydı okunmamışken denenirler; ilk Laravel
+kaydından sonra dosyada bir daha bakılmaz ve böyle bir satır o kaydın metnidir. `--desen`
+verildiyse de bakılmaz: kullanıcı biçimi söylemiştir.
+
 ## Maskeleme
 
 Değişken kısımlar düzenli ifadelerle şu sırayla yer tutuculara çevrilir: URL, dosya yolu,

@@ -120,6 +120,8 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   fonksiyonu bilinmeyen JSON kayıtları) `method` `null`'dır. İstisnanın uygulama kodunda yeri
   bulunamadıysa `file`, `line` ve `method` `null`'dır. View hatalarında `file` şablondur;
   `line` ve `method` `null`'dır.
+- `response` yalnızca bir erişim logundaki hatalarda vardır: sunucunun yanıtı, `HTTP 500` (güvenli
+  raporda `HTTP 5xx`). O satırlarda `exception` `null`'dır.
 - `location`: konumun neyle belirlendiği (`--konum`): `method` ya da `line`. `sort`:
   tablonun sırası (`--siralama`): `severity`, `count` ya da `newest`.
 - `levels` yalnızca logda geçen seviyeleri, en önemlisi başta olacak şekilde içerir.

@@ -1047,6 +1047,7 @@ impl<'a> Izleyici<'a> {
             self.uyari(crate::taninmayan_seviye_uyarisi(
                 self.gosterilen_yol,
                 sayilar.taninmayan_seviye,
+                self.depo.satir_bicimi().desenli(),
             ));
         }
     }
@@ -1594,6 +1595,35 @@ mod testler {
         izleyici.isle(satir.as_bytes());
         sus(&mut izleyici, 150);
         assert_eq!(izleyici.kayit_sayisi(), 4);
+    }
+
+    /// Laravel'in yazmadığı bir logda satır nerede bölünürse bölünsün tek kayıttır: baştaki yarısı
+    /// da bir kayıt gibi okunabilir (`... 500 1`).
+    #[test]
+    fn genel_logun_satiri_her_baytindan_bolunebilir() {
+        let secenekler = secenekler(&["--izle", "--aralik", "100ms", "deneme.log"]);
+        let yazilan = Yazilan::default();
+        for satir in [
+            r#"203.0.113.7 - - [24/Oct/2026:10:00:05 +0300] "GET /ş HTTP/1.1" 500 12 "-" "-""#,
+            r#"{"time":"2026-10-24T10:00:05Z","level":"error","msg":"ş"}"#,
+        ] {
+            for yer in 1..satir.len() {
+                let mut izleyici = izleyici(&secenekler, &yazilan);
+                izleyici.isle(format!("{satir}\n").as_bytes());
+                izleyici.isle(&satir.as_bytes()[..yer]);
+                izleyici.son_veri = Instant::now() - Duration::from_millis(150);
+                izleyici.sessizligi_denetle();
+                izleyici.isle(&satir.as_bytes()[yer..]);
+                izleyici.isle(b"\n");
+                izleyici.bitir();
+                let sayilar = izleyici.toplayici.sayilar();
+                assert_eq!(
+                    (sayilar.satir, sayilar.kayit, sayilar.devam),
+                    (2, 2, 0),
+                    "{yer}: {satir}"
+                );
+            }
+        }
     }
 
     /// Satır hangi baytından bölünürse bölünsün, arada sessizlik de olsa, sonuç satırın bir
