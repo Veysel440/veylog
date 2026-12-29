@@ -331,20 +331,36 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
 - Yanıt 400 ve üstüyse `HTTP 500` gibi durumu, istisnanın sınıfı gibi, kaydın kimliğine katılır. Aynı
   yolun 404'leri ve 500'leri böylece ayrı satırlardır; `--hafiza` da ikisini ayrı hatırlar. Güvenli
   raporda yalnızca ilk basamağı yazılır (`HTTP 5xx`): o zaten seviyeden bellidir.
+- **Öteki sunucuların istekleri** (`src/istek_logu.rs`) erişim loguyla aynı kuralla okunur; vekillerin yazdığı
+  tam adresten yalnızca yol kalır. Satırda alanların adı yazmaz, her biri yerinden ve türünden tanınır:
+
+  | Program | Durumun yeri |
+  |---|---|
+  | IIS | yoldan sonra, ardında iki sayı daha olan ilk durum (`500 0 0`); zaman UTC'dir |
+  | HAProxy | syslog satırında, süreç bilgisinden sonraki dördüncü alan |
+  | Squid | `TCP_MISS/500`; istemci yanıtı beklemediyse (`000`) INFO |
+  | AWS yük dengeleyicisi | istekten önceki yedinci alan |
+  | PHP, Django, Flask'ın sunucuları | `[500]: GET /a`, `"GET /a HTTP/1.1" 500` |
+
 - **nginx'in hata logunda** mesaj `, client: `'a kadardır; ondan sonrası isteğin bilgileridir.
 - **JSON satırlarında** bir zaman ve bir mesaj alanı aranır; ikisi de yoksa satır kayıt değildir.
   Alanlar şu sırayla denenir:
 
   | Alan | Adları |
   |---|---|
-  | zaman | `time`, `timestamp`, `@timestamp`, `ts`, `datetime`, `asctime`, `@t` |
-  | mesaj | `message`, `msg`, `event`, `@m`, `@mt` |
-  | seviye | `level`, `severity`, `levelname`, `level_name`, `log.level`, `lvl`, `@l`, `log` içindeki `level` |
+  | zaman | `time`, `timestamp`, `@timestamp`, `ts`, `datetime`, `asctime`, `@t`, `Timestamp`, `time_iso8601`, `time_local`, `__REALTIME_TIMESTAMP` |
+  | mesaj | `message`, `msg`, `event`, `@m`, `@mt`, `MESSAGE`, `short_message`, `Body`, `textPayload`, `jsonPayload` içindeki `message` |
+  | seviye | `level`, `severity`, `levelname`, `level_name`, `log.level`, `lvl`, `@l`, `SeverityText`, `log` içindeki `level` |
 
   Zaman ISO 8601 ya da 1970'ten bu yana geçen süredir; saniye mi, milisaniye, mikrosaniye ya da
   nanosaniye mi olduğu büyüklüğünden anlaşılır. Seviye bir ad, Monolog'un sayısı ya da pino ve
   bunyan'ınkidir (10 … 60). Seviyesi yazmayan kayıt INFO'dur (Serilog olağan seviyeyi yazmaz).
   Yazılı olup da tanınmayan da INFO sayılır, ama kaç tane olduğu bir uyarıyla söylenir.
+
+  systemd'nin `PRIORITY`si ve GELF'in `level`ı syslog'un derecesidir (3 ERROR'dur). MongoDB'nin kayıtları
+  `t`, `s`, `c` ve `msg` alanlarından okunur. Mesajı olmayan, ya da mesajı her istekte aynı olan
+  (`handled request`) bir kayıtta yöntem, yol ve durum varsa kayıt bir istektir: Caddy, Traefik ve
+  nginx'in JSON `log_format`ı.
 
 - **Satırlara yayılmış JSON.** Nesne birden çok satıra yazılmışsa (girintili) ya da nesneler bir dizinin
   içindeyse de okunur (`src/json_blok.rs`). Satırlar nesne kapanana kadar biriktirilir; metinler atlanıp
@@ -361,6 +377,8 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   payıdır. Dosya 3 Ocak 2027'de yazıldıysa `Jan  2` 2027'dir, `Dec 30` 2026. Sonuç dosyanın son bir yılındaki
   her kayıt için kesindir: aynı günün bir yıl sonrası sınırı aşar. Önceki satırlara bakılmadığı için logun
   ortasından okumak da aynı yılı verir.
+- **klog ve logcat** (`src/yilsiz.rs`) da yılı yazmaz; aynı kuralla bulunur. Mesaj kaynak dosyanın ya da
+  etiketin adıyla başlar, satır numarası okunmaz.
 - **Zamanı ve seviyesi yazan metin logları** (`src/metin_logu.rs`). Java, Python, .NET ve Go
   kütüphanelerinin satır düzeni ayarlanabilir, bu yüzden biçimler tek tek sayılmaz. Ortak olan kural
   şudur: satır tarihli bir zamanla başlar; seviyeye kadar yalnızca köşeli parantezli bir alan (`[main]`),

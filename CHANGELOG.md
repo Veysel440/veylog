@@ -16,6 +16,11 @@ grows with the number of records.
   `docker logs -t`, `docker compose logs` and `kubectl logs --prefix`. Lines that the runtime has split are put
   together again. Where a program writes a level but no time, as Python, .NET and Node.js do by default, the time
   of the container's log is used. With `--pattern` the lines are left as they are: the pattern describes them.
+- Requests are read from more servers: IIS, Caddy, Traefik and nginx as JSON, HAProxy, Squid, the load balancers
+  of AWS, and the development servers of PHP, Django and Python.
+- More programs are read without any option: klog and `logcat` (their year is found as for syslog), Redis,
+  ClickHouse, SQL Server, Django's recommended format, CodeIgniter, PM2 with `--time`, AWS Lambda, Rust's
+  `env_logger`, and the JSON of systemd (`journalctl -o json`), MongoDB, GELF, OpenTelemetry and Google Cloud.
 - UTF-16 files (PowerShell's `>`) and colored logs are read. Before, a UTF-16 file only got a warning.
 - Logs that only write a time of day are read without any option: Logback's default and Serilog's console.
   Their dates are counted back from when the file was last changed, and a note on standard error says so. The

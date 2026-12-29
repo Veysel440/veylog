@@ -441,6 +441,63 @@ class Denetim:
         iste(rapor["orphan_lines"] == 0 and rapor["records"] > satir * 0.9,
              f"{rapor['records']} / {satir} kayıt, {rapor['orphan_lines']} sahipsiz")
 
+    def journal_json(self):
+        """systemd's journal: the same records as syslog lines and as JSON, with their levels."""
+        birim = ["sudo", "journalctl", "--no-pager", "-q", "-n", "2000"]
+        ham = self.calistir(*birim, "-o", "json").stdout
+        satirlar = [json.loads(s) for s in ham.splitlines()]
+        satirlar = [s for s in satirlar if isinstance(s.get("MESSAGE"), str) and s["MESSAGE"]]
+        log = self.yaz("journal.json", "".join(json.dumps(s) + "\n" for s in satirlar))
+        rapor = self.rapor(log)
+        iste(len(satirlar) > 100 and rapor["records"] == len(satirlar),
+             f"{rapor['records']} / {len(satirlar)} kayıt")
+        adlar = ["EMERGENCY", "ALERT", "CRITICAL", "ERROR", "WARNING", "NOTICE", "INFO", "DEBUG"]
+        beklenen = {}
+        for satir in satirlar:
+            ad = adlar[int(satir.get("PRIORITY", 6))]
+            beklenen[ad] = beklenen.get(ad, 0) + 1
+        iste(rapor["levels"] == beklenen, f"seviyeler {rapor['levels']}, beklenen {beklenen}")
+
+    def kubectl_klog(self):
+        """klog, the library of the components of Kubernetes."""
+        hata = self.calistir("kubectl", "--server=http://127.0.0.1:9", "-v=9", "get", "pods",
+                             dogrula=False).stderr
+        satirlar = [s for s in hata.splitlines() if re.match(r"[IWEF]\d{4} \d\d:", s)]
+        rapor = self.rapor(self.yaz("klog.log", hata))
+        iste(len(satirlar) > 3 and rapor["records"] == len(satirlar),
+             f"{rapor['records']} / {len(satirlar)} kayıt")
+        sayi = sum(s[0] == "E" for s in satirlar)
+        iste(rapor["levels"].get("ERROR", 0) == sayi, f"hatalar {rapor['levels']} / {sayi}")
+        iste(rapor["time_range"]["last"][:4] == time.strftime("%Y"), "yıl")
+
+    def gelistirme_sunuculari(self):
+        """The servers that come with PHP and Python."""
+        self.yaz("gel/index.php", "<?php echo 'a';")
+        self.yaz("gel/hata.php", "<?php throw new RuntimeException('patladi');")
+        for ad, komut, yollar in (
+                ("php", ["php", "-d", "display_errors=0", "-d", "log_errors=1", "-S", "127.0.0.1:8191"],
+                 {"/index.php": 200, "/hata.php": 500}),
+                ("python", ["python3", "-m", "http.server", "8192", "--bind", "127.0.0.1"],
+                 {"/index.php": 200, "/yok": 404})):
+            kapi = 8191 if ad == "php" else 8192
+            with open(self.yol(f"{ad}-sunucu.log"), "w") as log:
+                sunucu = subprocess.Popen(komut, cwd=self.yol("gel"), stdout=log, stderr=log)
+                time.sleep(2)
+                for yol in yollar:
+                    for _ in range(4):
+                        self.calistir("curl", "-s", "-o", "/dev/null", f"http://127.0.0.1:{kapi}{yol}?a=1")
+                sunucu.terminate()
+                sunucu.wait(20)
+            satirlar = self.rapor(self.yol(f"{ad}-sunucu.log"))["patterns"]["rows"]
+            gruplar = {s["pattern"]: (s["level"], s["count"]) for s in satirlar}
+            if ad == "php":
+                siniflar = [s["count"] for s in satirlar
+                            if (s["exception"] or {}).get("class") == "RuntimeException"]
+                iste(siniflar == [4], f"php istisnası {siniflar}")
+            for yol, durum in yollar.items():
+                seviye = {200: "INFO", 404: "WARNING", 500: "ERROR"}[durum]
+                iste(gruplar.get(f"GET {yol}") == (seviye, 4), f"{ad} {yol}: {gruplar.get(f'GET {yol}')}")
+
     def docker_gunlugu(self):
         log = self.yaz("docker.log", self.calistir(
             "sudo", "journalctl", "-u", "docker", "-o", "cat", "--no-pager", "-q").stdout)
@@ -642,7 +699,8 @@ class Denetim:
         """(name, reason or None) of each check."""
         for ad in ("java_util_logging", "python_logging", "php_hata_logu", "go_slog", "go_panik",
                    "ruby_logger", "ruby_istisnasi", "node_hatalari", "dotnet_konsolu", "nginx", "apache", "postgresql", "mysql", "syslog",
-                   "docker_gunlugu", "kapsayicilar", "cloud_init", "sikistirma", "zip_dosyalari",
+                   "docker_gunlugu", "kapsayicilar", "cloud_init", "journal_json",
+                   "kubectl_klog", "gelistirme_sunuculari", "sikistirma", "zip_dosyalari",
                    "tar_dosyalari"):
             try:
                 getattr(self, ad)()

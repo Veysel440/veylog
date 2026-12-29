@@ -28,7 +28,8 @@
 use std::borrow::Cow;
 
 use crate::datetime::{self, DateTime};
-use crate::genel_log::GenelKayit;
+use crate::genel_log::{GenelKayit, istek_kaydi};
+use crate::istek_logu;
 use crate::kayit::Seviye;
 
 /// Satır bir syslog kaydıysa kayıt. `tarih`: log en geç ne zaman yazıldı; bilinmiyorsa yılı
@@ -85,6 +86,11 @@ fn kayit<'a>(
     metin: &'a str,
 ) -> Option<GenelKayit<'a>> {
     let metin = metin.trim();
+    if program == "haproxy"
+        && let Some((istek, durum)) = istek_logu::haproxy(metin)
+    {
+        return Some(istek_kaydi(zaman, istek, durum));
+    }
     let mesaj = match (program, metin) {
         ("", "") => return None,
         ("", metin) => Cow::Borrowed(metin),
@@ -151,7 +157,12 @@ fn oncelik_seviyesi(sayi: &str) -> Option<Seviye> {
         return None;
     }
     let sayi: u16 = sayi.parse().ok().filter(|&sayi| sayi <= 191)?;
-    Some(match sayi % 8 {
+    onem_seviyesi(sayi % 8)
+}
+
+/// syslog'un önem dereceleri; systemd ve GELF de böyle yazar.
+pub fn onem_seviyesi(onem: u16) -> Option<Seviye> {
+    Some(match onem {
         0 => Seviye::Emergency,
         1 => Seviye::Alert,
         2 => Seviye::Critical,
@@ -159,7 +170,8 @@ fn oncelik_seviyesi(sayi: &str) -> Option<Seviye> {
         4 => Seviye::Warning,
         5 => Seviye::Notice,
         6 => Seviye::Info,
-        _ => Seviye::Debug,
+        7 => Seviye::Debug,
+        _ => return None,
     })
 }
 
@@ -215,9 +227,8 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
         .map(|&(_, seviye)| seviye)
 }
 
-/// `Dec 29 10:00:01` ya da `Dec  9 10:00:01`: yılıyla birlikte. Modülün başındaki gibi: sonucu
-/// `tarih`ten en fazla bir gün sonraya koyan en büyük yıl. 29 Şubat her yıl yoktur; artık yıllar
-/// en çok sekiz yılda bir gelir.
+/// `Dec 29 10:00:01` ya da `Dec  9 10:00:01`: yılıyla birlikte, modülün başındaki gibi. 29 Şubat
+/// her yıl yoktur; artık yıllar en çok sekiz yılda bir gelir.
 fn yili_bul(metin: &str, tarih: DateTime) -> Option<DateTime> {
     let baytlar = metin.as_bytes();
     if baytlar.len() != 15
@@ -238,6 +249,16 @@ fn yili_bul(metin: &str, tarih: DateTime) -> Option<DateTime> {
         _ => iki(4)?,
     };
     let (saat, dakika, saniye) = (iki(7)?, iki(10)?, iki(13)?);
+    en_yeni_yil(ay, gun, [saat, dakika, saniye], tarih)
+}
+
+/// Yılı yazmayan bir an: `tarih`ten en fazla bir gün sonraya koyan en büyük yılla.
+pub fn en_yeni_yil(
+    ay: u16,
+    gun: u16,
+    [saat, dakika, saniye]: [u16; 3],
+    tarih: DateTime,
+) -> Option<DateTime> {
     let sinir = DateTime::from_epoch_seconds(tarih.epoch_seconds() + 86_400);
     (0..=8)
         .filter_map(|geri| sinir.year().checked_sub(geri))
