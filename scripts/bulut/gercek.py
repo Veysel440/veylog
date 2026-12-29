@@ -456,16 +456,18 @@ class Denetim:
         self.yaz("kap/yaz.go", KAPSAYICI)
         satirlar = []
         for no in range(400):
-            uzun = "ş" * 30_000 if no % 100 == 7 else "kısa"
+            uzun = "s" * 60_000 if no % 100 == 7 else "kısa"
             satirlar.append(f'[2026-12-29 10:{no // 60:02}:{no % 60:02}] production.ERROR: Sipariş {no} "a\\b" {uzun}')
             satirlar += ["[stacktrace]", "#0 /srv/app/Odeme.php(42): al()", ""]
         laravel = self.yaz("kap/laravel.log", "\n".join(satirlar) + "\n")
         betik = self.yaz("kap/varsayilan.py", PYTHON.replace("filename=sys.argv[1], ", "").replace(
             ", format=sys.argv[2]", ""))
+        # Docker splits long lines by bytes: a letter of two bytes on the border is lost, and only it
+        harfli = self.yaz("kap/harfli.log", "[2026-12-29 10:00:00] production.ERROR: " + "ş" * 30_000 + "\n")
         python = self.yaz("kap/python.log", self.calistir("python3", betik).stderr)
         self.calistir("go", "build", "-o", "yaz", "yaz.go", cwd=klasor,
                       env={**os.environ, "CGO_ENABLED": "0", "GOFLAGS": "-mod=mod"})
-        self.yaz("kap/Dockerfile", "FROM scratch\nCOPY yaz laravel.log python.log /\n")
+        self.yaz("kap/Dockerfile", "FROM scratch\nCOPY yaz laravel.log python.log harfli.log /\n")
         self.yaz("kap/compose.yaml", "services:\n" + "".join(
             f'  {ad}:\n    image: veylog-deneme\n    command: ["/yaz", "/{ad}.log"]\n'
             for ad in ("laravel", "python")))
@@ -494,6 +496,22 @@ class Denetim:
                 # Python's default layout has no time; the container's log has
                 for log in (json_log, cri_log):
                     self.magaza(log, "magaza.odeme: ", "ValueError", "varsayilan.py")
+        self.calistir("docker", "run", "--name", "veylog-harfli", "veylog-deneme", "/yaz", "/harfli.log")
+        yer = self.calistir("docker", "inspect", "-f", "{{.LogPath}}", "veylog-harfli").stdout.strip()
+        ham = self.calistir("sudo", "cat", yer).stdout
+        metin = "".join(json.loads(s)["log"] for s in ham.splitlines())
+        with open(harfli, encoding="utf-8") as dosya:
+            asil = dosya.read()
+        bozuk = metin.count("\ufffd")
+        iste(metin.count("ş") + bozuk // 2 == asil.count("ş"), f"{bozuk} bozuk harf")
+        sonuc, tam = self.rapor(self.yaz("docker-harfli.log", ham)), self.rapor(harfli)
+        iste(sonuc["records"] == 1 and sonuc["orphan_lines"] == 0, "harfli: kayıtlar")
+        iste((sonuc["patterns"] == tam["patterns"]) == (bozuk == 0), f"harfli: {bozuk} bozuk harf")
+        cri_log = self.yol("podman-harfli.log")
+        self.calistir("podman", "run", "--log-driver", "k8s-file", "--log-opt", f"path={cri_log}",
+                      "veylog-deneme", "/yaz", "/harfli.log")
+        iste(self.rapor(cri_log)["patterns"] == tam["patterns"], "harfli: podman")
+        print(f"  docker: 60 KB'lık satırda {bozuk} bozuk harf")
         # Docker writes the time again in the middle of a line it has split
         ayni(self.yaz("docker-zamanli.log",
                       self.calistir("docker", "logs", "-t", "veylog-laravel").stdout),

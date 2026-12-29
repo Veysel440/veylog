@@ -236,6 +236,8 @@ bir iştir.
   seviyesi yazan satırlara eklenir; seviyesi de zamanı da olmayan bir satır kayıt sayılmaz.
 - `docker logs -t` 16 KB'tan uzun bir satırın ortasına zamanı yeniden yazar; mesajda kalır. Docker'ın kendi
   dosyasında (`*-json.log`) bu yoktur.
+- Docker 16 KB'tan uzun bir satırı bayt sayarak böler. Sınıra denk gelen Türkçe bir harf Docker'ın dosyasına
+  bozuk (`\ufffd`) yazılır; satır birleştirilse de o harf geri gelmez. Podman'ın dosyasında bu yoktur.
 - Renk kodları yalnızca logun ilk 512 baytında varsa atılır.
 - Sıkıştırılmış bir tar'da loglar kayıtlarının sırasının tersine duruyorsa arşiv her log için baştan açılır.
   30 log ve 150 MB metinle rapor 3,2 saniye yerine 6 saniye sürdü; süre log sayısıyla daha da uzar. Çok
