@@ -51,18 +51,24 @@ gider: başlık, devam ya da yetim.
   uyarı yazılır.
 - Dosya adı yerine `-` verilirse log standart girdiden okunur:
   `ssh sunucu 'cat laravel.log' | veylog -`.
-- **Sıkıştırılmış dosya** (gzip ve içinde tek dosya olan zip) okunurken açılır (`src/acici.rs`); adına değil
-  ilk baytlarına bakılır. Açılmış hali diske yazılmaz: bellekte son 32 KB (DEFLATE'in geriye bakabildiği
-  kadarı) ve sıradaki 128 KB durur, dosya ne kadar büyürse büyüsün. Rapor düz dosyanınkiyle aynıdır.
-  - Açılan verinin CRC-32'si ve boyu dosyada yazanla karşılaştırılır. Dosya bozuk ya da yarımsa rapor
-    çıkmaz, çıkış kodu 1'dir: eksik bir log tam gibi gösterilmez.
+- **Sıkıştırılmış dosya** (gzip, xz, bzip2, zstd ve zip) okunurken açılır (`src/acici.rs`, `src/acici/`);
+  adına değil ilk baytlarına bakılır. Açılmış hali diske yazılmaz. Rapor düz dosyanınkiyle aynıdır.
+  - Bellekte açılan verinin yalnızca sonu durur, dosya ne kadar büyürse büyüsün: sıkıştırma ne kadar geriye
+    bakabiliyorsa o kadarı. gzip'te 32 KB, bzip2'de bir blok (900 KB), `xz`'nin varsayılanında 8 MB, `zstd`'nin
+    varsayılanında 2 MB. En fazla 128 MB saklanır; daha çoğunu isteyen bir dosya (`zstd --ultra --long=31`) hata verir.
+  - Açılan verinin sağlaması (CRC, SHA-256, XXH64) ve boyu dosyada yazanla karşılaştırılır. Dosya bozuk ya da
+    yarımsa rapor çıkmaz, çıkış kodu 1'dir: eksik bir log tam gibi gösterilmez. Sağlaması olmayan bir dosyada
+    (`zstd --no-check`, `xz --check=none`) bazı bozulmalar anlaşılamaz.
+  - **zip'in içindeki** her dosya ayrı bir logdur, tek tek verilmiş gibi: `loglar.zip/laravel-1.log`. Klasörler
+    ve macOS'un eklediği dosyalar (`__MACOSX/`, `.DS_Store`) atlanır.
+  - Açılan veri de sıkıştırılmışsa (zip'in içindeki bir `.gz`) o da açılır, en fazla üç kat.
   - Ani artışların ve bazı kalıpların örnekleri için logun bir yeri yeniden okunur. Sıkıştırılmış bir
     dosyanın ortasına gidilemez; başa dönülüp oraya kadar yeniden açılır.
-  - gzip borudan da tanınır (`curl ... | veylog -`). Boru bir kez okunabildiği için `--son` ve `--ani-artis`
+  - gzip, xz, bzip2 ve zstd borudan da tanınır (`curl ... | veylog -`). Boru bir kez okunabildiği için `--son` ve `--ani-artis`
     düz bir borudaki gibi açılmış logu geçici bir dosyaya kopyalar. zip'in dizini sonunda olduğu için borudan okunamaz.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
   `--zaman-bicimi` ile tanıtılır ([log biçimleri](#log-biçimleri)). Satırlardan hiçbiri bir
-  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (xz, zstd, bzip2) ya da UTF-16 ile
+  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (7z, rar, lz4) ya da UTF-16 ile
   yazılmışsa (ilk baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
 - Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın mesajıdır
   ([PHP istisna metni](#php-istisna-metni)).

@@ -5,9 +5,13 @@
 //! baytı durur. Türü adından değil ilk baytlarından anlaşılır.
 //!
 //! - **gzip** (RFC 1952): art arda eklenmiş üyeleriyle (`cat a.gz b.gz > c.gz`) birlikte.
-//! - **zip**: içinde tek bir dosya varsa. Birden çoksa hangisinin okunacağı bilinemez.
+//! - **zip**: içindeki her dosya ayrı bir logdur (`uyeler`).
+//! - **xz**, **bzip2**, **zstd**: `xz`, `bzip2` ve `zstd` modülleri.
 //!
-//! İkisinin de içi DEFLATE'tir (RFC 1951): bir bayt ya da "şu kadar geriden şu kadar bayt
+//! Açılan veri de sıkıştırılmışsa (zip'in içindeki `laravel.log.gz`) o da açılır, en fazla
+//! `EN_COK_KAT` kez.
+//!
+//! gzip'in ve çoğu zip'in içi DEFLATE'tir (RFC 1951): bir bayt ya da "şu kadar geriden şu kadar bayt
 //! kopyala" diyen, Huffman kodlarıyla yazılmış simgeler. Kodlar bir tablodan çözülür: sıradaki
 //! `BIRINCIL` bit tabloda simgeyi verir, daha uzun kodlar ikinci bir tabloya gönderir.
 //!
@@ -17,6 +21,13 @@
 //! **Geri sarma.** Örnekler için log bir yerinden yeniden okunabilir (`YenidenOkuyucu`). Sıkıştırılmış
 //! bir dosyanın ortasına gidilemez: geriye gitmek baştan açmaktır, ileriye gitmek açıp atmak.
 
+mod bzip2;
+mod ortak;
+#[cfg(test)]
+mod testler;
+mod xz;
+mod zstd;
+
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -24,7 +35,15 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use crate::TAMPON;
 use crate::datetime::DateTime;
 use crate::lang::{self, Lang};
+use bzip2::Bzip2;
+use ortak::{Acik, EN_BUYUK_PENCERE};
+use xz::Xz;
+use zstd::Zstd;
 
+/// Sıkıştırılmış bir dosyanın içi de sıkıştırılmış olabilir.
+const EN_COK_KAT: usize = 3;
+/// Türü anlamaya yeten bayt.
+const IMZA: usize = 6;
 /// Bir kopyalama en fazla bu kadar geriye bakar (RFC 1951).
 const PENCERE: usize = 32 * 1024;
 /// Bir seferde açılan bayt.
@@ -43,8 +62,14 @@ pub enum AciciHatasi {
     Sifreli,
     /// Zip'in bilinmeyen bir sıkıştırma yöntemi.
     Yontem(u16),
-    /// Zip'in içinde bir değil, bu kadar dosya var.
+    /// Zip'in içinde bir değil, bu kadar dosya var ve hangisinin okunacağı söylenmedi.
     DosyaSayisi(usize),
+    /// Loglarda kullanılmayan bir özellik: sözlük, süzgeç.
+    Desteklenmez,
+    /// Açmak için saklanandan çok geçmiş gerekiyor.
+    BuyukPencere,
+    /// Zip'in dizini sonundadır: baştan sona okunan bir veriden (boru, başka bir zip) açılamaz.
+    ZipAkisi,
     /// Canlı izlenmek istendi.
     Izlenemez,
 }
@@ -79,11 +104,33 @@ impl fmt::Display for AciciHatasi {
             (AciciHatasi::DosyaSayisi(0), Lang::En) => f.write_str("the zip has no file in it"),
             (AciciHatasi::DosyaSayisi(sayi), Lang::Tr) => write!(
                 f,
-                "zip'in içinde {sayi} dosya var, yalnızca tek dosyalı zip okunur; dosyaları çıkarıp verin"
+                "zip'in içinde {sayi} dosya var; standart girdi yerine dosyanın adını verin"
             ),
             (AciciHatasi::DosyaSayisi(sayi), Lang::En) => write!(
                 f,
-                "the zip has {sayi} files in it, only a zip with one file can be read; extract them first"
+                "the zip has {sayi} files in it; give the name of the file instead of standard input"
+            ),
+            (AciciHatasi::Desteklenmez, Lang::Tr) => {
+                f.write_str("sıkıştırma desteklenmeyen bir özellik kullanıyor (sözlük, süzgeç)")
+            }
+            (AciciHatasi::Desteklenmez, Lang::En) => {
+                f.write_str("the compression uses an unsupported feature (dictionary, filter)")
+            }
+            (AciciHatasi::BuyukPencere, Lang::Tr) => write!(
+                f,
+                "açmak için {} MB'tan çok bellek gerekiyor; açıp verin",
+                EN_BUYUK_PENCERE >> 20
+            ),
+            (AciciHatasi::BuyukPencere, Lang::En) => write!(
+                f,
+                "decompressing it needs more than {} MB of memory; decompress it first",
+                EN_BUYUK_PENCERE >> 20
+            ),
+            (AciciHatasi::ZipAkisi, Lang::Tr) => {
+                f.write_str("zip borudan ya da başka bir zip'in içinden okunamaz; dosyayı verin")
+            }
+            (AciciHatasi::ZipAkisi, Lang::En) => f.write_str(
+                "a zip cannot be read from a pipe or from inside another zip; give the file itself",
             ),
         }
     }
@@ -97,34 +144,147 @@ impl From<AciciHatasi> for io::Error {
     }
 }
 
+/// Okunup yeniden okunabilen bir veri.
+pub trait Okunan: BufRead + Seek {}
+
+impl<T: BufRead + Seek> Okunan for T {}
+
 /// Yeniden okunabilen bir log dosyası: düz ya da sıkıştırılmış.
 pub enum Akis {
     Duz(BufReader<File>),
-    Sikisik(Box<Acici<File>>),
+    Sikisik(Box<dyn Okunan>, Option<DateTime>),
+}
+
+/// Verinin sıkıştırılma biçimi, ilk `IMZA` baytından.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tur {
+    Gzip,
+    Zip,
+    Xz,
+    Bzip2,
+    Zstd,
+}
+
+impl Tur {
+    fn bul(bas: &[u8]) -> Option<Tur> {
+        match bas {
+            _ if bas.starts_with(&GZIP) => Some(Tur::Gzip),
+            _ if bas.starts_with(&ZIP) => Some(Tur::Zip),
+            _ if bas.starts_with(&xz::BASI) => Some(Tur::Xz),
+            // Bir log satırı da "BZh" ile başlayabilir, ardından blok boyu ve bir blok gelir
+            [b'B', b'Z', b'h', b'1'..=b'9', 0x31, 0x41, ..]
+            | [b'B', b'Z', b'h', b'1'..=b'9', 0x17, 0x72, ..] => Some(Tur::Bzip2),
+            _ if zstd::zstd_mi(bas) => Some(Tur::Zstd),
+            _ => None,
+        }
+    }
 }
 
 impl Akis {
-    /// Dosyanın başında durur.
+    /// Dosyanın başında durur. Zip'in içinde tek dosya olmalıdır; birden çoksa `uyeler` ve `uye`.
     pub fn ac(mut dosya: File) -> io::Result<Akis> {
-        let mut bas = [0; 4];
+        let mut bas = [0; IMZA];
         let okunan = bas_oku(&mut dosya, &mut bas)?;
         dosya.seek(SeekFrom::Start(0))?;
-        let bas = &bas[..okunan];
-        if bas.starts_with(&GZIP) {
-            return Ok(Akis::Sikisik(Box::new(Acici::gzip(dosya))));
+        match Tur::bul(&bas[..okunan]) {
+            None => Ok(Akis::Duz(BufReader::with_capacity(TAMPON, dosya))),
+            Some(Tur::Zip) => {
+                let uyeler = uyeler(&mut dosya)?;
+                match &uyeler[..] {
+                    [uye] => Akis::uye(dosya, uye),
+                    _ => Err(AciciHatasi::DosyaSayisi(uyeler.len()).into()),
+                }
+            }
+            Some(tur) => Ok(Akis::Sikisik(icini_ac(turu_ac(dosya, tur)?)?, None)),
         }
-        if bas == ZIP {
-            return Ok(Akis::Sikisik(Box::new(Acici::zip(dosya)?)));
-        }
-        Ok(Akis::Duz(BufReader::with_capacity(TAMPON, dosya)))
+    }
+
+    /// Zip'in içindeki bir dosya.
+    pub fn uye(mut zip: File, uye: &ZipUyesi) -> io::Result<Akis> {
+        let (girdi, yontem) = uye_verisi(&mut zip, uye)?;
+        let beklenen = Some((girdi.crc, girdi.boy));
+        let dilim = |zip| Dilim::new(zip, girdi.yer, girdi.sikisik);
+        let acik: Box<dyn Okunan> = match yontem {
+            12 => Box::new(Acik::<Bzip2, _>::new(dilim(zip)?, beklenen)),
+            93 => Box::new(Acik::<Zstd, _>::new(dilim(zip)?, beklenen)),
+            95 => Box::new(Acik::<Xz, _>::new(dilim(zip)?, beklenen)),
+            _ => Box::new(Acici::zip(zip, girdi)?),
+        };
+        Ok(Akis::Sikisik(icini_ac(acik)?, uye.tarih()))
     }
 
     /// Zip'te yazan, içindeki logun son değiştiği an: zip'in kendisi sonradan yapılmıştır.
     pub fn tarih(&self) -> Option<DateTime> {
         match self {
             Akis::Duz(_) => None,
-            Akis::Sikisik(acici) => acici.zip.as_ref()?.tarih,
+            Akis::Sikisik(_, tarih) => *tarih,
         }
+    }
+}
+
+fn turu_ac<K: Read + Seek + 'static>(kaynak: K, tur: Tur) -> io::Result<Box<dyn Okunan>> {
+    Ok(match tur {
+        Tur::Gzip => Box::new(Acici::gzip(kaynak)),
+        Tur::Xz => Box::new(Acik::<Xz, _>::new(kaynak, None)),
+        Tur::Bzip2 => Box::new(Acik::<Bzip2, _>::new(kaynak, None)),
+        Tur::Zstd => Box::new(Acik::<Zstd, _>::new(kaynak, None)),
+        Tur::Zip => return Err(AciciHatasi::ZipAkisi.into()),
+    })
+}
+
+/// Açılan veri de sıkıştırılmışsa onu da açar.
+fn icini_ac(mut acik: Box<dyn Okunan>) -> io::Result<Box<dyn Okunan>> {
+    for _ in 1..EN_COK_KAT {
+        let mut bas = [0; IMZA];
+        let okunan = bas_oku(&mut acik, &mut bas)?;
+        acik.seek(SeekFrom::Start(0))?;
+        let Some(tur) = Tur::bul(&bas[..okunan]) else {
+            break;
+        };
+        acik = turu_ac(acik, tur)?;
+    }
+    Ok(acik)
+}
+
+/// Bir dosyanın `bas`tan başlayan `boy` baytı, tek başına bir dosyaymış gibi.
+struct Dilim<R> {
+    kaynak: R,
+    bas: u64,
+    boy: u64,
+    yer: u64,
+}
+
+impl<R: Read + Seek> Dilim<R> {
+    fn new(mut kaynak: R, bas: u64, boy: u64) -> io::Result<Self> {
+        kaynak.seek(SeekFrom::Start(bas))?;
+        Ok(Dilim {
+            kaynak,
+            bas,
+            boy,
+            yer: 0,
+        })
+    }
+}
+
+impl<R: Read> Read for Dilim<R> {
+    fn read(&mut self, hedef: &mut [u8]) -> io::Result<usize> {
+        let kalan = usize::try_from(self.boy - self.yer).unwrap_or(usize::MAX);
+        let sinir = hedef.len().min(kalan);
+        let okunan = self.kaynak.read(&mut hedef[..sinir])?;
+        self.yer += okunan as u64;
+        Ok(okunan)
+    }
+}
+
+impl<R: Seek> Seek for Dilim<R> {
+    /// Açıcılar yalnızca başa döner.
+    fn seek(&mut self, yer: SeekFrom) -> io::Result<u64> {
+        let SeekFrom::Start(yer) = yer else {
+            return Err(io::ErrorKind::Unsupported.into());
+        };
+        self.yer = yer.min(self.boy);
+        self.kaynak.seek(SeekFrom::Start(self.bas + self.yer))?;
+        Ok(self.yer)
     }
 }
 
@@ -132,7 +292,7 @@ impl Read for Akis {
     fn read(&mut self, hedef: &mut [u8]) -> io::Result<usize> {
         match self {
             Akis::Duz(dosya) => dosya.read(hedef),
-            Akis::Sikisik(acici) => acici.read(hedef),
+            Akis::Sikisik(acici, _) => acici.read(hedef),
         }
     }
 }
@@ -142,7 +302,7 @@ impl BufRead for Akis {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         match self {
             Akis::Duz(dosya) => dosya.fill_buf(),
-            Akis::Sikisik(acici) => acici.fill_buf(),
+            Akis::Sikisik(acici, _) => acici.fill_buf(),
         }
     }
 
@@ -150,7 +310,7 @@ impl BufRead for Akis {
     fn consume(&mut self, adet: usize) {
         match self {
             Akis::Duz(dosya) => dosya.consume(adet),
-            Akis::Sikisik(acici) => acici.consume(adet),
+            Akis::Sikisik(acici, _) => acici.consume(adet),
         }
     }
 }
@@ -159,33 +319,38 @@ impl Seek for Akis {
     fn seek(&mut self, yer: SeekFrom) -> io::Result<u64> {
         match self {
             Akis::Duz(dosya) => dosya.seek(yer),
-            Akis::Sikisik(acici) => acici.seek(yer),
+            Akis::Sikisik(acici, _) => acici.seek(yer),
         }
     }
 }
 
 /// Dosya sıkıştırılmışsa canlı izlenemez: sonuna satır eklenmez. Dosyanın başında durur.
 pub fn izlenebilir_mi(dosya: &mut File) -> io::Result<()> {
-    let mut bas = [0; 4];
-    bas_oku(dosya, &mut bas)?;
+    let mut bas = [0; IMZA];
+    let okunan = bas_oku(dosya, &mut bas)?;
     dosya.seek(SeekFrom::Start(0))?;
-    if bas.starts_with(&GZIP) || bas == ZIP {
+    if Tur::bul(&bas[..okunan]).is_some() {
         return Err(AciciHatasi::Izlenemez.into());
     }
     Ok(())
 }
 
-/// Bir kez okunabilen bir akış (boru): gzip ise açılır. Zip'in dizini sonundadır, borudan
-/// okunamaz.
+/// Bir kez okunabilen bir akış (boru): sıkıştırılmışsa açılır. Zip borudan okunamaz.
 pub fn borudan<'a>(mut akis: Box<dyn BufRead + 'a>) -> io::Result<Box<dyn BufRead + 'a>> {
-    let mut bas = [0; 3];
-    let okunan = bas_oku(&mut akis, &mut bas)?;
-    let tamami = io::Cursor::new(bas).take(okunan as u64).chain(akis);
-    Ok(if bas == GZIP {
-        Box::new(Acici::gzip(tamami))
-    } else {
-        Box::new(tamami)
-    })
+    for _ in 0..EN_COK_KAT {
+        let mut bas = [0; IMZA];
+        let okunan = bas_oku(&mut akis, &mut bas)?;
+        let tamami = io::Cursor::new(bas).take(okunan as u64).chain(akis);
+        akis = match Tur::bul(&bas[..okunan]) {
+            None => return Ok(Box::new(tamami)),
+            Some(Tur::Gzip) => Box::new(Acici::gzip(tamami)),
+            Some(Tur::Xz) => Box::new(Acik::<Xz, _>::new(tamami, None)),
+            Some(Tur::Bzip2) => Box::new(Acik::<Bzip2, _>::new(tamami, None)),
+            Some(Tur::Zstd) => Box::new(Acik::<Zstd, _>::new(tamami, None)),
+            Some(Tur::Zip) => return Err(AciciHatasi::ZipAkisi.into()),
+        };
+    }
+    Ok(akis)
 }
 
 /// Akışın ilk baytları; daha kısaysa olduğu kadarı.
@@ -482,7 +647,24 @@ fn uzaklik_simgesi(no: usize) -> Giris {
     }
 }
 
-/// Zip'in dizininden, içindeki tek dosya.
+/// Zip'in içindeki bir dosya, dizininde yazdığı gibi.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZipUyesi {
+    /// Zip'teki yolu: `log/laravel.log`.
+    pub ad: String,
+    bayraklar: u64,
+    yontem: u16,
+    tarih: Option<DateTime>,
+    /// `yer`: dosyanın başlığının zip'teki yeri.
+    girdi: ZipGirdisi,
+}
+
+impl ZipUyesi {
+    pub fn tarih(&self) -> Option<DateTime> {
+        self.tarih
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ZipGirdisi {
     /// Verisinin zip'teki yeri ve sıkışık boyu.
@@ -492,7 +674,6 @@ struct ZipGirdisi {
     crc: u32,
     /// Sıkıştırılmadan konmuş.
     ham: bool,
-    tarih: Option<DateTime>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -841,8 +1022,7 @@ impl<R: Read> BufRead for Acici<R> {
             && let Err(hata) = self.sonraki_parca()
         {
             // Yeniden çağrılırsa bozuk yerin ardından sürmesin
-            let nedeni = hata.get_ref().and_then(|ic| ic.downcast_ref());
-            if let Some(&nedeni) = nedeni {
+            if let Some(nedeni) = hata_nedeni(&hata) {
                 self.asama = Asama::Hatali(nedeni);
             }
             return Err(hata);
@@ -870,34 +1050,47 @@ impl<R: Read> Read for Acici<R> {
 
 impl<R: Read + Seek> Seek for Acici<R> {
     fn seek(&mut self, yer: SeekFrom) -> io::Result<u64> {
-        let hedef = match yer {
-            SeekFrom::Start(hedef) => hedef,
-            SeekFrom::Current(fark) => self
-                .konum
-                .checked_add_signed(fark)
-                .ok_or(io::ErrorKind::InvalidInput)?,
-            // Açılmış boy açmadan bilinmez
-            SeekFrom::End(_) => return Err(io::ErrorKind::Unsupported.into()),
-        };
-        if let Some(geri) = self.konum.checked_sub(hedef) {
-            match usize::try_from(geri).ok().filter(|&geri| geri <= self.bas) {
-                Some(geri) => {
-                    self.bas -= geri;
-                    self.konum = hedef;
-                }
-                None => self.bastan()?,
-            }
-        }
-        while self.konum < hedef {
-            let hazir = self.fill_buf()?.len();
-            if hazir == 0 {
-                break;
-            }
-            let kalan = usize::try_from(hedef - self.konum).unwrap_or(usize::MAX);
-            self.consume(hazir.min(kalan));
-        }
-        Ok(self.konum)
+        git(self, yer)
     }
+}
+
+fn hata_nedeni(hata: &io::Error) -> Option<AciciHatasi> {
+    hata.get_ref()?.downcast_ref().copied()
+}
+
+/// Yalnızca baştan sona açılabilen bir veri.
+trait Sarilan: BufRead {
+    /// Sıradaki baytın açılmış verideki yeri.
+    fn konum(&self) -> u64;
+    /// Son verilen `adet` bayt hâlâ duruyorsa onları geri alır, yoksa false.
+    fn geri(&mut self, adet: usize) -> bool;
+    fn bastan(&mut self) -> io::Result<()>;
+}
+
+/// Geriye gitmek, baytlar durmuyorsa, baştan açmaktır; ileriye gitmek açıp atmak.
+fn git(veri: &mut impl Sarilan, yer: SeekFrom) -> io::Result<u64> {
+    let hedef = match yer {
+        SeekFrom::Start(hedef) => hedef,
+        SeekFrom::Current(fark) => (veri.konum())
+            .checked_add_signed(fark)
+            .ok_or(io::ErrorKind::InvalidInput)?,
+        // Açılmış boy açmadan bilinmez
+        SeekFrom::End(_) => return Err(io::ErrorKind::Unsupported.into()),
+    };
+    if let Some(geri) = veri.konum().checked_sub(hedef)
+        && !usize::try_from(geri).is_ok_and(|geri| veri.geri(geri))
+    {
+        veri.bastan()?;
+    }
+    while veri.konum() < hedef {
+        let hazir = veri.fill_buf()?.len();
+        if hazir == 0 {
+            break;
+        }
+        let kalan = usize::try_from(hedef - veri.konum()).unwrap_or(usize::MAX);
+        veri.consume(hazir.min(kalan));
+    }
+    Ok(veri.konum())
 }
 
 fn ilk_asama(zip: Option<ZipGirdisi>) -> Asama {
@@ -911,13 +1104,27 @@ fn ilk_asama(zip: Option<ZipGirdisi>) -> Asama {
 }
 
 impl<R: Read + Seek> Acici<R> {
-    pub fn zip(mut kaynak: R) -> io::Result<Self> {
-        let girdi = zip_girdisi(&mut kaynak)?;
+    fn zip(mut kaynak: R, girdi: ZipGirdisi) -> io::Result<Self> {
         kaynak.seek(SeekFrom::Start(girdi.yer))?;
         Ok(Acici::kur(Bitler::new(kaynak, girdi.sikisik), Some(girdi)))
     }
+}
 
-    /// Başa döner; tamponlar yeniden kullanılır.
+impl<R: Read + Seek> Sarilan for Acici<R> {
+    fn konum(&self) -> u64 {
+        self.konum
+    }
+
+    fn geri(&mut self, adet: usize) -> bool {
+        let olur = adet <= self.bas;
+        if olur {
+            self.bas -= adet;
+            self.konum -= adet as u64;
+        }
+        olur
+    }
+
+    /// Tamponlar yeniden kullanılır.
     fn bastan(&mut self) -> io::Result<()> {
         let bas = self.zip.map_or(0, |girdi| girdi.yer);
         self.girdi.kaynak.seek(SeekFrom::Start(bas))?;
@@ -932,9 +1139,21 @@ impl<R: Read + Seek> Acici<R> {
     }
 }
 
-/// Zip'in sonundaki dizinden içindeki tek dosya. Klasörler ve macOS'un eklediği `__MACOSX/`
-/// dosyaları sayılmaz.
-fn zip_girdisi(zip: &mut (impl Read + Seek)) -> io::Result<ZipGirdisi> {
+/// Dosya bir zip'se içindeki dosyalar, değilse None. Dosyanın başında durur.
+pub fn zip_uyeleri(dosya: &mut File) -> io::Result<Option<Vec<ZipUyesi>>> {
+    let mut bas = [0; IMZA];
+    let okunan = bas_oku(dosya, &mut bas)?;
+    let bulunan = match Tur::bul(&bas[..okunan]) {
+        Some(Tur::Zip) => Some(uyeler(dosya)?),
+        _ => None,
+    };
+    dosya.seek(SeekFrom::Start(0))?;
+    Ok(bulunan)
+}
+
+/// Zip'in sonundaki dizinden içindeki dosyalar. Klasörler ve işletim sistemlerinin eklediği
+/// dosyalar (`__MACOSX/`, `.DS_Store`) sayılmaz.
+fn uyeler(zip: &mut (impl Read + Seek)) -> io::Result<Vec<ZipUyesi>> {
     /// Dizinin sonu: 22 bayt ve en fazla 64 KB'lık bir açıklama.
     const SON: usize = 22;
     /// Bundan büyük bir dizin on binlerce dosyadır; bir log değildir.
@@ -971,7 +1190,7 @@ fn zip_girdisi(zip: &mut (impl Read + Seek)) -> io::Result<ZipGirdisi> {
         return Err(bozuk());
     }
     let dizin = parca_oku(zip, dizin_yeri, dizin_boyu)?;
-    let (mut yer, mut dosya_sayisi, mut bulunan) = (0, 0, None);
+    let (mut yer, mut bulunan) = (0, Vec::new());
     while yer < dizin.len() {
         if !dizin[yer..].starts_with(b"PK\x01\x02") {
             return Err(bozuk());
@@ -979,8 +1198,8 @@ fn zip_girdisi(zip: &mut (impl Read + Seek)) -> io::Result<ZipGirdisi> {
         let alan = |kayma, boy| sayi(&dizin, yer + kayma, boy).ok_or_else(bozuk);
         let (ad_boyu, ek_boyu) = (alan(28, 2)? as usize, alan(30, 2)? as usize);
         let ad = dizin.get(yer + 46..yer + 46 + ad_boyu).ok_or_else(bozuk)?;
-        if !ad.ends_with(b"/") && !ad.starts_with(b"__MACOSX/") {
-            dosya_sayisi += 1;
+        let eklenen = ad.starts_with(b"__MACOSX/") || ad.ends_with(b".DS_Store");
+        if !ad.ends_with(b"/") && !eklenen {
             let ekler = dizin
                 .get(yer + 46 + ad_boyu..yer + 46 + ad_boyu + ek_boyu)
                 .ok_or_else(bozuk)?;
@@ -993,28 +1212,42 @@ fn zip_girdisi(zip: &mut (impl Read + Seek)) -> io::Result<ZipGirdisi> {
             let boy = buyukse(alan(24, 4)?)?;
             let sikisik = buyukse(alan(20, 4)?)?;
             let yer = buyukse(alan(42, 4)?)?;
-            bulunan = Some((
-                alan(8, 2)?,
-                alan(10, 2)? as u16,
-                ZipGirdisi {
+            bulunan.push(ZipUyesi {
+                ad: String::from_utf8_lossy(ad).into_owned(),
+                bayraklar: alan(8, 2)?,
+                yontem: alan(10, 2)? as u16,
+                tarih: dos_tarihi(alan(14, 2)? as u16, alan(12, 2)? as u16),
+                girdi: ZipGirdisi {
                     yer,
                     sikisik,
                     boy,
                     crc: alan(16, 4)? as u32,
                     ham: false,
-                    tarih: dos_tarihi(alan(14, 2)? as u16, alan(12, 2)? as u16),
                 },
-            ));
+            });
         }
         yer += 46 + ad_boyu + ek_boyu + alan(32, 2)? as usize;
     }
-    let Some((bayraklar, yontem, girdi)) = bulunan.filter(|_| dosya_sayisi == 1) else {
-        return Err(AciciHatasi::DosyaSayisi(dosya_sayisi).into());
-    };
+    if bulunan.is_empty() {
+        return Err(AciciHatasi::DosyaSayisi(0).into());
+    }
+    Ok(bulunan)
+}
+
+/// Zip'teki bir dosyanın verisi ve sıkıştırma yöntemi: 0 ham, 8 DEFLATE, 12 bzip2, 93 zstd,
+/// 95 xz.
+fn uye_verisi(zip: &mut (impl Read + Seek), uye: &ZipUyesi) -> io::Result<(ZipGirdisi, u16)> {
+    let &ZipUyesi {
+        bayraklar,
+        yontem,
+        girdi,
+        ..
+    } = uye;
+    let bozuk = || io::Error::from(AciciHatasi::Bozuk);
     if bayraklar & 1 != 0 {
         return Err(AciciHatasi::Sifreli.into());
     }
-    if !matches!(yontem, 0 | 8) {
+    if !matches!(yontem, 0 | 8 | 12 | 93 | 95) {
         return Err(AciciHatasi::Yontem(yontem).into());
     }
     // Verinin önündeki başlığın boyu dizindekinden farklı olabilir
@@ -1025,11 +1258,12 @@ fn zip_girdisi(zip: &mut (impl Read + Seek)) -> io::Result<ZipGirdisi> {
     if !baslik.starts_with(&ZIP) || (yontem == 0 && girdi.boy != girdi.sikisik) {
         return Err(bozuk());
     }
-    Ok(ZipGirdisi {
-        yer: girdi.yer + 30 + ad + ek,
+    let girdi = ZipGirdisi {
+        yer: girdi.yer.checked_add(30 + ad + ek).ok_or_else(bozuk)?,
         ham: yontem == 0,
         ..girdi
-    })
+    };
+    Ok((girdi, yontem))
 }
 
 /// Dosyanın bir parçası; o kadar baytı yoksa dosya yarımdır.
@@ -1127,7 +1361,7 @@ const fn crc_tablolari() -> [[u32; 256]; 8] {
 }
 
 #[cfg(test)]
-mod testler {
+mod deflate_testleri {
     use std::io::Cursor;
 
     use super::*;
@@ -1526,9 +1760,21 @@ mod testler {
         zip
     }
 
+    type TekUye<'a> = (Acici<Cursor<&'a [u8]>>, Option<DateTime>);
+
+    fn tek_uye(zip: &[u8]) -> io::Result<TekUye<'_>> {
+        let mut zip = Cursor::new(zip);
+        let uyeler = uyeler(&mut zip)?;
+        let [uye] = &uyeler[..] else {
+            return Err(AciciHatasi::DosyaSayisi(uyeler.len()).into());
+        };
+        let (girdi, _) = uye_verisi(&mut zip, uye)?;
+        Ok((Acici::zip(zip, girdi)?, uye.tarih()))
+    }
+
     fn zip_ac(zip: &[u8]) -> io::Result<Vec<u8>> {
         let mut acik = Vec::new();
-        Acici::zip(Cursor::new(zip))?.read_to_end(&mut acik)?;
+        tek_uye(zip)?.0.read_to_end(&mut acik)?;
         Ok(acik)
     }
 
@@ -1558,11 +1804,8 @@ mod testler {
                 ];
                 let zip = zip(&icerik, zip64);
                 assert!(zip_ac(&zip).unwrap() == acik, "{zip64} {yontem}");
-                let mut acici = Acici::zip(Cursor::new(&zip)).unwrap();
-                assert_eq!(
-                    acici.zip.unwrap().tarih,
-                    Some(DateTime::from_record("2026-12-29 10:00:02"))
-                );
+                let (mut acici, tarih) = tek_uye(&zip).unwrap();
+                assert_eq!(tarih, Some(DateTime::from_record("2026-12-29 10:00:02")));
                 for yer in [acik.len(), 0, acik.len() / 2] {
                     acici.seek(SeekFrom::Start(yer as u64)).unwrap();
                     let mut kalan = Vec::new();
@@ -1581,7 +1824,7 @@ mod testler {
                 AciciHatasi::DosyaSayisi(2),
             ),
             (vec![dosya("a.log", 8, 1)], AciciHatasi::Sifreli),
-            (vec![dosya("a.log", 93, 0)], AciciHatasi::Yontem(93)),
+            (vec![dosya("a.log", 14, 0)], AciciHatasi::Yontem(14)),
         ] {
             assert_eq!(hatasi(zip_ac(&zip(&icerik, false))), beklenen);
         }

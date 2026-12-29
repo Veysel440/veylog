@@ -15,6 +15,8 @@
 //! değişmesin. Her dosya kendi başına okunur: bir dosyanın sonundaki yarım satır sonrakinin ilk
 //! satırıyla birleşmez, bir dosyanın başındaki sahipsiz satırlar önceki dosyanın son kaydına
 //! eklenmez (`cat a.log b.log | veylog -` ile fark budur).
+//!
+//! İçinde birden çok dosya olan bir zip, o dosyalar tek tek verilmiş gibidir.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -22,7 +24,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::acici::Akis;
+use crate::acici::{self, Akis, ZipUyesi};
 use crate::datetime::{TimeZone, ZoneConverter};
 use crate::lang::{self, Lang};
 use crate::okuyucu;
@@ -162,6 +164,35 @@ fn uyar(desen: &str, ad: &str) -> bool {
     desen[d..].iter().all(|&harf| harf == '*')
 }
 
+/// Okunacak bir dosya: diskte ya da bir zip'in içinde.
+#[derive(Debug)]
+pub struct Secilen {
+    pub yol: PathBuf,
+    uye: Option<ZipUyesi>,
+}
+
+/// İçinde birden çok dosya olan zip'lerin yerine içlerindeki dosyaları koyar. Açılamayan ya da
+/// bozuk bir dosya olduğu gibi kalır; hatası okunurken bildirilir.
+pub fn zipleri_ac(dosyalar: Vec<PathBuf>) -> Vec<Secilen> {
+    let mut secilenler = Vec::with_capacity(dosyalar.len());
+    for yol in dosyalar {
+        // Bir borunun ilk baytları okunursa kaybolur
+        let duz = yol.as_os_str() != "-" && fs::metadata(&yol).is_ok_and(|bilgi| bilgi.is_file());
+        let uyeler = duz
+            .then_some(&yol)
+            .and_then(|yol| acici::zip_uyeleri(&mut dosyayi_ac(yol).ok()?).ok()?)
+            .filter(|uyeler| uyeler.len() > 1);
+        match uyeler {
+            Some(uyeler) => secilenler.extend(uyeler.into_iter().map(|uye| Secilen {
+                yol: yol.clone(),
+                uye: Some(uye),
+            })),
+            None => secilenler.push(Secilen { yol, uye: None }),
+        }
+    }
+    secilenler
+}
+
 /// Okunacak bir girdi.
 pub struct Girdi {
     /// Raporda ve mesajlarda gösterilecek adı.
@@ -175,6 +206,8 @@ enum Kaynak {
     /// Diskteki bir dosya. Yeniden okunacağı zaman yeniden açılır: günlük bir logun yüzlerce
     /// dosyası aynı anda açık kalmasın.
     Dosya(PathBuf),
+    /// Bir zip'in içindeki dosya.
+    ZipUyesi(PathBuf, ZipUyesi),
     /// Bir borunun ya da standart girdinin kopyası: bir kez okunabildikleri için baştan
     /// kopyalanırlar.
     Kopya(GeciciDosya),
@@ -185,6 +218,7 @@ impl Girdi {
     pub fn ac(&self) -> io::Result<Akis> {
         let dosya = match &self.kaynak {
             Kaynak::Dosya(yol) => dosyayi_ac(yol)?,
+            Kaynak::ZipUyesi(yol, uye) => return Akis::uye(dosyayi_ac(yol)?, uye),
             Kaynak::Kopya(gecici) => {
                 let mut dosya = gecici.dosya().try_clone()?;
                 dosya.seek(SeekFrom::Start(0))?;
@@ -198,23 +232,25 @@ impl Girdi {
 /// Dosyaları okunacakları sırada verir: ilk kayıtlarının zamanına göre. Hiç kaydı olmayanlar
 /// sona gider; zamanı aynı olanlar verildikleri sıradadır. Hata, hangi girdide olduğuyla döner.
 pub fn hazirla(
-    dosyalar: &[PathBuf],
+    dosyalar: &[Secilen],
     bicim: &SatirBicimi,
     dilim: Option<TimeZone>,
 ) -> Result<Vec<Girdi>, (Hata, String)> {
     let mut cevirici = ZoneConverter::new(dilim);
     let mut girdiler = Vec::with_capacity(dosyalar.len());
-    for dosya in dosyalar {
+    for Secilen { yol: dosya, uye } in dosyalar {
         let standart = dosya.as_os_str() == "-";
-        let ad = if standart {
-            standart_girdi_adi().to_owned()
-        } else {
-            dosya.display().to_string()
+        let ad = match uye {
+            _ if standart => standart_girdi_adi().to_owned(),
+            Some(uye) => format!("{}/{}", dosya.display(), uye.ad),
+            None => dosya.display().to_string(),
         };
         let sonuc = (|| {
             let mut tarih = simdi();
             let kaynak = if standart {
                 Kaynak::Kopya(kopyala(&mut io::stdin().lock())?)
+            } else if let Some(uye) = uye {
+                Kaynak::ZipUyesi(dosya.clone(), uye.clone())
             } else {
                 let mut acik = dosyayi_ac(dosya).map_err(Hata::Okuma)?;
                 if duz_dosya_mi(&acik) {

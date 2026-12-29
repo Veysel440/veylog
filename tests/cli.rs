@@ -1512,7 +1512,7 @@ fn duz_metin_olmayan_dosyada_ne_yapilacagi_soylenir() {
         .flat_map(u16::to_le_bytes)
         .collect();
     for (ad, icerik, beklenen) in [
-        ("tur.log.xz", &b"\xfd7zXZ\x00\xff\n\xfe"[..], "xz -dc"),
+        ("tur.log.lz4", &b"\x04\x22\x4d\x18\xff\n\xfe"[..], "lz4 -dc"),
         ("tur-utf16.log", &utf16, "UTF-16"),
     ] {
         let dosya = gecici_dosya(ad, icerik);
@@ -1605,6 +1605,139 @@ fn gzip_dosyasi_duz_dosya_gibi_okunur() {
     assert_eq!(json["records"], 12_000);
     fs::remove_file(&duz).ok();
     fs::remove_file(&sikisik).ok();
+}
+
+/// Sıkıştırmadan paketlenmiş bir zip; `yontem` başlığa olduğu gibi yazılır.
+fn zip(dosyalar: &[(&str, u16, &[u8])]) -> Vec<u8> {
+    let (mut zip, mut dizin) = (Vec::new(), Vec::new());
+    for (ad, yontem, veri) in dosyalar {
+        // CRC, gzip'in sonundakiyle aynıdır
+        let gz = gzip(veri);
+        let crc = &gz[gz.len() - 8..gz.len() - 4];
+        let boy = (veri.len() as u32).to_le_bytes();
+        let ortak = [
+            &[20, 0, 0, 0][..],
+            &yontem.to_le_bytes(),
+            &[0, 0, 0x98, 0x5b],
+            crc,
+            &boy,
+            &boy,
+            &(ad.len() as u16).to_le_bytes(),
+            &[0, 0],
+        ]
+        .concat();
+        let yer = (zip.len() as u32).to_le_bytes();
+        dizin.extend(
+            [
+                b"PK\x01\x02\x14\0",
+                &ortak[..],
+                &[0; 10],
+                &yer,
+                ad.as_bytes(),
+            ]
+            .concat(),
+        );
+        zip.extend([b"PK\x03\x04", &ortak[..], ad.as_bytes(), veri].concat());
+    }
+    let yer = (zip.len() as u32).to_le_bytes();
+    zip.extend(&dizin);
+    let boy = (dizin.len() as u32).to_le_bytes();
+    zip.extend([&b"PK\x05\x06"[..], &[0; 8], &boy, &yer, &[0; 2]].concat());
+    zip
+}
+
+/// İçinde birden çok dosya olan bir zip, içindekiler tek tek verilmiş gibi okunur.
+#[test]
+fn zipin_icindeki_dosyalar_tek_tek_okunur() {
+    let gunler = [22, 23, 24].map(|gun| {
+        (0..200)
+            .map(|no| {
+                let seviye = if no % 9 == 0 { "ERROR" } else { "INFO" };
+                format!("[2026-10-{gun} 10:{:02}:00] a.{seviye}: is {no}\n", no / 4)
+            })
+            .collect::<String>()
+    });
+    let klasor = std::env::temp_dir().join(format!("veylog-{}-zip", process::id()));
+    fs::create_dir_all(&klasor).unwrap();
+    let yol = |ad: &str| klasor.join(ad).to_str().unwrap().to_owned();
+    for (no, metin) in [22, 23, 24].iter().zip(&gunler) {
+        fs::write(yol(&format!("{no}.log")), metin).unwrap();
+    }
+    // Sırası karışık, biri kendi içinde de sıkıştırılmış; klasör ve macOS'un dosyası sayılmaz
+    let icindeki = gzip(gunler[1].as_bytes());
+    let uyeler: [(&str, u16, &[u8]); 5] = [
+        ("log/", 0, b""),
+        ("log/24.log", 0, gunler[2].as_bytes()),
+        ("log/23.log", 0, &icindeki),
+        ("__MACOSX/log/._24.log", 0, b"\0\x05\x16\x07"),
+        ("log/22.log", 0, gunler[0].as_bytes()),
+    ];
+    fs::write(yol("log.zip"), zip(&uyeler)).unwrap();
+    for argumanlar in [
+        &["--bicim", "json"][..],
+        &["--bicim", "json", "--son", "25sa", "--ani-artis", "5"],
+        &["--hepsi", "--bicim", "json", "--guvenli"],
+    ] {
+        let rapor = |adlar: &[&str]| {
+            let cikti = veylog(&[argumanlar, adlar].concat());
+            assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+            assert_eq!(metin(&cikti.stderr), "");
+            serde_json::from_slice::<serde_json::Value>(&cikti.stdout).unwrap()
+        };
+        let mut zipten = rapor(&[&yol("log.zip")]);
+        let mut tek_tek = rapor(&[&yol("22.log"), &yol("23.log"), &yol("24.log")]);
+        let adlar: Vec<String> = zipten["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|dosya| dosya["file"].as_str().unwrap().to_owned())
+            .collect();
+        if argumanlar.contains(&"--guvenli") {
+            assert_eq!(adlar, ["22.log", "23.log", "24.log"]);
+        } else {
+            assert_eq!(zipten["file"], format!("{} (3 files)", yol("log.zip")));
+            let beklenen = [22, 23, 24].map(|no| format!("{}/log/{no}.log", yol("log.zip")));
+            assert_eq!(adlar, beklenen);
+        }
+        // Adlar dışında aynı rapor
+        for json in [&mut zipten, &mut tek_tek] {
+            json.as_object_mut().unwrap().remove("file");
+            for dosya in json["files"].as_array_mut().unwrap() {
+                dosya.as_object_mut().unwrap().remove("file");
+            }
+        }
+        assert_eq!(zipten, tek_tek, "{argumanlar:?}");
+    }
+
+    // Okunamayan bir üye adıyla bildirilir
+    let bilinmeyen: [(&str, u16, &[u8]); 2] = [("a.log", 0, b"x"), ("b.log", 14, b"y")];
+    fs::write(yol("b.zip"), zip(&bilinmeyen)).unwrap();
+    let cikti = veylog(&[&yol("b.zip")]);
+    assert_eq!(cikti.status.code(), Some(1));
+    assert!(
+        metin(&cikti.stderr).contains("b.zip/b.log okunamadı"),
+        "{}",
+        metin(&cikti.stderr)
+    );
+    // Canlı izlenemez; standart girdiden hangi dosyanın okunacağı söylenemez
+    let cikti = veylog(&["--izle", &yol("log.zip")]);
+    assert!(
+        metin(&cikti.stderr).contains("canlı izlenemez"),
+        "{}",
+        metin(&cikti.stderr)
+    );
+    let cikti = komut()
+        .arg("-")
+        .stdin(fs::File::open(yol("log.zip")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(cikti.status.code(), Some(1));
+    assert!(
+        metin(&cikti.stderr).contains("3 dosya var"),
+        "{}",
+        metin(&cikti.stderr)
+    );
+    fs::remove_dir_all(klasor).ok();
 }
 
 /// Bozuk ya da yarım bir dosyanın okunabilen kısmı tam bir log gibi raporlanmaz.
