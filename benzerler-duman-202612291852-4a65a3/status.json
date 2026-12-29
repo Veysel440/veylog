@@ -1,8 +1,15 @@
 {
  "basladi": "2026-12-29T18:53:03Z",
  "betik_sha": "9aa78b96d921f95bb96737c2eb99bdf4d3f5e591",
+ "bitti": "2026-12-29T18:55:16Z",
  "depo": "Veysel440/veylog",
- "durum": "RUNNING",
+ "dosyalar": {
+  "environment.json": "3dfaa22d277aa8b6a7b4955dc72f164fcc366326da03b60f65f7fb10114d9ef9",
+  "results.json": "6f17d70d6c41324f845e8b857110053eafe72a0d8fa68043352dbb9442a45623",
+  "summary.md": "0666fb9907c3b3b7eec1443e55f8cac6518fff696b6a352ffa9aa35c554ce24e"
+ },
+ "durum": "FAILED",
+ "hata": "RuntimeError: drain3: 47579 / 43665 kayıt okudu",
  "kosu": "52590303517",
  "profil": "benzerler-duman",
  "run_id": "benzerler-duman-202612291852-4a65a3",
