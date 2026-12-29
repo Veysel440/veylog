@@ -468,7 +468,7 @@ class Denetim:
              f"{rapor['records']} / {len(satirlar)} kayıt")
         sayi = sum(s[0] == "E" for s in satirlar)
         iste(rapor["levels"].get("ERROR", 0) == sayi, f"hatalar {rapor['levels']} / {sayi}")
-        iste(rapor["time_range"]["last"][:4] == time.strftime("%Y"), "yıl")
+        iste(rapor["time_range"]["newest"][:4] == time.strftime("%Y"), "yıl")
 
     def gelistirme_sunuculari(self):
         """The servers that come with PHP and Python."""

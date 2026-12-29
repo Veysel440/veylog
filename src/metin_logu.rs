@@ -52,11 +52,7 @@ pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
             .or_else(|| php_sunucusu(satir))
             .or_else(|| zamanla_baslayan(satir, zaman_oku))
             .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
-        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku)
-            .or_else(|| go_kaydi(satir))
-            .or_else(|| sql_server(satir))
-            .or_else(|| pm2(satir))
-            .or_else(|| redis(satir)),
+        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku).or_else(|| go_kaydi(satir)),
         _ => ruby(satir).or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
     }
 }
@@ -205,6 +201,13 @@ fn go_kaydi(satir: &str) -> Option<GenelKayit<'_>> {
         Seviye::Info
     };
     Some(kayit(zaman, seviye, None, metin))
+}
+
+/// Kendi düzeni olan programlar. Az görülürler, erişim loglarından sonra denenirler.
+pub fn ender(satir: &str) -> Option<GenelKayit<'_>> {
+    sql_server(satir)
+        .or_else(|| pm2(satir))
+        .or_else(|| redis(satir))
 }
 
 /// SQL Server'ın `ERRORLOG`u: `2026-12-29 10:00:01.12 spid5s      Error: 823, Severity: 24, State: 2.`
@@ -421,11 +424,14 @@ fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
 
 /// Python'un varsayılan biçimi, zamandan sonrası: `ERROR:magaza.odeme:baglanti koptu`.
 fn python_varsayilani(metin: &str) -> Option<(Seviye, &str, &str)> {
-    let (ad, kalan) = metin.strip_prefix(' ')?.split_once(':')?;
-    if ad.len() > 8 || !ad.bytes().all(|bayt| bayt.is_ascii_uppercase()) {
-        return None;
-    }
-    let (modul, metin) = kalan.split_once(':')?;
+    let metin = metin.strip_prefix(' ')?;
+    // En uzun ad `CRITICAL`dır; ardında bir şey yoksa satırın gerisine bakılmaz
+    let son = metin
+        .bytes()
+        .take(9)
+        .position(|b| !b.is_ascii_uppercase())?;
+    let (ad, kalan) = metin.split_at(son);
+    let (modul, metin) = kalan.strip_prefix(':')?.split_once(':')?;
     modul_adi_mi(modul).then_some((seviye_adi(ad)?, modul, metin))
 }
 
@@ -781,7 +787,7 @@ mod testler {
     use super::*;
 
     fn oku(satir: &str) -> Option<(String, Seviye, String)> {
-        ayristir(satir).map(|kayit| {
+        ayristir(satir).or_else(|| ender(satir)).map(|kayit| {
             assert!(datetime::is_record_time(&kayit.zaman), "{}", kayit.zaman);
             (
                 kayit.zaman.into_owned(),
@@ -1159,7 +1165,7 @@ mod testler {
             "[2026-12-29T10:00:01Z ERROR iki kelime] a",
             "2026-12-29T10:00:01Z ERROR:iki kelime:a",
         ] {
-            assert_eq!(ayristir(satir), None, "{satir}");
+            assert_eq!(oku(satir), None, "{satir}");
         }
     }
 

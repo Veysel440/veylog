@@ -92,6 +92,7 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
             .or_else(|| metin_logu::ayristir(satir))
             .or_else(|| erisim(satir))
             .or_else(|| syslog::ayristir(satir, tarih))
+            .or_else(|| metin_logu::ender(satir))
             .or_else(|| istek_logu::ayristir(satir))
             .or_else(|| yilsiz::ayristir(satir, tarih)),
         b'[' => metin_logu::ayristir(satir).or_else(|| istek_logu::ayristir(satir)),
@@ -128,6 +129,7 @@ fn erisim(satir: &str) -> Option<GenelKayit<'_>> {
 }
 
 /// Bir isteğin kaydı: `istek` `GET /siparis/15?a=1 HTTP/1.1` ya da yalnızca yöntem ve yol.
+#[inline]
 pub fn istek_kaydi<'a>(zaman: Cow<'a, str>, istek: &'a str, durum: u16) -> GenelKayit<'a> {
     GenelKayit {
         seviye: durum_seviyesi(durum),
@@ -137,13 +139,11 @@ pub fn istek_kaydi<'a>(zaman: Cow<'a, str>, istek: &'a str, durum: u16) -> Genel
     }
 }
 
-/// `29/Dec/2026:10:00:01 +0300` → `2026-12-29 10:00:01+0300`. Python'un sunucuları (Flask)
-/// `29/Dec/2026 10:00:01` yazar. Her satırda okunduğu ve her alanın
+/// `29/Dec/2026:10:00:01 +0300` → `2026-12-29 10:00:01+0300`. Her satırda okunduğu ve her alanın
 /// yeri belli olduğu için `TimeFormat` yerine elle: rakamları ve takvimi `is_record_time` denetler.
 fn erisim_zamani(metin: &str) -> Option<String> {
     if metin.len() == 20 {
-        let (zaman, kalan) = metin_logu::zaman_oku(metin)?;
-        return kalan.is_empty().then(|| zaman.into_owned());
+        return bosluklu_erisim_zamani(metin);
     }
     if metin.len() != 26 || !metin.is_ascii() || &metin[20..21] != " " {
         return None;
@@ -167,6 +167,13 @@ fn tirnak_sonu(metin: &str) -> Option<usize> {
     })
 }
 
+/// Python'un sunucularının (Flask) `29/Dec/2026 10:00:01`i.
+#[cold]
+fn bosluklu_erisim_zamani(metin: &str) -> Option<String> {
+    let (zaman, kalan) = metin_logu::zaman_oku(metin)?;
+    kalan.is_empty().then(|| zaman.into_owned())
+}
+
 /// Sunucunun hatası (5xx) ERROR, istemcininki (4xx) WARNING, gerisi INFO.
 fn durum_seviyesi(durum: u16) -> Seviye {
     match durum {
@@ -178,15 +185,6 @@ fn durum_seviyesi(durum: u16) -> Seviye {
 
 /// `GET /siparis/15?a=1 HTTP/1.1` → `GET /siparis/15`
 fn istegin_mesaji(istek: &str) -> Cow<'_, str> {
-    // Vekil sunucularda yolun önünde sitenin adresi de vardır; mesajda yalnızca yol kalır
-    if let Some((yontem, kalan)) = istek.split_once(' ')
-        && !kalan.starts_with('/')
-        && let Some((sema, adres)) = kalan.split_once("://")
-        && sema.bytes().all(|bayt| bayt.is_ascii_alphabetic())
-    {
-        let yol = adres.find('/').map_or("/", |yer| &adres[yer..]);
-        return Cow::Owned(istegin_mesaji(&[yontem, " ", yol].concat()).into_owned());
-    }
     let mesaj = || {
         let (yontem, kalan) = istek.split_once(' ')?;
         let yontem_mi = (3..=16).contains(&yontem.len())
@@ -305,7 +303,11 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
     let Some(zaman) = ZAMAN.iter().find_map(|ad| zaman_oku(deger.alan(ad)?)) else {
         return mongodb(&deger);
     };
-    let mesaj = (MESAJ.iter().find_map(|ad| deger.alan(ad)?.metin())).or_else(|| bulut(&deger));
+    let bulunan = (MESAJ.iter()).find_map(|ad| Some((*ad, deger.alan(ad)?.metin()?)));
+    let (mesajin_adi, mesaj) = match bulunan {
+        Some((ad, mesaj)) => (ad, Some(mesaj)),
+        None => ("", bulut(&deger)),
+    };
     // Sunucuların istek kayıtları: mesaj ya yoktur ya da hepsinde aynıdır
     if mesaj
         .as_ref()
@@ -317,7 +319,8 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
     }
     let mesaj = mesaj?;
     // systemd'de programın adı ayrı bir alandadır; mesaj syslog'daki gibi yazılır
-    let mesaj = match deger.alan("SYSLOG_IDENTIFIER").and_then(Deger::metin) {
+    let program = (mesajin_adi == "MESSAGE").then(|| deger.alan("SYSLOG_IDENTIFIER")?.metin());
+    let mesaj = match program.flatten() {
         Some(program) => Cow::Owned([&program, ": ", &*mesaj].concat()),
         None => mesaj,
     };
@@ -325,7 +328,12 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
         .iter()
         .find_map(|ad| deger.alan(ad))
         .or_else(|| deger.alan("log")?.alan("level"));
-    let okunan = onem(&deger).map(Some).or_else(|| seviye.map(json_seviyesi));
+    let onem = match mesajin_adi {
+        "MESSAGE" => deger.alan("PRIORITY").and_then(onem),
+        "short_message" => deger.alan("level").and_then(onem),
+        _ => None,
+    };
+    let okunan = onem.map(Some).or_else(|| seviye.map(json_seviyesi));
     Some(GenelKayit {
         // Serilog olağan seviyeyi yazmaz; yazılı olup da tanınmayan da INFO sayılır, ama sayılır
         seviye: okunan.flatten().unwrap_or(Seviye::Info),
@@ -345,10 +353,7 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
 
 /// systemd'nin `PRIORITY`si ve GELF'in `level`ı: syslog'un önem derecesi.
 fn onem(deger: &Deger<'_>) -> Option<Seviye> {
-    let onem = deger
-        .alan("PRIORITY")
-        .or_else(|| deger.alan("short_message").and(deger.alan("level")))?;
-    let (Deger::Metin(sayi) | Deger::Sayi(sayi)) = onem else {
+    let (Deger::Metin(sayi) | Deger::Sayi(sayi)) = deger else {
         return None;
     };
     syslog::onem_seviyesi(sayi.parse().ok()?)

@@ -23,7 +23,8 @@ pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
     match satir.as_bytes().first()? {
         b'0'..=b'9' => iis(satir).or_else(|| squid(satir)),
         b'[' => django(satir).or_else(|| php_sunucusu(satir)),
-        _ => aws(satir),
+        b'h' | b'g' | b'w' => aws(satir),
+        _ => None,
     }
 }
 
@@ -38,6 +39,25 @@ fn sayi_mi(metin: &str) -> bool {
 
 fn yontem_mi(metin: &str) -> bool {
     (3..=16).contains(&metin.len()) && metin.bytes().all(|bayt| bayt.is_ascii_uppercase())
+}
+
+/// Vekil sunucularda yolun önünde sitenin adresi de vardır; mesajda yalnızca yol kalır:
+/// `GET https://x.test:443/a` → `GET /a`
+fn vekilin_kaydi<'a>(zaman: Cow<'a, str>, istek: &'a str, durum: u16) -> GenelKayit<'a> {
+    let yolu = || {
+        let (yontem, hedef) = istek.split_once(' ')?;
+        let (sema, adres) = hedef.split_once("://")?;
+        let yol = adres.find('/').map_or("/", |yer| &adres[yer..]);
+        let duz = sema.bytes().all(|bayt| bayt.is_ascii_alphabetic());
+        duz.then(|| [yontem, " ", yol].concat())
+    };
+    match yolu() {
+        Some(yalin) => GenelKayit {
+            mesaj: Cow::Owned(istek_kaydi("".into(), &yalin, durum).mesaj.into_owned()),
+            ..istek_kaydi(zaman, istek, durum)
+        },
+        None => istek_kaydi(zaman, istek, durum),
+    }
 }
 
 /// IIS'in W3C biçimi. Hangi alanların yazıldığı ayarlanabilir; yolun ardından gelen, yanında iki
@@ -99,7 +119,7 @@ fn squid(satir: &str) -> Option<GenelKayit<'_>> {
     // Yöntem ve adres satırda tek boşlukla ayrılır
     let yer = satir.find(&[yontem, " ", adres].concat())?;
     let istek = &satir[yer..yer + yontem.len() + 1 + adres.len()];
-    Some(istek_kaydi(Cow::Owned(unix_zamani(zaman)?), istek, durum))
+    Some(vekilin_kaydi(Cow::Owned(unix_zamani(zaman)?), istek, durum))
 }
 
 /// AWS'nin yük dengeleyicileri. ALB önce bağlantının türünü yazar, eskisi (ELB) yazmaz.
@@ -116,7 +136,7 @@ fn aws(satir: &str) -> Option<GenelKayit<'_>> {
     let istek = istek.split('"').next()?;
     // dengeleyici istemci hedef süre süre süre durum hedefin-durumu alınan gönderilen
     let durum = durum_oku(alanlar.split(' ').nth(6)?)?;
-    Some(istek_kaydi(Cow::Borrowed(zaman), istek, durum))
+    Some(vekilin_kaydi(Cow::Borrowed(zaman), istek, durum))
 }
 
 /// Django'nun geliştirme sunucusu.
@@ -145,7 +165,7 @@ pub fn haproxy(metin: &str) -> Option<(&str, u16)> {
     let (alanlar, istek) = kalan.split_once(" \"")?;
     // ön-uç arka-uç/sunucu süreler durum boy ...
     let durum = durum_oku(alanlar.split(' ').nth(3)?)?;
-    Some((istek.strip_suffix('"').unwrap_or(istek), durum))
+    Some((istek.split('"').next()?, durum))
 }
 
 #[cfg(test)]
