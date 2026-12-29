@@ -1,6 +1,6 @@
 # Bellek analizi: 100 GB log kaç MB ister?
 
-28 Aralık 2026. Programın [geliştirme planının](plans/ALGORITMA-GELISTIRME-PLANI.md) birinci aşaması.
+28 Aralık 2026. Buradaki değişiklik `main`'dedir (PR 29).
 "Ölçüm" yazan her sayı GitHub Actions'ta ölçüldü ([nasıl](CLOUD-TEST-MIMARISI.md)); "hesap" yazanlar koddan
 çıkarıldı.
 
@@ -108,7 +108,7 @@ Taban `28a3807`, ölçülen `1c805d6`. Ortanca [en az–en çok].
 - **Yavaşlama.** 10 GB'ta %2'lik sınır aşıldı ve incelendi. Talimat sayısı yalnızca +%0,1 (20 MB, olağan ve
   sel). Yerelde 400 MB'la dokuz koşuda fark çıkmadı (2,38 ve 2,34 sn). Nedeni bulunamadı; kodun bellekteki
   yerleşimi olabilir, ölçülmedi.
-- **Bütün işler birlikte** (PR 29–33; taban aynı):
+- **Bütün işler birlikte** (PR 29–33, bugünkü `main`; taban aynı):
 
   | Log | Tekrar | Tepe bellek (MB) | Süre (sn) | İşlemci süresi |
   |---|---:|---|---|---:|
@@ -117,9 +117,10 @@ Taban `28a3807`, ölçülen `1c805d6`. Ortanca [en az–en çok].
   | Olağan 10 GB, akış | 3 | 140 → 79 | 112,2 → 110,9 (−%1,2) | −%0,8 |
   | Sel 10 GB, akış | 3 | 524 → 463 | 122,5 → 122,3 (−%0,2) | −%0,1 |
   | Olağan 100 GB, akış | 1 | 1.372 → 80 | 690 → 719 (+%4,1) | +%4,7 |
+  | Olağan 100 GB, akış, ikinci koşu | 1 | 1.372 → 79 | 629 → 690 (+%9,7) | +%12,1 |
 
   Diziliş ölçümünde aynı kaynağın süresi yalnızca fonksiyonların sırasıyla %1,3–3,5 oynadı. 100 GB'taki +%4,1 bundan
-  büyüktür ve tek koşudur: açıklanmadı, yineleniyor. Kayıtların özetlenmeye başladığı 10 GB'ta fark +%0,7. 10 GB koşuları
+  büyüktür, ikinci koşuda da çıktı ve açıklanmadı: [açık soru](plans/ALGORITMA-GELISTIRME-PLANI.md#açık-soru-100-gbta-süre). Kayıtların özetlenmeye başladığı 10 GB'ta fark +%0,7. 10 GB koşuları
   inceleme düzeltmelerinden önceki `1377b3f` ile, ötekiler `46537fc` ile yapıldı. Görevler: `yerlesim-202612281833-4b8e13`, `yerlesim-10-202612281855-36abfc` ve
   `hacim-100-202612281749-fdaabe` (Xeon 6975P-C), `hacim-10-202612281654-0db03b` (EPYC 7763).
 - Görevler: `hiz-202612281451-8b6aa5` (Xeon 8370C), `hacim-10-202612281416-60e148` (EPYC 9V74),

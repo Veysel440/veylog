@@ -4,8 +4,7 @@
 **Başlangıç:** `97d96841afb028a2e3f3939acbd8c2dc48144853` · **Son kod commit'i:** `e0f7c06`
 **Nihai durum:** **REVIEW_PENDING.** Teknik kapılar geçiyor; insan incelemesi bekleniyor.
 
-Bu raporu ve içindeki bağımsız incelemeyi yapay zeka hazırladı. İnsan incelemesi yerine
-geçmez.
+Bu rapor ve içindeki inceleme, etiketlerin insan incelemesi yerine geçmez.
 
 ## 1. Başlangıç durumu
 

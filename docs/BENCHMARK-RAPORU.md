@@ -1,10 +1,29 @@
-# Benchmark raporu: nadir hata koruması
+# Benchmark raporu
+
+Ölçümler yapıldıkları sırayla durur; her bölüm kendi eski ve yeni sürümünü söyler. Son durum aşağıdaki tablodadır.
+
+## Son durum (28 Aralık 2026)
+
+Yapay loglar; süre ortancadır. Karşılaştırılan önceki sürüm `28a3807`'dir. Ayrıntı: [bellek analizi](BELLEK-ANALIZI.md#ölçümler).
+
+| Log | Süre | Tepe bellek | Önceki sürüme göre |
+|---|---:|---:|---|
+| Olağan 500 MB, disk | 3,6 sn | 13 MB | süre +%0,5 (işlemci, 8 diziliş), bellek aynı |
+| Sel 500 MB, disk | 4,5 sn | 228 MB | süre +%1,6, bellek +%1,5 |
+| Olağan 10 GB, akış | 111 sn | 79 MB | süre −%1,2, bellek 140 → 79 MB |
+| Sel 10 GB, akış | 122 sn | 463 MB | süre −%0,2, bellek 524 → 463 MB |
+| Olağan 100 GB, akış | 690–719 sn | 80 MB | bellek 1.372 → 80 MB; süre +%4,1 ve +%9,7: [açık soru](plans/ALGORITMA-GELISTIRME-PLANI.md#açık-soru-100-gbta-süre) |
+
+17 Aralık'taki sürüme göre olağan log %5,2 daha çok işlemci süresi ister; en büyük kalem gizli verilerin
+aranmasıdır ([kalan yavaşlama](#kalan-yavaşlamanın-nedeni)).
+
+## Nadir hata koruması: ilk ölçümler
 
 27 Aralık 2026. Ölçümler GitHub Actions'ın uzak makinelerinde yapıldı
 ([nasıl](CLOUD-TEST-MIMARISI.md)); buradaki her sayı doğrulanmış bir sonuç dosyasından gelir. Ölçüm
-olmayan yerler ayrıca belirtilir.
+olmayan yerler ayrıca belirtilir. Nadir hataların bugünkü sonuçları [doğruluk raporundadır](DOGRULUK-RAPORU.md).
 
-## Sonuç
+### Sonuç
 
 - **Nadir ve önemli hatalar selin içinde kaybolmuyor.** 200.000 kayıtlık bir INFO selindeki 200 kritik
   hatadan eskiden 1'i kendi satırında kalıyordu, şimdi 200'ü kalıyor.
@@ -12,10 +31,10 @@ olmayan yerler ayrıca belirtilir.
   %1–4, tek bir makinede diskten okurken %7. Olağan logda tepe bellek aynı.
 - **Testler bir bellek hatası buldu, düzeltildi.** Her kaydı başka bir istisna olan log, 512 MB'lık
   sınırı fark etmeden 1.070 MB kullanıyordu; şimdi 675 MB.
-- **Aynı seviyedeki sel hâlâ ayırt edilemiyor.** Kritik bir selin içindeki kritik hata korunmaz. (Sonradan
-  çözüldü, bu ölçümlerde yoktur: [tasarım ve ölçümler](plans/AYNI-SEVIYE-SEL-TASARIMI.md).)
+- **Aynı seviyedeki sel ayırt edilemiyordu.** Bu ölçümlerde kritik bir selin içindeki kritik hata korunmaz;
+  sonradan çözüldü ([tasarım ve ölçümler](plans/AYNI-SEVIYE-SEL-TASARIMI.md)).
 
-## Ne karşılaştırıldı
+### Ne karşılaştırıldı
 
 | | Commit | İçerik |
 |---|---|---|
@@ -36,7 +55,7 @@ olmayan yerler ayrıca belirtilir.
 Bütün makineler 4 çekirdekli, 16 GB bellekli, Ubuntu 24.04 ve rustc 1.101.0'dı. Süreler yalnızca aynı
 satırın içinde karşılaştırılabilir: görevler farklı işlemcilere düştü.
 
-## Hız ve bellek
+### Hız ve bellek
 
 Süre medyandır, köşeli parantez en küçük ve en büyük değerdir. "Olağan": 120 kalıp, istisnalar, sayılar.
 "Sel": bunların onda biri her seferinde başka bir kelime taşır.
@@ -67,7 +86,7 @@ Süre medyandır, köşeli parantez en küçük ve en büyük değerdir. "Olağa
   yüksek değerdir. Kayıt sütunları (kayıt başına 2–3 bayt) hesaba girmez, bu yüzden bellek olağan logda da
   kayıt sayısıyla yavaşça büyür.
 
-### Yavaşlama nereden geliyor
+#### Yavaşlama nereden geliyor
 
 Süre tek başına yanıltıcı olduğu için çalışan talimatlar da sayıldı (`callgrind`, 20 MB):
 
@@ -80,7 +99,7 @@ Program neredeyse aynı işi yapıyor. *Yorum, ölçüm değil:* kalan fark büy
 bellekte başka adreslere düşmesindendir; işlemciye göre %1 ile %7 arasında değişmesi bununla uyuşuyor.
 Kod bu yüzden değiştirilmedi.
 
-## Nadir hatalar
+### Nadir hatalar
 
 200.000 kayıtlık bir sel (uzun satırlarda 20.000, bellek sınırında 100.000), içinde her biri iki kez görülen
 nadir hatalar. "Korunan": raporda kendi satırında ve doğru sayıyla duran hata. "Dar": bütün nadir hatalar
@@ -115,7 +134,7 @@ selle aynı uzunluktadır, en zor durum. "Geniş": 3–19 kelime arasında dağ�
 - Uzaktaki testler: 819 birim, doğruluk ve CLI testi, 199 laboratuvar testi, 16 koşuluk `full` profili. Kalan
   yok.
 
-### Hatalar neden kayboluyor
+#### Hatalar neden kayboluyor
 
 1. **Kapasite.** Aynı uzunluktaki farklı hatalar için bir yaprakta CRITICAL ve üstüne 1.000, ERROR'a 500,
    ötekilere 250 yer ayrılır. Fazlası taşma satırına gider.
@@ -125,7 +144,7 @@ selle aynı uzunluktadır, en zor durum. "Geniş": 3–19 kelime arasında dağ�
 Bunun ücreti sel senaryolarındadır: dolu bir yaprakta karşılaştırılan küme arttığı için süre bir ölçümde 1,50
 saniyeden 2,20 saniyeye çıktı (`degisen-kalip`). Bir yaprakta en çok 2.750 küme olabildiği için artış sınırlıdır.
 
-## Bellek hatası ve düzeltmesi
+### Bellek hatası ve düzeltmesi
 
 | Her kaydı başka bir istisna olan 200.000 kayıt | Eski | Yeni 1 | Yeni 2 |
 |---|---:|---:|---:|
@@ -239,15 +258,10 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 
 - `hiz-202612271830-78ffe0`: uzak makinede valgrind kurulamadığı için başarısız oldu. Sonucu kabul edilmedi,
   kurulum düzeltilip yinelendi.
-- `duman-202612271805-f2c2cf`: Claude Cloud oturumu sonucunu gönderemedi (GitHub 403), ölçüm yok.
-- 100 GB tek tekrarla ölçüldü: değişkenliği bilinmiyor, −%2,4 bir hızlanma sayılmamalı.
+- `duman-202612271805-f2c2cf`: uzak oturum sonucunu gönderemedi (GitHub 403), ölçüm yok.
+- 100 GB'lık her koşu tek tekrardır ve iki sürüm hep aynı sırayla çalıştı: tek bir farktan sonuç çıkarılmamalı.
 - 100 GB koşusunun bellek eğrisi baş kısımda seyrektir (ölçüm aracındaki kusur sonradan düzeltildi); tepe
   değer çekirdekten geldiği için bundan etkilenmez.
 - 100 GB diskten okuma: makinenin diski yetmez, yalnızca akışla ölçüldü.
 - Sabit yük altında en uzun koşu iki saattir: [kararlılık raporu](KARARLILIK-RAPORU.md).
 - Gerçek log kullanılmadı. Bütün oranlar sentetik veriye aittir.
-
-## Bundan sonrası için öneriler
-
-Bu raporun iki önerisi de ele alındı: kayıt sütunlarının üst sınırı ([bellek analizi](BELLEK-ANALIZI.md)) ve
-[kalan yavaşlamanın nedeni](#kalan-yavaşlamanın-nedeni).

@@ -4,7 +4,8 @@ Soru: `--watch` saatlerce açık kalınca yavaşlar mı, bellek sızdırır mı,
 
 Kısa yanıt, 120 dakikalık koşudan: 14,4 milyon kaydın hepsi sayıldı, 120 yeni hatanın hepsi en geç 2 saniyede göründü. Bellek
 yalnızca kayıt sayısıyla orantılı büyüdü. İşlemci süresi iki saatte %12 arttı, ama toplamı bir çekirdeğin %0,3'ünün altında.
-`main` ile yeni sürüm arasında fark yok.
+Önceki sürüm (`28a3807`) ile yenisi arasında fark yok. Tablolarda ve metinde `main` önceki sürümdür; yenisi sonradan
+`main`'e birleşti (`a548d33`).
 
 ## Nasıl ölçüldü
 

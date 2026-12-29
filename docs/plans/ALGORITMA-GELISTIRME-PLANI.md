@@ -1,6 +1,7 @@
 # Algoritma geliştirme planı
 
-Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer.
+28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. Bütün işler
+`main`'dedir (`a548d33`), bekleyen dal yoktur.
 
 ## Değişmeyen kurallar
 
@@ -13,76 +14,63 @@ Başlangıç: 28 Aralık 2026, main `28a3807`. Bu dosya programın durumunu tuta
 
 ## Durum
 
-| Aşama | Konu | Dal | Durum |
+| Aşama | Konu | PR | Sonuç |
 |---|---|---|---|
-| 0 | Durum denetimi | — | Bitti (aşağıda) |
-| 1 | Kayıt sayısından bağımsız bellek | `feat/sabit-bellek` | Bitti; 100 GB'ta 1.372 → 81 MB: [bellek analizi](../BELLEK-ANALIZI.md) |
-| 2 | Nadir hataları saklamak | `feat/nadir-hata-v2` | Bitti, bulutta doğrulandı (`docs/ALGORITMA-KARSILASTIRMA.md`, o dalda) |
-| 3 | Tek bir kritik hata | `feat/tekil-kritik-hata` (2'nin üstünde) | Bitti, bulutta doğrulandı; açık kalanlar aşağıda |
-| 4 | Hız | — | `tekil-kritik-hata`'nın +%2,8'i kodun bellekteki yerinden geliyordu: sekiz dizilişin ortancası −%0,9. 17 Aralık'tan kalan +%5,2 gerçek: en büyük kalem gizli veri taraması. Denenen hızlandırma ~%0,7, eklenmedi (`docs/BENCHMARK-RAPORU.md`, PR 35) |
-| 5 | Ani artış | `feat/adaptif-anomali` (1'in üstünde) | Bitti; güçlü etiketin yanlışı ~%45'ten ~%10'a indi, %5 hedefine ulaşılmadı |
-| 6 | Kök neden | `arastirma/kok-neden` (PR 34) | Araştırma ve prototip bitti; `[previous exception]` gösterimi kullanıcının kararını bekliyor |
-| 7 | Anlamsal kodlar | `feat/istisna-ayrimi`, `feat/anlamsal-kodlar` | İstisnaların HTTP durumu varsayılan olarak ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), laboratuvarda bir hata türü daha ayrılıyor |
-| 8 | Laravel doğruluk laboratuvarı | `test/laravel-dogruluk` | Bitti: 23 aile, 85 hata; ayar ve değerlendirme seti ayrı |
-| 9 | Ölçüm matrisi | — | 10 ve 100 GB'lık koşular 1. aşamayla başladı |
-| 10 | 30–120 dakikalık kararlılık | `test/uzun-sureli-kararlilik` (PR 35, 28'in üstünde) | Bitti: 30 ve 120 dakika temiz (`docs/KARARLILIK-RAPORU.md`, o dalda) |
+| 0 | Durum denetimi | — | Bitti |
+| 1 | Kayıt sayısından bağımsız bellek | 29 | Bitti; 100 GB'ta 1.372 → 80 MB: [bellek analizi](../BELLEK-ANALIZI.md) |
+| 2 | Nadir hataları saklamak | 30 | Bitti; INFO selinde 10.000 kritik hatanın 1.003'ü yerine 9.998'i: [karşılaştırma](../ALGORITMA-KARSILASTIRMA.md) |
+| 3 | Tek bir kritik hata | 32 | Bitti; kalan durumlar [aşağıda](#çözülmeyen-durumlar) |
+| 4 | Hız | 24, 35 | 17 Aralık'tan kalan +%5,2'nin en büyük kalemi gizli veri taraması. Denenen hızlandırma ~%0,7, eklenmedi: [neden](../BENCHMARK-RAPORU.md#kalan-yavaşlamanın-nedeni) |
+| 5 | Ani artış | 31 | Bitti; güçlü etiketin yanlışı %40–51'den %9–13'e indi, %5 hedefine **ulaşılmadı** |
+| 6 | Kök neden | 34 | Araştırma bitti, programda yok: [araştırma](KOK-NEDEN-ARASTIRMASI.md) |
+| 7 | Anlamsal kodlar | 33 | İstisnanın HTTP durumu ayrılıyor. Mesajdaki kodlar kapalı: işlemci süresi +%14 (250 MB, yerel), kazancı kanıtlanmadı |
+| 8 | Laravel doğruluk laboratuvarı | 33 | Bitti: 23 aile, 85 hata, ayar ve değerlendirme seti ayrı: [doğruluk](../DOGRULUK-RAPORU.md) |
+| 9 | Ölçüm matrisi, 100 MB – 100 GB | 28, 35 | Bitti; 100 GB'ın süresi [açık](#açık-soru-100-gbta-süre) |
+| 10 | Kararlılık | 35 | Bitti; 30 ve 120 dakika temiz: [kararlılık](../KARARLILIK-RAPORU.md) |
 
-## Kaldığımız yer (28 Aralık 2026)
+Birleştirmeden önce iki bağımsız kod incelemesi altı hata buldu (uzun mesajlarda süre, artış etiketi, sayının bir
+eksilmesi, ayrılan mesajların belleği, sınırdan sonra yanlış satır, hafıza başlığının sayısı). Her biri önce düşen
+bir testle düzeltildi.
 
-| PR | Dal | Not |
-|---|---|---|
-| 28 | `test/diger-siniri` | Test altyapısı |
-| 29 | `feat/sabit-bellek` | main'e doğrudan |
-| 30 | `feat/nadir-hata-v2` | main'e doğrudan |
-| 31 | `feat/adaptif-anomali` | 29'un üstünde; önce 29 |
-| 32 | `feat/tekil-kritik-hata` | 30'un üstünde; önce 30 |
-| 33 | `feat/istisna-ayrimi` | main'e doğrudan; `test/laravel-dogruluk` içinde |
-| 34 | `arastirma/kok-neden` | main'e doğrudan; yalnızca belge ve prototip |
-| 35 | `test/uzun-sureli-kararlilik` | 28'in üstünde; önce 28 |
-| yok | `feat/anlamsal-kodlar` | Kapalı deneysel özellik; PR açılmayacak, kanıt yetmedi |
-| yok | `test/birlesik` | Deneme: 29–33 birlikte. Bütün testler geçti |
+## Açık soru: 100 GB'ta süre
 
-Birleştirme kullanıcının onayını bekler. 29 ile 30 `src/depo.rs`'te yalnızca testlerde, 29 ile `istisna-ayrimi`
-CHANGELOG'da çakışır; ikisinin çözümü `test/birlesik` dalındadır.
+Yeni sürüm 100 GB'ta üç koşuda da daha yavaş çıktı: +%1,9 (yalnız PR 29), +%4,1 ve +%9,7 (hepsi birlikte). 10 GB'ta
+sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 
-Bulut koşuları (`test/birlesik`, `1377b3f`; taban `28a3807`; betikler `test/uzun-sureli-kararlilik` dalında):
+- Tek tekrarlı koşularda önceki sürüm hep önce, yeni sürüm hep sonra çalışır; makinenin zamanla yavaşlaması farka
+  karışabilir. Sırası ters koşu: `hacim-100-202612282004-8dfe39` ("test" önceki `28a3807`, "taban" yeni `a548d33`).
+- Kayıt sütunları tek başına, yerelde, 300 milyon kayıtla ölçüldü: özetleme yazarken kayıt başına ~11 ns pahalı,
+  sonda okurken ~11 ns ucuz. 100 GB'ta en çok ~10 sn eder; görülen fark 19–61 sn.
+- Yeni sürüm ters sırada da yavaşsa neden bulunup düzeltilecek; değilse ölçüm betiği sırayı değiştirecek.
 
-1. `hacim-10-202612281654-0db03b` bitti, kabul edildi. 10 GB, 3 tekrar, EPYC 7763: olağan log 112,2 → 110,9 sn (−%1,2),
-   bellek 140 → 79 MB; sel 122,5 → 122,3 sn (−%0,2), bellek 524 → 463 MB. Bütün işler birlikte 10 GB'ta yavaşlatmıyor.
-2. `kararlilik-30-202612281654-ddf226` ve `yerlesim-202612281723-0553bb` bitti, kabul edildi.
-3. `dogruluk-202612281739-1d913c` (`46537fc`) bitti, kabul edildi: 61 senaryoda gerileme yok.
-4. `hacim-100-202612281749-fdaabe` (`46537fc`) bitti, kabul edildi: 1.372 → 80 MB, süre +%4,1 (tek koşu, açıklanmadı).
-   `yerlesim-202612281833-4b8e13`: birleşik sürüm 500 MB'ta main'e göre +%0,5, dizilişlerin oynamasının içinde.
-   `yerlesim-202612281819-6788b4`: 17 Aralık'a göre main **+%5,2**, talimat +%0,3. Bu yavaşlama gerçek.
-   `iz-202612281851-f79839` nedenini önbellek ve dal sayımıyla aradı; `iz-202612281933-ab7d46` aynı soruyu süre örnekleriyle.
-   İlkinin yanıtı: önbellek değil; yanlış dallar +%4,6, farkın en çok 2 puanı.
-   `yerlesim-10-202612281855-36abfc`: 10 GB'ta +%0,7. 100 GB yineleniyor (`hacim-100`, `46537fc`).
-   `kararlilik-120-202612281728-715d5b`: temiz; işlemci süresi iki saatte %12 arttı, main'de de.
+## Çözülmeyen durumlar
 
-Bağımsız kod incelemesi (iki incelemeci, 28 Aralık). Bellek dalında hata bulunmadı. Bulunup düzeltilenler, her biri önce
-düşen bir testle (`test/birlesik`: `46537fc`):
-
-| PR | Hata |
+| Durum | Neden |
 |---|---|
-| 30 | 350 kelimelik 50.000 farklı kritik mesaj 60 saniyeden uzun sürüyordu; iş sınırıyla 3,7 sn |
-| 31 | Logun sonuna kadar süren artış, trafik düz olsa da "trafikle birlikte artıyor" diye zayıf sayılıyordu |
-| 31 | Dalga hesabının küsuratı sayıdan bir kayıt düşürebiliyordu |
-| 32 | CRITICAL'ların arasındaki az sayıda ERROR da ayrılıyordu; ayrılanların belleği sınırsızdı |
-| 33 | Bellek sınırından sonra gelen hata başka bir modelin satırında sayılıyordu |
-| 33 | Yeni hafıza dosyasının başlığı, kaydedilen gruplar yerine satırları sayıyordu |
+| On kelimenin yalnızca sonuncusu farklı (`… zamanında yanıtlanmadı` / `reddedildi`) | Benzerlik eşiği (0,7) aşılır; eşiği yükseltmek olağan logları böler |
+| Benzersiz kelimeli büyük bir ERROR selinde bir kez görülen ERROR | Metinde ayıran bilgi yok |
+| Çok satırlı yığın izleri ve bellek sınırı dolmuş selde 10.000 nadir hata | Mesajlara bütçede yer kalmıyor (1.003 ve 2.203'ü korunuyor) |
+| `--safe` raporda gizlenen durum kodları okurken bellek harcar | Yalnızca sınıra ulaşan logda `<OTHER>` sayısını etkileyebilir |
 
-Düzeltilmeyen, küçük: `--safe` raporda gizlenen durum kodları okurken yine de ayrı bellek harcar; yalnızca bellek
-sınırına ulaşan bir logda `<OTHER>` sayısını etkileyebilir. Sınıf ve yol uzunlukları main'de de böyledir.
+## Bekleyen kararlar
 
-## 0. Denetimin bulguları
-
-- Açık tek PR 28'dir (`test/diger-siniri`): yalnızca test altyapısı ve belge. Yarım kalmış bulut görevi yok.
-- Ana klasörde (`feat/anlamsal-kodlar-varsayilan`) commit edilmemiş 15 dosya var. **Silinmemeli.** İçerik:
-  anlamsal kod tespitinin düzeltmeleri ve testleri. main'de yoktur, değerlidir. Bir kopyası `feat/anlamsal-kodlar` dalında main'e uyarlandı.
-
-## 3. Açık durumlar
-
-| Durum | Neden kayboluyor |
+| Karar | Öneri |
 |---|---|
-| On kelimenin yalnızca sonuncusu farklı (`… zamanında yanıtlanmadı` / `reddedildi`) | Benzerlik eşiği (0,7) aşılır |
-| Benzersiz kelimeli büyük bir ERROR selinde bir kez görülen ERROR | Metinde ayıran bilgi yok; çözülemez sayılıyor |
+| `[previous exception]` satırını raporda göstermek | Evet: logun kendi yazdığı bağdır, tahmin değildir ([K1](KOK-NEDEN-ARASTIRMASI.md)) |
+| 0.4.0 sürümü | Aşağıda |
+
+## Sürüme hazırlık
+
+| Koşul | Durum |
+|---|---|
+| Testler | 1.134 test geçti; Clippy ve biçim temiz |
+| CI | Linux, macOS, Windows, biçim ve en düşük Rust sürümü geçti (`a548d33`) |
+| Doğruluk | 61 senaryoda gerileme yok |
+| Bellek ve kararlılık | 100 GB'ta 80 MB; iki saatlik izleme temiz |
+| Hız | Önceki `main`'e göre 10 GB'a kadar fark %2'nin altında; 100 GB [açık](#açık-soru-100-gbta-süre) |
+| Belgeler | README, kullanım belgeleri ve raporlar güncel |
+| Sürüm numarası | `Cargo.toml` 0.4.0; yayımlanan son sürüm 0.3.0 |
+
+Kod sürüme hazır görünüyor; tek açık teknik konu 100 GB'taki süredir, doğruluğu ve belleği etkilemez. Sürüm
+çıkarılırsa önce CHANGELOG'daki `[Unreleased]` ile hiç yayımlanmamış `[0.4.0]` tek başlıkta birleştirilmelidir.
+Etiket ve yayın kullanıcının kararıdır.

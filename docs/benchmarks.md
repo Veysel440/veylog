@@ -389,6 +389,35 @@ Processor time, release build, pinned to one core, best of 1 to 5 runs, before a
 Without pinning the same program took 0.9 or 2.5 s on this processor, depending on which kind of core
 it ran on; such numbers were not used.
 
+### Since then
+
+Later changes were measured on GitHub Actions, each against an older commit on the same machine. The
+reports are in Turkish; the numbers read without it:
+
+| Report | What was measured |
+|---|---|
+| [BENCHMARK-RAPORU.md](BENCHMARK-RAPORU.md) | Time and memory of logs from 100 MB to 100 GB, and where the time goes |
+| [BELLEK-ANALIZI.md](BELLEK-ANALIZI.md) | Memory that no longer grows with the number of records |
+| [DOGRULUK-RAPORU.md](DOGRULUK-RAPORU.md) | Rare errors in floods, families of Laravel errors, spikes |
+| [KARARLILIK-RAPORU.md](KARARLILIK-RAPORU.md) | `--watch` for 30 and 120 minutes |
+
+The table of the README until December 2026, version 0.3.0 on a two-core cloud virtual machine, best of
+several runs:
+
+| Log | Size | Time | Memory |
+|---|---|---|---|
+| Sample log | 205 lines | < 0.01 s | 5 MB |
+| A real development log | 13 MB, 64,931 lines | 0.04 s | 5 MB |
+| Synthetic, 426k lines | 55 MB | 0.9 s | 12 MB |
+| 30-day log, `--spikes 1` (43,195 slices) | 92 MB, 524k lines | 0.4 s | 7 MB |
+| Synthetic production log | 500 MB, 1.5 million records | 3.8 s | 16 MB |
+| The same, format described with `--pattern` | 500 MB | 6.4 s | 16 MB |
+| The same, four times larger | 2 GB, 6.3 million records | 15 s | 27 MB |
+| A different user name on every line | 40k lines | 0.2 s | 23 MB |
+
+Version 0.1.0 read the whole file into memory: the 2 GB log needed 4 GB of memory and took 36 seconds.
+Before variable positions were added, the last log took about a minute and gave a table of 40,000 rows.
+
 ## Evaluated and rejected
 
 Optimizations that were implemented, measured on the baseline above and dropped because the

@@ -11,17 +11,17 @@ errors.** Written in Rust and shipped as a single binary: nothing to add to your
 PHP required.
 
 [Installation](#installation) · [Usage](#usage) · [Examples](#examples) ·
-[How it works](#how-it-works) · [Design decisions](#design-decisions) ·
-[Performance](#performance) · [Limitations](#limitations) · [Türkçe](README.tr.md)
+[How it works](#how-it-works) · [Performance](#performance) · [Limitations](#limitations) ·
+[Documentation](#documentation) · [Türkçe](README.tr.md)
 
 `storage/logs/laravel.log` quickly grows to thousands of lines: the same error repeats
 hundreds of times, stack traces inflate the line count, and the record that really matters
-gets lost in the noise. veylog reads the file and answers four questions:
+gets lost in the noise. veylog reads the file and answers these questions:
 
 - Which errors keep recurring, how often, and at what level?
 - Where in the code do they come from?
 - When did they start, and what changed after the last deploy?
-- Which error suddenly spiked?
+- Which error suddenly spiked, and which one was never seen before?
 
 ```text
 $ veylog ornekler/laravel.log
@@ -79,6 +79,8 @@ in Turkish; the report around them is in English.
 
 ## Features
 
+### Grouping
+
 - **Patterns, not lines.** Variable parts of messages are masked (`<NUM>`, `<IP>`, `<PATH>`,
   …) and messages are clustered into patterns with the
   [Drain](https://jiemingzhu.github.io/pub/pjhe_icws2017.pdf) algorithm: the 59 records above
@@ -87,58 +89,78 @@ in Turkish; the report around them is in English.
   keys) are told apart from ordinary words by their shape. `Job completed:
   App\Jobs\SendInvoice` and `Job completed: App\Jobs\SendEmail` merge into one pattern without
   waiting for a hundred different jobs, while `Payment received` and `Payment declined` stay
-  apart. The most frequent values of every `<*>` position are listed with their counts: which
-  jobs, which events, how many times each.
+  apart. The most frequent values of every `<*>` position are listed with their counts.
 - **Where the error happened.** The exception class, the first frame in application code and
   the function enclosing it are extracted from the stack trace. Vendor code, entry points and
   the middleware `$next($request)` frame are skipped; Blade errors point at the template
-  itself. When the same message comes from different places in the code, it is split into
-  separate rows. An exception logged with `report($e)` (in the context) and one logged with
-  `Log::error($e)` (as text) are recognized as the same error.
+  itself. The same message from different places in the code, HTTP errors with different status
+  codes and failures of different queue jobs have rows of their own.
 - **Stable across deploys.** Errors are identified by function, not by line number: when a
-  deploy adds lines at the top of a file, the same error stays the same instead of showing up
-  as new. Closures are told apart by the function that defines them (`{closure:store()}`),
-  and JSON records, whose stack traces carry no calls, learn their function from other records
-  in the log. The project root is stripped from paths, so zero-downtime deployments (Forge,
-  Envoyer) that use a new release directory each time still produce a single row.
+  deploy adds lines at the top of a file, the same error stays the same. Closures are told apart
+  by the function that defines them (`{closure:store()}`), and the project root is stripped from
+  paths, so zero-downtime deployments (Forge, Envoyer) with a new release directory each time
+  still produce a single row.
+- **Rare errors survive a flood.** A few critical errors among hundreds of thousands of other
+  messages keep their own rows: in a flood of 200,000 INFO records, 9,998 of 10,000 different
+  critical errors, each logged twice, did ([measurements](docs/DOGRULUK-RAPORU.md), in Turkish;
+  [what is still lost](#limitations)).
+
+### Time
+
 - **Before and after a deploy.** `--compare 15:00` splits the log in two and lists the
   patterns that are new, gone, or significantly more frequent afterwards. An increase has to
-  pass an exact binomial test, so chance fluctuations are not reported.
+  pass an exact binomial test, so chance fluctuations are rarely reported.
 - **Spikes.** `--spikes 5` counts each pattern's WARNING and above records in five-minute
   slices and finds the moments when it jumps above its usual level. The usual level is the
   median and the spread is the MAD, so the burst being searched for cannot distort its own
-  baseline. Each spike is marked strong or weak.
-- **Live watching.** `--watch` reads the log to the end, prints the report, then keeps
-  reading new records and redraws the report as they arrive; with `--last 1h` it always shows
-  the last hour. Rotated logs are picked up from the start, and a `tail -f` stream can be
-  watched too. The input is never re-read: each redraw processes only the new bytes.
-- **Interactive interface.** `--tui` opens the report in the terminal and lets you browse it
-  with the keyboard: search patterns, exceptions, files and functions, change the order, open
-  the details of an error; with `--watch` the screen follows the log. The unmasked sample
-  message stays hidden until you ask for it
-  ([keys and limits](#interactive-interface)).
-- **HTML report.** `--format html` writes the report as one file that opens in a browser without
-  a network connection: search, filters, a time range, sortable columns and details to copy;
-  dark and light theme; phones and print. Sample messages and stack traces are left out of it
-  ([what is in the file](#html-report)).
-- **Four output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
-  for GitHub issues and pull requests, HTML for the browser.
-- **Two languages.** The help, the report and every message are available in English (the
-  default) and Turkish (`--lang tr`). Every option has an English and a Turkish name, both
-  accepted in either language.
-  JSON output is identical in both, so scripts do not break when the language changes.
+  baseline. Each spike is marked strong or weak, with the reason.
+- **Errors never seen before.** `--memory <file>` remembers the error groups of earlier runs and
+  lists the ones seen for the first time; `--fail-on first-seen` makes a CI step stop on them.
+- **Live watching.** `--watch` prints the report, then keeps reading new records and redraws it
+  as they arrive; with `--last 1h` it always shows the last hour. Rotated logs are picked up from
+  the start, and a `tail -f` stream can be watched too.
+
+### Privacy and safety
+
+- **Secrets are masked by default.** Passwords, tokens and keys of known shapes become `<SECRET>`
+  in every format, samples included. `--mask 'ORDER=SP-[0-9]+'` adds your own rules.
+- **A report to share.** `--safe` works the other way round: only words on a list inside the
+  program are written, everything else in a message becomes `<*>`
+  ([example](#a-report-to-share)).
+- **Untrusted input.** Control and invisible characters in log messages never reach the terminal
+  as they are: whoever can write to the log cannot change how the report looks. The memory kept
+  for messages is limited, and the known ways to slow veylog down with a crafted log are closed.
+- **Local.** veylog opens no network connection, and neither does the HTML report.
+
+### Input and output
+
 - **Built for real-world logs.** Laravel's text format and Monolog's JSON lines (even mixed in
-  one file), ISO 8601 timestamps, Windows paths (Herd, Laragon), standard input, UTF-8 BOMs
-  and invalid UTF-8. If the application gives Monolog a different line or date format, the
-  same strings can be passed with `--pattern` and `--time-format`.
-- **Safe output.** Control characters in log messages (ESC, CR) never reach the terminal as
-  commands: whoever can write to the log cannot change how the report looks on screen.
+  one file), ISO 8601 timestamps, Windows paths (Herd, Laragon), standard input, damaged JSON
+  lines and invalid UTF-8. A different line or date format can be given with `--pattern` and
+  `--time-format`.
+- **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
+  records.
+- **Large logs.** A synthetic log of 100 GB is summarized in about 12 minutes with 80 MB of memory
+  ([performance](#performance)).
+- **Four output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
+  for GitHub issues and pull requests, and an [HTML report](#html-report) in one file with search,
+  filters and a timeline.
+- **Interactive interface.** `--tui` lets you browse the report with the keyboard: search, change
+  the order, open the details of an error; with `--watch` the screen follows the log
+  ([keys and limits](#interactive-interface)).
+- **Two languages.** The help, the report and every message are available in English (the
+  default) and Turkish (`--lang tr`). JSON output is identical in both.
 - **Two dependencies.** [regex](https://crates.io/crates/regex), and
   [Ratatui](https://ratatui.rs) with its Crossterm backend for `--tui`. The JSON reader and
   writer, Drain, the statistics and the argument parser are hand-written and tested against
   reference implementations (serde_json, SciPy, NumPy, Drain3).
 
 ## Installation
+
+> The latest release is **0.3.0**. This page describes the `main` branch, which has more:
+> `--tui`, `--format html`, `--fail-on`, `--memory`, `--mask`, `--safe`, several files in one
+> report and most of the numbers under [performance](#performance). Until the next release,
+> [install it from the repository](#with-cargo); [CHANGELOG.md](CHANGELOG.md) lists what is new.
 
 ### Prebuilt binaries
 
@@ -213,7 +235,7 @@ cargo build --release
 ## Usage
 
 ```text
-veylog [OPTIONS] <log-file>
+veylog [OPTIONS] <log-file>...
 ```
 
 | Option | Description | Default |
@@ -359,7 +381,8 @@ record counts still describe the whole file; the number of matching records appe
 day, as with `--compare`. `--last` and time-only bounds need to know where the log ends, so
 the log is scanned once beforehand; standard input arriving through a pipe is copied to a
 temporary file meanwhile. Records outside the filter are neither masked nor clustered, so a
-filtered report is faster: the last two hours of a 500 MB log are summarized in 1.8 seconds.
+filtered report is faster: with version 0.3.0 the last two hours of a 500 MB log took 1.8
+seconds, the whole log 3.8.
 
 ### Interactive interface
 
@@ -657,6 +680,27 @@ did not recognize as variable, so treat the file like the report. After exit cod
 updated too, so an error is reported once; with `--memory-read-only` it is reported until a run
 without that option accepts it.
 
+### A report to share
+
+Known secrets are masked in every report, but a name or a password that looks like an ordinary word is
+not a known secret. `--safe` writes only what is known to be harmless: words on a fixed list in the
+program, placeholders, numbers of files and classes instead of their names.
+
+```text
+$ veylog --safe --top 2 ornekler/laravel.log
+...
+  count  level      first     last      pattern
+      2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused <*>
+                                        location: <FILE-6> (RedisException)
+      6  ERROR      16:10:02  16:16:02  <*> error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes …
+                                        location: <FILE-5> (ConnectionException)
+  … 22 more rows; use --all to see them all
+```
+
+Times, levels and counts stay, and so does the name of the log file. What is guaranteed, with proofs,
+and what is not is under [safe report](docs/nasil-calisir.md#güvenli-rapor) (in Turkish) and at the top
+of [src/safe.rs](src/safe.rs) (in English).
+
 ### HTML report
 
 ```bash
@@ -689,9 +733,10 @@ read; only search, filters, order, copying and the theme choice are missing.
   their highest level exactly; `--level` selects records at that level *and above*.
 - **What is not in it.** Sample messages, the values behind `<*>`, stack traces, the directory of
   the log and directories outside the project (`/home/ali/app/Cart.php` becomes `…/Cart.php`).
-- **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers and
-  the like, but it is not anonymization: a name or a company in a message that occurs with one
-  value only stays in the pattern.
+- **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers, known
+  secrets and the like, but it is not anonymization: a name or a company in a message that occurs
+  with one value only stays in the pattern. For a report that leaves your company add
+  [`--safe`](#a-report-to-share).
 - **Size.** About 70 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 19 MB
   and opens in about three seconds; the page lists 500 groups at a time and searches all of them.
 
@@ -714,7 +759,7 @@ laravel.log
    that was cut while it was written, after a JSON record, is a record of its own, and a
    complete record glued to it is still found. If the message is PHP's
    exception text (`Log::error($e)`), the record's message is the exception's message.
-2. **Masking.** URLs, file paths, e-mail addresses, UUIDs, timestamps, IP addresses and
+2. **Masking.** Secrets, URLs, file paths, e-mail addresses, UUIDs, timestamps, IP addresses and
    numbers become placeholders: `User 381 logged in` → `User <NUM> logged in`.
 3. **Drain.** Masked messages are clustered in a fixed-depth tree; positions that vary become
    `<*>`. The similarity threshold relaxes in three cases: differences with digits on both
@@ -723,17 +768,21 @@ laravel.log
    same leaf (such as user names). Messages with nothing but a masked value in common, or with
    different HTTP methods, never merge. A key or punctuation that every value has stays in the
    pattern (`user=<*>,`), and the most frequent values of every `<*>` are counted for the report.
+   In a flood of different messages every level has its own share of the tree, and when reading ends
+   the room that is left goes to the severe errors that did not get a row.
 4. **Fingerprinting.** The exception class, the first frame in application code and the
    function enclosing it are extracted from the stack trace, a simplified version of what
    error trackers such as [Sentry](https://docs.sentry.io/concepts/data-management/event-grouping/)
-   do. The exception is read from the context, from JSON, or from PHP's exception text. A
+   do. The status code of an HTTP exception and the class of a failed queue job are part of it. The
+   exception is read from the context, from JSON, or from PHP's exception text. A
    frame's function is the one called on the next line of the stack trace; the function that
    owns a closure is taken from the next frame outwards in the same file, and JSON records,
    whose traces carry no calls, learn theirs from the other traces in the log. Fingerprints
    only ever split Drain's patterns: the same message coming from two places is two different
    errors.
 5. **Statistics.** For comparisons, a conditional binomial test of two Poisson rates; for
-   spikes, the median and MAD of the per-slice counts.
+   spikes, the median and MAD of the per-slice counts, then a check against the hour before, the
+   traffic and the habits of the pattern that decides between strong and weak.
 6. **Live watching.** With `--watch`, the store keeps its reading state: appended bytes flow
    into lines, lines into records and records into the store, and the report is regenerated
    from the store at every redraw. Because continuation lines may still follow, the last record
@@ -748,7 +797,8 @@ in [How it works](docs/nasil-calisir.md) and
 
 | Decision | Why |
 |---|---|
-| Streaming | The file is read line by line and records are not kept; only what the summary needs accumulates, in compressed form. A 2 GB log is summarized with 27 MB of memory ([details](docs/nasil-calisir.md#akışlı-okuma-ve-bellek)). |
+| Streaming | The file is read line by line and records are not kept; only what the summary needs accumulates, in compressed form, and after tens of millions of records as sums per group. Memory does not grow with the size of the file ([details](docs/BELLEK-ANALIZI.md)). |
+| Exact counts | No sampling and no sketches: record, level and time counts are exact, also past the memory limit. Only the number of *distinct* messages is an estimate above 262,144 (marked with `≈`). |
 | Few dependencies: `regex`, and Ratatui for `--tui` | Drawing on every terminal, including the Windows console, is not something to write by hand; Ratatui is used without its default features. The rest is: writing JSON with serde would have grown the dependencies from 5 crates to 15, and parsing arguments with clap to 22. JSON is only read and written, and its rules are short ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)); clap's messages are English-only and it does not accept decimal commas. |
 | Hand-written parts are tested against references | The JSON reader against serde_json (2,000 random values and 17,944 lines from real logs), the binomial tail against SciPy, median and MAD against NumPy, date arithmetic against Python's `datetime`, clustering against Drain3. |
 | Median and MAD instead of the mean | The mean and the standard deviation shift with a single burst; the median and the MAD stay in place even if up to half of the slices are bursts. |
@@ -759,47 +809,56 @@ in [How it works](docs/nasil-calisir.md) and
 
 ## Performance
 
-Measured on a two-core cloud virtual machine with a `--release` build; the time is the best of
-several runs and the memory is the peak resident set size (GNU `time`). The file is streamed
-line by line, so memory grows with the number and length of distinct messages (what is kept of
-them is limited to 512 MB; the counts stay exact past it), not with the size of the file:
+Measured on GitHub Actions runners (4 cores, 16 GB, Ubuntu 24.04) with synthetic logs and `--release`
+builds of 28 December 2026, just before the last fixes on `main`. veylog reads on one core. Times are
+medians of 3 to 9 runs unless noted; memory is the peak resident set size.
 
-| Log | Size | Time | Memory |
-|---|---|---|---|
-| Sample log | 205 lines | < 0.01 s | 5 MB |
-| A real development log | 13 MB, 64,931 lines | 0.04 s | 5 MB |
-| Synthetic, 426k lines | 55 MB | 0.9 s | 12 MB |
-| 30-day log, `--spikes 1` (43,195 slices) | 92 MB, 524k lines | 0.4 s | 7 MB |
-| Synthetic production log | 500 MB, 1.5 million records | 3.8 s | 16 MB |
-| The same, format described with `--pattern` | 500 MB | 6.4 s | 16 MB |
-| The same, four times larger | 2 GB, 6.3 million records | 15 s | 27 MB |
-| A different user name on every line | 40k lines | 0.2 s | 23 MB |
+| Log | Size | Records | Time | Memory |
+|---|---:|---:|---:|---:|
+| Ordinary, from disk | 500 MB | 4.4 million | 3.6 s | 13 MB |
+| Flood of different messages, from disk | 500 MB | 4.4 million | 4.5 s | 228 MB |
+| Ordinary, from a pipe | 10 GB | 87 million | 111 s | 79 MB |
+| Flood of different messages, from a pipe | 10 GB | 88 million | 122 s | 463 MB |
+| Ordinary, from a pipe (two single runs) | 100 GB | 870 million | 690 and 719 s | 80 MB |
 
-These were measured with version 0.3.0. Version 0.4.0 reads most logs 15–45% faster
-with the same output; see [docs/benchmarks.md](docs/benchmarks.md).
+An ordinary log has about 120 patterns with exceptions and numbers; in the flood one record in ten
+carries words never seen before. The rows come from different processors: do not compare their times with each other.
 
-Version 0.1.0 read the whole file into memory: the 2 GB log needed 4 GB of memory and took
-36 seconds.
+- **Memory follows the number of different messages, not the size of the file.** What is kept of them is
+  limited to 512 MB; past it the counts of records, levels and times stay exact and the report says
+  that the limit was reached. The process as a whole can take more: 685 MB in the worst log measured.
+- **`--watch` is the exception.** It keeps the time of every record, about 1.2 bytes each. In a
+  two-hour run it counted all 14.4 million records and showed each of 120 new errors within two seconds
+  ([stability](docs/KARARLILIK-RAPORU.md), in Turkish).
+- **A different value on every line** is the worst case for classic Drain. With
+  [variable positions](docs/nasil-calisir.md#değişken-konumlar) 40,000 different user names make one
+  pattern, `Bilinmeyen kullanıcı: <*>` (unknown user), instead of 40,000 rows.
 
-The last row is the worst case for classic Drain: a value without digits in a short message
-never merges, so every value opens its own cluster. Before
-[variable positions](docs/nasil-calisir.md#değişken-konumlar) were added, the same log took
-about a minute and produced a 40,000-row table; now it yields a single pattern,
-`Bilinmeyen kullanıcı: <*>` (unknown user).
+How the numbers were measured, every result and what was not measured:
+[benchmark report](docs/BENCHMARK-RAPORU.md) and [memory analysis](docs/BELLEK-ANALIZI.md) (in Turkish),
+[benchmarks and accuracy baseline](docs/benchmarks.md) (in English, with the numbers of 0.3.0).
 
 ## Testing and quality
 
-- **Tests:** 517 unit tests cover each module on its own; 82 end-to-end tests run the compiled
-  binary and check what the user sees: output text character by character, JSON parsed with
+- **Tests:** more than 1,100. Unit tests cover each module on its own; end-to-end tests run the
+  compiled binary and check what the user sees: output text character by character, JSON parsed with
   serde_json, Markdown tables line by line, the HTML report element by element against the
-  JSON one. `scripts/html-report/browser_test.mjs` uses the HTML report in a real Chrome; it is
-  run by hand.
-- **Benchmarks and accuracy baseline:** `cargo bench` measures masking and Drain on
+  JSON one, `--tui` in a real (pseudo) terminal. `scripts/html-report/browser_test.mjs` uses the HTML
+  report in a real Chrome; it is run by hand.
+- **Accuracy laboratories:** labeled synthetic logs with known answers. The
+  [Accuracy Lab](docs/accuracy-lab.md) measures the clustering, the Laravel laboratory (23 error
+  families, 85 errors) the whole way from log text to report rows, and 61 flood scenarios how many rare
+  errors keep their row ([results](docs/DOGRULUK-RAPORU.md), in Turkish). On 14 public
+  [Loghub](https://github.com/logpai/loghub) sets the average grouping accuracy was 0.857 when it was
+  last measured.
+- **Benchmarks:** `cargo bench` measures masking and Drain on
   deterministic workloads (repeated templates, high cardinality, long messages, stack traces,
   malformed input, realistic Laravel logs) and the binary end to end; `tests/accuracy.rs`
   scores the clustering against a labeled set (precision, recall, F1, false merges, false
   splits, template accuracy). The measured baseline and the procedure are in
-  [docs/benchmarks.md](docs/benchmarks.md).
+  [docs/benchmarks.md](docs/benchmarks.md). Logs of 1 GB and more, long runs and stress tests run on
+  GitHub Actions against an older version on the same machine
+  ([how](docs/CLOUD-TEST-MIMARISI.md), in Turkish).
 - **Reference comparisons:** see the table above. On real and synthetic logs, the clustering
   produces exactly the same clusters as [Drain3](https://github.com/logpai/Drain3); the
   flexible threshold only differs where it relaxes the threshold
@@ -809,7 +868,8 @@ about a minute and produced a 40,000-row table; now it yields a single pattern,
   the 464 mutations tried during development and the final review were caught. The remaining
   one was an equivalent mutation that does not change any result.
 - **CI/CD:** tests on Linux, macOS and Windows for every push to `main` and every pull request,
-  along with `rustfmt`, `clippy -D warnings` and the minimum supported Rust version (1.88).
+  along with `rustfmt`, `clippy -D warnings` and the minimum supported Rust version (1.88);
+  `Cargo.lock` is checked against the RustSec advisories every week.
   Every release tag builds binaries for four targets and publishes them with SHA-256 checksums
   automatically.
 - **Real logs:** the development logs of two personal Laravel projects (up to 13 MB), and logs
@@ -834,14 +894,34 @@ cargo test
   after more than 100 different values have been seen; code-like values merge immediately.
 - Two errors with the same exception class and the same pattern in the same function share a
   row; `--location line` separates them.
+- A status code is only read from an exception: `HTTP 404 for order 5` and `HTTP 500 for order 5`,
+  logged as plain messages, share a row.
+- Not every rare error survives a flood. One that is seen once and written in the flood's own words, or
+  comes after the memory limit is reached, is counted but may have no row of its own. The report marks
+  such rows as mixed.
 - Records without a time zone (Laravel's default format) are taken to be in the report's time
   zone; `--timezone` cannot change their times.
-- Spike detection ignores daily cycles, which is why only WARNING and above are considered.
+- Spike detection ignores daily cycles, which is why only WARNING and above are considered. In
+  synthetic days 9–13% of the spikes marked strong were no real event.
+- veylog shows what happened together, not what caused it: it does not name root causes.
 - Passwords and tokens are recognized by their shape or the name before them; one that looks like an
   ordinary word stays. `--safe` writes only known words instead.
 - `--watch` follows one file; other reports can read several (`veylog "laravel-*.log"`).
 
 The full list is in [limitations](docs/sinirlamalar.md) (in Turkish).
+
+## Documentation
+
+The detailed documents are mostly in Turkish; the full list is in [docs](docs/README.md).
+
+| Document | What is in it |
+|---|---|
+| [How it works](docs/nasil-calisir.md) | Every step with its reasoning: reading, masking, Drain, fingerprints, memory |
+| [Comparison and spikes](docs/karsilastirma-ve-ani-artis.md) | The statistics behind `--compare`, `--spikes` and `--memory` |
+| [Output formats](docs/cikti-bicimleri.md) | Every JSON field, Markdown, HTML |
+| [Limitations](docs/sinirlamalar.md) | What veylog cannot do, and why |
+| [Benchmark](docs/BENCHMARK-RAPORU.md), [memory](docs/BELLEK-ANALIZI.md), [accuracy](docs/DOGRULUK-RAPORU.md), [stability](docs/KARARLILIK-RAPORU.md) reports | Measured results, with the runs they come from |
+| [Benchmarks](docs/benchmarks.md), [Accuracy Lab](docs/accuracy-lab.md) | How to measure (in English) |
 
 ## Project layout
 
@@ -883,8 +963,12 @@ src/
 │   ├── cluster.rs   a cluster: origin message, wildcard spans, count, pattern text
 │   ├── tree.rs      tree nodes, leaf paths, variable positions, branch keys
 │   ├── similarity.rs comparison of a message with a cluster: flexible threshold, categorical positions
+│   ├── outliers.rs  which messages of an overflow cluster stand out from the flood
 │   ├── shape.rs     token shapes (class name, constant, identifier...) and token_core
-│   └── tests.rs     unit tests
+│   ├── tests.rs     unit tests
+│   └── semantic_tests.rs tests of the experimental semantic codes
+├── semantic.rs      experimental, off: codes in a message that name the event (HTTP status, SQLSTATE)
+├── tanik.rs         examples of what is in the <OTHER> row, past the memory limit
 ├── parmak_izi.rs    exception class, first application frame and its function
 ├── istisna_metni.rs PHP's exception text (Log::error($e)): class, location, stack trace, Next
 ├── rapor.rs         summary and pattern table; text output, control character cleanup
@@ -895,6 +979,8 @@ src/
 ├── datetime.rs      date and time arithmetic, time zones
 ├── json.rs          JSON output
 ├── markdown.rs      Markdown output
+├── laravel_lab.rs   test only: labeled Laravel logs, from log text to report rows
+├── accuracy_*.rs    test only: the Accuracy Lab against the real reading path
 └── html/            HTML output
     ├── mod.rs       the document, written piece by piece
     ├── chart.rs     the timeline: hours, lanes of the levels, numbers and lines of the groups
@@ -904,13 +990,17 @@ src/
 tests/cli.rs         end-to-end tests that run the compiled binary
 tests/safe.rs        what must not leave the log: secrets, and everything unknown with --safe
 tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
-tests/tui.rs         the interface in a real (pseudo) terminal, on Unix
+tests/tui.rs         the interface in a real (pseudo) terminal, on Unix; tui_windows.rs on Windows
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt
+tests/accuracy_lab.rs the Accuracy Lab: a larger labeled dataset, reports and the quality gate
+tests/semantic_equivalence.rs the same results for semantic codes as an older commit
 benches/             criterion benchmarks: masking and Drain on generated workloads, the binary end to end
 examples/            workload_dump: writes the benchmark workloads to files
 scripts/             measure_memory.sh: wall time and peak memory of the binary (Linux);
-                     html-report/browser_test.mjs: the HTML report in a real Chrome
-docs/                detailed documentation (in Turkish; docs/benchmarks.md in English)
+                     html-report/: the HTML report in a real Chrome;
+                     bulut/: large and long tests on GitHub Actions;
+                     accuracy-lab/, semantic-equivalence/, arastirma/: datasets and research
+docs/                detailed documentation; docs/README.md is the list
 ornekler/            fictional sample logs
 ```
 
@@ -926,7 +1016,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Release notes are in [CHANGELOG.md](CHANGELOG.md).
+Do not attach real logs with personal data; logs in the repository are synthetic. Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
