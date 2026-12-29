@@ -1,0 +1,125 @@
+{
+ "benzer": [
+  {
+   "arac": "wc",
+   "bayt": 20000015,
+   "cpu_sn": 0.0024,
+   "kayit": 100336,
+   "mb": 20,
+   "sure_sn": 0.0112,
+   "tekrar": 1,
+   "tepe_rss_mb": 0.0,
+   "tur": "erisim"
+  },
+  {
+   "arac": "veylog-taban",
+   "bayt": 20000015,
+   "cpu_sn": 0.0977,
+   "kayit": 100336,
+   "mb": 20,
+   "sure_sn": 0.1012,
+   "tekrar": 1,
+   "tepe_rss_mb": 7.35,
+   "tur": "erisim"
+  },
+  {
+   "arac": "veylog-test",
+   "bayt": 20000015,
+   "cpu_sn": 0.1476,
+   "kayit": 100336,
+   "mb": 20,
+   "sure_sn": 0.0524,
+   "tekrar": 1,
+   "tepe_rss_mb": 19.34,
+   "tur": "erisim"
+  },
+  {
+   "arac": "goaccess-1",
+   "bayt": 20000015,
+   "cpu_sn": 0.9267,
+   "kayit": 100336,
+   "mb": 20,
+   "sure_sn": 1.018,
+   "tekrar": 1,
+   "tepe_rss_mb": 29.03,
+   "tur": "erisim"
+  },
+  {
+   "arac": "goaccess-4",
+   "bayt": 20000015,
+   "cpu_sn": 1.9312,
+   "kayit": 100336,
+   "mb": 20,
+   "sure_sn": 0.7177,
+   "tekrar": 1,
+   "tepe_rss_mb": 39.87,
+   "tur": "erisim"
+  },
+  {
+   "arac": "lnav",
+   "bayt": 20000015,
+   "cpu_sn": 0.525,
+   "kayit": 100336,
+   "mb": 20,
+   "sure_sn": 0.5042,
+   "tekrar": 1,
+   "tepe_rss_mb": 93.5,
+   "tur": "erisim"
+  },
+  {
+   "arac": "agrind",
+   "bayt": 20000015,
+   "cpu_sn": 0.629,
+   "kayit": 100336,
+   "mb": 20,
+   "sure_sn": 0.3227,
+   "tekrar": 1,
+   "tepe_rss_mb": 5.45,
+   "tur": "erisim"
+  },
+  {
+   "arac": "wc",
+   "bayt": 5000039,
+   "cpu_sn": 0.0012,
+   "kayit": 43665,
+   "mb": 5,
+   "sure_sn": 0.0105,
+   "tekrar": 1,
+   "tepe_rss_mb": 0.0,
+   "tur": "olagan"
+  },
+  {
+   "arac": "veylog-taban",
+   "bayt": 5000039,
+   "cpu_sn": 0.0276,
+   "kayit": 43665,
+   "mb": 5,
+   "sure_sn": 0.0306,
+   "tekrar": 1,
+   "tepe_rss_mb": 7.05,
+   "tur": "olagan"
+  },
+  {
+   "arac": "veylog-test",
+   "bayt": 5000039,
+   "cpu_sn": 0.0366,
+   "kayit": 43665,
+   "mb": 5,
+   "sure_sn": 0.0216,
+   "tekrar": 1,
+   "tepe_rss_mb": 0.0,
+   "tur": "olagan"
+  }
+ ],
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "ornekleme": [],
+ "run_id": "benzerler-duman-202612291852-4a65a3",
+ "sema": 1,
+ "talimat": [],
+ "testler": [],
+ "yerlesim": []
+}
