@@ -1,0 +1,24 @@
+{
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "ornekleme": [],
+ "run_id": "gercek-202612291236-9cf824",
+ "sema": 1,
+ "talimat": [],
+ "testler": [
+  {
+   "ad": "gercek-programlar",
+   "gecen": 14,
+   "gecti": false,
+   "kalan": 1,
+   "kalan_adlar": [
+    "apache: apache2 1: mp/veylog-bulut/gercek/apache.conf: Invalid command 'ScriptAlias', perhaps misspelled or defined by a module not included in the server configuration "
+   ],
+   "sure_sn": 52.7
+  }
+ ],
+ "yerlesim": []
+}
