@@ -140,6 +140,18 @@ const GENEL_ALANLAR: &[(&str, Secim)] = &[
     ("lvl", Secim::Hepsi),
     ("@l", Secim::Hepsi),
     ("log", Secim::Alanlar(&[("level", Secim::Hepsi)])),
+    ("exc_info", Secim::Hepsi),
+    ("exception", Secim::Hepsi),
+    ("stack_trace", Secim::Hepsi),
+    ("error.stack_trace", Secim::Hepsi),
+    ("@x", Secim::Hepsi),
+    ("Timestamp", Secim::Hepsi),
+    ("Message", Secim::Hepsi),
+    ("RenderedMessage", Secim::Hepsi),
+    ("MessageTemplate", Secim::Hepsi),
+    ("Level", Secim::Hepsi),
+    ("LogLevel", Secim::Hepsi),
+    ("Exception", Secim::Hepsi),
 ];
 
 /// Bozuk bir Monolog satırının (yarım yazılmış ya da başka bir satırla karışmış) bozulduğu yere

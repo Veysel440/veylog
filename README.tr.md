@@ -425,7 +425,9 @@ Uygulamanın çevresindeki loglar da seçenek istemez
 | nginx ve Apache erişim logları (`combined`, `common`) | Mesaj yöntem ve sorgusuz yoldur: `GET /siparis/<SAYI>`. Seviye durumdan gelir: 5xx ERROR, 4xx WARNING, gerisi INFO. Hataların her durumu ayrı satırdır (`yanıt: HTTP 500`). İstemcinin adresi, kullanıcı ve `Referer` okunmaz. |
 | nginx'in hata logu | Zaman, seviye ve `, client: `'a kadar mesaj |
 | PHP'nin ve PHP-FPM'in hata logları, Apache'nin hata logu | Hatanın türü ve mesajı: `Warning: Undefined variable $a in <YOL> on line <SAYI>`. Fatal error ve Parse error CRITICAL, Deprecated NOTICE'tir. Uygulamanın `error_log()` ile yazdığı, başında bir seviye yoksa INFO'dur. İstemci ve `referer` okunmaz. |
-| Zamanı ve seviyesi yazan metin logları: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET, Go (zap, slog), PostgreSQL, MySQL, Supervisor... | Seviye, modülün adı ve mesaj: `magaza.odeme: baglanti koptu`. Satırda tarih yazmalı; zamanla seviye arasında yalnızca `[main]`, bir sayı ya da ` - ad - ` gibi alanlar bulunabilir. Seviyesi yazmayan satırlar (yığın izleri) bir önceki kaydındır. |
+| Zamanı ve seviyesi yazan metin logları: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, terminal günlüğü), Go (zap, slog), Ruby (`Logger`), PostgreSQL, MySQL, MariaDB, Supervisor, cloud-init... | Seviye, modülün adı ve mesaj: `magaza.odeme: baglanti koptu`. Kaydı iki satıra yazan `java.util.logging` de okunur. İstisnanın sınıfı ve uygulamadaki yeri yığın izinden gelir (Java, Python, .NET). Zamanla seviye arasında yalnızca `[main]`, bir sayı ya da ` - ad - ` gibi alanlar bulunabilir. Seviyesi yazmayan satırlar (yığın izleri) bir önceki kaydındır. |
+| Aynı loglar, yalnızca saatle: Logback'in varsayılanı (`10:00:01.123 [main] ERROR ...`), Serilog'un terminal biçimi (`[10:00:01 ERR] ...`) | Günler dosyanın son değiştiği andan geriye sayılarak bulunur; standart hataya bir not yazılır. 23 saatten uzun bir sessizlik böyle bir logda görülemez. |
+| `anahtar=değer` satırları, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | Bir zaman (`time`, `ts`, `t`...), mesaj (`msg`, `message`, yoksa `err`; hiçbiri yoksa öteki çiftler) ve seviye (`level`, `lvl`...). |
 | syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 ve 5424) | Program ve mesajı: `sshd: Failed password for root`. Geleneksel biçimde yıl yazmaz: dosyanın tarihinden bulunur, logun son bir yılı için doğrudur. Seviye satırda yazıyorsa (`<34>`, `error:`) okunur, yoksa INFO'dur. |
 | JSON nesneleri: satır başına bir tane, birden çok satıra yayılmış ya da bir dizide (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash...) | Bir zaman (`time`, `timestamp`, `@timestamp`, `ts`...), bir mesaj (`message`, `msg`, `event`...) ve varsa seviye (`level`, `severity`, `levelname`...). Seviyesi yazmayan kayıt INFO'dur. |
 
@@ -939,6 +941,9 @@ src/
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
 ├── genel_log.rs     Laravel'in yazmadığı satırlar: erişim logları, nginx'in hata logu, başka JSON logları
 ├── metin_logu.rs    zamanı ve seviyesi yazan metin satırları: PHP, Apache'nin hata logu, Java, Python
+├── logfmt.rs        anahtar=değer satırları
+├── saatli.rs        yalnızca saat yazan loglar; günleri, dosyanın tarihinden
+├── yigin_izi.rs     Java, Python ve .NET'in yığın izleri: istisnanın sınıfı ve uygulamadaki yeri
 ├── syslog.rs        syslog satırları; yazmadıkları yıl, dosyanın tarihinden
 ├── json_blok.rs     birden çok satıra yayılmış JSON nesneleri
 ├── time_format.rs   --zaman-bicimi: PHP'nin date() dizgesiyle yazılmış zamanları okur

@@ -9,6 +9,8 @@
 //!   olabilir (`json_blok`).
 //! - **syslog** (`syslog` modülü).
 //! - **Zamanı ve seviyesi yazan metin logları** (`metin_logu`): PHP, Apache'nin hata logu, Java, Python.
+//!   Yalnızca saat yazıyorlarsa günü dosyanın tarihinden bulunur (`saatli`).
+//! - **`anahtar=değer` çiftleri** (`logfmt`).
 //!
 //! Bu satırlar bir Laravel kaydının içinde de geçebilir (bir istek gövdesi, bir komutun çıktısı).
 //! Bu yüzden yalnızca Laravel'in hiçbir kaydı okunmamışken denenirler (`kayit::Baglam`).
@@ -23,6 +25,7 @@ use std::borrow::Cow;
 use crate::datetime::{self, DateTime};
 use crate::json_okuyucu::{self, Deger};
 use crate::kayit::Seviye;
+use crate::logfmt;
 use crate::metin_logu;
 use crate::satir_bicimi::seviye_oku;
 use crate::syslog;
@@ -39,17 +42,40 @@ pub struct GenelKayit<'a> {
     pub hata_durumu: Option<u16>,
     /// Seviye yazıyordu ama tanınmadı; kayıt INFO sayıldı.
     pub taninmayan_seviye: bool,
+    /// Ardından gelen satırlar bu kaydın yığın izi olabilir.
+    pub devamli: bool,
+    /// Metin alttaki satırda; `mesaj` yalnızca modülün adıdır (.NET).
+    pub metin_altta: bool,
+    /// Kaydın bir alanında yazan yığın izi (JSON).
+    pub yigin: Option<Cow<'a, str>>,
 }
 
-impl GenelKayit<'_> {
+impl<'a> GenelKayit<'a> {
+    /// Yalnızca zamanı bilinen, mesajı boş bir INFO kaydı.
+    pub fn yeni(zaman: Cow<'a, str>) -> Self {
+        GenelKayit {
+            zaman,
+            seviye: Seviye::Info,
+            mesaj: Cow::Borrowed(""),
+            hata_durumu: None,
+            taninmayan_seviye: false,
+            devamli: false,
+            metin_altta: false,
+            yigin: None,
+        }
+    }
+
     /// Satırdan ödünç almayan kopyası.
     pub fn sahiplen(self) -> GenelKayit<'static> {
         GenelKayit {
             zaman: Cow::Owned(self.zaman.into_owned()),
             mesaj: Cow::Owned(self.mesaj.into_owned()),
             seviye: self.seviye,
+            yigin: self.yigin.map(|yigin| Cow::Owned(yigin.into_owned())),
             hata_durumu: self.hata_durumu,
             taninmayan_seviye: self.taninmayan_seviye,
+            devamli: self.devamli,
+            metin_altta: self.metin_altta,
         }
     }
 }
@@ -65,6 +91,7 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
         b'[' => metin_logu::ayristir(satir),
         // Adres yerine makine adı ya da IPv6 (`::1`) de olabilir
         _ => syslog::ayristir(satir, tarih)
+            .or_else(|| logfmt::ayristir(satir))
             .or_else(|| erisim(satir))
             .or_else(|| metin_logu::ayristir(satir)),
     }
@@ -90,11 +117,10 @@ fn erisim(satir: &str) -> Option<GenelKayit<'_>> {
         return None;
     }
     Some(GenelKayit {
-        zaman: Cow::Owned(erisim_zamani(zaman)?),
         seviye: durum_seviyesi(durum),
         mesaj: istegin_mesaji(istek),
         hata_durumu: (durum >= 400).then_some(durum),
-        taninmayan_seviye: false,
+        ..GenelKayit::yeni(Cow::Owned(erisim_zamani(zaman)?))
     })
 }
 
@@ -176,19 +202,17 @@ fn nginx_hatasi(satir: &str) -> Option<GenelKayit<'_>> {
     }
     let mesaj = mesaj.split(", client: ").next().unwrap_or(mesaj);
     Some(GenelKayit {
-        zaman: Cow::Owned(zaman),
         seviye,
         mesaj: Cow::Borrowed(mesaj.trim()),
-        hata_durumu: None,
-        taninmayan_seviye: false,
+        ..GenelKayit::yeni(Cow::Owned(zaman))
     })
 }
 
 /// Alanların adları, denendikleri sırayla. `json_okuyucu::GENEL_ALANLAR`da da olmalılar.
 ///
 /// `time`: logrus, slog, pino, bunyan; `ts`: zap; `timestamp`: structlog, winston, Google Cloud;
-/// `@timestamp`: Logstash ve Elastic; `asctime`: Python; `@t`: Serilog.
-const ZAMAN: [&str; 7] = [
+/// `@timestamp`: Logstash ve Elastic; `asctime`: Python; `@t`: Serilog; büyük harfle başlayanlar .NET.
+pub const ZAMAN: [&str; 8] = [
     "time",
     "timestamp",
     "@timestamp",
@@ -196,9 +220,19 @@ const ZAMAN: [&str; 7] = [
     "datetime",
     "asctime",
     "@t",
+    "Timestamp",
 ];
-const MESAJ: [&str; 5] = ["message", "msg", "event", "@m", "@mt"];
-const SEVIYE: [&str; 7] = [
+pub const MESAJ: [&str; 8] = [
+    "message",
+    "msg",
+    "event",
+    "@m",
+    "@mt",
+    "Message",
+    "RenderedMessage",
+    "MessageTemplate",
+];
+pub const SEVIYE: [&str; 9] = [
     "level",
     "severity",
     "levelname",
@@ -206,6 +240,18 @@ const SEVIYE: [&str; 7] = [
     "log.level",
     "lvl",
     "@l",
+    "Level",
+    "LogLevel",
+];
+/// Yığın izinin metni. `exc_info`: Python; `exception`: structlog; `stack_trace`: Logback ve
+/// Log4j'nin JSON'u; `error.stack_trace`: Elastic; `@x`: Serilog.
+const YIGIN: [&str; 6] = [
+    "exc_info",
+    "exception",
+    "stack_trace",
+    "error.stack_trace",
+    "@x",
+    "Exception",
 ];
 
 /// Bir zamanı ve bir mesajı olan JSON nesnesi.
@@ -219,12 +265,12 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
         .or_else(|| deger.alan("log")?.alan("level"));
     let okunan = seviye.map(json_seviyesi);
     Some(GenelKayit {
-        zaman,
         // Serilog olağan seviyeyi yazmaz; yazılı olup da tanınmayan da INFO sayılır, ama sayılır
         seviye: okunan.flatten().unwrap_or(Seviye::Info),
         mesaj,
-        hata_durumu: None,
         taninmayan_seviye: okunan == Some(None),
+        yigin: YIGIN.iter().find_map(|ad| deger.alan(ad)?.metin()),
+        ..GenelKayit::yeni(zaman)
     })
 }
 
@@ -247,21 +293,26 @@ fn json_seviyesi(deger: &Deger<'_>) -> Option<Seviye> {
 /// ISO 8601 benzeri bir metin ya da 1970'ten bu yana geçen süre.
 fn zaman_oku<'a>(deger: &Deger<'a>) -> Option<Cow<'a, str>> {
     match deger {
-        Deger::Metin(metin) if datetime::is_record_time(metin) => Some(Cow::Borrowed(metin)),
-        // Python kesri virgülle yazar: `10:00:01,123`
-        Deger::Metin(metin) => {
-            let nokta = metin.replacen(',', ".", 1);
-            datetime::is_record_time(&nokta).then_some(Cow::Owned(nokta))
-        }
+        Deger::Metin(metin) => metin_zamani(metin),
         Deger::Sayi(sayi) => unix_zamani(sayi).map(Cow::Owned),
         _ => None,
     }
 }
 
+/// ISO 8601 benzeri bir metin, iç biçimde.
+pub fn metin_zamani(metin: &str) -> Option<Cow<'_, str>> {
+    if datetime::is_record_time(metin) {
+        return Some(Cow::Borrowed(metin));
+    }
+    // Python kesri virgülle yazar: `10:00:01,123`
+    let nokta = metin.replacen(',', ".", 1);
+    datetime::is_record_time(&nokta).then_some(Cow::Owned(nokta))
+}
+
 /// Saniye, milisaniye, mikrosaniye ya da nanosaniye: hangisi olduğu büyüklüğünden bellidir. 2001
 /// ile 5138 arasındaki her an tek bir birimle yazılmış olabilir. Daha küçük bir sayı (`"time": 12`)
 /// bir süredir, zaman değil.
-fn unix_zamani(sayi: &str) -> Option<String> {
+pub fn unix_zamani(sayi: &str) -> Option<String> {
     let sayi: f64 = sayi.parse().ok()?;
     let saniye = [1.0, 1e3, 1e6, 1e9]
         .into_iter()
@@ -487,7 +538,7 @@ mod testler {
     /// Alan adları iki yerde yazılıdır: okuyucu burada bakılan her alanı seçmelidir.
     #[test]
     fn okuyucu_butun_alanlari_secer() {
-        for ad in ZAMAN.iter().chain(&MESAJ).chain(&SEVIYE) {
+        for ad in ZAMAN.iter().chain(&MESAJ).chain(&SEVIYE).chain(&YIGIN) {
             let satir = format!(r#"{{"x":1,"{ad}":"a"}}"#);
             let deger = json_okuyucu::genel_oku(&satir).unwrap();
             assert!(deger.alan(ad).is_some(), "{ad}");

@@ -510,7 +510,9 @@ The logs around the application need no option either
 | nginx and Apache access logs (`combined`, `common`) | The message is the method and the path without the query: `GET /orders/<NUM>`. The level comes from the status: 5xx is ERROR, 4xx WARNING, the rest INFO. Errors have a row for each status (`response: HTTP 500`). Client addresses, users and referrers are not read. |
 | nginx error log | The time, the level and the message up to `, client: ` |
 | PHP and PHP-FPM error logs, Apache error log | The kind of the error and its message: `Warning: Undefined variable $a in <PATH> on line <NUM>`. Fatal and parse errors are CRITICAL, deprecations NOTICE. What the application writes with `error_log()` is INFO unless it starts with a level. Clients and referrers are not read. |
-| Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET, Go (zap, slog), PostgreSQL, MySQL, Supervisor... | The level, the name of the module and the message: `shop.payment: connection lost`. The date must be in the line, and only fields like `[main]`, a number or ` - name - ` may stand between the time and the level. Lines without a level, such as stack traces, belong to the record before them. |
+| Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, the console logger), Go (zap, slog), Ruby (`Logger`), PostgreSQL, MySQL, MariaDB, Supervisor, cloud-init... | The level, the name of the module and the message: `shop.payment: connection lost`. Java's `java.util.logging`, which writes a record on two lines, is read too. The class of the exception and its place in the application come from the stack trace (Java, Python, .NET). Only fields like `[main]`, a number or ` - name - ` may stand between the time and the level. Lines without a level, such as stack traces, belong to the record before them. |
+| The same logs with a time of day only: Logback's default (`10:00:01.123 [main] ERROR ...`), Serilog's console (`[10:00:01 ERR] ...`) | The dates are counted back from when the file was last changed; a note on standard error says so. A silence longer than 23 hours cannot be seen in such a log. |
+| `key=value` lines, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | A time (`time`, `ts`, `t`...), the message (`msg`, `message`, otherwise `err`; without them the other pairs) and the level (`level`, `lvl`...). |
 | syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424) | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`<34>`, `error:`), otherwise INFO. |
 | JSON objects, one per line, indented over several lines or in an array (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
 
@@ -971,6 +973,9 @@ src/
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
 ├── genel_log.rs     lines Laravel does not write: access logs, the nginx error log, other JSON logs
 ├── metin_logu.rs    text lines with a time and a level: PHP, Apache's error log, Java, Python
+├── logfmt.rs        key=value lines
+├── saatli.rs        logs with a time of day only; their dates, from the date of the file
+├── yigin_izi.rs     stack traces of Java, Python and .NET: the class and the place in the application
 ├── syslog.rs        syslog lines; the year they do not write, from the date of the file
 ├── json_blok.rs     JSON objects written over several lines
 ├── time_format.rs   --time-format: reads times written with a PHP date() format

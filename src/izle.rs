@@ -64,6 +64,7 @@ use crate::komut_satiri::{Izleme, Secenekler};
 use crate::lang::{self, Lang};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SATIR_SINIRI, YenidenOkuyucu};
 use crate::rapor::{self, Ozet, OzetHatasi};
+use crate::saatli::{Gunler, gunleri_bul};
 use crate::{GeciciDosya, Hata, OkunamazKaynak, TAMPON, dosyayi_ac, duz_dosya_mi};
 
 /// `--aralik`ın en küçük değeri: daha sık bakmak işlemciyi boşuna yorar.
@@ -787,13 +788,15 @@ impl<'a> Izleyici<'a> {
             },
             None => Yeniden::Yok,
         };
+        let mut toplayici = KayitToplayici::new(rapor.satir_bicimi.clone());
+        toplayici.canli(None);
         Izleyici {
             secenekler,
             aralik: izleme.aralik,
             yol_metni,
             gosterilen_yol,
             depo,
-            toplayici: KayitToplayici::new(rapor.satir_bicimi.clone()),
+            toplayici,
             tampon: SatirTamponu::default(),
             yeniden,
             ilk_okunabilir: 0,
@@ -807,6 +810,12 @@ impl<'a> Izleyici<'a> {
             kopyalanan: 0,
             kopya_siniri: KOPYA_SINIRI,
         }
+    }
+
+    /// Dosyanın şimdiye kadar yazılmış satırları yalnızca saat yazıyor; günleri bunlar.
+    pub fn gunler_ver(&mut self, gunler: Gunler) {
+        self.uyari(crate::saatli_notu(self.gosterilen_yol, &gunler));
+        self.toplayici.canli(Some(gunler));
     }
 
     /// Şimdiye kadarki uyarılar.
@@ -902,6 +911,7 @@ impl<'a> Izleyici<'a> {
         self.bitir();
         self.tampon.sifirla();
         self.toplayici.yeni_girdi();
+        self.toplayici.canli(None);
         self.depo.yeni_girdi();
         self.ilk_okunabilir = self.depo.kayit_sayisi();
         self.donduruldu = true;
@@ -944,7 +954,7 @@ impl<'a> Izleyici<'a> {
         let rapor = &self.secenekler.rapor;
         let dizin = self.depo.dizin().clone();
         let (filtre, dilim) = (self.depo.filtre().copied(), self.depo.saat_dilimi());
-        let bicim = self.depo.satir_bicimi().tarihli(crate::simdi());
+        let bicim = self.toplayici.bicim().tarihli(crate::simdi());
         let maskeleyici = self.depo.maskeleyici().clone();
         let yeniden_okuyucu = |dosya: File| {
             YenidenOkuyucu::new(
@@ -1188,8 +1198,12 @@ pub fn calistir(
     let mut dosya = dosyayi_ac(&secenekler.dosya).map_err(Hata::Okuma)?;
     if duz_dosya_mi(&dosya) {
         acici::izlenebilir_mi(&mut dosya).map_err(Hata::Okuma)?;
+        let bicim = (secenekler.rapor.satir_bicimi).tarihli(crate::son_yazma(&dosya));
+        let gunler =
+            gunleri_bul(BufReader::with_capacity(TAMPON, &dosya), &bicim).map_err(Hata::Okuma)?;
+        dosya.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
         let kaynak = DosyaKaynagi::new(&secenekler.dosya, dosya);
-        let izleyici = Izleyici::new(
+        let mut izleyici = Izleyici::new(
             secenekler,
             izleme,
             yol_metni,
@@ -1197,6 +1211,9 @@ pub fn calistir(
             Some(&secenekler.dosya),
             Some(Cizici::standart_cikti()),
         );
+        if let Some(gunler) = gunler {
+            izleyici.gunler_ver(gunler);
+        }
         izleyici.dosya_izle(kaynak)
     } else {
         // Boru ya da aygıt: standart girdi gibi bir kez, bitene kadar okunur
@@ -1569,6 +1586,31 @@ mod testler {
         izleyici.son_veri = Instant::now() - Duration::from_millis(150);
         izleyici.sessizligi_denetle();
         assert_eq!(izleyici.kayit_sayisi(), 5);
+    }
+
+    /// Yalnızca saat yazan bir logun yeni satırları şimdiki gündendir; ilk kaydı tarihli bir logda
+    /// saatli bir satır kayıt değildir. Dosya döndürülünce yeniden bakılır.
+    #[test]
+    fn yalnizca_saat_yazan_log_canli_izlenir() {
+        let secenekler = secenekler(&["--izle", "--aralik", "100ms", "deneme.log"]);
+        let yazilan = Yazilan::default();
+        let mut izleyici = izleyici(&secenekler, &yazilan);
+        izleyici.isle(b"acilis\n10:00:01.123 [main] ERROR a.B - koptu 1\n\tat a.B.c(B.java:7)\n");
+        izleyici.isle(b"2026-01-01 10:00:01 ERROR a.B - koptu 2\n10:00:02 ERROR a.B - koptu 3\n");
+        izleyici.bitir();
+        assert_eq!(izleyici.kayit_sayisi(), 3);
+        let Ok(ozet) = izleyici.ozetle() else {
+            panic!("özetlenemedi")
+        };
+        let son = ozet.zaman_araligi.unwrap().1;
+        let fark = son.epoch_seconds() - crate::simdi().epoch_seconds();
+        assert!(fark.abs() <= 86_400 / 2 + 60, "{son}");
+
+        izleyici.donduruldu();
+        izleyici.isle(b"2026-01-01 10:00:01 ERROR a.B - koptu 4\n10:00:02 ERROR a.B - koptu 5\n");
+        izleyici.isle(b"10:00:03 ERROR a.B - koptu 6\n");
+        izleyici.bitir();
+        assert_eq!(izleyici.kayit_sayisi(), 4);
     }
 
     #[test]

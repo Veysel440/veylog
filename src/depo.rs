@@ -1434,7 +1434,10 @@ impl Depo {
         match istisna.kok() {
             Some(kok) => {
                 // Bunlar yalnızca başka kayıtların konumlarını iyileştirir: sığmazsa öğrenilmez
-                if !self.kokler.contains(kok) && self.butce.sigar(kok.len(), kayit.seviye()) {
+                if !kok.is_empty()
+                    && !self.kokler.contains(kok)
+                    && self.butce.sigar(kok.len(), kayit.seviye())
+                {
                     self.butce.harca(100 + kok.len());
                     self.kokler.insert(kok.to_owned());
                 }

@@ -12,6 +12,19 @@ grows with the number of records.
 
 ### Added
 
+- Logs that only write a time of day are read without any option: Logback's default and Serilog's console.
+  Their dates are counted back from when the file was last changed, and a note on standard error says so. The
+  log is read once more for this; other logs are not. From a pipe such a log is first copied to a temporary
+  file, as with `--last`.
+- `key=value` lines (logfmt: logrus, slog, go-kit, Prometheus, Grafana, Loki) and the two-line records of
+  `java.util.logging` are read without any option.
+- Ruby's `Logger`, .NET's console logger (as text, with a `TimestampFormat`, and as JSON), cloud-init, and the
+  `[System]` and `[Note]` lines of MySQL and MariaDB are read without any option.
+- The exceptions of Java, Python and .NET are read from the stack trace below a record, or from a JSON field
+  (`exc_info`, `exception`, `stack_trace`, `error.stack_trace`, `@x`): the class, and the innermost place that
+  belongs to the application. These records are now grouped by them like Laravel's, no longer by the message
+  alone. The class of an uncaught exception in PHP's error log is read too; its pattern is now
+  `Fatal error: Uncaught connection lost`, with the class in the location.
 - PHP's and PHP-FPM's error logs, Apache's error log and text logs with a time and a level are read without
   any option: Logback, Log4j, Spring Boot, Tomcat, Python's `logging`, Gunicorn, Celery, loguru, Serilog, zap,
   slog, PostgreSQL, MySQL, Supervisor and others. The layouts are not listed one by one: between the time and

@@ -189,7 +189,7 @@ pub fn borudan<'a>(mut akis: Box<dyn BufRead + 'a>) -> io::Result<Box<dyn BufRea
 }
 
 /// Akışın ilk baytları; daha kısaysa olduğu kadarı.
-fn bas_oku(akis: &mut impl Read, bas: &mut [u8]) -> io::Result<usize> {
+pub fn bas_oku(akis: &mut impl Read, bas: &mut [u8]) -> io::Result<usize> {
     let mut okunan = 0;
     while okunan < bas.len() {
         match akis.read(&mut bas[okunan..]) {

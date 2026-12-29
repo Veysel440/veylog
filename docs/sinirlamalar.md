@@ -139,13 +139,17 @@ bir iştir.
   dilimsiz bir logdaki zamanları değiştiremez.
 - Saat dilimi adla (`Europe/Istanbul`) verilemez, farkla verilir (`+03:00`); yaz saati
   değişikliğini kayıtlardaki farklar zaten taşır.
-- Laravel'in yazmadığı bir metin logu ancak satırlarında tarih ve seviye yazıyorsa kendiliğinden tanınır
-  ([ayrıntılar](nasil-calisir.md#laravelin-yazmadığı-loglar)). Yalnızca saat yazan (`10:00:01.123 [main]
-  ERROR ...`), seviyeyi alttaki satıra yazan (`java.util.logging`), zamanı yazmayan (`ERROR:root:...`) ya da
-  `level=error msg="..."` biçimindeki loglar `--desen` ister. Seviyesi yazmayan bir kayıt sayılmaz, bir öncekinin devamı
+- Laravel'in yazmadığı bir metin logu ancak satırlarında zaman ve seviye yazıyorsa kendiliğinden tanınır
+  ([ayrıntılar](nasil-calisir.md#laravelin-yazmadığı-loglar)). Zamanı hiç yazmayan loglar (`ERROR:root:...`)
+  okunamaz: raporun her satırında zaman vardır. .NET'in terminal günlüğü de zamanı ancak `TimestampFormat`
+  verilirse yazar. Seviyesi yazmayan bir kayıt sayılmaz, bir öncekinin devamı
   olur.
-- Java ve Python loglarında istisnanın sınıfı ve yığın izi okunmaz: kayıtlar mesajlarına göre gruplanır.
-  PHP'nin hata logunda da öyledir, ama istisnanın sınıfı mesajın içindedir.
+- Yalnızca saat yazan bir logda günler dosyanın tarihinden geriye sayılır. İki kaydın arası 23 saati aşıyorsa
+  öncekiler gerçek günlerinden sonra görünür. Tarihi korunmadan kopyalanmış eski bir dosyada bütün günler
+  kayar, kayıtların arası doğru kalır.
+- Java ve .NET'te hatanın yeri, kütüphaneleri paket adından tanıyan bir listeye dayanır: listede olmayan bir
+  kütüphanenin içindeki hatalar uygulamanınki gibi görünür.
+- Ruby, Go ve Node'un yığın izleri okunmaz: o kayıtlar mesajlarına göre gruplanır.
 - PHP'nin hata logunda saat dilimi `UTC` değilse adı (`Europe/Istanbul`) farka çevrilmez.
 - syslog'un geleneksel biçiminde yıl yazmaz, dosyanın tarihinden bulunur. Bir yıldan eski kayıtlar sonraki
   yıla kayar. Tarihi korunmadan kopyalanmış eski bir dosyada bütün yıllar yanlış olabilir; ay, gün, saat

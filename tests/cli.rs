@@ -3122,7 +3122,7 @@ fn metin_loglari_kendiliginden_okunur() {
         (
             (0..60).map(php).collect(),
             "CRITICAL",
-            "Fatal error: Uncaught PDOException: siparis <NUM> in <PATH>:<NUM>",
+            "Fatal error: Uncaught siparis <NUM>",
         ),
     ];
     for (log, seviye, kalip) in bicimler {
@@ -3144,6 +3144,149 @@ fn metin_loglari_kendiliginden_okunur() {
         }
         fs::remove_file(&yol).ok();
     }
+}
+
+/// Yalnızca saat yazan bir log: günleri dosyanın tarihinden bulunur; ön tarama, yeniden okuma,
+/// boru ve birden çok dosya aynı günleri bulur. İstisnanın sınıfı ve yeri de okunur.
+/// .NET'in terminal biçimi metni alttaki satıra yazar; JSON'unun alanları büyük harfle başlar.
+#[test]
+fn dotnetin_gunlukleri_okunur() {
+    let konsol = "\
+2026-12-29 10:00:00 info: Magaza.Uygulama[14]
+      Basladi
+2026-12-29 10:00:02 fail: Magaza.Odeme[0]
+      Odeme 12 alinamadi
+      System.InvalidOperationException: baglanti koptu
+         at Magaza.Odeme.Al(Int32 no) in /src/Odeme.cs:line 12
+2026-12-29 10:00:03 fail: Magaza.Odeme[0]
+      Odeme 13 alinamadi
+      System.InvalidOperationException: baglanti koptu
+         at Magaza.Odeme.Al(Int32 no) in /src/Odeme.cs:line 12
+";
+    let json = r#"{"Timestamp":"2026-12-29T10:00:00Z","EventId":14,"LogLevel":"Information","Category":"Magaza.Uygulama","Message":"Basladi"}
+{"Timestamp":"2026-12-29T10:00:02Z","EventId":0,"LogLevel":"Error","Category":"Magaza.Odeme","Message":"Odeme 12 alinamadi","Exception":"System.InvalidOperationException: baglanti koptu\n   at Magaza.Odeme.Al(Int32 no) in /src/Odeme.cs:line 12"}
+{"Timestamp":"2026-12-29T10:00:03Z","EventId":0,"LogLevel":"Error","Category":"Magaza.Odeme","Message":"Odeme 13 alinamadi","Exception":"System.InvalidOperationException: baglanti koptu\n   at Magaza.Odeme.Al(Int32 no) in /src/Odeme.cs:line 12"}
+"#;
+    for (ad, log, onek) in [("konsol", konsol, "Magaza.Odeme: "), ("json", json, "")] {
+        let yol = gecici_dosya(&format!("dotnet-{ad}.log"), log.as_bytes());
+        let cikti = veylog(&["--bicim", "json", "--hepsi", yol.to_str().unwrap()]);
+        assert_eq!(metin(&cikti.stderr), "", "{ad}");
+        let rapor: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        let satirlar = rapor["patterns"]["rows"].as_array().unwrap();
+        assert_eq!((satirlar.len(), &rapor["records"]), (2, &3.into()), "{ad}");
+        let hata = &satirlar[0];
+        assert_eq!(hata["pattern"], format!("{onek}Odeme <NUM> alinamadi"));
+        assert_eq!(hata["count"], 2);
+        assert_eq!(
+            hata["exception"]["class"],
+            "System.InvalidOperationException"
+        );
+        assert_eq!(hata["exception"]["file"], "/src/Odeme.cs");
+        fs::remove_file(yol).ok();
+    }
+}
+
+#[test]
+fn yalnizca_saat_yazan_log_okunur() {
+    let mut log = String::from("acilis yazisi\n");
+    for saat in [22, 23, 0, 1] {
+        for dakika in 0..60 {
+            log.push_str(&format!(
+                "{saat:02}:{dakika:02}:01.123 [exec-{dakika}] ERROR com.magaza.Odeme - siparis {dakika} reddedildi\njava.sql.SQLException: a\n\tat com.magaza.Odeme.al(Odeme.java:42)\n"
+            ));
+        }
+    }
+    let yol = gecici_dosya("saatli.log", log.as_bytes());
+    // 2027-01-01 23:30:00 UTC: yerel saat +03:00
+    let tarih = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_846_200);
+    let dosya = fs::File::options().write(true).open(&yol).unwrap();
+    dosya.set_modified(tarih).unwrap();
+    drop(dosya);
+    let yol_metni = yol.to_str().unwrap();
+    let denetle = |cikti: Output, kayit: usize, ilk: &str, notlar: usize, ad: &str| {
+        let stderr = metin(&cikti.stderr);
+        assert!(cikti.status.success(), "{stderr}");
+        let bulunan = stderr.matches("yalnızca saat yazıyor").count();
+        assert_eq!(
+            (bulunan, stderr.lines().count()),
+            (notlar, notlar),
+            "{ad}: {stderr}"
+        );
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        let satir = &json["patterns"]["rows"][0];
+        assert_eq!(
+            satir["pattern"],
+            "com.magaza.Odeme: siparis <NUM> reddedildi"
+        );
+        assert_eq!(satir["count"], kayit, "{ad}");
+        assert_eq!(
+            satir["exception"]["class"], "java.sql.SQLException",
+            "{satir}"
+        );
+        assert_eq!(
+            satir["exception"]["file"], "com/magaza/Odeme.java",
+            "{satir}"
+        );
+        assert!(
+            json["time_range"]["oldest"]
+                .as_str()
+                .unwrap()
+                .ends_with(ilk),
+            "{ad}: {json}"
+        );
+    };
+    for (argumanlar, kayit, ilk, notlar) in [
+        (&[yol_metni][..], 240, "2027-01-01 22:00:01", 1),
+        (
+            &["--ani-artis", "30", yol_metni],
+            240,
+            "2027-01-01 22:00:01",
+            1,
+        ),
+        (
+            &["--son", "119dk", yol_metni],
+            120,
+            "2027-01-02 00:00:01",
+            1,
+        ),
+        (
+            &["--son", "119dk", yol_metni, "ornekler/laravel.log"],
+            120,
+            "2027-01-02 00:00:01",
+            1,
+        ),
+    ] {
+        let argumanlar = [&["--bicim", "json"][..], argumanlar].concat();
+        denetle(
+            veylog(&argumanlar),
+            kayit,
+            ilk,
+            notlar,
+            &argumanlar.join(" "),
+        );
+    }
+    // Borunun tarihi yoktur: son kayıt şu ana en yakın günden
+    for (argumanlar, kayit, ilk) in [
+        (&["-"][..], 240, "22:00:01"),
+        (&["--son", "119dk", "-"], 120, "00:00:01"),
+    ] {
+        let mut surec = komut()
+            .args(["--bicim", "json"])
+            .args(argumanlar)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        surec
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(log.as_bytes())
+            .unwrap();
+        denetle(surec.wait_with_output().unwrap(), kayit, ilk, 1, "boru");
+    }
+    fs::remove_file(&yol).ok();
 }
 
 /// Yılı dosyanın tarihinden bulunur; ön tarama (`--son`) ve dosyanın yeniden okunması

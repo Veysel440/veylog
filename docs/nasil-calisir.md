@@ -340,6 +340,28 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     ve iş parçacığı her satırda başkadır, okunmaz. Ada yapışık satır numarası da (`odeme.py:42`) atılır.
   - Seviyesi yazmayan satır bir önceki kaydın devamıdır: yığın izleri, PostgreSQL'in `DETAIL` satırları.
   - PostgreSQL'in `LOG`'u ve loguru'nun `SUCCESS`'i INFO'dur.
+  - `java.util.logging` kaydı iki satıra yazar: zaman ve yer, altında seviye ve metin. İkisi birlikte bir
+    kayıttır; ikinci satır beklenen gibi değilse ilki de kayıt sayılmaz.
+  - .NET'in terminal biçimi metni alttaki satıra yazar: kaydın mesajı modülün adı ve o satırdır.
+- **Yalnızca saat yazan loglar** (`src/saatli.rs`): `10:00:01.123 [main] ERROR ...`, `[10:00:01 ERR] ...`.
+  Log önce bir kez taranır. Saat bir öncekinden bir saatten çok geriye gittiyse gün değişmiştir; daha küçük
+  bir geri gidiş karışan satırlar ya da yaz saatinin bitişidir. Son kaydın günü, onu dosyanın son değiştiği
+  ana en yakın koyan gündür (yerel saatle UTC'nin farkı 12 saati aşmaz sayılır), ötekiler geriye sayılır. Ardışık
+  iki kaydın arası 23 saatten kısaysa bütün günler doğrudur. Bulunan aralık standart hataya yazılır.
+  - İlk 64 KB'ında böyle bir kayıt bulunmayan, ilk kaydı tarihli ya da içinde Laravel'in bir kaydı olan bir
+    log böyle sayılmaz; tarihli bir logda ön tarama ilk kayıtta biter.
+  - Boru iki kez okunamadığı için geçici bir dosyaya kopyalanır. Canlı izlemede yeni satırların günü
+    yazıldıkları andan bulunur.
+- **`anahtar=değer` çiftleri** (`src/logfmt.rs`). Satır bir çiftle başlamalı, çiftlerden biri zaman, biri mesaj
+  ya da seviye olmalıdır. Adlar JSON'dakilerle aynıdır. Tırnak içindeki kaçışlar (`\n`, `\u015f`) çözülür.
+- **Java, Python ve .NET istisnaları** (`src/yigin_izi.rs`). Kaydın altındaki yığın izinden, JSON'da
+  `exc_info`, `exception`, `stack_trace`, `error.stack_trace` ya da `@x` alanından okunur.
+  - Sınıf, logu yazdıran en dıştaki istisnanındır: Java ve .NET'te ilk satır, Python'da sonuncusu.
+  - Yer, uygulama kodundaki en içteki çerçevedir. Python'da `site-packages` ve standart kütüphane atlanır.
+    Java ve .NET'te yollar yazmaz; yaygın kütüphaneler paket adlarından tanınır (`org.springframework.`,
+    `Microsoft.`). Listede olmayan bir kütüphane uygulama sanılırsa yer onunkidir, ama hep aynıdır.
+  - Derleyicinin ürettiği adlar sadeleştirilir: `lambda$al$3` → `lambda$al`, `<AlAsync>d__5.MoveNext` →
+    `AlAsync`. Yoksa bir satır eklenince aynı hata başka görünürdü.
 - **PHP'nin hata logu** ve PHP-FPM'inki. Fatal error ve Parse error CRITICAL, Recoverable fatal error ERROR,
   Warning WARNING, Notice, Deprecated ve Strict Standards NOTICE'tir. Türü mesajda kalır. `error_log()` ile yazılan metin,
   başında bir seviye yoksa INFO'dur. Saat dilimi adla yazıldığı için (`Europe/Istanbul`) yalnızca `UTC`

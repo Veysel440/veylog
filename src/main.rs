@@ -30,6 +30,7 @@ mod komut_satiri;
 mod lang;
 #[cfg(test)]
 mod laravel_lab;
+mod logfmt;
 mod markdown;
 mod mask;
 mod metin;
@@ -37,6 +38,7 @@ mod metin_logu;
 mod okuyucu;
 mod parmak_izi;
 mod rapor;
+mod saatli;
 mod satir_bicimi;
 mod semantic;
 mod stats;
@@ -44,6 +46,7 @@ mod syslog;
 mod tanik;
 mod time_format;
 mod tui;
+mod yigin_izi;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -53,6 +56,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use acici::Akis;
@@ -430,11 +434,13 @@ fn ozet_cikar(
         }
         akis => (None, akis),
     };
-    let bicim = secenekler.rapor.satir_bicimi.tarihli(tarih);
+    let mut bicim = secenekler.rapor.satir_bicimi.tarihli(tarih);
     let mut kopya = None;
     let mut depo;
     let mut girdi = match girdi {
         Some(mut girdi) => {
+            bicim = gunlerini_bul(bicim, &mut girdi, gosterilen_yol)?;
+            girdi.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
             let en_yeni = if on_tarama {
                 let en_yeni =
                     okuyucu::en_yeni_zaman(&mut girdi, &bicim, secenekler.rapor.saat_dilimi)
@@ -452,8 +458,14 @@ fn ozet_cikar(
                 Some(akis) => Box::new(BufReader::with_capacity(TAMPON, akis)),
                 None => Box::new(io::stdin().lock()),
             };
-            let ic = acici::borudan(ic).map_err(Hata::Okuma)?;
-            let gecici = if on_tarama {
+            let mut ic = acici::borudan(ic).map_err(Hata::Okuma)?;
+            // Yalnızca saat yazan bir logun günleri ancak sonuna bakınca bulunur
+            let mut bas = vec![0; saatli::ARAMA_SINIRI];
+            let okunan = acici::bas_oku(&mut ic, &mut bas).map_err(Hata::Okuma)?;
+            bas.truncate(okunan);
+            let saatli = saatli::saatli_olabilir(&bas, &bicim);
+            let ic = io::Cursor::new(bas).chain(ic);
+            let gecici = if on_tarama || saatli {
                 Some(GeciciDosya::olustur().map_err(Hata::Kopya)?)
             } else if secenekler.rapor.ani_artis.is_some() {
                 GeciciDosya::olustur()
@@ -466,16 +478,31 @@ fn ozet_cikar(
                 Some(gecici) => {
                     let mut kopyalayan =
                         Kopyalayan::new(ic, BufWriter::with_capacity(TAMPON, gecici.dosya()));
-                    if on_tarama {
-                        // Ön tarama girdiyi kopyalar; asıl okuma kopyadan yapılır
-                        let en_yeni = okuyucu::en_yeni_zaman(
-                            &mut kopyalayan,
-                            &bicim,
-                            secenekler.rapor.saat_dilimi,
-                        )
-                        .map_err(Hata::Okuma)?;
-                        kopyayi_bitir(kopyalayan)?;
+                    if on_tarama || saatli {
+                        let en_yeni_zaman = |girdi: &mut dyn io::BufRead, bicim: &_| {
+                            okuyucu::en_yeni_zaman(girdi, bicim, secenekler.rapor.saat_dilimi)
+                                .map_err(Hata::Okuma)
+                        };
                         let mut kopyasi = gecici.dosya();
+                        // Ön tarama girdiyi kopyalar; asıl okuma kopyadan yapılır
+                        let en_yeni = if saatli {
+                            io::copy(&mut kopyalayan, &mut io::sink()).map_err(Hata::Okuma)?;
+                            kopyayi_bitir(kopyalayan)?;
+                            let mut bastan = || -> Result<_, Hata> {
+                                kopyasi.seek(SeekFrom::Start(0)).map_err(Hata::Kopya)?;
+                                Ok(BufReader::with_capacity(TAMPON, gecici.dosya()))
+                            };
+                            bicim = gunlerini_bul(bicim, &mut bastan()?, gosterilen_yol)?;
+                            if on_tarama {
+                                en_yeni_zaman(&mut bastan()?, &bicim)?
+                            } else {
+                                None
+                            }
+                        } else {
+                            let en_yeni = en_yeni_zaman(&mut kopyalayan, &bicim)?;
+                            kopyayi_bitir(kopyalayan)?;
+                            en_yeni
+                        };
                         kopyasi.seek(SeekFrom::Start(0)).map_err(Hata::Kopya)?;
                         depo = depoyu_doldur(
                             secenekler,
@@ -710,6 +737,20 @@ fn depo_ayarlari(
     })
 }
 
+/// Log yalnızca saat yazıyorsa biçimine satırlarının günlerini ekler (`saatli`) ve nasıl
+/// bulunduklarını yazar.
+fn gunlerini_bul(
+    bicim: satir_bicimi::SatirBicimi,
+    girdi: &mut dyn io::BufRead,
+    gosterilen_yol: &str,
+) -> Result<satir_bicimi::SatirBicimi, Hata> {
+    let Some(gunler) = saatli::gunleri_bul(girdi, &bicim).map_err(Hata::Okuma)? else {
+        return Ok(bicim);
+    };
+    eprintln!("{}", saatli_notu(gosterilen_yol, &gunler));
+    Ok(bicim.gunlu(Arc::new(gunler)))
+}
+
 /// Kopyalanan girdinin kopyasını diske yazar; kopyalanırken bir hata olduysa onu döndürür.
 fn kopyayi_bitir<R: io::BufRead, W: Write>(kopyalayan: Kopyalayan<R, W>) -> Result<(), Hata> {
     kopyalayan
@@ -755,6 +796,25 @@ fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> O
             ),
         }
     })
+}
+
+/// Kayıtlarda yalnızca saat yazıyordu: günler bir tahmindir.
+pub(crate) fn saatli_notu(gosterilen_yol: &str, gunler: &saatli::Gunler) -> String {
+    let araligi = gunler.aralik().map_or_else(String::new, |(ilk, son)| {
+        let gun = |an: datetime::DateTime| an.to_string()[..10].to_owned();
+        match (gun(ilk), gun(son)) {
+            (ilk, son) if ilk == son => format!(" ({ilk})"),
+            (ilk, son) => format!(" ({ilk} – {son})"),
+        }
+    });
+    match lang::current() {
+        Lang::Tr => format!(
+            "Not: {gosterilen_yol} içindeki kayıtlarda yalnızca saat yazıyor; günleri logun son yazıldığı andan geriye sayılarak bulundu{araligi}."
+        ),
+        Lang::En => format!(
+            "Note: the records in {gosterilen_yol} only have a time of day; their dates were counted back from when the log was last written{araligi}."
+        ),
+    }
 }
 
 /// Satır var ama hiçbiri bir kayıt başlatmıyor: büyük olasılıkla biçim uymuyor.
