@@ -1317,8 +1317,8 @@ durdu: 100 GB'lık yapay bir log 80 MB bellekle okunur ([bellek analizi](BELLEK-
 
 **Birden çok çekirdek, tek sonuç.** Bir kaydın işinin büyük kısmı yalnızca kendisine bağlıdır: satırları
 ayırmak, ayrıştırmak, maskelemek, istisnasını bulmak. Log 1 MB'lık parçalara bölünür ve bu iş en çok sekiz iş
-parçacığında yapılır; Drain, sayılar ve bellek sınırı ise tek iş parçacığında, logdaki sırayla ilerler. Rapor bu
-yüzden çekirdek sayısına bağlı değildir. Parça, yeni bir kaydın başladığı satırdan bölünür. JSON'da ve erişim
+parçacığında yapılır; ayrı bir iş parçacığı girdiyi önden okur, boru ötekileri bekletmez. Drain, sayılar ve bellek
+sınırı ise tek iş parçacığında, logdaki sırayla ilerler. Rapor bu yüzden çekirdek sayısına bağlı değildir. Parça, yeni bir kaydın başladığı satırdan bölünür. JSON'da ve erişim
 loglarında bir satırın kayıt başı olması öncekilere bağlıdır: tahmin edilir, parça katılırken denetlenir,
 tutmazsa o parça satır satır yeniden okunur. İlk 256 KB ve tek çekirdekli makineler eski yoldan geçer. İşletim
 sistemi programı birkaç çekirdeğe sınırladıysa (`taskset`, konteyner sınırı) o kadar iş parçacığı açılır.

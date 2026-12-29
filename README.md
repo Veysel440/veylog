@@ -146,8 +146,8 @@ in Turkish; the report around them is in English.
   its own; plain and compressed files can be mixed.
 - **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
   records.
-- **Large logs.** A synthetic log of 100 GB is summarized in 12 to 18 minutes, depending on the processor, with 80 MB of memory
-  ([performance](#performance)).
+- **Large logs.** A synthetic log of 100 GB is summarized in 6.5 to 9.5 minutes on four cores, depending on
+  the processor, with 110 MB of memory ([performance](#performance)).
 - **Four output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
   for GitHub issues and pull requests, and an [HTML report](#html-report) in one file with search,
   filters and a timeline.
@@ -842,19 +842,18 @@ in [How it works](docs/nasil-calisir.md) and
 ## Performance
 
 Measured on GitHub Actions runners (4 cores, 16 GB, Ubuntu 24.04) with synthetic logs and `--release`
-builds of 28 December 2026, just before the last fixes on `main`. veylog reads on one core. Times are
-medians of 3 to 9 runs unless noted; memory is the peak resident set size.
+builds of 29 December 2026. veylog reads on up to eight cores, and the report does not depend on how many
+there are. Times are medians of 3 runs unless noted; memory is the peak resident set size.
 
 | Log | Size | Records | Time | Memory |
 |---|---:|---:|---:|---:|
-| Ordinary, from disk | 500 MB | 4.4 million | 3.6 s | 13 MB |
-| Flood of different messages, from disk | 500 MB | 4.4 million | 4.5 s | 228 MB |
-| Ordinary, from a pipe | 10 GB | 87 million | 111 s | 79 MB |
-| Flood of different messages, from a pipe | 10 GB | 88 million | 122 s | 463 MB |
-| Ordinary, from a pipe (2 runs, 29 December) | 100 GB | 870 million | 1,096 s | 80 MB |
+| Ordinary, from a pipe | 10 GB | 87 million | 48 s | 105 MB |
+| Flood of different messages, from a pipe | 10 GB | 88 million | 46 s | 496 MB |
+| Ordinary, from a pipe (2 runs) | 100 GB | 870 million | 390 s | 110 MB |
 
 An ordinary log has about 120 patterns with exceptions and numbers; in the flood one record in ten
 carries words never seen before. The rows come from different processors: do not compare their times with each other.
+On one core, as before, the 100 GB took 805 s on the same machine.
 
 - **Memory follows the number of different messages, not the size of the file.** What is kept of them is
   limited to 512 MB; past it the counts of records, levels and times stay exact and the report says
