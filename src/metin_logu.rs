@@ -27,6 +27,9 @@
 //! (`iki_satirin_basi`, `iki_satirin_sonu`). .NET'in terminal biçiminde zaman, seviye ve modül ilk
 //! satırdadır, metin altında (`GenelKayit::metin_altta`).
 //!
+//! **Go'nun `log` paketi** seviye yazmaz: `2026/12/29 10:00:01 sunucu.go:42: metin`. Zamanı başka
+//! kütüphanelerin yazmadığı biçimdedir. Kayıtları INFO'dur, bir `panic` CRITICAL (`go_kaydi`).
+//!
 //! Her satıra bir kez, soldan sağa bakılır: süre satırın boyuyla doğru orantılıdır.
 
 use std::borrow::Cow;
@@ -36,6 +39,7 @@ use crate::genel_log::GenelKayit;
 use crate::kayit::Seviye;
 use crate::satir_bicimi::seviye_oku;
 use crate::syslog::{ay_no, bastaki_seviye};
+use crate::yigin_izi::etiketsiz;
 
 /// Seviyeden önce ve modül adından önce en fazla bu kadar başlık alanına bakılır.
 const ALAN_SINIRI: usize = 6;
@@ -47,7 +51,7 @@ pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
             .or_else(|| apache(satir))
             .or_else(|| zamanla_baslayan(satir, zaman_oku))
             .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
-        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku),
+        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku).or_else(|| go_kaydi(satir)),
         _ => ruby(satir).or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
     }
 }
@@ -157,7 +161,36 @@ fn ruby(satir: &str) -> Option<GenelKayit<'_>> {
     };
     let (modul, metin) = kalan.split_once(": ")?;
     let modul = Some(modul).filter(|modul| !modul.is_empty());
-    Some(kayit(zaman, seviye, modul, metin))
+    Some(GenelKayit {
+        // Rails istisnaya boş bir satırla başlar
+        metin_altta: modul.is_none() && etiketsiz(metin).is_empty(),
+        ..kayit(zaman, seviye, modul, metin)
+    })
+}
+
+/// Go'nun `log` paketi: `2026/12/29 10:00:01.123456 sunucu.go:42: metin`. Dosya adı ayara bağlıdır.
+fn go_kaydi(satir: &str) -> Option<GenelKayit<'_>> {
+    if satir.as_bytes().get(4) != Some(&b'/') {
+        return None;
+    }
+    let (zaman, kalan) = zaman_oku(satir)?;
+    let metin = kalan.strip_prefix(' ')?;
+    let metin = match metin.split_once(": ") {
+        Some((yer, geri))
+            if yer
+                .rsplit_once(".go:")
+                .is_some_and(|(_, no)| no.bytes().all(|bayt| bayt.is_ascii_digit())) =>
+        {
+            geri
+        }
+        _ => metin,
+    };
+    let seviye = if metin.starts_with("http: panic serving ") || metin.starts_with("panic: ") {
+        Seviye::Critical
+    } else {
+        Seviye::Info
+    };
+    Some(kayit(zaman, seviye, None, metin))
 }
 
 /// `ERROR 2026-12-29 10:00:01,123 ...` ya da `[ERROR] [2026-12-29 10:00:01] ...`
@@ -728,6 +761,24 @@ mod testler {
                 "2026-12-29T10:00:01",
                 Seviye::Info,
                 "basladi",
+            ),
+            (
+                "2026/12/29 10:00:01 basladi",
+                "2026-12-29 10:00:01",
+                Seviye::Info,
+                "basladi",
+            ),
+            (
+                "2026/12/29 10:00:01.123456 /srv/a/sunucu.go:42: odeme: koptu",
+                "2026-12-29 10:00:01",
+                Seviye::Info,
+                "odeme: koptu",
+            ),
+            (
+                "2026/12/29 10:00:01 http: panic serving 127.0.0.1:5: x",
+                "2026-12-29 10:00:01",
+                Seviye::Critical,
+                "http: panic serving 127.0.0.1:5: x",
             ),
             (
                 "2026-12-29 10:00:01,123 - util.py[WARNING]: yavas",

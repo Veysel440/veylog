@@ -3394,6 +3394,126 @@ fn dotnetin_gunlukleri_okunur() {
     }
 }
 
+/// Ruby, Go ve Node'un hataları: sınıf, yer ve mesaj; aynı hata tek satırda sayılır.
+#[test]
+fn ruby_go_ve_node_hatalari_okunur() {
+    let rails = |no: u32| {
+        format!(
+            "\
+E, [2026-12-29T10:00:0{no}.123456 #12] ERROR -- : [a{no}-b2]
+[a{no}-b2] ActiveRecord::RecordNotFound (Couldn't find Siparis with 'id'=1{no}):
+[a{no}-b2]
+[a{no}-b2] activerecord (7.1.0) lib/active_record/core.rb:253:in `find'
+[a{no}-b2] app/controllers/siparis_controller.rb:12:in `show'
+"
+        )
+    };
+    let go = |no: u32| {
+        format!(
+            "2026/12/29 10:00:0{no} http: panic serving 127.0.0.1:500{no}: baglanti koptu
+goroutine 1{no} [running]:
+net/http.(*conn).serve.func1()
+\t/usr/local/go/src/net/http/server.go:1947 +0xbe
+panic({{0x6b1f40?, 0xc000012345?}})
+\t/usr/local/go/src/runtime/panic.go:785 +0x132
+main.(*Odeme).Al(0xc00001234{no}, 0x{no})
+\t/srv/magaza/odeme.go:42 +0x1d
+"
+        )
+    };
+    let node = r"TypeError: x\n    at Odeme.al (/srv/m/src/odeme.js:42:11)\n    at a (/srv/m/node_modules/express/b.js:1:2)";
+    let pino = |no: u32| {
+        format!(
+            r#"{{"level":50,"time":179853840{no}000,"pid":1,"err":{{"type":"TypeError","message":"x","stack":"{node}"}},"msg":"odeme {no} alinamadi"}}
+"#
+        )
+    };
+    let winston = |no: u32| {
+        format!(
+            r#"{{"level":"error","message":"odeme {no} alinamadi","stack":"{node}","timestamp":"2026-12-29T10:00:0{no}.000Z"}}
+"#
+        )
+    };
+    let zap = |no: u32| {
+        format!(
+            r#"{{"level":"error","ts":179853840{no}.5,"msg":"odeme {no} alinamadi","stacktrace":"main.al\n\t/srv/magaza/odeme.go:42\nmain.main\n\t/srv/magaza/ana.go:9"}}
+"#
+        )
+    };
+    type Deneme<'a> = (&'a str, &'a dyn Fn(u32) -> String, [&'a str; 4]);
+    let denemeler: [Deneme; 5] = [
+        (
+            "rails",
+            &rails,
+            [
+                "Couldn't find Siparis with 'id'=<NUM>",
+                "ActiveRecord::RecordNotFound",
+                "app/controllers/siparis_controller.rb",
+                "ERROR",
+            ],
+        ),
+        (
+            "go",
+            &go,
+            [
+                "http: panic serving <IP>:<NUM>: baglanti koptu",
+                "panic",
+                "/srv/magaza/odeme.go",
+                "CRITICAL",
+            ],
+        ),
+        (
+            "pino",
+            &pino,
+            [
+                "odeme <NUM> alinamadi",
+                "TypeError",
+                "src/odeme.js",
+                "ERROR",
+            ],
+        ),
+        (
+            "winston",
+            &winston,
+            [
+                "odeme <NUM> alinamadi",
+                "TypeError",
+                "src/odeme.js",
+                "ERROR",
+            ],
+        ),
+        (
+            "zap",
+            &zap,
+            [
+                "odeme <NUM> alinamadi",
+                "error",
+                "/srv/magaza/odeme.go",
+                "ERROR",
+            ],
+        ),
+    ];
+    for (ad, log, [kalip, sinif, dosya, seviye]) in denemeler {
+        let log: String = (1..=3).map(log).collect();
+        let yol = gecici_dosya(&format!("iz-{ad}.log"), log.as_bytes());
+        let cikti = veylog(&["--bicim", "json", "--hepsi", yol.to_str().unwrap()]);
+        fs::remove_file(yol).ok();
+        assert_eq!(metin(&cikti.stderr), "", "{ad}");
+        let rapor: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        let satirlar = rapor["patterns"]["rows"].as_array().unwrap();
+        assert_eq!(
+            (satirlar.len(), &rapor["records"]),
+            (1, &3.into()),
+            "{ad}: {rapor:#}"
+        );
+        let hata = &satirlar[0];
+        assert_eq!(hata["pattern"], kalip, "{ad}");
+        assert_eq!(hata["level"], seviye, "{ad}");
+        assert_eq!(hata["exception"]["class"], sinif, "{ad}");
+        assert_eq!(hata["exception"]["file"], dosya, "{ad}");
+    }
+}
+
 #[test]
 fn yalnizca_saat_yazan_log_okunur() {
     let mut log = String::from("acilis yazisi\n");

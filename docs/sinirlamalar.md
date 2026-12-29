@@ -149,7 +149,11 @@ bir iştir.
   kayar, kayıtların arası doğru kalır.
 - Java ve .NET'te hatanın yeri, kütüphaneleri paket adından tanıyan bir listeye dayanır: listede olmayan bir
   kütüphanenin içindeki hatalar uygulamanınki gibi görünür.
-- Ruby, Go ve Node'un yığın izleri okunmaz: o kayıtlar mesajlarına göre gruplanır.
+- Go hatanın türünü yazmaz: sınıfı `panic` ya da `error` görünür. Ruby'de yalnızca `backtrace` yazılmışsa (sınıfın
+  adı hiçbir satırda yoksa) iz okunmaz, kayıt mesajına göre gruplanır. Rails, paketlerin çerçevelerini zaten
+  loglamaz; hatanın uygulamadaki yeri oradan bilinir. Node'da derlenmiş (`dist/`, `webpack`) dosyaların
+  kaynaktaki yeri bulunmaz: `--enable-source-maps` ile yazdırın.
+- Go'nun `log` paketi seviye yazmaz: panikler dışında her kaydı, bir hata bile olsa INFO sayılır.
 - PHP'nin hata logunda saat dilimi `UTC` değilse adı (`Europe/Istanbul`) farka çevrilmez.
 - syslog'un geleneksel biçiminde yıl yazmaz, dosyanın tarihinden bulunur. Bir yıldan eski kayıtlar sonraki
   yıla kayar. Tarihi korunmadan kopyalanmış eski bir dosyada bütün yıllar yanlış olabilir; ay, gün, saat
@@ -162,8 +166,9 @@ bir iştir.
   okunur; sonuna eklenen alanlar (süre gibi) okunmaz.
 - Erişim logunda yolun içindeki adlar (`/urunler/kirmizi-ayakkabi`) maskelenmez: her ürün ayrı bir
   satır olabilir. Kısa ve harfli bir kimlik de (`/u/ab12cd`) öyledir.
-- Başka kütüphanelerin JSON kayıtlarında istisnanın sınıfı ve yığın izi okunmaz: kayıtlar mesajlarına
-  göre gruplanır. Alan adları tanınanlardan başkaysa satır kayıt sayılmaz; `--desen` yalnızca metin
+- Başka kütüphanelerin JSON kayıtlarında yığın izi yalnızca bilinen alanlardan okunur
+  ([liste](nasil-calisir.md#laravelin-yazmadığı-loglar)); yoksa kayıtlar mesajlarına göre gruplanır. Zamanın ve
+  mesajın alan adları tanınanlardan başkaysa satır kayıt sayılmaz; `--desen` yalnızca metin
   satırları içindir. Yarım kalmış bir satır bir önceki kaydın devamı sayılır.
 - Laravel'in kaydıyla başlayan bir dosyada sonradan gelen başka türden satırlar o kayıtların devam
   satırı sayılır (`cat laravel.log access.log | veylog -`): dosyaları ayrı ayrı verin.
