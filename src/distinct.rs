@@ -58,13 +58,11 @@ impl Default for DistinctCounter {
 impl DistinctCounter {
     /// Counts a value.
     pub fn insert(&mut self, value: &str) {
-        let mut hasher = DefaultHasher::new();
-        value.hash(&mut hasher);
-        self.insert_hash(hasher.finish());
+        self.insert_hash(hash(value));
     }
 
     /// Counts a value whose hash is already computed.
-    fn insert_hash(&mut self, hash: u64) {
+    pub fn insert_hash(&mut self, hash: u64) {
         match &mut self.state {
             State::Exact(hashes) => {
                 hashes.insert(hash);
@@ -97,6 +95,13 @@ impl DistinctCounter {
     pub fn is_approximate(&self) -> bool {
         matches!(self.state, State::Approximate(_))
     }
+}
+
+/// The hash the counter keeps of a value. It can be computed elsewhere, on another thread.
+pub fn hash(value: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Adds the hash to its bucket. The bucket is the first `PRECISION` bits of the hash; the rank
@@ -170,7 +175,7 @@ fn tau(mut x: f64) -> f64 {
 /// A hasher that does not hash the hashes again: the values in the set are already well-mixed
 /// 64-bit hashes.
 #[derive(Debug, Default, Clone, Copy)]
-struct IdentityHasher(u64);
+pub struct IdentityHasher(u64);
 
 impl Hasher for IdentityHasher {
     fn write(&mut self, bytes: &[u8]) {

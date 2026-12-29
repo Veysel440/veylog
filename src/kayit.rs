@@ -574,6 +574,11 @@ impl KayitToplayici {
         }
     }
 
+    /// Son satırdan sonraki bağlam.
+    pub fn baglam(&self) -> Baglam {
+        self.baglam
+    }
+
     /// Satırların şimdiki biçimi.
     pub fn bicim(&self) -> &SatirBicimi {
         &self.bicim
@@ -1118,7 +1123,7 @@ fn zamanla_baslar(satir: &str) -> bool {
 }
 
 /// Satırın başındaki BOM ve NUL baytları atılmış hali.
-fn satir_basi(satir: &str) -> &str {
+pub fn satir_basi(satir: &str) -> &str {
     satir.trim_start_matches(['\u{feff}', '\0'])
 }
 

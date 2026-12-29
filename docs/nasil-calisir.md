@@ -1315,6 +1315,15 @@ okunmasından (geçerli UTF-8 hızlı yoldan denetlenir), maskelemeden (ASCII ke
 Drain'in sıkışık kalıplarından gelir. O sürümden sonra kayıt sütunları özetlenmeye başladı ve büyüme
 durdu: 100 GB'lık yapay bir log 80 MB bellekle okunur ([bellek analizi](BELLEK-ANALIZI.md)).
 
+**Birden çok çekirdek, tek sonuç.** Bir kaydın işinin büyük kısmı yalnızca kendisine bağlıdır: satırları
+ayırmak, ayrıştırmak, maskelemek, istisnasını bulmak. Log 1 MB'lık parçalara bölünür ve bu iş en çok sekiz iş
+parçacığında yapılır; Drain, sayılar ve bellek sınırı ise tek iş parçacığında, logdaki sırayla ilerler. Rapor bu
+yüzden çekirdek sayısına bağlı değildir. Parça, yeni bir kaydın başladığı satırdan bölünür. JSON'da ve erişim
+loglarında bir satırın kayıt başı olması öncekilere bağlıdır: tahmin edilir, parça katılırken denetlenir,
+tutmazsa o parça satır satır yeniden okunur. İlk 256 KB ve tek çekirdekli makineler eski yoldan geçer. İşletim
+sistemi programı birkaç çekirdeğe sınırladıysa (`taskset`, konteyner sınırı) o kadar iş parçacığı açılır.
+`--son`'un en yeni kaydı arayan ilk okuması, `--izle` ve sıkıştırılmış dosyaların açılması tek çekirdektedir.
+
 **Drain sıraya bağlıdır.** Her kaydın maskeli mesajı, okunurken, logdaki sırasıyla Drain'e
 verilir. Aynı mesaj logun farklı yerlerinde farklı kümelere katılabilir. Dört kayıtlık bir
 örnek:

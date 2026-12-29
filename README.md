@@ -975,6 +975,7 @@ src/
 │   ├── lz4.rs       .lz4: the frame format, with XXH32
 │   ├── tar.rs       the logs in a tar, read one after the other from a single open stream
 │   └── testler.rs   files written by the real tools, cut and damaged ones (testler/ornekler.rs)
+├── paralel.rs       reads the log on several cores, with the result of reading it on one
 ├── okuyucu.rs       reads the input line by line; sparse index for re-reading a record
 ├── izle.rs          --watch: splits appended bytes into lines, detects rotation, redraws the report
 ├── tui/             --tui: the interactive interface

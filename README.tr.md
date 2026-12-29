@@ -943,6 +943,7 @@ src/
 │   ├── lz4.rs       .lz4: çerçeve biçimi; XXH32 ile
 │   ├── tar.rs       bir tar'ın içindeki loglar, açık tek bir akıştan sırayla
 │   └── testler.rs   gerçek araçların yazdığı dosyalar, kesilmiş ve bozulmuş halleri (testler/ornekler.rs)
+├── paralel.rs       logu birden çok çekirdekle okur; sonuç tek çekirdekle okunmuş gibidir
 ├── okuyucu.rs       girdiyi satır satır okur; bir kaydı yeniden okumak için seyrek dizin
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
 ├── tui/             --arayuz: etkileşimli arayüz

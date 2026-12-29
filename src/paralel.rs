@@ -1,0 +1,910 @@
+//! Girdiyi birden çok çekirdekle okur; sonuç tek iş parçacığıyla okunmuş gibidir (`okuyucu::oku`).
+//!
+//! Bir kaydın işi ikiye ayrılır. Satırları ayırmak, kaydı ayrıştırmak, mesajını maskelemek ve
+//! istisnasını bulmak yalnızca kaydın kendisine bağlıdır ve sürenin büyük kısmıdır: bunu işçi
+//! iş parçacıkları yapar. Drain'in kümeleri, numaralar, bellek bütçesi ve seyrek dizin ise
+//! kayıtların sırasına bağlıdır: işlenmiş kayıtları depoya ana iş parçacığı, logdaki sırayla katar
+//! (`Depo::parcayi_kat`). İş parçacığı sayısı bu yüzden sonucu değiştirmez.
+//!
+//! **Nereden bölünür?** Bir satırın ne olduğu önceki satırlara bağlı olabilir. Girdi, yeni bir
+//! kaydın başladığı bir satırdan bölünür (`Bas`):
+//!
+//! - Metin biçiminde bir başlık satırı önceki her şeyi kapatır; ondan sonrası öncekilere bağlı
+//!   değildir.
+//! - Öteki biçimlerde (JSON satırları, erişim logları) satır, ancak öncekilerin bağlamı biliniyorsa
+//!   bir kaydın başıdır. Bağlam son katılan parçadan **tahmin edilir**, parça katılırken denetlenir.
+//!   Tutmadıysa (log ortasında biçim değiştirdi, satır açık bir JSON nesnesinin içindeydi) işçinin
+//!   sonucu atılır, parça önceki parçanın bıraktığı yerden satır satır okunur.
+//!
+//! Bölünecek yer bulunamazsa (megabaytlarca süren tek bir kayıt) parça yine satır satır okunur.
+//!
+//! **Bellek.** Aynı anda en çok işçi sayısının iki katı kadar parça vardır; ana iş parçacığı yenisini
+//! okumadan önce sıradakini katar.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::io::{self, BufRead, Cursor, Read};
+use std::ops::Range;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+
+use crate::datetime::{self, DateTime, TimeZone, ZoneConverter};
+use crate::depo::Depo;
+use crate::distinct::{self, IdentityHasher};
+use crate::filtre::CozulmusFiltre;
+use crate::kayit::{
+    BASLIK_SINIRI, Baglam, Kayit, KayitAlici, KayitBilgisi, KayitToplayici, Seviye, bayt_siniri,
+    satir_basi,
+};
+use crate::mask::Masker;
+use crate::okuyucu::{self, OkumaSonucu, SatirOkuyucu};
+use crate::parmak_izi::{Istisna, IstisnaTaslagi};
+use crate::satir_bicimi::{SatirBicimi, Tanima};
+
+/// Bir parçanın boyu, bayt olarak.
+const PARCA: usize = 1 << 20;
+/// Girdinin bu kadarlık başı tek başına okunur: bağlam öğrenilir, küçük bir log için iş parçacığı
+/// başlatılmaz.
+const ILK_PARCA: usize = 256 << 10;
+/// İşçi sayısının sınırı. Sıralı iş toplamın onda biri kadardır, daha çoğu onu bekler; bellek de
+/// işçiyle birlikte artar.
+const EN_COK_ISCI: usize = 8;
+/// Bölünecek yer parçanın sonundan geriye doğru en çok bu kadar satırda aranır.
+const ARANAN_SATIR: usize = 1 << 14;
+/// Metin biçiminde olmayan bir satırın kayıt başlatıp başlatmadığını anlamak ayrıştırmayı gerektirir:
+/// o kadar pahalı bir bakış en çok bu kadar satıra yapılır.
+const AYRISTIRILAN_SATIR: usize = 256;
+
+/// Girdiyi baştan sona okuyup kayıtlarını depoya verir: `okuyucu::oku` gibi, birden çok çekirdekle.
+pub fn oku<R: BufRead>(girdi: R, bicim: &SatirBicimi, depo: &mut Depo) -> io::Result<OkumaSonucu> {
+    // İşletim sistemi süreci birkaç çekirdeğe sınırladıysa (`taskset`, cgroup) o kadar
+    let cekirdek = thread::available_parallelism().map_or(1, usize::from);
+    oku_ile(
+        girdi,
+        bicim,
+        depo,
+        cekirdek.min(EN_COK_ISCI),
+        PARCA,
+        ILK_PARCA,
+    )
+}
+
+/// Bir parçanın ilk satırı neden bir kaydın başıdır?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bas {
+    /// Metin biçiminde bir başlık: önceki satırlar ne olursa olsun.
+    Baslik,
+    /// Önceki satırların bağlamı buysa ve açık bir JSON nesnesi yoksa.
+    Tahmin(Baglam),
+    /// Değildir ya da bilinmiyor: parça satır satır okunur.
+    Belirsiz,
+}
+
+/// İşçiye verilen bir parça.
+struct Is {
+    no: usize,
+    metin: Vec<u8>,
+    konum: u64,
+    bas: Bas,
+    cevirici: ZoneConverter,
+}
+
+/// Bir parçanın işlenmiş kayıtları.
+pub struct Islenmis {
+    pub kayitlar: Vec<IslenmisKayit>,
+    /// Parçanın birbirinden farklı kayıtları: aynı seviye, maskeli mesaj ve istisna.
+    pub cesitler: Vec<Cesit>,
+    /// Çeşitlerin maskeli mesajları art arda.
+    pub maskeliler: String,
+    /// Filtreye uymadığı için burada elenen kayıtların en yenisi, raporun saat diliminde.
+    pub elenen_en_yeni: Option<DateTime>,
+    /// Bozuk JSON kayıtlarının zamanları: (`kayitlar`daki sırası, zaman).
+    bozuk_zamanlari: Vec<(u32, String)>,
+    metin: Vec<u8>,
+    konum: u64,
+    bicim: SatirBicimi,
+}
+
+pub struct IslenmisKayit {
+    /// Logda yazıldığı gibi; raporun saat dilimine ana iş parçacığı çevirir.
+    pub zaman: DateTime,
+    pub dilim: Option<TimeZone>,
+    /// Ham (güvenli raporda maskeli) mesajın özeti (`distinct::hash`).
+    pub ozet: u64,
+    pub cesit: u32,
+    /// Satırının parçadaki yeri.
+    konum: u32,
+    parca: u32,
+    baglam: Baglam,
+}
+
+pub struct Cesit {
+    pub seviye: Seviye,
+    /// `Islenmis::maskeliler`deki yeri.
+    maskeli: Range<usize>,
+    /// Maskeleme mesajı değiştirdi mi?
+    pub maskelendi: bool,
+    pub istisna: Option<Box<IstisnaTaslagi>>,
+}
+
+impl Islenmis {
+    pub fn maskeli(&self, cesit: &Cesit) -> &str {
+        &self.maskeliler[cesit.maskeli.clone()]
+    }
+
+    /// Kaydın girdideki yeri ve bozuk bir JSON kaydıysa zamanı.
+    pub fn yeri(&self, sira: usize) -> (KayitBilgisi, &str) {
+        let kayit = &self.kayitlar[sira];
+        let bilgi = KayitBilgisi {
+            sira,
+            konum: self.konum + u64::from(kayit.konum),
+            parca: kayit.parca,
+            baglam: kayit.baglam,
+        };
+        let bozuk = (self.bozuk_zamanlari)
+            .binary_search_by_key(&sira, |&(no, _)| no as usize)
+            .map_or("", |yer| self.bozuk_zamanlari[yer].1.as_str());
+        (bilgi, bozuk)
+    }
+
+    /// Kaydın ham mesajı. Seyrek gerekir (yeni bir alt grubun örneği): işçiler saklamaz, kayıt
+    /// parçanın metninden yeniden okunur.
+    pub fn mesaj(&self, sira: usize) -> String {
+        struct Aranan {
+            parca: u32,
+            konum: u64,
+            mesaj: Option<String>,
+        }
+        impl KayitAlici for Aranan {
+            fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+                if (bilgi.konum, bilgi.parca) == (self.konum, self.parca) {
+                    self.mesaj = Some(kayit.mesaj().to_owned());
+                }
+            }
+        }
+        let (bilgi, bozuk_zamani) = self.yeri(sira);
+        let mut aranan = Aranan {
+            parca: bilgi.parca,
+            konum: bilgi.konum,
+            mesaj: None,
+        };
+        let metin = &self.metin[self.kayitlar[sira].konum as usize..];
+        let mut okuyucu = SatirOkuyucu::konumdan(metin, bilgi.konum);
+        let mut toplayici = KayitToplayici::ortadan(self.bicim.clone(), bilgi.baglam, bozuk_zamani);
+        while aranan.mesaj.is_none() {
+            let satir = okuyucu.sonraki().expect("bellekteki bir metin okunur");
+            let Some((satir, konum)) = satir else {
+                toplayici.bitir(&mut aranan);
+                break;
+            };
+            toplayici.satir(&satir, konum, &mut aranan);
+        }
+        aranan.mesaj.unwrap_or_default()
+    }
+}
+
+/// Bir işçinin bir parçadan çıkardığı.
+struct Sonuc {
+    no: usize,
+    bas: Bas,
+    islenmis: Islenmis,
+    /// Parçanın sonundaki durum. Son kayıt burada bekler: devamı sonraki parçada olabilir.
+    toplayici: KayitToplayici,
+    gecersiz_utf8: bool,
+}
+
+/// Ana iş parçacığının durumu: kayıtları sırayla depoya katar.
+struct Katan<'d> {
+    depo: &'d mut Depo,
+    toplayici: KayitToplayici,
+    /// Önceki toplayıcıların satır sayıları.
+    toplam: OkumaSonucu,
+}
+
+impl Katan<'_> {
+    /// Satırları toplayıcının bıraktığı yerden okur.
+    fn satir_satir(&mut self, metin: &[u8], konum: u64) -> io::Result<()> {
+        let mut okuyucu = SatirOkuyucu::konumdan(metin, konum);
+        while let Some((satir, konum)) = okuyucu.sonraki()? {
+            self.toplayici.satir(&satir, konum, self.depo);
+        }
+        self.toplam.gecersiz_utf8 |= okuyucu.gecersiz_utf8();
+        Ok(())
+    }
+
+    fn kat(&mut self, sonuc: Sonuc) -> io::Result<Vec<u8>> {
+        let gecerli = match sonuc.bas {
+            Bas::Baslik => true,
+            Bas::Tahmin(baglam) => self.toplayici.baglam() == baglam && !self.toplayici.blok_acik(),
+            Bas::Belirsiz => false,
+        };
+        if !gecerli {
+            self.satir_satir(&sonuc.islenmis.metin, sonuc.islenmis.konum)?;
+            return Ok(sonuc.islenmis.metin);
+        }
+        // Parçanın ilk satırı yeni bir kayıttı: bekleyen kayıt bitti
+        self.toplayici.bitir(self.depo);
+        self.depo.parcayi_kat(&sonuc.islenmis);
+        self.toplam.ekle(OkumaSonucu {
+            sayilar: self.toplayici.sayilar(),
+            gecersiz_utf8: sonuc.gecersiz_utf8,
+        });
+        self.toplayici = sonuc.toplayici;
+        Ok(sonuc.islenmis.metin)
+    }
+
+    fn bitir(mut self) -> OkumaSonucu {
+        self.toplayici.bitir(self.depo);
+        self.toplam.ekle(OkumaSonucu {
+            sayilar: self.toplayici.sayilar(),
+            gecersiz_utf8: false,
+        });
+        self.toplam
+    }
+}
+
+/// `oku`; testlerde küçük parçalarla ve belli sayıda işçiyle.
+fn oku_ile<R: BufRead>(
+    mut girdi: R,
+    bicim: &SatirBicimi,
+    depo: &mut Depo,
+    isci_sayisi: usize,
+    parca_boyu: usize,
+    ilk_parca: usize,
+) -> io::Result<OkumaSonucu> {
+    if isci_sayisi < 2 {
+        return okuyucu::oku(girdi, bicim, depo);
+    }
+    let mut metin = Vec::new();
+    let mut bitti = ekle(&mut girdi, &mut metin, ilk_parca)?;
+    if bitti {
+        return okuyucu::oku(Cursor::new(metin), bicim, depo);
+    }
+    let (maskeleyici, filtre) = (depo.maskeleyici().clone(), depo.filtre().copied());
+    let mut katan = Katan {
+        depo,
+        toplayici: KayitToplayici::new(bicim.clone()),
+        toplam: OkumaSonucu::default(),
+    };
+    let (is_ver, isler) = mpsc::channel::<Is>();
+    let isler = &Mutex::new(isler);
+    let (sonuc_ver, sonuclar) = mpsc::channel();
+    thread::scope(move |alan| {
+        // Hata olunca ve sonda düşer: işçiler biter
+        let is_ver = is_ver;
+        for _ in 0..isci_sayisi {
+            let isci = Isci {
+                bicim: bicim.clone(),
+                maskeleyici: maskeleyici.clone(),
+                filtre,
+                sozluk: HashMap::default(),
+            };
+            let sonuc_ver = sonuc_ver.clone();
+            alan.spawn(move || isci.calis(isler, &sonuc_ver));
+        }
+        drop(sonuc_ver);
+        let mut yolda = Yolda {
+            sonuclar,
+            hazir: BTreeMap::new(),
+            verilen: 0,
+            katilan: 0,
+        };
+        // Katılmış parçaların tamponları yeniden kullanılır
+        let mut bos_tamponlar: Vec<Vec<u8>> = Vec::new();
+        let mut konum = 0;
+        let mut bas = Bas::Belirsiz;
+        loop {
+            let (kesim, sonraki_bas) = if bitti {
+                (metin.len(), Bas::Belirsiz)
+            } else {
+                bolunecek_yer(bicim, katan.toplayici.baglam(), &metin, konum)
+            };
+            if bas == Bas::Belirsiz || kesim == 0 {
+                while let Some(sonuc) = yolda.sonraki() {
+                    bos_tamponlar.push(katan.kat(sonuc)?);
+                }
+            }
+            if kesim == 0 && !bitti {
+                // Satır parçadan uzun: sonuna kadar okunur (`SATIR_SINIRI`na kadar saklanır)
+                let mut okuyucu =
+                    SatirOkuyucu::konumdan(Cursor::new(&metin[..]).chain(&mut girdi), konum);
+                if let Some((satir, konum)) = okuyucu.sonraki()? {
+                    katan.toplayici.satir(&satir, konum, katan.depo);
+                }
+                katan.toplam.gecersiz_utf8 |= okuyucu.gecersiz_utf8();
+                konum = okuyucu.konum();
+                metin.clear();
+            } else {
+                let mut kalan = bos_tamponlar.pop().unwrap_or_default();
+                kalan.clear();
+                kalan.extend_from_slice(&metin[kesim..]);
+                metin.truncate(kesim);
+                if bas == Bas::Belirsiz {
+                    katan.satir_satir(&metin, konum)?;
+                    bos_tamponlar.push(metin);
+                } else {
+                    let cevirici = katan.depo.cevirici();
+                    yolda.verilen += 1;
+                    let parca = Is {
+                        no: yolda.verilen,
+                        metin,
+                        konum,
+                        bas,
+                        cevirici,
+                    };
+                    is_ver.send(parca).expect("işçiler iş bekler");
+                }
+                metin = kalan;
+                konum += kesim as u64;
+            }
+            if bitti {
+                break;
+            }
+            bas = sonraki_bas;
+            while yolda.verilen - yolda.katilan >= 2 * isci_sayisi {
+                let sonuc = yolda.sonraki().expect("yolda parça var");
+                bos_tamponlar.push(katan.kat(sonuc)?);
+            }
+            bitti = ekle(&mut girdi, &mut metin, parca_boyu)?;
+        }
+        while let Some(sonuc) = yolda.sonraki() {
+            katan.kat(sonuc)?;
+        }
+        Ok(katan.bitir())
+    })
+}
+
+/// Tampona en çok `boy` bayt ekler; girdi bittiyse true.
+fn ekle<R: BufRead>(girdi: &mut R, tampon: &mut Vec<u8>, boy: usize) -> io::Result<bool> {
+    tampon.reserve(boy);
+    let okunan = girdi.take(boy as u64).read_to_end(tampon)?;
+    Ok(okunan < boy)
+}
+
+/// İşçilere verilmiş, henüz depoya katılmamış parçalar.
+struct Yolda {
+    sonuclar: Receiver<thread::Result<Sonuc>>,
+    /// Sırası gelmemiş sonuçlar.
+    hazir: BTreeMap<usize, Sonuc>,
+    verilen: usize,
+    katilan: usize,
+}
+
+impl Yolda {
+    /// Sıradaki parçanın sonucu; gerekirse beklenir. Yolda parça yoksa None.
+    fn sonraki(&mut self) -> Option<Sonuc> {
+        if self.katilan == self.verilen {
+            return None;
+        }
+        self.katilan += 1;
+        loop {
+            if let Some(sonuc) = self.hazir.remove(&self.katilan) {
+                return Some(sonuc);
+            }
+            match self.sonuclar.recv().expect("işçiler çalışıyor") {
+                Ok(sonuc) => self.hazir.insert(sonuc.no, sonuc),
+                // İşçideki bir programlama hatası tek iş parçacığındaki gibi programı durdurur
+                Err(hata) => panic::resume_unwind(hata),
+            };
+        }
+    }
+}
+
+/// Parçanın nereden bölüneceği ve sonraki parçanın ilk satırının ne olduğu. Tam bir satır yoksa 0.
+fn bolunecek_yer(bicim: &SatirBicimi, baglam: Baglam, metin: &[u8], konum: u64) -> (usize, Bas) {
+    let satir_basi_yeri = |son: usize| {
+        let onceki = metin[..son].iter().rposition(|&bayt| bayt == b'\n');
+        onceki.map(|yer| yer + 1)
+    };
+    let Some(tam_satirlar) = satir_basi_yeri(metin.len()) else {
+        return (0, Bas::Belirsiz);
+    };
+    let mut son = tam_satirlar - 1;
+    for no in 0..ARANAN_SATIR {
+        let Some(yer) = satir_basi_yeri(son) else {
+            break;
+        };
+        let satir = &metin[yer..son];
+        let satir = satir.strip_suffix(b"\r").unwrap_or(satir);
+        if let Ok(satir) = std::str::from_utf8(satir)
+            && let Some(bas) = baslik_mi(bicim, satir).or_else(|| {
+                (no < AYRISTIRILAN_SATIR)
+                    .then(|| kayit_basi(bicim, baglam, satir, konum + yer as u64))?
+            })
+        {
+            return (yer, bas);
+        }
+        son = yer - 1;
+    }
+    (tam_satirlar, Bas::Belirsiz)
+}
+
+/// Satır metin biçiminde bir kaydın başlığı mı?
+fn baslik_mi(bicim: &SatirBicimi, satir: &str) -> Option<Bas> {
+    let tanima = bicim.tani(bayt_siniri(satir_basi(satir), BASLIK_SINIRI));
+    matches!(tanima, Tanima::Baslik(_)).then_some(Bas::Baslik)
+}
+
+/// Bu bağlamdan sonra gelen, başlık olmayan satır yeni bir kayıt mı başlatır?
+fn kayit_basi(bicim: &SatirBicimi, baglam: Baglam, satir: &str, konum: u64) -> Option<Bas> {
+    let temiz = satir_basi(satir);
+    // Metin kaydının devamında ancak tam bir JSON kaydı yeni bir kayıttır
+    if !temiz.starts_with('{') && (baglam == Baglam::Metin || bicim.desenli()) {
+        return None;
+    }
+    #[derive(Default)]
+    struct Bozuk(bool);
+    impl KayitAlici for Bozuk {
+        fn kayit(&mut self, kayit: &Kayit<'_>, _: KayitBilgisi) {
+            // Bozuk bir JSON satırının zamanı önceki kaydınkidir: bölünecek yer olamaz
+            self.0 |= kayit.bozuk();
+        }
+    }
+    let mut bozuk = Bozuk::default();
+    let mut toplayici = KayitToplayici::ortadan(bicim.clone(), baglam, "");
+    toplayici.satir(satir, konum, &mut bozuk);
+    toplayici.bitir(&mut bozuk);
+    let sayilar = toplayici.sayilar();
+    // Yetim satır yok: ilk kayıttan önce bir şey gelmedi
+    (sayilar.kayit > 0 && sayilar.yetim == 0 && !bozuk.0).then_some(Bas::Tahmin(baglam))
+}
+
+struct Isci {
+    bicim: SatirBicimi,
+    maskeleyici: Masker,
+    filtre: Option<CozulmusFiltre>,
+    /// Parçanın çeşitlerinin özetleri → sıraları.
+    sozluk: Sozluk,
+}
+
+type Sozluk = HashMap<u64, u32, BuildHasherDefault<IdentityHasher>>;
+
+impl Isci {
+    fn calis(mut self, isler: &Mutex<Receiver<Is>>, sonuc_ver: &Sender<thread::Result<Sonuc>>) {
+        loop {
+            let is = isler.lock().unwrap_or_else(PoisonError::into_inner).recv();
+            let Ok(is) = is else { return };
+            let sonuc = panic::catch_unwind(AssertUnwindSafe(|| self.isle(is)));
+            let coktu = sonuc.is_err();
+            if sonuc_ver.send(sonuc).is_err() || coktu {
+                return;
+            }
+        }
+    }
+
+    fn isle(&mut self, is: Is) -> Sonuc {
+        self.sozluk.clear();
+        let baglam = match is.bas {
+            Bas::Tahmin(baglam) => baglam,
+            Bas::Baslik | Bas::Belirsiz => Baglam::Yok,
+        };
+        let mut toplayici = KayitToplayici::ortadan(self.bicim.clone(), baglam, "");
+        let mut isleyen = Isleyen {
+            kayitlar: Vec::new(),
+            cesitler: Vec::new(),
+            maskeliler: String::new(),
+            elenen_en_yeni: None,
+            bozuk_zamanlari: Vec::new(),
+            konum: is.konum,
+            cevirici: is.cevirici,
+            isci: self,
+        };
+        let mut okuyucu = SatirOkuyucu::konumdan(&is.metin[..], is.konum);
+        while let Some((satir, konum)) = okuyucu.sonraki().expect("bellekteki bir metin okunur") {
+            toplayici.satir(&satir, konum, &mut isleyen);
+        }
+        let gecersiz_utf8 = okuyucu.gecersiz_utf8();
+        let Isleyen {
+            kayitlar,
+            cesitler,
+            maskeliler,
+            elenen_en_yeni,
+            bozuk_zamanlari,
+            ..
+        } = isleyen;
+        Sonuc {
+            no: is.no,
+            bas: is.bas,
+            islenmis: Islenmis {
+                kayitlar,
+                cesitler,
+                maskeliler,
+                elenen_en_yeni,
+                bozuk_zamanlari,
+                metin: is.metin,
+                konum: is.konum,
+                bicim: self.bicim.clone(),
+            },
+            toplayici,
+            gecersiz_utf8,
+        }
+    }
+}
+
+/// Bir parçanın kayıtlarını alan ve kaydın kendisine bağlı işi yapan alıcı.
+struct Isleyen<'i> {
+    kayitlar: Vec<IslenmisKayit>,
+    cesitler: Vec<Cesit>,
+    maskeliler: String,
+    elenen_en_yeni: Option<DateTime>,
+    bozuk_zamanlari: Vec<(u32, String)>,
+    konum: u64,
+    cevirici: ZoneConverter,
+    isci: &'i mut Isci,
+}
+
+impl KayitAlici for Isleyen<'_> {
+    fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+        let (zaman, dilim) = datetime::record_parts(kayit.zaman());
+        let seviye = kayit.seviye();
+        // Raporun dilimi henüz bilinmiyorsa dilimli bir kaydı ana iş parçacığı süzer
+        if let Some(filtre) = &self.isci.filtre
+            && (dilim.is_none() || self.cevirici.zone().is_some())
+        {
+            let (zaman, _) = self.cevirici.convert_parts(zaman, dilim);
+            if !filtre.gecer(zaman.epoch_seconds(), seviye) {
+                self.elenen_en_yeni = self.elenen_en_yeni.max(Some(zaman));
+                return;
+            }
+        }
+        let maskeli = self.isci.maskeleyici.mask(kayit.mesaj());
+        let ozet = distinct::hash(if self.isci.maskeleyici.safe {
+            &maskeli
+        } else {
+            kayit.mesaj()
+        });
+        let istisna = Istisna::kayittan(kayit);
+        let cesit = self.cesit(
+            seviye,
+            &maskeli,
+            matches!(maskeli, Cow::Owned(_)),
+            istisna.as_ref(),
+        );
+        if kayit.bozuk() {
+            let sira = kucuk(self.kayitlar.len());
+            self.bozuk_zamanlari.push((sira, kayit.zaman().to_owned()));
+        }
+        self.kayitlar.push(IslenmisKayit {
+            zaman,
+            dilim,
+            ozet,
+            cesit,
+            konum: kucuk((bilgi.konum - self.konum) as usize),
+            parca: bilgi.parca,
+            baglam: bilgi.baglam,
+        });
+    }
+}
+
+impl Isleyen<'_> {
+    /// Kaydın çeşidinin sırası. İki çeşit aynı olabilir (özetleri çakıştıysa): çeşitler yalnızca
+    /// ana iş parçacığının işini azaltır, sonucu değiştirmez.
+    fn cesit(
+        &mut self,
+        seviye: Seviye,
+        maskeli: &str,
+        maskelendi: bool,
+        istisna: Option<&Istisna<'_>>,
+    ) -> u32 {
+        let mut ozetleyici = HizliOzet::default();
+        maskeli.hash(&mut ozetleyici);
+        ozetleyici.write_u8(seviye as u8);
+        istisna.hash(&mut ozetleyici);
+        let ozet = ozetleyici.finish();
+        if let Some(&no) = self.isci.sozluk.get(&ozet) {
+            let cesit = &self.cesitler[no as usize];
+            let ayni_istisna = match (&cesit.istisna, istisna) {
+                (None, None) => true,
+                (Some(taslak), Some(istisna)) => taslak.ayni(istisna),
+                _ => false,
+            };
+            if ayni_istisna
+                && (cesit.seviye, cesit.maskelendi) == (seviye, maskelendi)
+                && self.maskeliler[cesit.maskeli.clone()] == *maskeli
+            {
+                return no;
+            }
+        }
+        let no = kucuk(self.cesitler.len());
+        let bas = self.maskeliler.len();
+        self.maskeliler.push_str(maskeli);
+        self.cesitler.push(Cesit {
+            seviye,
+            maskeli: bas..self.maskeliler.len(),
+            maskelendi,
+            istisna: istisna.map(|istisna| Box::new(istisna.taslak())),
+        });
+        self.isci.sozluk.insert(ozet, no);
+        no
+    }
+}
+
+/// Parçanın içindeki bir sayı; bir parça 4 GB'a varamaz.
+fn kucuk(sayi: usize) -> u32 {
+    u32::try_from(sayi).expect("parça 4 GB'tan küçük")
+}
+
+/// Çeşitlerin özeti: sekiz baytı bir çarpmayla karıştırır (FxHash'inki gibi). Çakışma yalnızca bir
+/// çeşidi iki kez yazdırır; standart kütüphanenin saldırıya dayanıklı özeti burada gerekmez.
+#[derive(Default)]
+struct HizliOzet(u64);
+
+impl Hasher for HizliOzet {
+    fn write(&mut self, baytlar: &[u8]) {
+        let (parcalar, kalan) = baytlar.as_chunks::<8>();
+        for &parca in parcalar {
+            self.write_u64(u64::from_le_bytes(parca));
+        }
+        if !kalan.is_empty() {
+            let mut son = [0; 8];
+            son[..kalan.len()].copy_from_slice(kalan);
+            self.write_u64(u64::from_le_bytes(son));
+        }
+    }
+
+    fn write_u8(&mut self, sayi: u8) {
+        self.write_u64(u64::from(sayi));
+    }
+
+    fn write_u64(&mut self, sayi: u64) {
+        self.0 = (self.0.rotate_left(5) ^ sayi).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn finish(&self) -> u64 {
+        // Sözlük özetin alt bitlerine bakar, çarpma üst bitleri karıştırır
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+    use crate::depo::DepoAyarlari;
+    use crate::filtre::Filtre;
+
+    /// Deponun rapora giren her şeyi.
+    fn icerik(depo: &Depo, sonuc: OkumaSonucu) -> String {
+        format!(
+            "{sonuc:?}\n{:#?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+            depo.alt_gruplar(),
+            depo.kumeler(),
+            depo.kayitlar().collect::<Vec<_>>(),
+            depo.maskeli_mesajlar(),
+            depo.parmak_izleri(),
+            depo.dizin(),
+            (depo.ham_mesajlar().count(), depo.maskeli_mesaj_sayisi()),
+            depo.seviye_sayilari(),
+            (depo.zaman_araligi(), depo.okunan_en_yeni()),
+            (depo.saat_dilimi(), depo.dilim_sayilari()),
+            (depo.eksikler(), depo.taniklar()),
+        )
+    }
+
+    /// Log, parça boyu ve işçi sayısı ne olursa olsun tek iş parçacığındaki gibi mi okunuyor?
+    fn ayni_mi(log: &[u8], ayarlar: &DepoAyarlari, ad: &str) {
+        let oku = |isci, parca, ilk| {
+            let mut depo = Depo::new(ayarlar.clone());
+            let bicim = depo.satir_bicimi().clone();
+            let sonuc = oku_ile(log, &bicim, &mut depo, isci, parca, ilk).expect("bellekte");
+            depo.okuma_bitti(sonuc);
+            icerik(&depo, sonuc)
+        };
+        let beklenen = oku(1, 0, 0);
+        for (isci, parca, ilk) in [(2, 700, 1), (3, 97, 400), (2, 5_000, 2_000)] {
+            let bulunan = oku(isci, parca, ilk);
+            if let Some((eski, yeni)) =
+                (beklenen.lines().zip(bulunan.lines())).find(|(a, b)| a != b)
+            {
+                panic!("{ad}, {isci} işçi, {parca} baytlık parça:\n{eski}\n{yeni}");
+            }
+            assert_eq!(beklenen.len(), bulunan.len(), "{ad}");
+        }
+    }
+
+    struct Rastgele(u64);
+    impl Rastgele {
+        fn altinda(&mut self, sinir: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            (self.0 >> 33) as usize % sinir
+        }
+    }
+
+    /// `S`: artan saniye, `N`: rastgele bir sayı, `K`: rastgele bir kelime.
+    fn log(sablonlar: &[&str], satir: usize, tohum: u64) -> Vec<u8> {
+        let mut rastgele = Rastgele(tohum);
+        let mut log = Vec::new();
+        for no in 0..satir {
+            let sablon = sablonlar[rastgele.altinda(sablonlar.len())];
+            let kelime: String = (0..6)
+                .map(|_| char::from(b'a' + rastgele.altinda(26) as u8))
+                .collect();
+            let saniye = format!("{:02}:{:02}", no / 60 % 60, no % 60);
+            let sayi = rastgele.altinda(40).to_string();
+            let metin = sablon.replace("$S", &saniye).replace("$N", &sayi);
+            log.extend_from_slice(metin.replace("$K", &kelime).as_bytes());
+            log.extend_from_slice(if tohum % 3 == 2 { b"\r\n" } else { b"\n" });
+        }
+        log
+    }
+
+    const METIN: &[&str] = &[
+        "[2026-10-24 10:$S] production.INFO: Kullanıcı $N giriş yaptı {\"ip\":\"10.0.0.$N\"}",
+        "[2026-10-24 10:$S] production.INFO: Sepet $K güncellendi",
+        "[2026-10-24 10:$S] production.CRITICAL: Kuyruk durdu",
+        "[2026-10-24T10:$S.123456+03:00] production.WARNING: Yavaş sorgu $N ms",
+        "[2026-10-24T10:$S+00:00] production.DEBUG: Önbellek $K",
+        "[2026-10-24 10:$S] production.ERROR: Undefined index $N {\"exception\":\"[object] (ErrorException(code: 0): Undefined index at /var/www/magaza/app/Sepet.php:$N)\n[stacktrace]\n#0 /var/www/magaza/app/Http/Odeme.php($N): App\\\\Sepet->toplam()\n#1 /var/www/magaza/vendor/laravel/framework/src/Kernel.php(12): handle()\n#2 {main}\n\"} ",
+        "[2026-10-24 10:$S] production.ERROR: RuntimeException: bitti $N in /srv/app/Is.php:$N\nStack trace:\n#0 {main}",
+        "devam satırı $K",
+        "",
+    ];
+    const JSON: &[&str] = &[
+        r#"{"message":"Kullanıcı $N giriş yaptı","context":{},"level":200,"level_name":"INFO","channel":"local","datetime":"2026-10-24T10:$S.000000+03:00","extra":{}}"#,
+        r#"{"message":"Ödeme $K reddedildi","context":{"exception":{"class":"PDOException","message":"x","code":0,"file":"/var/www/app/Db.php:$N"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
+        r#"{"message":"yarım kalan $K","context":{},"level":400,"level_name":"ERR"#,
+        r#"{"message":"bir{"message":"Yapışık $N","context":{},"level":300,"level_name":"WARNING","channel":"local","datetime":"2026-10-24T10:$S+03:00","extra":{}}"#,
+    ];
+    const GENEL: &[&str] = &[
+        r#"10.0.0.$N - - [24/Oct/2026:10:$S +0300] "GET /urun/$N HTTP/1.1" 200 512 "-" "Mozilla/5.0""#,
+        r#"10.0.0.$N - - [24/Oct/2026:10:$S +0300] "GET /$K HTTP/1.1" 500 12 "-" "curl/8""#,
+        r#"{"time":"2026-10-24T10:$SZ","level":"error","msg":"bağlantı $N koptu"}"#,
+        "{\n  \"time\": \"2026-10-24T10:$SZ\",\n  \"level\": \"warn\",\n  \"msg\": \"yayık $K\",\n  \"ic\":\n{\"time\":\"2026-10-24T10:$SZ\",\"level\":\"info\",\"msg\":\"iç $N\"}\n}",
+        "2026-10-24 10:$S,123 ERROR [main] com.magaza.Odeme - Başarısız $N\njava.lang.IllegalStateException: olmadı\n\tat com.magaza.Odeme.ode(Odeme.java:$N)",
+        "2026-10-24T10:$SZ INFO worker: iş $N bitti",
+        "biçimsiz satır $K",
+    ];
+
+    #[test]
+    fn sonuc_is_parcacigi_sayisina_bagli_degil() {
+        let varsayilan = DepoAyarlari::default();
+        let hepsi: Vec<&str> = [METIN, JSON, GENEL].concat();
+        let genel_ve_json: Vec<&str> = [GENEL, JSON].concat();
+        for tohum in 0..12 {
+            for (ad, sablonlar) in [
+                ("metin", METIN),
+                ("json", JSON),
+                ("genel", GENEL),
+                ("genel ve json", &genel_ve_json),
+                ("hepsi", &hepsi),
+            ] {
+                ayni_mi(&log(sablonlar, 300, tohum), &varsayilan, ad);
+            }
+        }
+    }
+
+    #[test]
+    fn bicim_log_ortasinda_degisse_de() {
+        let mut metin = log(GENEL, 120, 1);
+        for (sablonlar, tohum) in [(JSON, 4), (METIN, 5), (JSON, 6), (GENEL, 7)] {
+            metin.extend(log(sablonlar, 120, tohum));
+        }
+        ayni_mi(&metin, &DepoAyarlari::default(), "değişen");
+    }
+
+    /// Birbirine benzeyen cümlelerde kalıplar okundukça genişler: aynı mesaj bir parçanın içinde
+    /// bir kümeden ötekine geçer, yeni alt grubunun örneği o kaydın kendi mesajıdır.
+    #[test]
+    fn mesaj_parca_icinde_kume_degistirir() {
+        let kelimeler = ["alis", "satis", "iade", "stok"];
+        for tohum in 0..20 {
+            let mut rastgele = Rastgele(tohum);
+            let mut metin = String::new();
+            for no in 0..600 {
+                metin += &format!("[2026-10-24 10:{:02}:{:02}] a.INFO:", no / 60, no % 60);
+                for yer in 0..6 {
+                    metin.push(' ');
+                    metin += kelimeler[rastgele.altinda(if yer == 0 { 1 } else { 4 })];
+                }
+                metin += &format!(" {}\n", rastgele.altinda(1_000));
+            }
+            ayni_mi(metin.as_bytes(), &DepoAyarlari::default(), "küme değişimi");
+        }
+    }
+
+    #[test]
+    fn filtre_saat_dilimi_ve_bellek_siniri() {
+        let filtreli = |filtre: &Filtre| DepoAyarlari {
+            filtre: Some(filtre.coz(None).expect("sona bağlı değil")),
+            ..DepoAyarlari::default()
+        };
+        let filtre = Filtre {
+            seviye: Some(Seviye::Warning),
+            ..Filtre::default()
+        };
+        let ayarlar = [
+            filtreli(&filtre),
+            DepoAyarlari {
+                saat_dilimi: TimeZone::parse("+05:30"),
+                ..filtreli(&filtre)
+            },
+            DepoAyarlari {
+                guvenli: true,
+                ..DepoAyarlari::default()
+            },
+            // Sınır okumanın ortasında dolar: mesajlar saklanmaz, kayıtlar `DIGER`e gider
+            DepoAyarlari {
+                bellek_siniri: Some(20_000),
+                ..DepoAyarlari::default()
+            },
+            DepoAyarlari {
+                bellek_siniri: Some(4_000),
+                ..DepoAyarlari::default()
+            },
+        ];
+        for (no, ayarlar) in ayarlar.iter().enumerate() {
+            for tohum in 0..6 {
+                for sablonlar in [METIN, JSON, GENEL] {
+                    ayni_mi(&log(sablonlar, 300, tohum), ayarlar, &format!("ayar {no}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uzun_ve_bozuk_satirlar() {
+        let mut metin = log(METIN, 40, 3);
+        // Parçalardan uzun satırlar, çok uzun bir kayıt, geçersiz UTF-8, satır sonu olmayan son
+        metin.extend_from_slice(b"[2026-10-24 11:00:00] production.ERROR: ");
+        metin.extend(vec![b'x'; 20_000]);
+        metin.extend_from_slice(b"\n");
+        for no in 0..2_000 {
+            metin.extend_from_slice(format!("#{no} satir\n").as_bytes());
+        }
+        metin.extend_from_slice(b"[2026-10-24 11:00:01] production.ERROR: bozuk \xff\xfe bayt\n");
+        metin.extend(log(METIN, 40, 4));
+        metin.extend_from_slice(b"[2026-10-24 11:00:02] production.INFO: son");
+        ayni_mi(&metin, &DepoAyarlari::default(), "uzun");
+        ayni_mi(b"", &DepoAyarlari::default(), "boş");
+        ayni_mi(
+            &vec![b'\n'; 3_000],
+            &DepoAyarlari::default(),
+            "satır sonları",
+        );
+    }
+
+    /// Okumanın ortasında bir hata: program beklemede kalmaz, hatayı bildirir.
+    #[test]
+    fn okuma_hatasi() {
+        struct Kirik(usize);
+        impl Read for Kirik {
+            fn read(&mut self, tampon: &mut [u8]) -> io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(io::Error::other("koptu"));
+                }
+                self.0 -= 1;
+                let satir = b"[2026-10-24 10:00:00] production.INFO: kayit\n";
+                tampon[..satir.len()].copy_from_slice(satir);
+                Ok(satir.len())
+            }
+        }
+        let mut depo = Depo::new(DepoAyarlari::default());
+        let girdi = io::BufReader::new(Kirik(500));
+        let bicim = SatirBicimi::default();
+        let sonuc = oku_ile(girdi, &bicim, &mut depo, 3, 1_000, 200);
+        assert_eq!(sonuc.expect_err("hata").to_string(), "koptu");
+    }
+
+    /// Olağan loglar gerçekten işçilerde işlenir: satır satır okunan yol yalnızca yedektir.
+    #[test]
+    fn bolunecek_yer_bulunur() {
+        let bicim = SatirBicimi::default();
+        for (sablonlar, baglam) in [
+            (METIN, Baglam::Metin),
+            (JSON, Baglam::Json),
+            (GENEL, Baglam::Genel),
+        ] {
+            let log = log(sablonlar, 100, 9);
+            let (yer, bas) = bolunecek_yer(&bicim, baglam, &log[..log.len() - 5], 0);
+            assert!(yer > log.len() / 2, "{baglam:?}: {yer}");
+            let beklenen = match baglam {
+                Baglam::Metin => Bas::Baslik,
+                _ => Bas::Tahmin(baglam),
+            };
+            assert_eq!(bas, beklenen);
+        }
+        assert_eq!(bolunecek_yer(&bicim, Baglam::Yok, b"satir", 0).0, 0);
+    }
+}

@@ -37,6 +37,7 @@ mod mask;
 mod metin;
 mod metin_logu;
 mod okuyucu;
+mod paralel;
 mod parmak_izi;
 mod rapor;
 mod saatli;
@@ -621,7 +622,7 @@ fn coklu_ozet_cikar(
         }
         let gosterilen_ad = gorunur(&girdi.ad);
         let mut acik = ac(girdi);
-        let sonuc = okuyucu::oku(&mut acik, &girdi.bicim, &mut depo)
+        let sonuc = paralel::oku(&mut acik, &girdi.bicim, &mut depo)
             .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gosterilen_ad));
         okuma_uyarilari(sonuc, Some(&mut acik), &gosterilen_ad, bicim);
         toplam.ekle(sonuc);

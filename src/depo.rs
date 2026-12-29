@@ -54,13 +54,14 @@ use std::sync::Arc;
 
 use crate::butce::{self, BELLEK_SINIRI, Butce};
 use crate::columns::{Detail, RecordColumns, Summary};
-use crate::datetime::{DateTime, RecordZone, TimeZone, ZoneConverter};
+use crate::datetime::{self, DateTime, RecordZone, TimeZone, ZoneConverter};
 use crate::distinct::DistinctCounter;
 use crate::drain::{self, Cluster, Clusterer, Share};
 use crate::filtre::CozulmusFiltre;
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::mask::{CustomMask, Masker};
-use crate::okuyucu::{self, OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
+use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
+use crate::paralel::{self, Islenmis};
 use crate::parmak_izi::{
     Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi,
 };
@@ -288,10 +289,68 @@ pub struct Depo {
 
 impl KayitAlici for Depo {
     fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
+        let seviye = kayit.seviye();
+        let (yazilan, dilim) = datetime::record_parts(kayit.zaman());
+        let Some((sira, zaman)) = self.kaydi_al(yazilan, dilim, seviye) else {
+            return;
+        };
+        let maskeli = self.maskeleyici.mask(kayit.mesaj());
+        // Güvenli raporda hiçbir sayı listede olmayan kelimelere bağlı değildir: ham mesaj yerine
+        // rapora girebilecek hali sayılır
+        if self.maskeleyici.safe {
+            self.ham_mesajlar.insert(&maskeli);
+        } else {
+            self.ham_mesajlar.insert(kayit.mesaj());
+        }
+        let istisna = Istisna::kayittan(kayit);
+        let hazir = HazirKayit {
+            seviye,
+            maskeli: &maskeli,
+            maskelendi: matches!(maskeli, Cow::Owned(_)),
+            istisna: istisna.as_ref(),
+            mesaj: &|| Cow::Borrowed(kayit.mesaj()),
+        };
+        let (no, _) = self.yaz(&hazir, sira, zaman);
+        self.columns.push(zaman.epoch_seconds(), no);
+        if self.dizine_girer(sira) {
+            let bozuk_zamani = if kayit.bozuk() { kayit.zaman() } else { "" };
+            self.dizine_yaz(sira, bozuk_zamani, bilgi);
+        }
+    }
+}
+
+/// Bir kaydın yalnızca kendisine bağlı işi bitmiş hali: maskelenmiş, istisnası bulunmuş.
+struct HazirKayit<'k> {
+    seviye: Seviye,
+    maskeli: &'k str,
+    /// Maskeleme mesajı değiştirdi mi? Değiştirmediyse örnek mesajın kendisidir.
+    maskelendi: bool,
+    istisna: Option<&'k Istisna<'k>>,
+    /// Ham mesaj; yalnızca yeni bir alt grubun örneği için sorulur.
+    mesaj: &'k dyn Fn() -> Cow<'k, str>,
+}
+
+/// Bir kaydın yazıldığı yer: aynı mesajlı, aynı istisnalı bir sonraki kayıt bunları yeniden
+/// aramaz. Yalnızca mesajı saklananlar için vardır; bir mesajın ve bir istisnanın numarası
+/// okuma boyunca değişmez.
+#[derive(Debug, Clone, Copy)]
+struct Yazilan {
+    anahtar: AltGrupAnahtari,
+    no: u32,
+}
+
+impl Depo {
+    /// Okunan bir kaydın zamanını raporun saat dilimine çevirir; filtreye uyuyorsa sayılara katar.
+    /// Dönen: depodaki sıra numarası (filtreye uyan kayıtlar arasında kaçıncı olduğu) ve zamanı.
+    fn kaydi_al(
+        &mut self,
+        yazilan: DateTime,
+        dilim: Option<TimeZone>,
+        seviye: Seviye,
+    ) -> Option<(usize, DateTime)> {
         // Zaman raporun saat diliminde: filtre de bu dilimdedir. Dilim, filtreye uymayan
         // kayıtlarla da belirlenir; ön tarama ve yeniden okuma da her kayda bakar.
-        let (zaman, dilim) = self.cevirici.convert(kayit.zaman());
-        let seviye = kayit.seviye();
+        let (zaman, dilim) = self.cevirici.convert_parts(yazilan, dilim);
         self.okunan_en_yeni = Some(
             self.okunan_en_yeni
                 .map_or(zaman, |en_yeni| en_yeni.max(zaman)),
@@ -299,10 +358,8 @@ impl KayitAlici for Depo {
         if let Some(filtre) = &self.filtre
             && !filtre.gecer(zaman.epoch_seconds(), seviye)
         {
-            return;
+            return None;
         }
-        // Kaydın depodaki sıra numarası: filtreye uyan kayıtlar arasında kaçıncı olduğu
-        let sira = self.columns.len();
         self.seviye_sayilari[seviye as usize] += 1;
         match dilim {
             RecordZone::Missing => self.dilimler.yazilmamis += 1,
@@ -314,34 +371,98 @@ impl KayitAlici for Depo {
         }
         self.en_eski = Some(self.en_eski.map_or(zaman, |en_eski| en_eski.min(zaman)));
         self.en_yeni = Some(self.en_yeni.map_or(zaman, |en_yeni| en_yeni.max(zaman)));
+        Some((self.columns.len(), zaman))
+    }
 
-        let maskeli = self.maskeleyici.mask(kayit.mesaj());
-        // Güvenli raporda hiçbir sayı listede olmayan kelimelere bağlı değildir: ham mesaj yerine
-        // rapora girebilecek hali sayılır
-        if self.maskeleyici.safe {
-            self.ham_mesajlar.insert(&maskeli);
-        } else {
-            self.ham_mesajlar.insert(kayit.mesaj());
+    /// Kaydı alt grubunda, sığmıyorsa `DIGER` satırında sayar; dönen alt grubun numarası.
+    fn yaz(
+        &mut self,
+        kayit: &HazirKayit<'_>,
+        sira: usize,
+        zaman: DateTime,
+    ) -> (u32, Option<Yazilan>) {
+        if let Some(yazilan) = self.alt_gruba_yaz(kayit, sira, zaman) {
+            let saklandi = !yazilan.anahtar.eksik;
+            return (yazilan.no, saklandi.then_some(yazilan));
         }
-        let no = self
-            .alt_gruba_yaz(
-                kayit,
-                &maskeli,
-                matches!(maskeli, Cow::Owned(_)),
-                sira,
-                zaman,
-            )
-            .unwrap_or_else(|| {
-                if !self.maskeli_sirasi.contains_key(&*maskeli) {
-                    self.maskeli_say(&maskeli);
+        if !self.maskeli_sirasi.contains_key(kayit.maskeli) {
+            self.maskeli_say(kayit.maskeli);
+        }
+        (self.digerine_yaz(kayit, sira, zaman), None)
+    }
+
+    /// Drain'in başka bir kümeye koyduğu, mesajı ve istisnası bilinen bir kaydı sayar: `yaz` gibi.
+    fn baska_kumeye_yaz(
+        &mut self,
+        anahtar: AltGrupAnahtari,
+        kayit: &HazirKayit<'_>,
+        sira: usize,
+        zaman: DateTime,
+    ) -> (u32, Option<Yazilan>) {
+        match self.alt_grupta_say(anahtar, kayit, sira, zaman) {
+            Some(no) => (no, Some(Yazilan { anahtar, no })),
+            None => (self.digerine_yaz(kayit, sira, zaman), None),
+        }
+    }
+
+    fn dizine_girer(&self, sira: usize) -> bool {
+        self.yeni_girdi || self.dizin.sirasi_geldi(sira)
+    }
+
+    fn dizine_yaz(&mut self, sira: usize, bozuk_zamani: &str, bilgi: KayitBilgisi) {
+        self.dizin
+            .ekle(sira, self.dosya, self.yeni_girdi, bozuk_zamani, bilgi);
+        self.yeni_girdi = false;
+    }
+
+    /// Başka bir iş parçacığının işlediği kayıtları katar (`paralel`): `KayitAlici::kayit` onları
+    /// teker teker almış gibi.
+    pub fn parcayi_kat(&mut self, parca: &Islenmis) {
+        self.okunan_en_yeni = self.okunan_en_yeni.max(parca.elenen_en_yeni);
+        let mut yazilanlar: Vec<Option<Yazilan>> = vec![None; parca.cesitler.len()];
+        for (yer, kayit) in parca.kayitlar.iter().enumerate() {
+            let cesit = &parca.cesitler[kayit.cesit as usize];
+            let Some((sira, zaman)) = self.kaydi_al(kayit.zaman, kayit.dilim, cesit.seviye) else {
+                continue;
+            };
+            self.ham_mesajlar.insert_hash(kayit.ozet);
+            let mesaj = || Cow::Owned(parca.mesaj(yer));
+            // İstisna yalnızca çeşidin ilk kaydında gerekir
+            let istisna = || cesit.istisna.as_ref().map(|taslak| taslak.istisna());
+            let hazir = |istisna| HazirKayit {
+                seviye: cesit.seviye,
+                maskeli: parca.maskeli(cesit),
+                maskelendi: cesit.maskelendi,
+                istisna,
+                mesaj: &mesaj,
+            };
+            let yazilan = &mut yazilanlar[kayit.cesit as usize];
+            let no = if let Some(onceki) = *yazilan {
+                let kume = self.kumele(onceki.anahtar.maskeli, cesit.seviye);
+                if kume == onceki.anahtar.kume {
+                    self.say(onceki.no, sira, zaman);
+                    onceki.no
+                } else {
+                    let anahtar = AltGrupAnahtari {
+                        kume,
+                        ..onceki.anahtar
+                    };
+                    let istisna = istisna();
+                    let kayit = &hazir(istisna.as_ref());
+                    let (no, yeni) = self.baska_kumeye_yaz(anahtar, kayit, sira, zaman);
+                    *yazilan = yeni;
+                    no
                 }
-                self.digerine_yaz(kayit, &maskeli, sira, zaman)
-            });
-        self.columns.push(zaman.epoch_seconds(), no);
-        if self.yeni_girdi || self.dizin.sirasi_geldi(sira) {
-            self.dizin
-                .ekle(sira, self.dosya, self.yeni_girdi, kayit, bilgi);
-            self.yeni_girdi = false;
+            } else {
+                let (no, yeni) = self.yaz(&hazir(istisna().as_ref()), sira, zaman);
+                *yazilan = yeni;
+                no
+            };
+            self.columns.push(zaman.epoch_seconds(), no);
+            if self.dizine_girer(sira) {
+                let (bilgi, bozuk_zamani) = parca.yeri(yer);
+                self.dizine_yaz(sira, bozuk_zamani, bilgi);
+            }
         }
     }
 }
@@ -557,7 +678,7 @@ impl Depo {
         let mut depo = Depo::new(ayarlar);
         // Biçim depodan ödünç alınamaz: depo okuma boyunca alıcı olarak değişir
         let bicim = depo.satir_bicimi.clone();
-        let sonuc = okuyucu::oku(girdi, &bicim, &mut depo)?;
+        let sonuc = paralel::oku(girdi, &bicim, &mut depo)?;
         depo.okuma_bitti(sonuc);
         Ok(depo)
     }
@@ -570,6 +691,11 @@ impl Depo {
     /// Mesajları maskeleyen: girdiyi yeniden okuyan kaynak da aynı maskelemeyi yapmalıdır.
     pub fn maskeleyici(&self) -> &Masker {
         &self.maskeleyici
+    }
+
+    /// Zamanları çevirenin şimdiki hali: raporun dilimi okunurken bulunmuş olabilir.
+    pub fn cevirici(&self) -> ZoneConverter {
+        self.cevirici
     }
 
     /// Satırların biçimi.
@@ -1214,34 +1340,50 @@ impl Depo {
         self.dosya += 1;
     }
 
-    /// Kaydı alt grubunda sayar; dönen alt grubun numarası. Alt grup yoksa açılır. Kaydın
-    /// saklanması gereken bir parçası bütçeye sığmıyorsa None: kayıt sayılmadı. `maskelendi`:
-    /// maskeleme mesajı değiştirdi mi (örnek o zaman mesajın kendisidir)?
+    /// Kaydı alt grubunda sayar. Alt grup yoksa açılır. Kaydın saklanması gereken bir parçası
+    /// bütçeye sığmıyorsa None: kayıt sayılmadı.
     fn alt_gruba_yaz(
         &mut self,
-        kayit: &Kayit<'_>,
-        maskeli: &str,
-        maskelendi: bool,
+        kayit: &HazirKayit<'_>,
         sira: usize,
         zaman: DateTime,
-    ) -> Option<u32> {
-        let (istisna, satir) = self.istisna_no(kayit)?;
-        let (maskeli_no, kume, eksik) = self.yerlestir(maskeli, kayit.seviye())?;
+    ) -> Option<Yazilan> {
+        let (istisna, satir) = self.istisna_no(kayit.istisna, kayit.seviye)?;
+        let (maskeli, kume, eksik) = self.yerlestir(kayit.maskeli, kayit.seviye)?;
         let anahtar = AltGrupAnahtari {
-            maskeli: maskeli_no,
+            maskeli,
             kume,
             istisna,
             satir,
-            seviye: kayit.seviye(),
+            seviye: kayit.seviye,
             eksik,
         };
+        let no = self.alt_grupta_say(anahtar, kayit, sira, zaman)?;
+        Some(Yazilan { anahtar, no })
+    }
+
+    /// `alt_gruba_yaz`, alt grubun anahtarı belliyken.
+    fn alt_grupta_say(
+        &mut self,
+        anahtar: AltGrupAnahtari,
+        kayit: &HazirKayit<'_>,
+        sira: usize,
+        zaman: DateTime,
+    ) -> Option<u32> {
+        let AltGrupAnahtari {
+            maskeli: maskeli_no,
+            kume,
+            istisna,
+            eksik,
+            ..
+        } = anahtar;
         let no = match self.alt_grup_sirasi.get(&anahtar) {
             Some(&no) => no,
             None => {
-                let kendi_ornegi = eksik || maskelendi && !self.maskeleyici.safe;
+                let kendi_ornegi = eksik || kayit.maskelendi && !self.maskeleyici.safe;
                 let ornek = match kendi_ornegi {
-                    true if self.maskeleyici.safe => Rc::from(maskeli),
-                    true => Rc::from(self.maskeleyici.sample(kayit.mesaj())),
+                    true if self.maskeleyici.safe => Rc::from(kayit.maskeli),
+                    true => Rc::from(self.maskeleyici.sample(&(kayit.mesaj)())),
                     false => Rc::clone(&self.maskeliler[maskeli_no as usize]),
                 };
                 let istisna_boyu = match istisna {
@@ -1253,8 +1395,9 @@ impl Depo {
                 let joker = self.kumeleyici.clusters()[kume as usize]
                     .wildcards()
                     .count();
-                let pay = butce::alt_grup_payi(ornek_boyu, istisna_boyu, maskeli.len(), joker);
-                if !self.butce.sigar(pay, kayit.seviye()) {
+                let pay =
+                    butce::alt_grup_payi(ornek_boyu, istisna_boyu, kayit.maskeli.len(), joker);
+                if !self.butce.sigar(pay, kayit.seviye) {
                     return None;
                 }
                 self.butce.harca(pay);
@@ -1262,7 +1405,7 @@ impl Depo {
             }
         };
         if eksik {
-            self.kumeleyici.join(kume as usize, maskeli);
+            self.kumeleyici.join(kume as usize, kayit.maskeli);
             self.eksikler.degersiz += 1;
         }
         self.say(no, sira, zaman);
@@ -1271,31 +1414,23 @@ impl Depo {
 
     /// Bütçeye sığmayan kaydı `DIGER` satırında, kendi seviyesinde sayar. En fazla seviye sayısı
     /// kadar alt grup açar.
-    fn digerine_yaz(
-        &mut self,
-        kayit: &Kayit<'_>,
-        maskeli: &str,
-        sira: usize,
-        zaman: DateTime,
-    ) -> u32 {
+    fn digerine_yaz(&mut self, kayit: &HazirKayit<'_>, sira: usize, zaman: DateTime) -> u32 {
         self.eksikler.diger += 1;
         // Güvenli raporda sınıf adları numaralıdır; numarası olmayan bir ad yazılamaz
-        let istisna = match self.maskeleyici.safe {
-            true => None,
-            false => Istisna::kayittan(kayit),
-        };
-        let sinif = istisna.as_ref().map(Istisna::sinif);
-        self.taniklar.ekle(maskeli, sinif, kayit.seviye(), zaman);
+        let istisna = kayit.istisna.filter(|_| !self.maskeleyici.safe);
+        let sinif = istisna.map(Istisna::sinif);
+        self.taniklar
+            .ekle(kayit.maskeli, sinif, kayit.seviye, zaman);
         let maskeli = match self.maskeli_sirasi.get(DIGER) {
             Some(&no) => no,
             None => self.maskeli_ekle(DIGER),
         };
         let anahtar = AltGrupAnahtari {
             maskeli,
-            kume: self.kumele(maskeli, kayit.seviye()),
+            kume: self.kumele(maskeli, kayit.seviye),
             istisna: IstisnaNo::Yok,
             satir: None,
-            seviye: kayit.seviye(),
+            seviye: kayit.seviye,
             eksik: true,
         };
         let no = match self.alt_grup_sirasi.get(&anahtar) {
@@ -1304,7 +1439,7 @@ impl Depo {
                 // İlk kaydın mesajı: neyin sığmadığına bir örnek
                 let ornek = match self.maskeleyici.safe {
                     true => Rc::from(DIGER),
-                    false => Rc::from(self.maskeleyici.sample(kayit.mesaj())),
+                    false => Rc::from(self.maskeleyici.sample(&(kayit.mesaj)())),
                 };
                 self.alt_grup_ac(anahtar, ornek, sira, zaman)
             }
@@ -1427,8 +1562,12 @@ impl Depo {
     /// Kaydın istisnası ve parmak izinde gösterilecek satırı. Kökü kendi yollarındaysa parmak
     /// izi hemen çıkarılır; değilse istisna taslak olarak saklanır. Kaydın kökü, başka
     /// kayıtlar için bilinen köklere eklenir. İstisna yeniyse ve bütçeye sığmıyorsa None.
-    fn istisna_no(&mut self, kayit: &Kayit<'_>) -> Option<(IstisnaNo, Option<u32>)> {
-        let Some(istisna) = Istisna::kayittan(kayit) else {
+    fn istisna_no(
+        &mut self,
+        istisna: Option<&Istisna<'_>>,
+        seviye: Seviye,
+    ) -> Option<(IstisnaNo, Option<u32>)> {
+        let Some(istisna) = istisna else {
             return Some((IstisnaNo::Yok, None));
         };
         match istisna.kok() {
@@ -1436,14 +1575,14 @@ impl Depo {
                 // Bunlar yalnızca başka kayıtların konumlarını iyileştirir: sığmazsa öğrenilmez
                 if !kok.is_empty()
                     && !self.kokler.contains(kok)
-                    && self.butce.sigar(kok.len(), kayit.seviye())
+                    && self.butce.sigar(kok.len(), seviye)
                 {
                     self.butce.harca(100 + kok.len());
                     self.kokler.insert(kok.to_owned());
                 }
-                if self.konum_turu == KonumTuru::Metot && self.butce.sigar(0, kayit.seviye()) {
+                if self.konum_turu == KonumTuru::Metot && self.butce.sigar(0, seviye) {
                     let onceki = self.metot_haritasi.boy();
-                    self.metot_haritasi.ogren(&istisna, Some(kok));
+                    self.metot_haritasi.ogren(istisna, Some(kok));
                     // Rapor çıkarılırken bir kopyası olur
                     self.butce.harca(2 * (self.metot_haritasi.boy() - onceki));
                 }
@@ -1456,7 +1595,7 @@ impl Depo {
                     &mut self.butce,
                     iz,
                     boy,
-                    kayit.seviye(),
+                    seviye,
                 )?;
                 Some((IstisnaNo::Iz(no), satir))
             }
@@ -1469,7 +1608,7 @@ impl Depo {
                     &mut self.butce,
                     taslak,
                     boy,
-                    kayit.seviye(),
+                    seviye,
                 )?;
                 Some((IstisnaNo::Taslak(no), None))
             }
@@ -1537,6 +1676,7 @@ mod testler {
     use super::*;
     use crate::columns::{Sizes, Slices};
     use crate::filtre::Filtre;
+    use crate::okuyucu;
     use crate::okuyucu::DIZIN_ARALIGI;
 
     /// `DateTime` olarak: "2026-10-24 10:00:00"
