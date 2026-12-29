@@ -122,6 +122,7 @@ APACHE = """
 ServerRoot "/etc/apache2"
 Include mods-available/mpm_event.load
 LoadModule authz_core_module /usr/lib/apache2/modules/mod_authz_core.so
+LoadModule alias_module /usr/lib/apache2/modules/mod_alias.so
 LoadModule cgid_module /usr/lib/apache2/modules/mod_cgid.so
 ServerName localhost
 Listen 127.0.0.1:18081
