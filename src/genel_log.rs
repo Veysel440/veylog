@@ -24,12 +24,14 @@
 use std::borrow::Cow;
 
 use crate::datetime::{self, DateTime};
+use crate::istek_logu;
 use crate::json_okuyucu::{self, Deger};
 use crate::kayit::Seviye;
 use crate::logfmt;
 use crate::metin_logu;
 use crate::satir_bicimi::seviye_oku;
 use crate::syslog;
+use crate::yilsiz;
 
 /// Bir satırdan okunan kayıt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,13 +91,18 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
         b'0'..=b'9' => nginx_hatasi(satir)
             .or_else(|| metin_logu::ayristir(satir))
             .or_else(|| erisim(satir))
-            .or_else(|| syslog::ayristir(satir, tarih)),
-        b'[' => metin_logu::ayristir(satir),
+            .or_else(|| syslog::ayristir(satir, tarih))
+            .or_else(|| metin_logu::ender(satir))
+            .or_else(|| istek_logu::ayristir(satir))
+            .or_else(|| yilsiz::ayristir(satir, tarih)),
+        b'[' => metin_logu::ayristir(satir).or_else(|| istek_logu::ayristir(satir)),
         // Adres yerine makine adı ya da IPv6 (`::1`) de olabilir
         _ => syslog::ayristir(satir, tarih)
             .or_else(|| logfmt::ayristir(satir))
             .or_else(|| erisim(satir))
-            .or_else(|| metin_logu::ayristir(satir)),
+            .or_else(|| metin_logu::ayristir(satir))
+            .or_else(|| istek_logu::ayristir(satir))
+            .or_else(|| yilsiz::ayristir(satir, tarih)),
     }
 }
 
@@ -118,17 +125,26 @@ fn erisim(satir: &str) -> Option<GenelKayit<'_>> {
     if boy != "-" && (boy.is_empty() || !boy.bytes().all(|bayt| bayt.is_ascii_digit())) {
         return None;
     }
-    Some(GenelKayit {
+    Some(istek_kaydi(Cow::Owned(erisim_zamani(zaman)?), istek, durum))
+}
+
+/// Bir isteğin kaydı: `istek` `GET /siparis/15?a=1 HTTP/1.1` ya da yalnızca yöntem ve yol.
+#[inline]
+pub fn istek_kaydi<'a>(zaman: Cow<'a, str>, istek: &'a str, durum: u16) -> GenelKayit<'a> {
+    GenelKayit {
         seviye: durum_seviyesi(durum),
         mesaj: istegin_mesaji(istek),
         hata_durumu: (durum >= 400).then_some(durum),
-        ..GenelKayit::yeni(Cow::Owned(erisim_zamani(zaman)?))
-    })
+        ..GenelKayit::yeni(zaman)
+    }
 }
 
 /// `29/Dec/2026:10:00:01 +0300` → `2026-12-29 10:00:01+0300`. Her satırda okunduğu ve her alanın
 /// yeri belli olduğu için `TimeFormat` yerine elle: rakamları ve takvimi `is_record_time` denetler.
 fn erisim_zamani(metin: &str) -> Option<String> {
+    if metin.len() == 20 {
+        return bosluklu_erisim_zamani(metin);
+    }
     if metin.len() != 26 || !metin.is_ascii() || &metin[20..21] != " " {
         return None;
     }
@@ -149,6 +165,13 @@ fn tirnak_sonu(metin: &str) -> Option<usize> {
         kacis = bayt == b'\\' && !kacis;
         son
     })
+}
+
+/// Python'un sunucularının (Flask) `29/Dec/2026 10:00:01`i.
+#[cold]
+fn bosluklu_erisim_zamani(metin: &str) -> Option<String> {
+    let (zaman, kalan) = metin_logu::zaman_oku(metin)?;
+    kalan.is_empty().then(|| zaman.into_owned())
 }
 
 /// Sunucunun hatası (5xx) ERROR, istemcininki (4xx) WARNING, gerisi INFO.
@@ -213,8 +236,10 @@ fn nginx_hatasi(satir: &str) -> Option<GenelKayit<'_>> {
 /// Alanların adları, denendikleri sırayla. `json_okuyucu::GENEL_ALANLAR`da da olmalılar.
 ///
 /// `time`: logrus, slog, pino, bunyan; `ts`: zap; `timestamp`: structlog, winston, Google Cloud;
-/// `@timestamp`: Logstash ve Elastic; `asctime`: Python; `@t`: Serilog; büyük harfle başlayanlar .NET.
-pub const ZAMAN: [&str; 8] = [
+/// `@timestamp`: Logstash ve Elastic; `asctime`: Python; `@t`: Serilog; büyük harfle başlayanlar .NET
+/// ve OpenTelemetry; `time_iso8601`, `time_local`: nginx; `__REALTIME_TIMESTAMP`, `MESSAGE`: systemd;
+/// `short_message`: GELF; `textPayload`: Google Cloud.
+pub const ZAMAN: [&str; 11] = [
     "time",
     "timestamp",
     "@timestamp",
@@ -223,8 +248,11 @@ pub const ZAMAN: [&str; 8] = [
     "asctime",
     "@t",
     "Timestamp",
+    "time_iso8601",
+    "time_local",
+    "__REALTIME_TIMESTAMP",
 ];
-pub const MESAJ: [&str; 8] = [
+pub const MESAJ: [&str; 12] = [
     "message",
     "msg",
     "event",
@@ -233,8 +261,12 @@ pub const MESAJ: [&str; 8] = [
     "Message",
     "RenderedMessage",
     "MessageTemplate",
+    "MESSAGE",
+    "short_message",
+    "Body",
+    "textPayload",
 ];
-pub const SEVIYE: [&str; 9] = [
+pub const SEVIYE: [&str; 10] = [
     "level",
     "severity",
     "levelname",
@@ -244,6 +276,7 @@ pub const SEVIYE: [&str; 9] = [
     "@l",
     "Level",
     "LogLevel",
+    "SeverityText",
 ];
 /// Yığın izinin metni. `exc_info`: Python; `exception`: structlog; `stack_trace`: Logback ve
 /// Log4j'nin JSON'u; `error.stack_trace`: Elastic; `@x`: Serilog; `stack`: winston;
@@ -267,13 +300,40 @@ const ISTISNA_YIGINI: [&str; 4] = ["stack", "stack_trace", "stacktrace", "backtr
 /// Bir zamanı ve bir mesajı olan JSON nesnesi.
 pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
     let deger = json_okuyucu::genel_oku(satir).ok()?;
-    let zaman = ZAMAN.iter().find_map(|ad| zaman_oku(deger.alan(ad)?))?;
-    let mesaj = MESAJ.iter().find_map(|ad| deger.alan(ad)?.metin())?;
+    let Some(zaman) = ZAMAN.iter().find_map(|ad| zaman_oku(deger.alan(ad)?)) else {
+        return mongodb(&deger);
+    };
+    let bulunan = (MESAJ.iter()).find_map(|ad| Some((*ad, deger.alan(ad)?.metin()?)));
+    let (mesajin_adi, mesaj) = match bulunan {
+        Some((ad, mesaj)) => (ad, Some(mesaj)),
+        None => ("", bulut(&deger)),
+    };
+    // Sunucuların istek kayıtları: mesaj ya yoktur ya da hepsinde aynıdır
+    if mesaj
+        .as_ref()
+        .is_none_or(|m| m.is_empty() || m == "handled request")
+        && let Some((istek, durum)) = json_istegi(&deger)
+    {
+        let kayit = istek_kaydi(Cow::Borrowed(""), &istek, durum).sahiplen();
+        return Some(GenelKayit { zaman, ..kayit });
+    }
+    let mesaj = mesaj?;
+    // systemd'de programın adı ayrı bir alandadır; mesaj syslog'daki gibi yazılır
+    let program = (mesajin_adi == "MESSAGE").then(|| deger.alan("SYSLOG_IDENTIFIER")?.metin());
+    let mesaj = match program.flatten() {
+        Some(program) => Cow::Owned([&program, ": ", &*mesaj].concat()),
+        None => mesaj,
+    };
     let seviye = SEVIYE
         .iter()
         .find_map(|ad| deger.alan(ad))
         .or_else(|| deger.alan("log")?.alan("level"));
-    let okunan = seviye.map(json_seviyesi);
+    let onem = match mesajin_adi {
+        "MESSAGE" => deger.alan("PRIORITY").and_then(onem),
+        "short_message" => deger.alan("level").and_then(onem),
+        _ => None,
+    };
+    let okunan = onem.map(Some).or_else(|| seviye.map(json_seviyesi));
     Some(GenelKayit {
         // Serilog olağan seviyeyi yazmaz; yazılı olup da tanınmayan da INFO sayılır, ama sayılır
         seviye: okunan.flatten().unwrap_or(Seviye::Info),
@@ -289,6 +349,63 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
             }),
         ..GenelKayit::yeni(zaman)
     })
+}
+
+/// systemd'nin `PRIORITY`si ve GELF'in `level`ı: syslog'un önem derecesi.
+fn onem(deger: &Deger<'_>) -> Option<Seviye> {
+    let (Deger::Metin(sayi) | Deger::Sayi(sayi)) = deger else {
+        return None;
+    };
+    syslog::onem_seviyesi(sayi.parse().ok()?)
+}
+
+/// Google Cloud'un yapısal mesajı: `"jsonPayload":{"message":"..."}`
+fn bulut<'a>(deger: &Deger<'a>) -> Option<Cow<'a, str>> {
+    let ic = deger.alan("jsonPayload")?;
+    ic.alan("message").or_else(|| ic.alan("msg"))?.metin()
+}
+
+/// MongoDB: `{"t":{"$date":"..."},"s":"E","c":"NETWORK","id":5,"ctx":"conn1","msg":"..."}`
+fn mongodb<'a>(deger: &Deger<'a>) -> Option<GenelKayit<'a>> {
+    let zaman = zaman_oku(deger.alan("t")?.alan("$date")?)?;
+    let (bilesen, mesaj) = (deger.alan("c")?.metin()?, deger.alan("msg")?.metin()?);
+    let seviye = match deger.alan("s")?.ham_metin()? {
+        "F" => Seviye::Critical,
+        "E" => Seviye::Error,
+        "W" => Seviye::Warning,
+        "I" => Seviye::Info,
+        _ => Seviye::Debug,
+    };
+    Some(GenelKayit {
+        seviye,
+        mesaj: Cow::Owned([&bilesen, ": ", &*mesaj].concat()),
+        ..GenelKayit::yeni(zaman)
+    })
+}
+
+/// Bir sunucunun JSON'a yazdığı istek ve durumu: Caddy (`request` bir nesne), Traefik
+/// (`RequestMethod`), nginx'in kendi değişken adlarıyla yazılan `log_format`ı.
+fn json_istegi(deger: &Deger<'_>) -> Option<(String, u16)> {
+    let alan = |adlar: &[&str]| adlar.iter().find_map(|ad| deger.alan(ad));
+    let durum = match alan(&["status", "DownstreamStatus"])? {
+        Deger::Metin(durum) | Deger::Sayi(durum) => durum.parse().ok()?,
+        _ => return None,
+    };
+    if !(100..=599).contains(&durum) {
+        return None;
+    }
+    let istek = deger.alan("request");
+    if let Some(istek) = istek.and_then(Deger::metin) {
+        return Some((istek.into_owned(), durum));
+    }
+    let (yontem, yol) = match istek {
+        Some(istek) => (istek.alan("method")?, istek.alan("uri")?),
+        None => (
+            alan(&["request_method", "RequestMethod"])?,
+            alan(&["request_uri", "uri", "RequestPath"])?,
+        ),
+    };
+    Some(([&yontem.metin()?, " ", &*yol.metin()?].concat(), durum))
 }
 
 /// `{"type":"TypeError","message":"...","stack":"..."}`: yığın izinin metni. Çerçeveler bir dizi de
@@ -328,7 +445,10 @@ fn json_seviyesi(deger: &Deger<'_>) -> Option<Seviye> {
 /// ISO 8601 benzeri bir metin ya da 1970'ten bu yana geçen süre.
 fn zaman_oku<'a>(deger: &Deger<'a>) -> Option<Cow<'a, str>> {
     match deger {
-        Deger::Metin(metin) => metin_zamani(metin),
+        // Başı rakam olan her metin bir tarih değildir: `"1798538400000000"`
+        Deger::Metin(metin) => metin_zamani(metin)
+            .or_else(|| unix_zamani(metin).map(Cow::Owned))
+            .or_else(|| erisim_zamani(metin).map(Cow::Owned)),
         Deger::Sayi(sayi) => unix_zamani(sayi).map(Cow::Owned),
         _ => None,
     }
@@ -488,6 +608,96 @@ mod testler {
             "2026/12/29 10:00:0ı [error] 1#1: a",
         ] {
             assert_eq!(nginx_hatasi(satir), None, "{satir}");
+        }
+    }
+
+    /// systemd, MongoDB, GELF, OpenTelemetry, Google Cloud; Caddy, Traefik ve nginx'in istekleri.
+    #[test]
+    fn baska_alan_adlariyla_yazilan_json() {
+        const Z: &str = "2026-12-29 07:00:01Z";
+        for (satir, zaman, seviye, mesaj, durum) in [
+            (
+                r#"{"__REALTIME_TIMESTAMP":"1798527601123456","PRIORITY":"3","SYSLOG_IDENTIFIER":"sshd","MESSAGE":"a"}"#,
+                Z,
+                Seviye::Error,
+                "sshd: a",
+                None,
+            ),
+            (
+                r#"{"t":{"$date":"2026-12-29T07:00:01.123+00:00"},"s":"W","c":"NETWORK","id":5,"ctx":"c1","msg":"a","attr":{"b":1}}"#,
+                "2026-12-29T07:00:01.123+00:00",
+                Seviye::Warning,
+                "NETWORK: a",
+                None,
+            ),
+            (
+                r#"{"version":"1.1","host":"x","short_message":"a","timestamp":1798527601.5,"level":2}"#,
+                Z,
+                Seviye::Critical,
+                "a",
+                None,
+            ),
+            (
+                r#"{"Timestamp":"1798527601000000000","SeverityText":"ERROR","Body":"a"}"#,
+                Z,
+                Seviye::Error,
+                "a",
+                None,
+            ),
+            (
+                r#"{"severity":"ERROR","timestamp":"2026-12-29T07:00:01Z","jsonPayload":{"message":"a"}}"#,
+                "2026-12-29T07:00:01Z",
+                Seviye::Error,
+                "a",
+                None,
+            ),
+            (
+                r#"{"level":"info","ts":1798527601.5,"msg":"handled request","request":{"method":"GET","uri":"/a?b=1","headers":{}},"status":404}"#,
+                Z,
+                Seviye::Warning,
+                "GET /a",
+                Some(404),
+            ),
+            (
+                r#"{"level":"info","msg":"","time":"2026-12-29T07:00:01Z","RequestMethod":"GET","RequestPath":"/a","DownstreamStatus":500}"#,
+                "2026-12-29T07:00:01Z",
+                Seviye::Error,
+                "GET /a",
+                Some(500),
+            ),
+            (
+                r#"{"time_local":"29/Dec/2026:10:00:01 +0300","request":"GET /a?b HTTP/1.1","status":"502"}"#,
+                "2026-12-29 10:00:01+0300",
+                Seviye::Error,
+                "GET /a",
+                Some(502),
+            ),
+            (
+                r#"{"time_iso8601":"2026-12-29T10:00:01+03:00","request_method":"GET","request_uri":"/a","status":"200"}"#,
+                "2026-12-29T10:00:01+03:00",
+                Seviye::Info,
+                "GET /a",
+                None,
+            ),
+            // Bir uygulamanın kendi mesajı isteğin yerine geçmez
+            (
+                r#"{"time":"2026-12-29T07:00:01Z","level":"warn","msg":"yavas","request":{"method":"GET","uri":"/a"},"status":200}"#,
+                "2026-12-29T07:00:01Z",
+                Seviye::Warning,
+                "yavas",
+                None,
+            ),
+        ] {
+            let beklenen = (zaman.to_owned(), seviye, mesaj.to_owned(), durum);
+            assert_eq!(oku(satir), Some(beklenen), "{satir}");
+        }
+        for satir in [
+            r#"{"t":5,"s":"E","c":"a","msg":"b"}"#,
+            r#"{"time":"2026-12-29T07:00:01Z","status":"açık"}"#,
+            r#"{"time":"2026-12-29T07:00:01Z","status":200}"#,
+            r#"{"time":"2026-12-29T07:00:01Z","request":"GET /","status":20}"#,
+        ] {
+            assert_eq!(oku(satir), None, "{satir}");
         }
     }
 

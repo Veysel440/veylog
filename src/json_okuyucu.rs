@@ -115,7 +115,7 @@ const KAYIT_ALANLARI: &[(&str, Secim)] = &[
 
 /// `kayit_oku` gibi, başka kütüphanelerin yazdığı bir kayıt için (`genel_log`).
 pub fn genel_oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
-    tamamini_oku(metin, Secim::Alanlar(GENEL_ALANLAR)).map(|deger| deger.unwrap_or(Deger::Yok))
+    tamamini_oku(metin, Secim::Genel).map(|deger| deger.unwrap_or(Deger::Yok))
 }
 
 /// `genel_log`un baktığı alanlar.
@@ -154,9 +154,68 @@ const GENEL_ALANLAR: &[(&str, Secim)] = &[
     ("Exception", Secim::Hepsi),
     ("stack", Secim::Hepsi),
     ("stacktrace", Secim::Hepsi),
+    ("time_iso8601", Secim::Hepsi),
+    ("time_local", Secim::Hepsi),
+    ("__REALTIME_TIMESTAMP", Secim::Hepsi),
+    ("MESSAGE", Secim::Hepsi),
+    ("short_message", Secim::Hepsi),
+    ("Body", Secim::Hepsi),
+    ("textPayload", Secim::Hepsi),
+    (
+        "jsonPayload",
+        Secim::Alanlar(&[("message", Secim::Hepsi), ("msg", Secim::Hepsi)]),
+    ),
+    ("SeverityText", Secim::Hepsi),
+    ("PRIORITY", Secim::Hepsi),
+    ("SYSLOG_IDENTIFIER", Secim::Hepsi),
+    ("t", Secim::Alanlar(&[("$date", Secim::Hepsi)])),
+    ("s", Secim::Hepsi),
+    ("c", Secim::Hepsi),
+    ("status", Secim::Hepsi),
+    ("request", Secim::Hepsi),
+    ("request_method", Secim::Hepsi),
+    ("request_uri", Secim::Hepsi),
+    ("uri", Secim::Hepsi),
+    ("RequestMethod", Secim::Hepsi),
+    ("RequestPath", Secim::Hepsi),
+    ("DownstreamStatus", Secim::Hepsi),
     ("err", Secim::Alanlar(ISTISNA_ALANLARI)),
     ("error", Secim::Alanlar(ISTISNA_ALANLARI)),
 ];
+
+/// `GENEL_ALANLAR`ın dizini: her `genel_yeri` için oraya düşen adların bitleri. Satırlardaki çoğu
+/// anahtar listede yoktur; dizin olmasa her biri bütün adlarla karşılaştırılırdı.
+const GENEL_DIZIN: [u128; 128] = {
+    assert!(GENEL_ALANLAR.len() <= 128);
+    let mut dizin = [0; 128];
+    let mut sira = 0;
+    while sira < GENEL_ALANLAR.len() {
+        dizin[genel_yeri(GENEL_ALANLAR[sira].0.as_bytes())] |= 1 << sira;
+        sira += 1;
+    }
+    dizin
+};
+
+/// Bir adın dizindeki yeri: ilk harfinden ve uzunluğundan.
+const fn genel_yeri(ad: &[u8]) -> usize {
+    match ad {
+        [] => 0,
+        [ilk, ..] => (*ilk as usize ^ (ad.len() << 3)) & 127,
+    }
+}
+
+/// `GENEL_ALANLAR`daki bir adın seçimi; listede olmayanın `Hicbiri`.
+fn genel_secim(anahtar: &str) -> Secim {
+    let mut adaylar = GENEL_DIZIN[genel_yeri(anahtar.as_bytes())];
+    while adaylar != 0 {
+        let (ad, secim) = GENEL_ALANLAR[adaylar.trailing_zeros() as usize];
+        if ad == anahtar {
+            return secim;
+        }
+        adaylar &= adaylar - 1;
+    }
+    Secim::Hicbiri
+}
 
 const ISTISNA_ALANLARI: &[(&str, Secim)] = &[
     ("type", Secim::Hepsi),
@@ -243,6 +302,8 @@ enum Secim {
     /// Değer bir nesneyse yalnızca listedeki alanları, her biri kendi seçimiyle; nesne değilse
     /// hiçbiri.
     Alanlar(&'static [(&'static str, Secim)]),
+    /// `GENEL_ALANLAR`dakiler. Liste uzundur, dizininden aranır.
+    Genel,
     /// Hiçbiri: değer yalnızca denetlenir.
     Hicbiri,
 }
@@ -410,6 +471,7 @@ impl<'a> Okuyucu<'a> {
                     .iter()
                     .find(|&&(ad, _)| ad == anahtar)
                     .map_or(Secim::Hicbiri, |&(_, alt)| alt),
+                Secim::Genel => genel_secim(anahtar),
                 diger => diger,
             };
             let deger = self.deger(derinlik, alt)?;
@@ -753,6 +815,22 @@ mod testler {
         // Bağlam nesne değilse içinden alan seçilmez
         let satir = r#"{"message":"m","context":[{"exception":1}]}"#;
         assert_eq!(kayit_oku(satir).unwrap().alan("context"), None);
+    }
+
+    /// Dizinden aramak listeden aramakla aynı sonucu verir.
+    #[test]
+    fn genel_alanlarin_dizini() {
+        for (ad, secim) in GENEL_ALANLAR {
+            assert_eq!(genel_secim(ad), *secim, "{ad}");
+            for baska in [&ad[1..], &ad[..ad.len() - 1], &[ad, "x"].concat()] {
+                let beklenen = GENEL_ALANLAR.iter().find(|(ad, _)| *ad == baska);
+                let beklenen = beklenen.map_or(Secim::Hicbiri, |&(_, secim)| secim);
+                assert_eq!(genel_secim(baska), beklenen, "{baska}");
+            }
+        }
+        for ad in ["", "ş", "service", "\u{1f600}"] {
+            assert_eq!(genel_secim(ad), Secim::Hicbiri);
+        }
     }
 
     #[test]

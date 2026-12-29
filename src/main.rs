@@ -19,6 +19,7 @@ mod girdiler;
 mod guven;
 mod hafiza;
 mod html;
+mod istek_logu;
 mod istisna_metni;
 mod izle;
 mod json;
@@ -47,6 +48,7 @@ mod tanik;
 mod time_format;
 mod tui;
 mod yigin_izi;
+mod yilsiz;
 mod zarf;
 
 use std::borrow::Cow;

@@ -158,12 +158,17 @@ bir iştir.
 - syslog'un geleneksel biçiminde yıl yazmaz, dosyanın tarihinden bulunur. Bir yıldan eski kayıtlar sonraki
   yıla kayar. Tarihi korunmadan kopyalanmış eski bir dosyada bütün yıllar yanlış olabilir; ay, gün, saat
   ve kayıtların arası doğrudur (yılbaşını aşan log dışında). Zamanı UTC mi yerel mi, satırda yazmaz.
-- syslog'da seviye çoğu zaman yazmaz: böyle bir kayıt, bir hata bile olsa INFO sayılır.
+  Aynısı klog ve `logcat` için de geçerlidir.
+- syslog'da seviye çoğu zaman yazmaz: böyle bir kayıt, bir hata bile olsa INFO sayılır. systemd'nin günlüğünde
+  seviye vardır ama yalnızca `journalctl -o json` yazar.
+- Redis'in en ağır seviyesi `#` (uyarı) WARNING'dir: Redis hataları ayrı bir seviyeyle yazmaz. SQL Server hatanın
+  numarasını ve metnini ayrı kayıtlara yazar: ERROR ya da CRITICAL olan ilkidir, metni INFO görünür.
+- Oracle'ın `alert` logu (zaman ayrı bir satırdadır) okunmaz.
 - Satırlara yayılmış bir JSON nesnesi 1 MB'ı geçerse okunmaz, satırları yetim ya da devam sayılır. Bir
   nesnenin kapandığı satırda başlayan sonraki nesne (`}, {`) okunur; önünde önceki nesnenin alanları da
   varsa (`"a": 1}, {`) okunmaz.
-- Başka bir erişim logu biçimi (`log_format` ile değiştirilmiş) ancak `combined` gibi başlıyorsa
-  okunur; sonuna eklenen alanlar (süre gibi) okunmaz.
+- Başka bir erişim logu biçimi (`log_format` ile değiştirilmiş) ancak `combined` gibi başlıyorsa ya da
+  nginx'in kendi alan adlarıyla JSON yazıyorsa okunur; sonuna eklenen alanlar (süre gibi) okunmaz.
 - Erişim logunda yolun içindeki adlar (`/urunler/kirmizi-ayakkabi`) maskelenmez: her ürün ayrı bir
   satır olabilir. Kısa ve harfli bir kimlik de (`/u/ab12cd`) öyledir.
 - Başka kütüphanelerin JSON kayıtlarında yığın izi yalnızca bilinen alanlardan okunur

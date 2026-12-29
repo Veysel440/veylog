@@ -49,6 +49,7 @@ pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
     match satir.as_bytes().first()? {
         b'[' => php(satir)
             .or_else(|| apache(satir))
+            .or_else(|| php_sunucusu(satir))
             .or_else(|| zamanla_baslayan(satir, zaman_oku))
             .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
         b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku).or_else(|| go_kaydi(satir)),
@@ -68,7 +69,7 @@ pub fn saatli_ayristir<'a>(satir: &'a str, gun: &str) -> Option<GenelKayit<'a>> 
 }
 
 /// Metnin başındaki zamanı okuyan: zaman ve ondan sonrası.
-type ZamanSonucu<'a> = Option<(Cow<'a, str>, &'a str)>;
+pub type ZamanSonucu<'a> = Option<(Cow<'a, str>, &'a str)>;
 
 fn kayit<'a>(
     zaman: Cow<'a, str>,
@@ -106,8 +107,14 @@ fn zamanla_baslayan<'a>(
             }
             // Serilog'un terminal biçimi: `[10:00:01 ERR] ...`
             if let Some(geri) = kalan.strip_prefix(' ') {
-                let (ad, metin) = geri.split_once(']')?;
-                return Some(kayit(zaman, seviye_adi(ad.trim())?, None, metin));
+                let (alan, metin) = geri.split_once(']')?;
+                let (ad, modul) = alan.trim().split_once(' ').unwrap_or((alan.trim(), ""));
+                // Rust'ın env_logger'ı modülü de yazar: `[2026-12-29T10:00:01Z ERROR magaza] ...`
+                let modul = Some(modul.trim()).filter(|modul| !modul.is_empty());
+                if modul.is_some_and(|modul| !modul_adi_mi(modul)) {
+                    return None;
+                }
+                return Some(kayit(zaman, seviye_adi(ad)?, modul, metin));
             }
             (zaman, kalan.strip_prefix(']')?)
         }
@@ -117,6 +124,9 @@ fn zamanla_baslayan<'a>(
             metin_altta: metin.is_empty(),
             ..kayit(zaman, seviye, Some(modul), metin)
         });
+    }
+    if let Some((seviye, modul, metin)) = python_varsayilani(kalan) {
+        return Some(kayit(zaman, seviye, Some(modul), metin));
     }
     let (seviye, onceki, kalan) = seviyeyi_bul(kalan)?;
     let (modul, metin) = modulu_ayir(kalan);
@@ -193,6 +203,82 @@ fn go_kaydi(satir: &str) -> Option<GenelKayit<'_>> {
     Some(kayit(zaman, seviye, None, metin))
 }
 
+/// Kendi düzeni olan programlar. Az görülürler, erişim loglarından sonra denenirler.
+pub fn ender(satir: &str) -> Option<GenelKayit<'_>> {
+    sql_server(satir)
+        .or_else(|| pm2(satir))
+        .or_else(|| redis(satir))
+}
+
+/// SQL Server'ın `ERRORLOG`u: `2026-12-29 10:00:01.12 spid5s      Error: 823, Severity: 24, State: 2.`
+/// Hatanın metni sonraki kayıttadır. Seviye yalnızca böyle satırlarda yazar.
+fn sql_server(satir: &str) -> Option<GenelKayit<'_>> {
+    let (zaman, kalan) = zaman_oku(satir)?;
+    let (kaynak, metin) = kalan.strip_prefix(' ')?.split_once("  ")?;
+    let kaynak_mi = match kaynak.strip_prefix("spid") {
+        Some(no) => {
+            let no = no.strip_suffix('s').unwrap_or(no);
+            !no.is_empty() && no.bytes().all(|bayt| bayt.is_ascii_digit())
+        }
+        None => ["Server", "Logon", "Backup"].contains(&kaynak),
+    };
+    let metin = metin.trim_start();
+    if !kaynak_mi || satir.as_bytes()[10] != b' ' {
+        return None;
+    }
+    let agirlik = metin.strip_prefix("Error: ").and_then(|metin| {
+        let (_, agirlik) = metin.split_once(", Severity: ")?;
+        agirlik.split(',').next()?.parse::<u8>().ok()
+    });
+    let seviye = match agirlik {
+        Some(20..) => Seviye::Critical,
+        Some(11..) => Seviye::Error,
+        _ => Seviye::Info,
+    };
+    Some(kayit(zaman, seviye, None, metin))
+}
+
+/// PM2'nin `--time`'ı programın yazdığı her satırın önüne zaman koyar: `2026-12-29T10:00:01: ...`
+fn pm2(satir: &str) -> Option<GenelKayit<'_>> {
+    let metin = satir.get(19..)?.strip_prefix(": ")?;
+    let zaman = zaman_oku(satir)?.0;
+    // Girintili satır programın bir önceki yazdığının devamıdır
+    if satir.as_bytes()[10] != b'T' || metin.starts_with([' ', '\t']) {
+        return None;
+    }
+    let seviye = bastaki_seviye(metin).unwrap_or(Seviye::Info);
+    Some(kayit(zaman, seviye, None, metin))
+}
+
+/// Redis ve Valkey: `123:M 29 Dec 2026 10:00:01.123 # mesaj`. Sürecin rolü okunmaz.
+fn redis(satir: &str) -> Option<GenelKayit<'_>> {
+    let (surec, kalan) = satir.split_once(' ')?;
+    let (no, rol) = surec.split_once(':')?;
+    if !no.bytes().all(|bayt| bayt.is_ascii_digit()) || !["M", "S", "C", "X"].contains(&rol) {
+        return None;
+    }
+    let mut alanlar = kalan.splitn(6, ' ');
+    let (gun, ay, yil) = (alanlar.next()?, alanlar.next()?, alanlar.next()?);
+    let saat = alanlar.next()?.split('.').next()?;
+    let zaman = format!("{yil}-{:02}-{gun:0>2} {saat}", ay_no(ay.as_bytes())?);
+    if zaman.len() != 19 || !datetime::is_record_time(&zaman) {
+        return None;
+    }
+    let seviye = match alanlar.next()? {
+        "." => Seviye::Debug,
+        "-" => Seviye::Info,
+        "*" => Seviye::Notice,
+        "#" => Seviye::Warning,
+        _ => return None,
+    };
+    Some(kayit(
+        Cow::Owned(zaman),
+        seviye,
+        None,
+        alanlar.next().unwrap_or(""),
+    ))
+}
+
 /// `ERROR 2026-12-29 10:00:01,123 ...` ya da `[ERROR] [2026-12-29 10:00:01] ...`
 fn seviyeyle_baslayan<'a>(
     satir: &'a str,
@@ -204,7 +290,7 @@ fn seviyeyle_baslayan<'a>(
     };
     let seviye = seviye_adi(ad.trim())?;
     let kalan = kalan.strip_prefix(':').unwrap_or(kalan);
-    let kalan = kalan.trim_start_matches([' ', '\t']);
+    let kalan = ayraci_atla(kalan).0;
     let (zaman, kalan) = match kalan.strip_prefix('[') {
         Some(geri) => {
             let (zaman, kalan) = oku(geri)?;
@@ -212,6 +298,8 @@ fn seviyeyle_baslayan<'a>(
         }
         None => oku(kalan)?,
     };
+    // CodeIgniter: `ERROR - 2026-12-29 10:00:01 --> ...`
+    let kalan = kalan.strip_prefix(" -->").unwrap_or(kalan);
     let (modul, metin) = modulu_ayir(kalan);
     Some(kayit(zaman, seviye, modul, metin))
 }
@@ -277,11 +365,6 @@ fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
     let mut kalan = metin;
     for sira in 0..ALAN_SINIRI {
         let (geri, ayracli) = ayraci_atla(kalan);
-        if sira == 0
-            && let Some(python) = python_varsayilani(geri)
-        {
-            return Some(python);
-        }
         if let Some(geri) = geri.strip_prefix('[') {
             let (alan, geri) = geri.split_once(']')?;
             if let Some(seviye) = seviye_adi(alan.trim()) {
@@ -290,6 +373,15 @@ fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
             // MariaDB'nin ve MySQL'in olağan kayıtları: `0 [System] [MY-010116] [Server] ...`
             if alan == "Note" || (alan == "System" && geri.starts_with(" [MY-")) {
                 return Some((Seviye::Info, modul, geri));
+            }
+            kalan = geri;
+            continue;
+        }
+        // ClickHouse: `[ 12 ] {sorgunun-numarası} <Error> Uygulama: ...`
+        if sira > 0 && geri.starts_with(['{', '<']) {
+            let (alan, geri) = geri.split_once(['}', '>'])?;
+            if let Some(ad) = alan.strip_prefix('<') {
+                return Some((seviye_adi(ad)?, modul, geri));
             }
             kalan = geri;
             continue;
@@ -315,6 +407,11 @@ fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
         {
             return Some((seviye, modul, geri));
         }
+        // AWS Lambda: isteğin numarası, istekten önce `undefined`
+        if ayrik && (uuid_mi(kelime) || kelime == "undefined") {
+            kalan = geri;
+            continue;
+        }
         if ayrik && modul_adi_mi(kelime) {
             modul = Some(satirsiz(kelime));
         } else if kelime.is_empty() || !kelime.bytes().all(|bayt| bayt.is_ascii_digit()) {
@@ -326,13 +423,16 @@ fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
 }
 
 /// Python'un varsayılan biçimi, zamandan sonrası: `ERROR:magaza.odeme:baglanti koptu`.
-fn python_varsayilani(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
-    let (ad, kalan) = metin.split_once(':')?;
-    if ad.len() > 8 || !ad.bytes().all(|bayt| bayt.is_ascii_uppercase()) {
-        return None;
-    }
-    let (modul, metin) = kalan.split_once(':')?;
-    modul_adi_mi(modul).then_some((seviye_adi(ad)?, Some(modul), metin))
+fn python_varsayilani(metin: &str) -> Option<(Seviye, &str, &str)> {
+    let metin = metin.strip_prefix(' ')?;
+    // En uzun ad `CRITICAL`dır; ardında bir şey yoksa satırın gerisine bakılmaz
+    let son = metin
+        .bytes()
+        .take(9)
+        .position(|b| !b.is_ascii_uppercase())?;
+    let (ad, kalan) = metin.split_at(son);
+    let (modul, metin) = kalan.strip_prefix(':')?.split_once(':')?;
+    modul_adi_mi(modul).then_some((seviye_adi(ad)?, modul, metin))
 }
 
 /// Baştaki boşluklar ve bir ayraç (`-`, `---`, `|`) atılmış metin; ayraç ya da sekme var mıydı?
@@ -362,6 +462,10 @@ fn modulu_ayir(metin: &str) -> (Option<&str>, &str) {
     let (mut alanli, mut spring) = (false, false);
     for _ in 0..ALAN_SINIRI {
         if let Some((alan, geri)) = kalan.strip_prefix('[').and_then(|g| g.split_once(']')) {
+            // Django: `ERROR [magaza.odeme:42] ...`
+            if !spring && alan.contains(':') && modul_adi_mi(alan) && satirsiz(alan) != alan {
+                return (Some(satirsiz(alan)), geri);
+            }
             // Bir bileşenin adı (`[Server]`) değil, bir iş parçacığı: `[main]`, `[exec-7]`
             let parcacik =
                 alan.trim() == "main" || alan.contains(|harf: char| harf.is_ascii_digit());
@@ -401,6 +505,15 @@ fn modulu_ayir(metin: &str) -> (Option<&str>, &str) {
     }
 }
 
+/// `8f5c2a10-6b7d-4e21-9c3f-0a1b2c3d4e5f`
+fn uuid_mi(metin: &str) -> bool {
+    metin.len() == 36
+        && metin.bytes().enumerate().all(|(yer, bayt)| match yer {
+            8 | 13 | 18 | 23 => bayt == b'-',
+            _ => bayt.is_ascii_hexdigit(),
+        })
+}
+
 fn modul_adi_mi(ad: &str) -> bool {
     ad.len() <= 128
         && ad.starts_with(|harf: char| harf.is_ascii_alphabetic() || harf == '_')
@@ -438,16 +551,16 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
 
 /// Metnin başındaki zaman, iç biçimde (`2026-12-29 10:00:01+03:00`), ve ondan sonrası. Saniyenin
 /// kesri okunmaz.
-fn zaman_oku(metin: &str) -> ZamanSonucu<'_> {
+pub fn zaman_oku(metin: &str) -> ZamanSonucu<'_> {
     let baytlar = metin.as_bytes();
     if !baytlar.first()?.is_ascii_digit() {
         return None;
     }
-    let (an, kalan) = if baytlar.get(2) == Some(&b'-') {
-        // Tomcat ve PHP: `29-Dec-2026 10:00:01`
+    let (an, kalan) = if let Some(ayrac @ (b'-' | b'/')) = baytlar.get(2) {
+        // Tomcat ve PHP: `29-Dec-2026 10:00:01`; Django: `29/Dec/2026 10:00:01`
         let an = metin.get(..20)?;
         let ay = ay_no(an.as_bytes().get(3..6)?)?;
-        if an.get(6..7)? != "-" || an.get(11..12)? != " " {
+        if an.as_bytes()[6] != *ayrac || an.get(11..12)? != " " {
             return None;
         }
         let an = format!(
@@ -461,6 +574,8 @@ fn zaman_oku(metin: &str) -> ZamanSonucu<'_> {
         let an = metin.get(..19)?;
         let an = match an.get(4..5)? {
             "/" => Cow::Owned(an.replacen('/', "-", 2)),
+            // ClickHouse
+            "." => Cow::Owned(an.replacen('.', "-", 2)),
             _ => Cow::Borrowed(an),
         };
         (an, metin.get(19..)?)
@@ -563,6 +678,32 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
     })
 }
 
+/// PHP'nin kendi sunucusunun (`php -S`, `artisan serve`) hataları: `[Tue Dec 29 10:00:01 2026] PHP
+/// Fatal error:  ...`. İstekleri `istek_logu`ndadır. Bağlantı satırları kayıttır ki bir hatanın
+/// yığın izine karışmasınlar.
+fn php_sunucusu(satir: &str) -> Option<GenelKayit<'_>> {
+    let (zaman, metin) = satir.strip_prefix('[')?.split_once("] ")?;
+    let zaman = apache_zamani(zaman)?;
+    let (seviye, mesaj) = if metin.starts_with("PHP ") {
+        php_mesaji(metin).or_else(|| {
+            let acilis = metin.contains(" Development Server (");
+            acilis.then_some((Seviye::Info, Cow::Borrowed(metin)))
+        })?
+    } else {
+        let (_, olay) = metin.rsplit_once(' ')?;
+        if !["Accepted", "Closing"].contains(&olay) {
+            return None;
+        }
+        (Seviye::Debug, Cow::Borrowed(olay))
+    };
+    Some(GenelKayit {
+        seviye,
+        mesaj,
+        devamli: true,
+        ..GenelKayit::yeni(Cow::Owned(zaman))
+    })
+}
+
 /// `PHP Warning:  ...`, `WARNING: ...` (FPM) ya da uygulamanın `error_log()` ile yazdığı.
 fn php_mesaji(metin: &str) -> Option<(Seviye, Cow<'_, str>)> {
     if let Some(geri) = metin.strip_prefix("PHP ") {
@@ -592,11 +733,9 @@ fn php_hatasi(tur: &str) -> Option<Seviye> {
     })
 }
 
-/// Apache'nin hata logu: `[Tue Dec 29 10:00:01.123456 2026] [core:error] [pid 12:tid 13] [client
-/// 203.0.113.7:4] mesaj, referer: ...`. Sürecin, istemcinin ve `referer`in bilgileri okunmaz.
-fn apache(satir: &str) -> Option<GenelKayit<'_>> {
-    let (zaman, kalan) = satir.strip_prefix('[')?.split_once("] [")?;
-    // Gün adı, ay, gün (tek basamaklıysa önünde boşluk), saat, yıl
+/// `Tue Dec 29 10:00:01.123456 2026` → `2026-12-29 10:00:01`: gün adı, ay, gün (tek basamaklıysa
+/// önünde boşluk), saat, yıl.
+pub fn apache_zamani(zaman: &str) -> Option<String> {
     let mut alanlar = zaman.split_ascii_whitespace().skip(1);
     let ay = ay_no(alanlar.next()?.as_bytes())?;
     let (gun, saat, yil) = (alanlar.next()?, alanlar.next()?, alanlar.next()?);
@@ -608,6 +747,14 @@ fn apache(satir: &str) -> Option<GenelKayit<'_>> {
     if zaman.len() != 19 || !datetime::is_record_time(&zaman) {
         return None;
     }
+    Some(zaman)
+}
+
+/// Apache'nin hata logu: `[Tue Dec 29 10:00:01.123456 2026] [core:error] [pid 12:tid 13] [client
+/// 203.0.113.7:4] mesaj, referer: ...`. Sürecin, istemcinin ve `referer`in bilgileri okunmaz.
+fn apache(satir: &str) -> Option<GenelKayit<'_>> {
+    let (zaman, kalan) = satir.strip_prefix('[')?.split_once("] [")?;
+    let zaman = apache_zamani(zaman)?;
     let (seviye, mut metin) = kalan.split_once("] ")?;
     // Sürüm 2.4'te modülün adıyla: `core:error`, `trace1` … `trace8`
     let seviye = seviye.rsplit(':').next()?;
@@ -640,7 +787,7 @@ mod testler {
     use super::*;
 
     fn oku(satir: &str) -> Option<(String, Seviye, String)> {
-        ayristir(satir).map(|kayit| {
+        ayristir(satir).or_else(|| ender(satir)).map(|kayit| {
             assert!(datetime::is_record_time(&kayit.zaman), "{}", kayit.zaman);
             (
                 kayit.zaman.into_owned(),
@@ -886,6 +1033,140 @@ mod testler {
                 "",
             ),
         ]);
+    }
+
+    #[test]
+    fn bulut_ve_veritabani_loglari() {
+        const Z: &str = "2026-12-29 10:00:01";
+        denetle(&[
+            // Django'nun önerdiği biçim, Rust'ın env_logger'ı, CodeIgniter, PM2
+            (
+                "[29/Dec/2026 10:00:01] ERROR [magaza.odeme:42] baglanti koptu",
+                Z,
+                Seviye::Error,
+                "magaza.odeme: baglanti koptu",
+            ),
+            (
+                "[2026-12-29T10:00:01Z WARN  magaza::odeme] yavas",
+                "2026-12-29T10:00:01Z",
+                Seviye::Warning,
+                "magaza::odeme: yavas",
+            ),
+            (
+                "ERROR - 2026-12-29 10:00:01 --> baglanti koptu",
+                Z,
+                Seviye::Error,
+                "baglanti koptu",
+            ),
+            (
+                "2026-12-29T10:00:01: Error: baglanti koptu",
+                "2026-12-29T10:00:01",
+                Seviye::Error,
+                "Error: baglanti koptu",
+            ),
+            (
+                "2026-12-29T10:00:01: basladi",
+                "2026-12-29T10:00:01",
+                Seviye::Info,
+                "basladi",
+            ),
+            // Python'un varsayılanı, önünde kapsayıcının zamanı (`zarf`)
+            (
+                "2026-12-29T10:00:01.123456789Z ERROR:magaza.odeme:tutar: 5",
+                "2026-12-29T10:00:01Z",
+                Seviye::Error,
+                "magaza.odeme: tutar: 5",
+            ),
+            // AWS Lambda
+            (
+                "2026-12-29T10:00:01.123Z\t8f5c2a10-6b7d-4e21-9c3f-0a1b2c3d4e5f\tERROR\tbaglanti koptu",
+                "2026-12-29T10:00:01Z",
+                Seviye::Error,
+                "baglanti koptu",
+            ),
+            (
+                "2026-12-29T10:00:01.123Z\tundefined\tWARN\tyavas",
+                "2026-12-29T10:00:01Z",
+                Seviye::Warning,
+                "yavas",
+            ),
+            (
+                "123:M 29 Dec 2026 10:00:01.123 # disk dolu",
+                Z,
+                Seviye::Warning,
+                "disk dolu",
+            ),
+            (
+                "7:C 9 Dec 2026 10:00:01.123 * basladi",
+                "2026-12-09 10:00:01",
+                Seviye::Notice,
+                "basladi",
+            ),
+            (
+                "2026.12.29 10:00:01.123456 [ 12 ] {8f5c2a10-6b7d} <Error> Uygulama: baglanti koptu",
+                Z,
+                Seviye::Error,
+                "Uygulama: baglanti koptu",
+            ),
+            (
+                "2026.12.29 10:00:01.123456 [ 12 ] {} <Information> Uygulama: basladi",
+                Z,
+                Seviye::Info,
+                "Uygulama: basladi",
+            ),
+            // PHP'nin kendi sunucusu
+            (
+                "[Tue Dec 29 10:00:01 2026] PHP Fatal error:  Uncaught A: b in /srv/a.php:3",
+                Z,
+                Seviye::Critical,
+                "Fatal error: Uncaught A: b in /srv/a.php:3",
+            ),
+            (
+                "[Tue Dec 29 10:00:01 2026] PHP 8.5.1 Development Server (http://a:1) started",
+                Z,
+                Seviye::Info,
+                "PHP 8.5.1 Development Server (http://a:1) started",
+            ),
+            (
+                "[Tue Dec 29 10:00:01 2026] [::1]:53412 Closing",
+                Z,
+                Seviye::Debug,
+                "Closing",
+            ),
+            // SQL Server
+            (
+                "2026-12-29 10:00:01.12 spid5s      Error: 823, Severity: 24, State: 2.",
+                Z,
+                Seviye::Critical,
+                "Error: 823, Severity: 24, State: 2.",
+            ),
+            (
+                "2026-12-29 10:00:01.12 Logon       Error: 18456, Severity: 14, State: 8.",
+                Z,
+                Seviye::Error,
+                "Error: 18456, Severity: 14, State: 8.",
+            ),
+            (
+                "2026-12-29 10:00:01.12 Server      Basladi",
+                Z,
+                Seviye::Info,
+                "Basladi",
+            ),
+        ]);
+        for satir in [
+            "2026-12-29T10:00:01:     at al (/srv/a.js:1:2)",
+            "2026-12-29 10:00:01: bir cümle",
+            "2026-12-29 10:00:01 spid5s iki  bosluk",
+            "2026-12-29 10:00:01 Yedek  alindi",
+            "123:M 29 Dec 2026 10:00:01.123 ? a",
+            "123:K 29 Dec 2026 10:00:01.123 # a",
+            "2026.12.29 10:00:01 [ 12 ] {a} <Yok> b",
+            "2026.12.29 10:00:01 {a} <Error> b",
+            "[2026-12-29T10:00:01Z ERROR iki kelime] a",
+            "2026-12-29T10:00:01Z ERROR:iki kelime:a",
+        ] {
+            assert_eq!(oku(satir), None, "{satir}");
+        }
     }
 
     #[test]
