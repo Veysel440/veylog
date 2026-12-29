@@ -232,3 +232,51 @@ fn klasordeki_dosyalar_acilir() {
     assert!(sayi > 0);
     eprintln!("{sayi} dosya");
 }
+
+/// `klasordeki_dosyalar_acilir`ın dosyaları rastgele yerlerinden bozulunca: program çökmez,
+/// sağlamalı dosyalar yanlış metin vermez. Sağlamasız dosyaların adında `none` ya da çift bir
+/// zstd düzeyi (`z2`) vardır.
+#[test]
+#[ignore = "VEYLOG_ACICI_KLASORU ister"]
+fn klasordeki_dosyalar_bozulunca() {
+    let klasor = std::env::var_os("VEYLOG_ACICI_KLASORU").unwrap();
+    let mut durum = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut rastgele = move |sinir: usize| {
+        durum ^= durum << 13;
+        durum ^= durum >> 7;
+        durum ^= durum << 17;
+        (durum >> 11) as usize % sinir
+    };
+    let (mut hatali, mut ayni, mut anlasilmayan) = (0, 0, 0);
+    for girdi in std::fs::read_dir(klasor).unwrap() {
+        let yol = girdi.unwrap().path();
+        let ad = yol.file_name().unwrap().to_string_lossy().into_owned();
+        let sikisik = std::fs::read(&yol).unwrap();
+        if ![".xz", ".bz2", ".zst"].iter().any(|son| ad.ends_with(son)) || sikisik.len() < 20 {
+            continue;
+        }
+        let duz = std::fs::read(yol.with_extension("").with_extension("")).unwrap();
+        for _ in 0..12 {
+            let mut bozuk = sikisik.clone();
+            for _ in 0..1 + rastgele(3) {
+                let yer = 6 + rastgele(bozuk.len() - 6);
+                bozuk[yer] ^= 1 + rastgele(255) as u8;
+            }
+            match borudan_ac(&bozuk) {
+                Err(hata) => {
+                    assert!(hata_nedeni(&hata).is_some(), "{ad}: {hata}");
+                    hatali += 1;
+                }
+                Ok(acik) if acik == duz => ayni += 1,
+                Ok(_) => {
+                    let saglamasiz = [
+                        ".none.", ".z-", ".z2.", ".z4.", ".z6.", ".z22.", ".akis.", ".iki.",
+                    ];
+                    assert!(saglamasiz.iter().any(|ek| ad.contains(ek)), "{ad}");
+                    anlasilmayan += 1;
+                }
+            }
+        }
+    }
+    eprintln!("{hatali} hata, {ayni} aynı, {anlasilmayan} sağlamasız dosyada anlaşılmayan");
+}
