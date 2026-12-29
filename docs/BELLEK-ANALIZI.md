@@ -6,8 +6,8 @@
 
 ## Sonuç
 
-100 GB'lık olağan bir log artık **81 MB** tepe bellekle özetleniyor (ölçüm); önceki sürüm 1.372 MB
-istiyordu. Bellek kayıt sayısıyla büyümüyor: 10 GB'ta 79 MB, 100 GB'ta 81 MB.
+100 GB'lık olağan bir log artık **80 MB** tepe bellekle özetleniyor (ölçüm); önceki sürüm 1.372 MB
+istiyordu. Bellek kayıt sayısıyla büyümüyor: 10 GB'ta 79 MB, 100 GB'ta 80 MB.
 
 | Hedef (100 GB, tepe RSS) | Durum |
 |---|---|
@@ -55,13 +55,15 @@ sürdürür.
 
 1. İlk 64 parça (64 MB, on milyonlarca kayıt) olduğu gibi durur. Birkaç GB'a kadar loglarda çıktı bu yüzden
    bayt bayt aynıdır.
-2. Sonra dolan her 1 MB'lık parça alt grup (ve varsa dilim) başına bir özete çevrilir.
+2. Sonraki kayıtlar hiç yazılmaz, geldikleri anda alt grubun (ve varsa dilimin) özetine eklenir; her 1.048.576
+   kayıtta yeni bir parça başlar. Özetin yer kazandırmadığı yerde (parçada hemen hiçbir alt grup iki kez
+   geçmiyorsa) sonraki parça yine kayıt kayıt yazılır, dolunca küçülüyorsa özetlenir.
 3. Özetler 32 MB'ı geçince komşu parçalar 2, 4, 8... birleştirilir. Yer yetmezse sınır kalanın iki katına
    çıkar; birleştirmeye harcanan süre böylece kayıt sayısıyla orantılı kalır.
 
 | | Eski | Yeni |
 |---|---|---|
-| Süre | O(n) | O(n); kayıt başına bir özetleme, seyrek birleştirmeler |
+| Süre | O(n) | O(n); kayıt başına yazmak yerine bir özet güncellemesi, seyrek birleştirmeler |
 | Bellek | O(n) | O(a), a'yı bellek bütçesi sınırlar; `--ani-artis` ile O(a × dolu dilim) |
 | Sayılar, seviyeler, zamanlar | tam | tam |
 | Karşılaştırma, ani artışlar | tam | tam (özet hiçbir sınırı aşmaz) |
@@ -118,16 +120,28 @@ Taban `28a3807`, ölçülen `1c805d6`. Ortanca [en az–en çok].
   | Sel 10 GB, akış | 3 | 524 → 463 | 122,5 → 122,3 (−%0,2) | −%0,1 |
   | Olağan 100 GB, akış | 1 | 1.372 → 80 | 690 → 719 (+%4,1) | +%4,7 |
   | Olağan 100 GB, akış, ikinci koşu | 1 | 1.372 → 79 | 629 → 690 (+%9,7) | +%12,1 |
+  | Olağan 100 GB, akış, sürümler ters sırada | 1 | — | +%2,5 | +%3,5 |
 
   Diziliş ölçümünde aynı kaynağın süresi yalnızca fonksiyonların sırasıyla %1,3–3,5 oynadı. 100 GB'taki +%4,1 bundan
-  büyüktür, ikinci koşuda da çıktı ve açıklanmadı: [açık soru](plans/ALGORITMA-GELISTIRME-PLANI.md#açık-soru-100-gbta-süre). Kayıtların özetlenmeye başladığı 10 GB'ta fark +%0,7. 10 GB koşuları
+  büyüktür; ikinci koşuda ve ters sırada da çıktı. Kayıtların özetlenmeye başladığı 10 GB'ta fark +%0,7. 10 GB koşuları
   inceleme düzeltmelerinden önceki `1377b3f` ile, ötekiler `46537fc` ile yapıldı. Görevler: `yerlesim-202612281833-4b8e13`, `yerlesim-10-202612281855-36abfc` ve
   `hacim-100-202612281749-fdaabe` (Xeon 6975P-C), `hacim-10-202612281654-0db03b` (EPYC 7763).
+- **Doğrudan özetleme** (`8c00594`, 29 Aralık). Kayıtlar önce yazılıp sonra özetlenmek yerine geldikleri anda özete
+  eklenir. Taban yine `28a3807`; iki tekrar, sürümlerin sırası her tekrarda tersine döner (EPYC 7763):
+
+  | Log | Tekrar | Tepe bellek (MB) | Süre (sn) | İşlemci süresi |
+  |---|---:|---|---|---:|
+  | Olağan 100 GB, akış | 2 | **1.372 → 80 (−%94)** | 1.105 [1.101–1.109] → 1.096 [1.095–1.098] (**−%0,8**) | −%0,3 |
+
+  Yavaşlama bu ölçümde kalmadı. Mutlak süreler üstteki satırlarla karşılaştırılamaz: işlemci başkadır.
+  Görev: `hacim-100-202612290738-b3588d`.
 - Görevler: `hiz-202612281451-8b6aa5` (Xeon 8370C), `hacim-10-202612281416-60e148` (EPYC 9V74),
   `hacim-100-202612281416-81f7f3` (Xeon 8573C).
 
 ## Nasıl doğrulandı
 
+- Kayıtları doğrudan özete ekleyen sürüm (29 Aralık) aynı yolla `main` ile karşılaştırıldı: 4 KB parça, 2 kesin
+  parça, 40 KB özet sınırıyla yine 196 çıktının 196'sı aynı.
 - Küçük sınırlarla derlenen bir kopya (4 KB parça, 40 KB özet) ve gerçek sürüm, eski sürümle karşılaştırıldı:
   7 log × 7 seçenek × 4 biçim. İkisinde de 196 çıktının 196'sı aynı.
 - Rastgele kayıtlarla: özetlerin her sayısı ve zamanı kayıtlardan hesaplananla aynı, beş dilim ayarında.

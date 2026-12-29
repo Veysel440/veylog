@@ -81,7 +81,7 @@ grows with the number of records.
   All counts and times, `--compare` and `--spikes` give the same numbers as before. Only when a log is
   grouped in two passes and its patterns still change that late can a record on the border be counted
   in another row. `--watch` still keeps every record. An ordinary log of 100 GB took 80 MB instead of
-  1,372 (`docs/BELLEK-ANALIZI.md`).
+  1,372, in the same time (`docs/BELLEK-ANALIZI.md`).
 - Faster reports: 16% fewer instructions on an ordinary log. The lines of stack traces were searched
   for the fields of a JSON record in a costly way, and the search for what to mask looked closely at
   every character of a message. No report changes.

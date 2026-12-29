@@ -93,6 +93,7 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
 
 - İki sürüm aynı makinede, aynı Rust sürümü ve `Cargo.lock` ile, aynı tohumdan üretilen logla ölçülür.
 - Sürümler sırayla çalışır, her tekrarda sıra tersine döner. Derleme süresi ölçüme girmez.
+  `hacim-100` bu yüzden iki tekrardır: tek tekrarda hep aynı sürüm önce çalışırdı.
 - `diger` profili belleği gerçek 512 MB sınırına kadar doldurur ve `<OTHER>` satırının, içine konan sayısı
   bilinen hatalardan hangilerini gösterdiğini sayar.
 - `kararlilik-30`, `-60` ve `-120` profilleri iki sürüme aynı anda büyüyen birer logu o kadar dakika izletir.

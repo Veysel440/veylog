@@ -2,7 +2,7 @@
 
 Ölçümler yapıldıkları sırayla durur; her bölüm kendi eski ve yeni sürümünü söyler. Son durum aşağıdaki tablodadır.
 
-## Son durum (28 Aralık 2026)
+## Son durum (29 Aralık 2026)
 
 Yapay loglar; süre ortancadır. Karşılaştırılan önceki sürüm `28a3807`'dir. Ayrıntı: [bellek analizi](BELLEK-ANALIZI.md#ölçümler).
 
@@ -12,7 +12,9 @@ Yapay loglar; süre ortancadır. Karşılaştırılan önceki sürüm `28a3807`'
 | Sel 500 MB, disk | 4,5 sn | 228 MB | süre +%1,6, bellek +%1,5 |
 | Olağan 10 GB, akış | 111 sn | 79 MB | süre −%1,2, bellek 140 → 79 MB |
 | Sel 10 GB, akış | 122 sn | 463 MB | süre −%0,2, bellek 524 → 463 MB |
-| Olağan 100 GB, akış | 690–719 sn | 80 MB | bellek 1.372 → 80 MB; süre +%4,1 ve +%9,7: [açık soru](plans/ALGORITMA-GELISTIRME-PLANI.md#açık-soru-100-gbta-süre) |
+| Olağan 100 GB, akış | 1.096 sn | 80 MB | süre −%0,8, bellek 1.372 → 80 MB |
+
+Satırlar farklı işlemcilerde ölçüldü: süreleri birbiriyle değil, yalnızca önceki sürümle karşılaştırılır.
 
 17 Aralık'taki sürüme göre olağan log %5,2 daha çok işlemci süresi ister; en büyük kalem gizli verilerin
 aranmasıdır ([kalan yavaşlama](#kalan-yavaşlamanın-nedeni)).
@@ -232,7 +234,7 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 ## Kayıt sayısından bağımsız bellek
 
 100 GB'lık olağan logda tepe bellek 1.372 → 81 MB (−%94), süre +%1,9 (tek koşu); 10 GB'ta 144 → 79 MB, süre
-+%3,2 (üç koşu). Bütün ölçümler ve yöntem: [bellek analizi](BELLEK-ANALIZI.md#ölçümler).
++%3,2 (üç koşu). Kayıtlar doğrudan özete eklenince 100 GB'ta fark −%0,8 oldu (iki koşu). Bütün ölçümler ve yöntem: [bellek analizi](BELLEK-ANALIZI.md#ölçümler).
 
 ## Kalan yavaşlamanın nedeni
 
@@ -259,7 +261,8 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
 - `hiz-202612271830-78ffe0`: uzak makinede valgrind kurulamadığı için başarısız oldu. Sonucu kabul edilmedi,
   kurulum düzeltilip yinelendi.
 - `duman-202612271805-f2c2cf`: uzak oturum sonucunu gönderemedi (GitHub 403), ölçüm yok.
-- 100 GB'lık her koşu tek tekrardır ve iki sürüm hep aynı sırayla çalıştı: tek bir farktan sonuç çıkarılmamalı.
+- 100 GB'lık koşular 28 Aralık'a kadar tek tekrardır ve iki sürüm hep aynı sırayla çalıştı: tek bir farktan sonuç
+  çıkarılmamalı. 29 Aralık'taki koşu iki tekrardır; üç tekrar bir görevin süre sınırına sığmaz.
 - 100 GB koşusunun bellek eğrisi baş kısımda seyrektir (ölçüm aracındaki kusur sonradan düzeltildi); tepe
   değer çekirdekten geldiği için bundan etkilenmez.
 - 100 GB diskten okuma: makinenin diski yetmez, yalnızca akışla ölçüldü.
