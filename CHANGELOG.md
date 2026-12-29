@@ -12,6 +12,12 @@ grows with the number of records.
 
 ### Added
 
+- PHP's and PHP-FPM's error logs, Apache's error log and text logs with a time and a level are read without
+  any option: Logback, Log4j, Spring Boot, Tomcat, Python's `logging`, Gunicorn, Celery, loguru, Serilog, zap,
+  slog, PostgreSQL, MySQL, Supervisor and others. The layouts are not listed one by one: between the time and
+  the level only fields such as `[main]`, a number or ` - name - ` are allowed, so a sentence that begins with
+  a time is not a record. The message is the name of the module and the text; lines without a level, such as
+  stack traces, belong to the record before them.
 - Compressed logs are read as they are: `veylog laravel-2026-10-24.log.gz`. gzip files, also from a pipe,
   and zip files with one file in them are recognized by their first bytes and decompressed while reading,
   without a library and without writing the text of a file to the disk. The report is the same as that of the plain

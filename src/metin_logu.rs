@@ -1,0 +1,749 @@
+//! Zamanı ve seviyesi yazan metin logları: PHP'nin ve Apache'nin hata logları, Java, Python, .NET
+//! ve Go kütüphanelerinin yazdıkları.
+//!
+//! ```text
+//! [29-Dec-2026 10:00:01 UTC] PHP Warning:  Undefined variable $a in /srv/a.php on line 3
+//! [29-Dec-2026 10:00:01] WARNING: [pool www] child 12 exited on signal 11           PHP-FPM
+//! [Tue Dec 29 10:00:01.123456 2026] [core:error] [pid 12] AH00037: Symbolic link …  Apache
+//! 2026-12-29 10:00:01,123 ERROR [main] com.magaza.Odeme - baglanti koptu            Log4j
+//! 2026-12-29T10:00:01.123+03:00 ERROR 12 --- [main] c.m.Odeme : baglanti koptu      Spring Boot
+//! 2026-12-29 10:00:01,123 - magaza.odeme - ERROR - baglanti koptu                   Python
+//! [2026-12-29 10:00:01 +0300] [12] [ERROR] baglanti koptu                           Gunicorn
+//! ```
+//!
+//! **Tek kural.** Her kütüphanenin düzeni ayarlanabilir, hepsini saymak olmaz. Ortak olan şudur:
+//! satır bir zamanla başlar, ardından seviyeye kadar yalnızca *başlık alanları* gelir: köşeli
+//! parantezli bir metin, bir sayı ya da ayraçlar (`-`, `|`, sekme) arasında tek bir kelime.
+//! Seviyeden önce bunlardan başka bir şey varsa satır kayıt sayılmaz: `10:00:01 Yedek alındı,
+//! ERROR yok` bir cümledir. Seviyesi yazmayan satır da kayıt değildir, bir öncekinin devamıdır:
+//! Java ve Python'un yığın izleri böyle ayrılır.
+//!
+//! **Mesaj** kaydı yazan modülün adı ve metindir: `magaza.odeme: baglanti koptu`. Sürecin ve iş
+//! parçacığının adı her satırda başkadır, modül adının önündeyse okunmaz.
+//!
+//! Her satıra bir kez, soldan sağa bakılır: süre satırın boyuyla doğru orantılıdır.
+
+use std::borrow::Cow;
+
+use crate::datetime;
+use crate::genel_log::GenelKayit;
+use crate::kayit::Seviye;
+use crate::satir_bicimi::seviye_oku;
+use crate::syslog::{ay_no, bastaki_seviye};
+
+/// Seviyeden önce ve modül adından önce en fazla bu kadar başlık alanına bakılır.
+const ALAN_SINIRI: usize = 6;
+
+/// Satır bu loglardan birinin kaydıysa kayıt.
+pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
+    match satir.as_bytes().first()? {
+        b'[' => php(satir)
+            .or_else(|| apache(satir))
+            .or_else(|| zamanla_baslayan(satir))
+            .or_else(|| seviyeyle_baslayan(satir)),
+        b'0'..=b'9' => zamanla_baslayan(satir),
+        _ => seviyeyle_baslayan(satir),
+    }
+}
+
+fn kayit<'a>(
+    zaman: Cow<'a, str>,
+    seviye: Seviye,
+    modul: Option<&'a str>,
+    metin: &'a str,
+) -> GenelKayit<'a> {
+    let metin = metin.trim();
+    GenelKayit {
+        zaman,
+        seviye,
+        mesaj: match modul {
+            None => Cow::Borrowed(metin),
+            Some(modul) if metin.is_empty() => Cow::Borrowed(modul),
+            Some(modul) => Cow::Owned([modul, ": ", metin].concat()),
+        },
+        hata_durumu: None,
+        taninmayan_seviye: false,
+    }
+}
+
+/// `2026-12-29 10:00:01,123 ... ERROR ...` ya da zamanı köşeli parantezde.
+fn zamanla_baslayan(satir: &str) -> Option<GenelKayit<'_>> {
+    let (zaman, kalan) = match satir.strip_prefix('[') {
+        None => zaman_oku(satir)?,
+        Some(geri) => {
+            let (zaman, kalan) = zaman_oku(geri)?;
+            // Celery: `[2026-12-29 10:00:01,123: ERROR/MainProcess] ...`
+            if let Some(geri) = kalan.strip_prefix(": ") {
+                let (alan, metin) = geri.split_once(']')?;
+                let seviye = seviye_adi(alan.split('/').next()?)?;
+                return Some(kayit(zaman, seviye, None, metin));
+            }
+            (zaman, kalan.strip_prefix(']')?)
+        }
+    };
+    let (seviye, onceki, kalan) = seviyeyi_bul(kalan)?;
+    let (modul, metin) = modulu_ayir(kalan);
+    Some(kayit(zaman, seviye, modul.or(onceki), metin))
+}
+
+/// `ERROR 2026-12-29 10:00:01,123 ...` ya da `[ERROR] [2026-12-29 10:00:01] ...`
+fn seviyeyle_baslayan(satir: &str) -> Option<GenelKayit<'_>> {
+    let (ad, kalan) = match satir.strip_prefix('[') {
+        Some(geri) => geri.split_once(']')?,
+        None => satir.split_at(satir.find(|harf: char| !harf.is_ascii_uppercase())?),
+    };
+    let seviye = seviye_adi(ad.trim())?;
+    let kalan = kalan.strip_prefix(':').unwrap_or(kalan);
+    let kalan = kalan.trim_start_matches([' ', '\t']);
+    let (zaman, kalan) = match kalan.strip_prefix('[') {
+        Some(geri) => {
+            let (zaman, kalan) = zaman_oku(geri)?;
+            (zaman, kalan.strip_prefix(']')?)
+        }
+        None => zaman_oku(kalan)?,
+    };
+    let (modul, metin) = modulu_ayir(kalan);
+    Some(kayit(zaman, seviye, modul, metin))
+}
+
+/// Seviye, ondan önce ayraçlar arasında yazan modül adı ve seviyeden sonrası.
+fn seviyeyi_bul(metin: &str) -> Option<(Seviye, Option<&str>, &str)> {
+    let mut modul = None;
+    let mut kalan = metin;
+    for sira in 0..ALAN_SINIRI {
+        let (geri, ayracli) = ayraci_atla(kalan);
+        if let Some(geri) = geri.strip_prefix('[') {
+            let (alan, geri) = geri.split_once(']')?;
+            if let Some(seviye) = seviye_adi(alan.trim()) {
+                return Some((seviye, modul, geri));
+            }
+            kalan = geri;
+            continue;
+        }
+        let son = geri.find([' ', '\t', '|']).unwrap_or(geri.len());
+        let (kelime, geri) = geri.split_at(son);
+        let ciplak = kelime.strip_suffix(':').unwrap_or(kelime);
+        // Kelime iki yanından da ayrılmış mı: ` - error - `, `| error |`
+        let ayrik = ayracli && (geri.is_empty() || ayraci_atla(geri).1);
+        let buyuk = ciplak.bytes().all(|bayt| bayt.is_ascii_uppercase());
+        // `error: ...` yalnızca zamanın hemen ardında seviyedir
+        let etiket = sira == 0 && ciplak.len() < kelime.len();
+        if (buyuk || ayrik || etiket)
+            && let Some(seviye) = seviye_adi(ciplak)
+        {
+            return Some((seviye, modul, geri));
+        }
+        if ayrik && modul_adi_mi(kelime) {
+            modul = Some(satirsiz(kelime));
+        } else if kelime.is_empty() || !kelime.bytes().all(|bayt| bayt.is_ascii_digit()) {
+            return None;
+        }
+        kalan = geri;
+    }
+    None
+}
+
+/// Baştaki boşluklar ve bir ayraç (`-`, `---`, `|`) atılmış metin; ayraç ya da sekme var mıydı?
+fn ayraci_atla(metin: &str) -> (&str, bool) {
+    let bosluksuz = metin.trim_start_matches([' ', '\t']);
+    let sekmeli = metin[..metin.len() - bosluksuz.len()].contains('\t');
+    let kalan = match bosluksuz.strip_prefix('|') {
+        Some(kalan) => Some(kalan),
+        None => {
+            let kalan = bosluksuz.trim_start_matches('-');
+            // Eksi işareti ya da bir kelimenin başı ayraç değildir
+            (kalan.len() < bosluksuz.len() && kalan.starts_with([' ', '\t'])).then_some(kalan)
+        }
+    };
+    match kalan {
+        Some(kalan) => (kalan.trim_start_matches([' ', '\t']), true),
+        None => (bosluksuz, sekmeli),
+    }
+}
+
+/// Seviyeden sonrası: kaydı yazan modülün adı ve metin. Modül adının önündeki süreç ve iş
+/// parçacığı atılır; ad yoksa metin olduğu gibi kalır.
+fn modulu_ayir(metin: &str) -> (Option<&str>, &str) {
+    let metin = metin.strip_prefix(':').unwrap_or(metin);
+    let metin = ayraci_atla(metin).0;
+    let mut kalan = metin;
+    let (mut alanli, mut spring) = (false, false);
+    for _ in 0..ALAN_SINIRI {
+        if let Some((alan, geri)) = kalan.strip_prefix('[').and_then(|g| g.split_once(']')) {
+            // Bir bileşenin adı (`[Server]`) değil, bir iş parçacığı: `[main]`, `[exec-7]`
+            let parcacik =
+                alan.trim() == "main" || alan.contains(|harf: char| harf.is_ascii_digit());
+            if !spring && !parcacik {
+                break;
+            }
+            kalan = ayraci_atla(geri).0;
+        } else {
+            // Spring Boot'un süreç numarası: `12 --- [uygulama] [main]`
+            let geri = kalan.trim_start_matches(|harf: char| harf.is_ascii_digit());
+            if geri.len() == kalan.len() || !geri.starts_with(" --- ") {
+                break;
+            }
+            spring = true;
+            kalan = ayraci_atla(geri).0;
+        }
+        alanli = true;
+    }
+    let (kelime, geri) = kalan.split_at(kalan.find([' ', '\t']).unwrap_or(kalan.len()));
+    let (ad, geri) = match kelime.strip_suffix(':') {
+        Some(ad) => (ad, geri),
+        None => {
+            let sonra = geri.trim_start_matches(' ');
+            match sonra.strip_prefix(": ") {
+                Some(geri) => (kelime, geri),
+                None if ayraci_atla(geri).1 => (kelime, ayraci_atla(geri).0),
+                // Tomcat: `[main] org.apache.catalina.startup.Catalina.start Server startup`
+                None if alanli && kelime.matches('.').count() > 1 => (kelime, geri),
+                None => return (None, metin),
+            }
+        }
+    };
+    if modul_adi_mi(ad) {
+        (Some(satirsiz(ad)), geri)
+    } else {
+        (None, metin)
+    }
+}
+
+fn modul_adi_mi(ad: &str) -> bool {
+    ad.len() <= 128
+        && ad.starts_with(|harf: char| harf.is_ascii_alphabetic() || harf == '_')
+        && ad
+            .bytes()
+            .all(|bayt| bayt.is_ascii_alphanumeric() || b"_.$/-:<>@".contains(&bayt))
+}
+
+/// `magaza.odeme:al:42` → `magaza.odeme:al` (loguru, zap): satır numarası her sürümde kayar.
+fn satirsiz(ad: &str) -> &str {
+    match ad.rsplit_once(':') {
+        Some((onu, no)) if !no.is_empty() && no.bytes().all(|bayt| bayt.is_ascii_digit()) => onu,
+        _ => ad,
+    }
+}
+
+/// Bir seviye adı. `seviye_oku`dan dardır: sayılar ve bir cümlenin başında da bulunabilen üç
+/// harflik başlar (`NOT`, `ALL`, `WAR`) burada seviye değildir.
+fn seviye_adi(ad: &str) -> Option<Seviye> {
+    const KISA: [&str; 10] = [
+        "ERR", "WRN", "INF", "DBG", "TRC", "VRB", "FTL", "CRT", "LOG", "DEB",
+    ];
+    if !(3..=11).contains(&ad.len()) || !ad.bytes().all(|bayt| bayt.is_ascii_alphabetic()) {
+        return None;
+    }
+    if ad.len() == 3 && !KISA.iter().any(|kisa| ad.eq_ignore_ascii_case(kisa)) {
+        return None;
+    }
+    // PostgreSQL'in ve loguru'nun olağan kayıtları
+    if ad.eq_ignore_ascii_case("log") || ad.eq_ignore_ascii_case("success") {
+        return Some(Seviye::Info);
+    }
+    seviye_oku(ad)
+}
+
+/// Metnin başındaki zaman, iç biçimde (`2026-12-29 10:00:01+03:00`), ve ondan sonrası. Saniyenin
+/// kesri okunmaz.
+fn zaman_oku(metin: &str) -> Option<(Cow<'_, str>, &str)> {
+    let baytlar = metin.as_bytes();
+    if !baytlar.first()?.is_ascii_digit() {
+        return None;
+    }
+    let (an, kalan) = if baytlar.get(2) == Some(&b'-') {
+        // Tomcat ve PHP: `29-Dec-2026 10:00:01`
+        let an = metin.get(..20)?;
+        let ay = ay_no(an.as_bytes().get(3..6)?)?;
+        if an.get(6..7)? != "-" || an.get(11..12)? != " " {
+            return None;
+        }
+        let an = format!(
+            "{}-{ay:02}-{} {}",
+            an.get(7..11)?,
+            an.get(..2)?,
+            an.get(12..)?
+        );
+        (Cow::Owned(an), metin.get(20..)?)
+    } else {
+        let an = metin.get(..19)?;
+        let an = match an.get(4..5)? {
+            "/" => Cow::Owned(an.replacen('/', "-", 2)),
+            _ => Cow::Borrowed(an),
+        };
+        (an, metin.get(19..)?)
+    };
+    if an.len() != 19 || !datetime::is_record_time(&an) {
+        return None;
+    }
+    let kalan = match kalan.strip_prefix(['.', ',']) {
+        Some(kesir) => {
+            let geri = kesir.trim_start_matches(|harf: char| harf.is_ascii_digit());
+            if geri.len() == kesir.len() {
+                return None;
+            }
+            geri
+        }
+        None => kalan,
+    };
+    let (dilim, kalan) = dilim_oku(kalan);
+    if !kalan.is_empty() && !kalan.starts_with([' ', '\t', ']', '[', ':', '|']) {
+        return None;
+    }
+    if dilim.is_empty() {
+        return Some((an, kalan));
+    }
+    let zaman = [&*an, dilim, if dilim.len() == 3 { "00" } else { "" }].concat();
+    datetime::is_record_time(&zaman).then_some((Cow::Owned(zaman), kalan))
+}
+
+/// Zamanın ardındaki saat dilimi: `Z`, `+03:00`, `+0300`, `+03`, ` UTC`; başka bir kısaltmanın
+/// (` CET`) farkı bilinmez, atlanır.
+fn dilim_oku(metin: &str) -> (&str, &str) {
+    if let Some(kalan) = metin.strip_prefix('Z') {
+        return ("Z", kalan);
+    }
+    let bosluksuz = metin.strip_prefix(' ').unwrap_or(metin);
+    if bosluksuz.starts_with(['+', '-']) {
+        let son = bosluksuz[1..]
+            .find(|harf: char| !harf.is_ascii_digit() && harf != ':')
+            .map_or(bosluksuz.len(), |yer| yer + 1);
+        // `10:00:01+03:00: ...`: sondaki iki nokta dilimin değil
+        let dilim = bosluksuz[..son].trim_end_matches(':');
+        if [3, 5, 6].contains(&dilim.len()) {
+            return (dilim, &bosluksuz[dilim.len()..]);
+        }
+        return ("", metin);
+    }
+    let son = bosluksuz
+        .find(|harf: char| !harf.is_ascii_uppercase())
+        .unwrap_or(bosluksuz.len());
+    let (ad, kalan) = bosluksuz.split_at(son);
+    match ad {
+        "UTC" | "GMT" => ("Z", kalan),
+        "CET" | "CEST" | "EET" | "EEST" | "TRT" | "MSK" | "WET" | "WEST" | "BST" | "IST"
+        | "JST" | "EST" | "EDT" | "CST" | "CDT" | "MST" | "MDT" | "PST" | "PDT" => ("", kalan),
+        _ => ("", metin),
+    }
+}
+
+/// PHP'nin hata logu ve PHP-FPM'inki. Saat dilimi adla yazılır (`Europe/Istanbul`): `UTC` dışında
+/// farkı bilinmez, zaman dilimi yazılmamış sayılır.
+fn php(satir: &str) -> Option<GenelKayit<'_>> {
+    let (zaman, metin) = satir.strip_prefix('[')?.split_once("] ")?;
+    if zaman.as_bytes().get(2) != Some(&b'-') {
+        return None;
+    }
+    let (an, dilim) = match zaman.get(20..)?.split_once(' ') {
+        Some((_, ad)) if ad != "UTC" => {
+            let ad_mi = |bayt: u8| bayt.is_ascii_alphanumeric() || b"/_+-:".contains(&bayt);
+            if ad.is_empty() || !ad.bytes().all(ad_mi) {
+                return None;
+            }
+            zaman_oku(&zaman[..zaman.len() - ad.len() - 1])?
+        }
+        _ => zaman_oku(zaman)?,
+    };
+    if !dilim.is_empty() {
+        return None;
+    }
+    let (seviye, metin) = php_mesaji(metin)?;
+    let bos = matches!(&metin, Cow::Borrowed(metin) if metin.is_empty());
+    (!bos).then_some(GenelKayit {
+        zaman: an,
+        seviye,
+        mesaj: metin,
+        hata_durumu: None,
+        taninmayan_seviye: false,
+    })
+}
+
+/// `PHP Warning:  ...`, `WARNING: ...` (FPM) ya da uygulamanın `error_log()` ile yazdığı.
+fn php_mesaji(metin: &str) -> Option<(Seviye, Cow<'_, str>)> {
+    if let Some(geri) = metin.strip_prefix("PHP ") {
+        // `PHP Stack trace:` ve `PHP   1. {main}()` bir önceki hatanın devamıdır
+        let (tur, geri) = geri.split_once(": ")?;
+        let seviye = php_hatasi(tur)?;
+        return Some((seviye, Cow::Owned([tur, ": ", geri.trim()].concat())));
+    }
+    if let Some((ad, geri)) = metin.split_once(": ")
+        && ad.bytes().all(|bayt| bayt.is_ascii_uppercase())
+        && let Some(seviye) = seviye_adi(ad)
+    {
+        return Some((seviye, Cow::Borrowed(geri.trim())));
+    }
+    let seviye = bastaki_seviye(metin).unwrap_or(Seviye::Info);
+    Some((seviye, Cow::Borrowed(metin.trim())))
+}
+
+/// PHP'nin hata türü. İşi durduranlar CRITICAL'dır.
+fn php_hatasi(tur: &str) -> Option<Seviye> {
+    Some(match tur {
+        "Fatal error" | "Parse error" => Seviye::Critical,
+        "Recoverable fatal error" => Seviye::Error,
+        "Warning" => Seviye::Warning,
+        "Notice" | "Deprecated" | "Strict Standards" => Seviye::Notice,
+        _ => return None,
+    })
+}
+
+/// Apache'nin hata logu: `[Tue Dec 29 10:00:01.123456 2026] [core:error] [pid 12:tid 13] [client
+/// 203.0.113.7:4] mesaj, referer: ...`. Sürecin, istemcinin ve `referer`in bilgileri okunmaz.
+fn apache(satir: &str) -> Option<GenelKayit<'_>> {
+    let (zaman, kalan) = satir.strip_prefix('[')?.split_once("] [")?;
+    // Gün adı, ay, gün (tek basamaklıysa önünde boşluk), saat, yıl
+    let mut alanlar = zaman.split_ascii_whitespace().skip(1);
+    let ay = ay_no(alanlar.next()?.as_bytes())?;
+    let (gun, saat, yil) = (alanlar.next()?, alanlar.next()?, alanlar.next()?);
+    if alanlar.next().is_some() {
+        return None;
+    }
+    let saat = saat.split('.').next()?;
+    let zaman = format!("{yil}-{ay:02}-{gun:0>2} {saat}");
+    if zaman.len() != 19 || !datetime::is_record_time(&zaman) {
+        return None;
+    }
+    let (seviye, mut metin) = kalan.split_once("] ")?;
+    // Sürüm 2.4'te modülün adıyla: `core:error`, `trace1` … `trace8`
+    let seviye = seviye.rsplit(':').next()?;
+    let seviye = seviye_adi(seviye.trim_end_matches(|harf: char| harf.is_ascii_digit()))?;
+    while let Some(geri) = metin
+        .strip_prefix("[pid ")
+        .or_else(|| metin.strip_prefix("[client "))
+        .or_else(|| metin.strip_prefix("[remote "))
+    {
+        metin = geri.split_once("] ")?.1;
+    }
+    let metin = metin
+        .rsplit_once(", referer: ")
+        .map_or(metin, |(metin, _)| metin)
+        .trim();
+    // mod_php: hatanın türü Apache'nin seviyesinden kesindir. Yığın izinin satırları kayıt değildir
+    let (seviye, mesaj) = match metin.strip_prefix("PHP ") {
+        Some(_) => php_mesaji(metin)?,
+        None => (seviye, Cow::Borrowed(metin)),
+    };
+    Some(GenelKayit {
+        zaman: Cow::Owned(zaman),
+        seviye,
+        mesaj,
+        hata_durumu: None,
+        taninmayan_seviye: false,
+    })
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    fn oku(satir: &str) -> Option<(String, Seviye, String)> {
+        ayristir(satir).map(|kayit| {
+            assert!(datetime::is_record_time(&kayit.zaman), "{}", kayit.zaman);
+            (
+                kayit.zaman.into_owned(),
+                kayit.seviye,
+                kayit.mesaj.into_owned(),
+            )
+        })
+    }
+
+    fn denetle(durumlar: &[(&str, &str, Seviye, &str)]) {
+        for &(satir, zaman, seviye, mesaj) in durumlar {
+            assert_eq!(
+                oku(satir),
+                Some((zaman.to_owned(), seviye, mesaj.to_owned())),
+                "{satir}"
+            );
+        }
+    }
+
+    #[test]
+    fn java_loglari() {
+        denetle(&[
+            (
+                "2026-12-29 10:00:01,123 ERROR [main] com.magaza.Odeme - baglanti koptu",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "com.magaza.Odeme: baglanti koptu",
+            ),
+            (
+                "2026-12-29 10:00:01.123 [http-nio-8080-exec-7] WARN  c.m.Odeme - yavas: 12 sn",
+                "2026-12-29 10:00:01",
+                Seviye::Warning,
+                "c.m.Odeme: yavas: 12 sn",
+            ),
+            (
+                "2026-12-29T10:00:01.123+03:00 ERROR 12345 --- [magaza] [nio-8080-exec-1] c.m.Odeme  : baglanti koptu",
+                "2026-12-29T10:00:01+03:00",
+                Seviye::Error,
+                "c.m.Odeme: baglanti koptu",
+            ),
+            (
+                "2026-12-29 10:00:01.123  INFO 12345 --- [           main] c.m.Uygulama    : Started",
+                "2026-12-29 10:00:01",
+                Seviye::Info,
+                "c.m.Uygulama: Started",
+            ),
+            (
+                "29-Dec-2026 10:00:01.123 SEVERE [main] org.apache.catalina.startup.Catalina.start Sunucu durdu",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "org.apache.catalina.startup.Catalina.start: Sunucu durdu",
+            ),
+            (
+                "[2026-12-29T10:00:01,123][WARN ][o.e.c.Kume] [dugum-1] disk doluyor",
+                "2026-12-29T10:00:01",
+                Seviye::Warning,
+                "[o.e.c.Kume] [dugum-1] disk doluyor",
+            ),
+            (
+                "INFO  [2026-12-29 10:00:01,123] com.magaza.Odeme: hazir",
+                "2026-12-29 10:00:01",
+                Seviye::Info,
+                "com.magaza.Odeme: hazir",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn python_loglari() {
+        denetle(&[
+            (
+                "2026-12-29 10:00:01,123 - magaza.odeme - ERROR - baglanti koptu",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "magaza.odeme: baglanti koptu",
+            ),
+            (
+                "[2026-12-29 10:00:01,123] ERROR in app: Exception on /siparis [GET]",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "in app: Exception on /siparis [GET]",
+            ),
+            (
+                "[2026-12-29 10:00:01 +0300] [1234] [CRITICAL] WORKER TIMEOUT (pid:1240)",
+                "2026-12-29 10:00:01+0300",
+                Seviye::Critical,
+                "WORKER TIMEOUT (pid:1240)",
+            ),
+            (
+                "[2026-12-29 10:00:01,123: ERROR/ForkPoolWorker-1] Task magaza.al raised",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "Task magaza.al raised",
+            ),
+            (
+                "2026-12-29 10:00:01.123 | SUCCESS  | magaza.odeme:al:42 - tamam",
+                "2026-12-29 10:00:01",
+                Seviye::Info,
+                "magaza.odeme:al: tamam",
+            ),
+            (
+                "ERROR 2026-12-29 10:00:01,123 views 12 34 patladi",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "views 12 34 patladi",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn oteki_programlar() {
+        denetle(&[
+            // zap, slog, winston, Serilog
+            (
+                "2026-12-29T10:00:01.123+0300\terror\todeme/al.go:42\tbaglanti koptu",
+                "2026-12-29T10:00:01+0300",
+                Seviye::Error,
+                "odeme/al.go: baglanti koptu",
+            ),
+            (
+                "2026/12/29 10:00:01 WARN yavas sure=3",
+                "2026-12-29 10:00:01",
+                Seviye::Warning,
+                "yavas sure=3",
+            ),
+            (
+                "2026-12-29T10:00:01.123Z error: baglanti koptu",
+                "2026-12-29T10:00:01Z",
+                Seviye::Error,
+                "baglanti koptu",
+            ),
+            (
+                "2026-12-29 10:00:01.123 +03:00 [ERR] baglanti koptu",
+                "2026-12-29 10:00:01+03:00",
+                Seviye::Error,
+                "baglanti koptu",
+            ),
+            // PostgreSQL, MySQL, Supervisor
+            (
+                "2026-12-29 10:00:01.123 +03 [812] ERROR:  relation \"a\" does not exist",
+                "2026-12-29 10:00:01+0300",
+                Seviye::Error,
+                "relation \"a\" does not exist",
+            ),
+            (
+                "2026-12-29 10:00:01.123 CET [812] LOG:  checkpoint complete",
+                "2026-12-29 10:00:01",
+                Seviye::Info,
+                "checkpoint complete",
+            ),
+            (
+                "2026-12-29T10:00:01.123456Z 0 [Warning] [MY-010068] [Server] CA kendi imzali",
+                "2026-12-29T10:00:01Z",
+                Seviye::Warning,
+                "[MY-010068] [Server] CA kendi imzali",
+            ),
+            (
+                "2026-12-29 10:00:01,123 INFO spawned: 'kuyruk' with pid 12",
+                "2026-12-29 10:00:01",
+                Seviye::Info,
+                "spawned: 'kuyruk' with pid 12",
+            ),
+            (
+                "2026-12-29 10:00:01 ERROR",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn php_hata_logu() {
+        denetle(&[
+            (
+                "[29-Dec-2026 10:00:01 UTC] PHP Fatal error:  Uncaught PDOException: yok in /srv/a.php:3",
+                "2026-12-29 10:00:01Z",
+                Seviye::Critical,
+                "Fatal error: Uncaught PDOException: yok in /srv/a.php:3",
+            ),
+            (
+                "[29-Dec-2026 10:00:01 Europe/Istanbul] PHP Warning:  Undefined variable $a in /srv/a.php on line 3",
+                "2026-12-29 10:00:01",
+                Seviye::Warning,
+                "Warning: Undefined variable $a in /srv/a.php on line 3",
+            ),
+            (
+                "[29-Dec-2026 10:00:01] WARNING: [pool www] child 12 exited on signal 11",
+                "2026-12-29 10:00:01",
+                Seviye::Warning,
+                "[pool www] child 12 exited on signal 11",
+            ),
+            (
+                "[29-Dec-2026 10:00:01.123456] NOTICE: ready to handle connections",
+                "2026-12-29 10:00:01",
+                Seviye::Notice,
+                "ready to handle connections",
+            ),
+            (
+                "[29-Dec-2026 10:00:01 UTC] odeme basladi: 5",
+                "2026-12-29 10:00:01Z",
+                Seviye::Info,
+                "odeme basladi: 5",
+            ),
+        ]);
+        for satir in [
+            "[29-Dec-2026 10:00:01 UTC] PHP Stack trace:",
+            "[29-Dec-2026 10:00:01 UTC] PHP   1. {main}() /srv/a.php:0",
+            "[29-Dec-2026 10:00:01 UTC] ",
+            "[31-Feb-2026 10:00:01 UTC] PHP Warning:  a",
+            "[29-Dec-2026 10:00:01 iki kelime] PHP Warning:  a",
+            "[29-Dec-2026] PHP Warning:  a",
+        ] {
+            assert_eq!(oku(satir), None, "{satir}");
+        }
+    }
+
+    #[test]
+    fn apache_hata_logu() {
+        denetle(&[
+            (
+                "[Tue Dec 29 10:00:01.123456 2026] [core:error] [pid 12:tid 13] [client 203.0.113.7:4] AH00037: a, referer: https://x.test/?t=1",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "AH00037: a",
+            ),
+            (
+                "[Tue Dec  1 10:00:01 2026] [warn] eski surum",
+                "2026-12-01 10:00:01",
+                Seviye::Warning,
+                "eski surum",
+            ),
+            (
+                "[Tue Dec 29 10:00:01.123456 2026] [php:error] [pid 12] PHP Fatal error:  Uncaught a",
+                "2026-12-29 10:00:01",
+                Seviye::Critical,
+                "Fatal error: Uncaught a",
+            ),
+            (
+                "[Tue Dec 29 10:00:01 2026] [ssl:trace3] [pid 12] a",
+                "2026-12-29 10:00:01",
+                Seviye::Debug,
+                "a",
+            ),
+        ]);
+        for satir in [
+            "[Tue Dec 32 10:00:01 2026] [core:error] a",
+            "[Tue Dec 29 10:00:01 2026] [core:kirmizi] a",
+            "[Tue Dec 29 10:00:01 2026] [php:error] [pid 12] PHP Stack trace:",
+        ] {
+            assert_eq!(oku(satir), None, "{satir}");
+        }
+    }
+
+    /// Zamanla başlayan cümleler, yığın izleri ve seviyesi yazmayan satırlar kayıt değildir.
+    #[test]
+    fn baslik_olmayan_satirlar() {
+        for satir in [
+            "",
+            "[",
+            "2026",
+            "2026-12-29 10:00:01",
+            "2026-12-29 10:00:01 Yedek alindi, ERROR yok",
+            "2026-12-29 10:00:01 baglanti error verdi",
+            "2026-12-29 10:00:01 ALL TESTS PASSED",
+            "2026-12-29 10:00:01 WAR yuklendi",
+            "2026-12-29 10:00:01 500 kayit",
+            "2026-12-29 10:00:01 [812] DETAIL:  Key (id)=(5)",
+            "2026-02-30 10:00:01 ERROR a",
+            "2026-12-29 10:00:01x ERROR a",
+            "2026-12-29 10:00:01. ERROR a",
+            "2026-12-29 10:00:01+99:00 ERROR a",
+            "2026-12-29 10:00:0ş ERROR a",
+            "10:00:01.123 [main] ERROR com.magaza.Odeme - a",
+            "\tat com.magaza.Odeme.al(Odeme.java:42)",
+            "Traceback (most recent call last):",
+            "ERROR baglanti koptu",
+            "ERROR",
+            "[ERROR] baglanti koptu",
+            "[ERROR",
+        ] {
+            assert_eq!(oku(satir), None, "{satir}");
+        }
+    }
+
+    /// Yarım kalmış, bozulmuş ya da ASCII olmayan harflerle karışmış hiçbir satır çökertmez.
+    #[test]
+    fn her_baytta_bozulabilir() {
+        for satir in [
+            "2026-12-29T10:00:01.123+03:00 ERROR 12345 --- [main] c.m.Odeme : baglanti koptu",
+            "[2026-12-29 10:00:01,123: ERROR/MainProcess] a",
+            "2026-12-29 10:00:01.123 | ERROR | magaza.odeme:al:42 - a",
+            "29-Dec-2026 10:00:01.123 SEVERE [main] org.apache.catalina.X.y a",
+            "[29-Dec-2026 10:00:01 UTC] PHP Fatal error:  Uncaught a",
+            "[Tue Dec 29 10:00:01.123456 2026] [core:error] [pid 12] [client 1] a, referer: b",
+            "ERROR [2026-12-29 10:00:01 +0300] a.b: c",
+        ] {
+            for yer in 0..=satir.len() {
+                oku(&satir[..yer]);
+                for ek in ["ş", "]", "[", " ", "-", ":", "|", "\t", "9", "\u{1f600}"] {
+                    oku(&[&satir[..yer], ek, &satir[yer..]].concat());
+                    if yer < satir.len() {
+                        oku(&[&satir[..yer], ek, &satir[yer + 1..]].concat());
+                    }
+                }
+            }
+        }
+    }
+}

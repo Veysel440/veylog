@@ -885,8 +885,9 @@ Options:
                           the application's classes are numbered. Cannot be used with
                           --memory, --watch or --tui.
 
-Log format (default: Laravel's; without a Laravel record, nginx's, Apache's, syslog and
-JSON with a time and a message. Monolog's JSON lines are always read):
+Log format (default: Laravel's; without a Laravel record, nginx's, Apache's, PHP's, syslog,
+JSON with a time and a message, and text lines with a time and a level, such as those of
+Java and Python. Monolog's JSON lines are always read):
       --pattern <pattern> Format of a line that starts a record: a Monolog format string
                           (\"[%datetime%] %level_name%: %message% %context%\") or a regular
                           expression with named groups: (?P<time>...) and (?P<message>...)
@@ -1024,8 +1025,9 @@ Seçenekler:
                           uygulamanın sınıfları numarayla yazılır. --hafiza, --izle ve
                           --arayuz ile kullanılamaz.
 
-Log biçimi (verilmezse Laravel'inki; Laravel kaydı yoksa nginx, Apache, syslog, zamanı
-ve mesajı olan JSON. Monolog'un JSON satırları her zaman okunur):
+Log biçimi (verilmezse Laravel'inki; Laravel kaydı yoksa nginx, Apache, PHP, syslog,
+zamanı ve mesajı olan JSON, zamanı ve seviyesi olan metin satırları: Java, Python gibi.
+Monolog'un JSON satırları her zaman okunur):
       --desen <desen>     Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi
                           (\"[%datetime%] %level_name%: %message% %context%\") ya da
                           adlandırılmış gruplu bir düzenli ifade: (?P<zaman>...) ve
