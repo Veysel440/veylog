@@ -12,6 +12,11 @@ grows with the number of records.
 
 ### Added
 
+- The logs of containers are read as the logs inside them: Docker's `json-file`, Kubernetes and Podman (CRI),
+  `docker logs -t`, `docker compose logs` and `kubectl logs --prefix`. Lines that the runtime has split are put
+  together again. Where a program writes a level but no time, as Python, .NET and Node.js do by default, the time
+  of the container's log is used. With `--pattern` the lines are left as they are: the pattern describes them.
+- UTF-16 files (PowerShell's `>`) and colored logs are read. Before, a UTF-16 file only got a warning.
 - Logs that only write a time of day are read without any option: Logback's default and Serilog's console.
   Their dates are counted back from when the file was last changed, and a note on standard error says so. The
   log is read once more for this; other logs are not. From a pipe such a log is first copied to a temporary
@@ -257,9 +262,9 @@ Prepared but not published: the latest release is 0.3.0.
   review record once accepted, under the same rules as the baselines of the datasets. Before, it
   could not be accepted at all. The measured numbers are the same.
 
-- A file in which no record is found and which is compressed (gzip, zstd, bzip2, xz, zip) or
-  written in UTF-16 now gets a warning that says so and what to do, instead of the advice to
-  describe its format with `--pattern`. The report and the exit code do not change.
+- A file in which no record is found and which is compressed in a way veylog cannot read (7z, rar) now gets a
+  warning that says so and what to do, instead of the advice to describe its format with `--pattern`. The
+  report and the exit code do not change.
 - `--html`, `--json`, `--markdown` and `--md` are still unknown options, but the error now
   suggests `--format html` and so on.
 

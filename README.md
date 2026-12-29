@@ -139,6 +139,8 @@ in Turkish; the report around them is in English.
   lines and invalid UTF-8. The logs of nginx, Apache, PHP and PHP-FPM, syslog, and the text and JSON
   logs of Java, Python and other programs are read without any option; a different format can be given with `--pattern` and
   `--time-format`.
+- **Container logs.** The files of Docker, Kubernetes and Podman and the output of `docker compose logs` are
+  read as the logs inside them, also while watching. UTF-16 files written by PowerShell are read too.
 - **Compressed logs.** `.gz`, `.xz`, `.zst`, `.bz2`, `.lz4`, `.zip` and `.tar` files are read without
   extracting them to the disk, and without a library. Each file in a `.zip` or a `.tar.gz` counts as a log of
   its own; plain and compressed files can be mixed.
@@ -308,6 +310,10 @@ veylog --safe --format html storage/logs/laravel.log > report.html
 
 # Which errors were never seen before? The file remembers them between runs
 veylog --memory veylog-memory.json storage/logs/laravel.log
+
+# The log of a container, from its file or from Docker
+sudo sh -c 'veylog /var/lib/docker/containers/*/*-json.log'
+docker compose logs --no-color app | veylog -
 
 # Compressed logs (.gz, .xz, .zst, .bz2, .lz4) and archives of logs (.zip, .tar.gz...) are read as they are
 veylog storage/logs/laravel-2026-10-24.log.gz
@@ -983,6 +989,7 @@ src/
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
 ├── genel_log.rs     lines Laravel does not write: access logs, the nginx error log, other JSON logs
 ├── metin_logu.rs    text lines with a time and a level: PHP, Apache's error log, Java, Python
+├── zarf.rs          what others write around each line: Docker, Kubernetes, compose, UTF-16, colors
 ├── logfmt.rs        key=value lines
 ├── saatli.rs        logs with a time of day only; their dates, from the date of the file
 ├── yigin_izi.rs     stack traces of Java, Python and .NET: the class and the place in the application

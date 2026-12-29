@@ -70,10 +70,31 @@ gider: başlık, devam ya da yetim.
   - gzip, xz, bzip2, zstd ve lz4 borudan da tanınır (`curl ... | veylog -`). Borudan gelen bir tar'ın içindeki
     loglar arşivdeki sırayla art arda, tek bir log gibi okunur. Boru bir kez okunabildiği için `--son` ve `--ani-artis`
     düz bir borudaki gibi açılmış logu geçici bir dosyaya kopyalar. zip'in dizini sonunda olduğu için borudan okunamaz.
+- **Zarflar** (`src/zarf.rs`): başka bir programın her satırın çevresine yazdıkları okunmadan önce soyulur.
+  İçindeki log kendi dosyasındaymış gibi okunur, raporu aynıdır.
+
+  | Zarf | Satır |
+  |---|---|
+  | Docker'ın `json-file`'ı | `{"log":"...\n","stream":"stderr","time":"..."}` |
+  | Kubernetes'in düğümdeki logları, Podman (CRI) | `2026-12-29T10:00:01.123456789Z stderr F ...` |
+  | `docker logs -t`, `kubectl logs --timestamps` | `2026-12-29T10:00:01.123456789Z ...`, ardında kendi zamanı ya da JSON |
+  | `docker compose logs`, `kubectl logs --prefix` | `app-1  \| ...`, `[pod/web-5d/app] ...` |
+  | UTF-16 (PowerShell'in `>`'ı) | ilk iki baytı `ff fe` ya da `fe ff` |
+  | Terminal renkleri | `ESC[31mERROR ESC[0m` |
+
+  - Zarf olup olmadığına bir kez, ilk 512 bayta bakılarak karar verilir. Zarfsız bir log buradan geçmez,
+    hızı değişmez. Zarflar iç içe olabilir (üç kat).
+  - Docker ve Kubernetes uzun satırları böler (16 KB). Parçalar birleştirilir; `stdout` ile `stderr`in
+    parçaları karışmaz.
+  - Python, .NET ve Node varsayılan olarak zaman yazmaz (`ERROR:root:...`, `fail: Magaza[0]`, `Error: ...`).
+    Satır yalnızca bu yüzden okunamıyorsa zarfın zamanı kullanılır. Program kendi zamanını yazıyorsa
+    kullanılmaz: orada `Error: ...` bir önceki kaydın devamıdır.
+  - Örnekler için geri dönülünce log baştan soyulmaz: her 1 MB'ta bir soyulmuş ve ham konum birlikte saklanır.
+  - `--desen` verilmişse yalnızca UTF-16 çözülür: desen satırın dosyadaki haline göre yazılmıştır.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
   `--zaman-bicimi` ile tanıtılır ([log biçimleri](#log-biçimleri)). Satırlardan hiçbiri bir
-  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (7z, rar) ya da UTF-16 ile
-  yazılmışsa (ilk baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
+  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (7z, rar; ilk
+  baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
 - Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın mesajıdır
   ([PHP istisna metni](#php-istisna-metni)).
 - Laravel bağlamı mesajın arkasına JSON olarak yazar: `Mesaj {"bağlam":"..."}`. Bağlam ` {"`

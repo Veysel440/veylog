@@ -60,6 +60,14 @@ trigger_error("eski kullanim", E_USER_DEPRECATED);
 error_log("uygulamanin yazdigi");
 (new Odeme)->al(5);
 """
+KAPSAYICI = r"""
+package main
+import ("io"; "os")
+func main() {
+    dosya, _ := os.Open(os.Args[1])
+    io.Copy(os.Stdout, dosya)
+}
+"""
 GO = r"""
 package main
 import ("errors"; "log/slog"; "os")
@@ -441,6 +449,87 @@ class Denetim:
         rapor = self.rapor(log)
         iste(satir > 3 and rapor["records"] == satir, f"{rapor['records']} / {satir} kayıt")
 
+    def kapsayicilar(self):
+        """A log is the same log after a container has written it. The image is built here from one
+        static program that prints a file; nothing is pulled."""
+        klasor = self.yol("kap")
+        self.yaz("kap/yaz.go", KAPSAYICI)
+        satirlar = []
+        for no in range(400):
+            uzun = "s" * 60_000 if no % 100 == 7 else "kısa"
+            satirlar.append(f'[2026-12-29 10:{no // 60:02}:{no % 60:02}] production.ERROR: Sipariş {no} "a\\b" {uzun}')
+            satirlar += ["[stacktrace]", "#0 /srv/app/Odeme.php(42): al()", ""]
+        laravel = self.yaz("kap/laravel.log", "\n".join(satirlar) + "\n")
+        betik = self.yaz("kap/varsayilan.py", PYTHON.replace("filename=sys.argv[1], ", "").replace(
+            ", format=sys.argv[2]", ""))
+        # Docker splits long lines by bytes: a letter of two bytes on the border is lost, and only it
+        harfli = self.yaz("kap/harfli.log", "[2026-12-29 10:00:00] production.ERROR: " + "ş" * 30_000 + "\n")
+        python = self.yaz("kap/python.log", self.calistir("python3", betik).stderr)
+        self.calistir("go", "build", "-o", "yaz", "yaz.go", cwd=klasor,
+                      env={**os.environ, "CGO_ENABLED": "0", "GOFLAGS": "-mod=mod"})
+        self.yaz("kap/Dockerfile", "FROM scratch\nCOPY yaz laravel.log python.log harfli.log /\n")
+        self.yaz("kap/compose.yaml", "services:\n" + "".join(
+            f'  {ad}:\n    image: veylog-deneme\n    command: ["/yaz", "/{ad}.log"]\n'
+            for ad in ("laravel", "python")))
+        for arac in ("docker", "podman"):
+            self.calistir(arac, "build", "-t", "veylog-deneme", klasor)
+
+        beklenen = self.rapor(laravel)
+        iste(beklenen["records"] == 400, f"{beklenen['records']} kayıt")
+
+        def ayni(yol, alanlar=("records", "levels", "time_range", "patterns", "orphan_lines")):
+            for sonuc in (self.rapor(yol), self.rapor("-", girdi=yol)):
+                for alan in alanlar:
+                    iste(sonuc[alan] == beklenen[alan], f"{os.path.basename(yol)}: {alan}")
+
+        for ad in ("laravel", "python"):
+            self.calistir("docker", "run", "--name", f"veylog-{ad}", "veylog-deneme", "/yaz", f"/{ad}.log")
+            yer = self.calistir("docker", "inspect", "-f", "{{.LogPath}}", f"veylog-{ad}").stdout.strip()
+            json_log, cri_log = self.yol(f"docker-{ad}.log"), self.yol(f"podman-{ad}.log")
+            self.calistir("sudo", "sh", "-c", f"cat {yer} > {json_log}")
+            self.calistir("podman", "run", "--log-driver", "k8s-file", "--log-opt", f"path={cri_log}",
+                          "veylog-deneme", "/yaz", f"/{ad}.log")
+            if ad == "laravel":
+                ayni(json_log)
+                ayni(cri_log)
+            else:
+                # Python's default layout has no time; the container's log has
+                for log in (json_log, cri_log):
+                    self.magaza(log, "magaza.odeme: ", "ValueError", "varsayilan.py")
+        self.calistir("docker", "run", "--name", "veylog-harfli", "veylog-deneme", "/yaz", "/harfli.log")
+        yer = self.calistir("docker", "inspect", "-f", "{{.LogPath}}", "veylog-harfli").stdout.strip()
+        ham = self.calistir("sudo", "cat", yer).stdout
+        metin = "".join(json.loads(s)["log"] for s in ham.splitlines())
+        with open(harfli, encoding="utf-8") as dosya:
+            asil = dosya.read()
+        bozuk = metin.count("\ufffd")
+        iste(metin.count("ş") + bozuk // 2 == asil.count("ş"), f"{bozuk} bozuk harf")
+        sonuc, tam = self.rapor(self.yaz("docker-harfli.log", ham)), self.rapor(harfli)
+        iste(sonuc["records"] == 1 and sonuc["orphan_lines"] == 0, "harfli: kayıtlar")
+        iste((sonuc["patterns"] == tam["patterns"]) == (bozuk == 0), f"harfli: {bozuk} bozuk harf")
+        cri_log = self.yol("podman-harfli.log")
+        self.calistir("podman", "run", "--log-driver", "k8s-file", "--log-opt", f"path={cri_log}",
+                      "veylog-deneme", "/yaz", "/harfli.log")
+        iste(self.rapor(cri_log)["patterns"] == tam["patterns"], "harfli: podman")
+        print(f"  docker: 60 KB'lık satırda {bozuk} bozuk harf")
+        # Docker writes the time again in the middle of a line it has split
+        ayni(self.yaz("docker-zamanli.log",
+                      self.calistir("docker", "logs", "-t", "veylog-laravel").stdout),
+             ("records", "levels", "time_range", "orphan_lines"))
+        compose = lambda *komut: self.calistir("docker", "compose", *komut, cwd=klasor).stdout
+        compose("up", "-d")
+        self.calistir("docker", "wait", "kap-laravel-1", "kap-python-1")
+        metin = compose("logs", "laravel")
+        iste(metin.startswith("laravel-1  | "), "docker compose'un öneki")
+        ayni(self.yaz("compose.log", metin))
+        utf16 = self.yol("utf16.log")
+        self.calistir("pwsh", "-NoProfile", "-Command",
+                      f"Get-Content {self.yol('compose.log')} | Out-File -Encoding unicode {utf16}")
+        with open(utf16, "rb") as dosya:
+            iste(dosya.read(2) == b"\xff\xfe", "UTF-16 değil")
+        ayni(utf16)
+        compose("down")
+
     def cloud_init(self):
         log = self.yol("cloud-init.log")
         self.calistir("sudo", "sh", "-c", f"cat /var/log/cloud-init.log > {log}")
@@ -553,7 +642,7 @@ class Denetim:
         """(name, reason or None) of each check."""
         for ad in ("java_util_logging", "python_logging", "php_hata_logu", "go_slog", "go_panik",
                    "ruby_logger", "ruby_istisnasi", "node_hatalari", "dotnet_konsolu", "nginx", "apache", "postgresql", "mysql", "syslog",
-                   "docker_gunlugu", "cloud_init", "sikistirma", "zip_dosyalari",
+                   "docker_gunlugu", "kapsayicilar", "cloud_init", "sikistirma", "zip_dosyalari",
                    "tar_dosyalari"):
             try:
                 getattr(self, ad)()

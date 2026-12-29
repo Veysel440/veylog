@@ -208,7 +208,7 @@ fn klasordeki_dosyalar_acilir() {
         }
         // `ad.secenekler.xz`
         let duz = std::fs::read(yol.with_extension("").with_extension("")).unwrap();
-        let mut akis = Akis::ac(File::open(&yol).unwrap()).unwrap();
+        let mut akis = Akis::ac(File::open(&yol).unwrap(), false).unwrap();
         assert!(matches!(akis, Akis::Sikisik(..)), "{}", yol.display());
         let mut acik = Vec::with_capacity(duz.len());
         if let Err(hata) = akis.read_to_end(&mut acik) {

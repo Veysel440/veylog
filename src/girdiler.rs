@@ -218,14 +218,14 @@ impl Girdi {
     pub fn ac(&self) -> io::Result<Akis> {
         let dosya = match &self.kaynak {
             Kaynak::Dosya(yol) => dosyayi_ac(yol)?,
-            Kaynak::Uye(yol, uye) => return uye.ac(|| dosyayi_ac(yol)),
+            Kaynak::Uye(yol, uye) => return uye.ac(|| dosyayi_ac(yol), self.bicim.desenli()),
             Kaynak::Kopya(gecici) => {
                 let mut dosya = gecici.dosya().try_clone()?;
                 dosya.seek(SeekFrom::Start(0))?;
                 dosya
             }
         };
-        Akis::ac(dosya)
+        Akis::ac(dosya, self.bicim.desenli())
     }
 }
 

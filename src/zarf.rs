@@ -1,0 +1,1041 @@
+//! Başka bir programın her satırın çevresine yazdıkları: kapsayıcıların logları, renk kodları ve
+//! UTF-16. Asıl satırlar buradan geçince okuyucular onları kendi dosyalarındaymış gibi görür.
+//!
+//! ```text
+//! {"log":"[2026-12-29 10:00:01] production.ERROR: ...\n","stream":"stderr","time":"..."}   Docker
+//! 2026-12-29T10:00:01.123456789Z stderr F [2026-12-29 10:00:01] production.ERROR: ...       Kubernetes
+//! app-1  | [2026-12-29 10:00:01] production.ERROR: ...                                      docker compose logs
+//! [pod/web-5d/app] [2026-12-29 10:00:01] production.ERROR: ...                              kubectl logs --prefix
+//! 2026-12-29T10:00:01.123456789Z [2026-12-29 10:00:01] production.ERROR: ...                docker logs -t
+//! ```
+//!
+//! **Ne zaman.** Bir kez, girdinin başına bakılarak karar verilir (`bul`); sonrasında zarfı olmayan
+//! bir satır olduğu gibi geçer. Zarfı olmayan bir girdi buradan hiç geçmez, hızı değişmez. Zarflar
+//! iç içe olabilir: PowerShell'in `docker compose logs > a.log`'u UTF-16'dır.
+//!
+//! **Bölünen satırlar.** Docker 16 KB'tan uzun satırları böler: son parça dışında `log` `\n` ile
+//! bitmez, Kubernetes'te parçanın işareti `P`'dir. Parçalar birleştirilir; iki akışın (`stdout`,
+//! `stderr`) parçaları karışmaz.
+//!
+//! **Zamanı yazmayan satırlar.** Python'un, .NET'in ve Node'un varsayılan çıktısında zaman yoktur
+//! (`ERROR:root:...`, `fail: Magaza[0]`, `Error: ...`), ama Docker ve Kubernetes onu her satıra
+//! yazar. Satır yalnızca bu yüzden okunamıyorsa zarfın zamanı önüne eklenir. Program kendi zamanını
+//! yazıyorsa eklenmez: orada `Error: ...` bir önceki kaydın devamıdır (`Soyucu::zamanli`).
+//!
+//! **Geriye gitmek.** Örnekler için log yeniden okunur; konumlar soyulmuş metindedir. Her
+//! `DURAK_ARALIGI` baytta bir, soyulmuş ve ham konumun ikisi birden saklanır (`Durak`): geri gitmek
+//! en fazla o kadar metni yeniden soymaktır. 100 GB'lık bir logda duraklar iki buçuk MB tutar.
+
+use std::borrow::Cow;
+use std::io::{self, BufRead, Read, Seek, SeekFrom};
+
+use crate::acici::{Okunan, bas_oku};
+use crate::datetime;
+use crate::json_okuyucu::metni_coz;
+use crate::metin_logu;
+use crate::okuyucu::SATIR_SINIRI;
+
+/// Karar için girdinin en fazla bu kadar baytına bakılır.
+pub const BAS: usize = 512;
+/// İç içe en fazla bu kadar zarf açılır.
+const EN_COK_KAT: usize = 3;
+const DURAK_ARALIGI: u64 = if cfg!(test) { 1 << 14 } else { 1 << 20 };
+
+const DOCKER: &[u8] = b"{\"log\":\"";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zarf {
+    /// `buyuk`: önce anlamlı bayt.
+    Utf16 { buyuk: bool },
+    /// Docker'ın `json-file` sürücüsü.
+    Docker,
+    /// Kubernetes'in düğümdeki logları (CRI) ve Podman.
+    Cri,
+    /// `docker compose logs`, `kubectl logs --prefix`: yazanın adı.
+    Onek,
+    /// `docker logs -t`, `kubectl logs --timestamps`: zaman, ardında kendi zamanı olan bir satır.
+    Zaman,
+    /// Terminal için renklendirilmiş bir log.
+    Renk,
+}
+
+/// `bul`un sonucu.
+#[derive(Debug, PartialEq, Eq)]
+enum Karar {
+    /// Bu kadar bayttan belli değil.
+    Bekle,
+    Yok,
+    Var(Zarf),
+}
+
+/// Girdinin başı bir zarfın başı mı? `desenli`: `--desen` verildi. Desen satırın diskteki haline
+/// göre yazılmıştır, yalnızca UTF-16 çözülür.
+fn bul(bas: &[u8], desenli: bool) -> Karar {
+    let bas = match bas {
+        [] | [0xff] | [0xfe] => return Karar::Bekle,
+        [0xff, 0xfe, ..] => return Karar::Var(Zarf::Utf16 { buyuk: false }),
+        [0xfe, 0xff, ..] => return Karar::Var(Zarf::Utf16 { buyuk: true }),
+        _ if desenli => return Karar::Yok,
+        // Baştaki boş satırlar
+        _ => bas.trim_ascii_start(),
+    };
+    let karar = match bas {
+        [] => Karar::Bekle,
+        [b'{', ..] => match (bas.starts_with(DOCKER), DOCKER.starts_with(bas)) {
+            (true, _) => Karar::Var(Zarf::Docker),
+            (_, true) => Karar::Bekle,
+            _ => Karar::Yok,
+        },
+        [b'[', ..] => match (bas.starts_with(b"[pod/"), b"[pod/".starts_with(bas)) {
+            (true, _) => Karar::Var(Zarf::Onek),
+            (_, true) => Karar::Bekle,
+            _ => Karar::Yok,
+        },
+        [b'0'..=b'9', ..] => zamanla_baslayan(bas),
+        [0x1b, ..] if bas.len() < 16 && !renkli_mi(bas) => Karar::Bekle,
+        _ => compose(bas),
+    };
+    // Laravel'in bir mesajındaki renk kodu mesajındır
+    let laravel = matches!(bas, [b'[', kalan @ ..] if yil_mi(kalan));
+    if karar == Karar::Yok && !laravel && renkli_mi(bas) {
+        return Karar::Var(Zarf::Renk);
+    }
+    karar
+}
+
+/// `2026-12-29T10:00:01.123456789Z stderr F ...` ya da ardında ikinci bir zaman ya da JSON.
+fn zamanla_baslayan(bas: &[u8]) -> Karar {
+    let bosluk = bas.iter().position(|bayt| *bayt == b' ');
+    let Some(bosluk) = bosluk.filter(|yer| *yer <= 40) else {
+        let olabilir = bas.len() < 40
+            && !bas.contains(&b'\n')
+            && (bas.len() < 5 || yil_mi(bas))
+            && bas.get(10).is_none_or(|bayt| *bayt == b'T');
+        return if olabilir { Karar::Bekle } else { Karar::Yok };
+    };
+    if !zaman_mi(&bas[..bosluk]) {
+        return Karar::Yok;
+    }
+    let kalan = &bas[bosluk + 1..];
+    for akis in [&b"stdout "[..], b"stderr "] {
+        if akis.starts_with(kalan) {
+            return Karar::Bekle;
+        }
+        if let Some(etiket) = kalan.strip_prefix(akis) {
+            return match etiket {
+                [] | [b'P' | b'F'] => Karar::Bekle,
+                [b'P' | b'F', b' ' | b':' | b'\n' | b'\r', ..] => Karar::Var(Zarf::Cri),
+                _ => Karar::Yok,
+            };
+        }
+    }
+    let ic = kalan.strip_prefix(b"[").unwrap_or(kalan);
+    match ic {
+        [b'{', ..] => Karar::Var(Zarf::Zaman),
+        _ if yil_mi(ic) => Karar::Var(Zarf::Zaman),
+        _ if ic.len() < 5 && ic.iter().all(u8::is_ascii_digit) => Karar::Bekle,
+        _ => Karar::Yok,
+    }
+}
+
+/// `2026-` ya da `2026/`
+fn yil_mi(metin: &[u8]) -> bool {
+    metin.len() >= 5
+        && metin[..4].iter().all(u8::is_ascii_digit)
+        && (metin[4] == b'-' || metin[4] == b'/')
+}
+
+/// Kapsayıcıların yazdığı gibi bir zaman: `T`li ve saat dilimli.
+fn zaman_mi(metin: &[u8]) -> bool {
+    metin.get(10) == Some(&b'T')
+        && metin.len() > 19
+        && (metin.ends_with(b"Z") || metin[19..].iter().any(|b| matches!(b, b'+' | b'-')))
+        && str::from_utf8(metin).is_ok_and(datetime::is_record_time)
+}
+
+/// `app-1  | ...`
+fn compose(bas: &[u8]) -> Karar {
+    match onek_sonu(bas) {
+        Some(Ok(_)) => Karar::Var(Zarf::Onek),
+        Some(Err(())) => Karar::Bekle,
+        None => Karar::Yok,
+    }
+}
+
+/// `app-1  | `in boyu; satır burada bitiyorsa Err. Servis adları küçük harfle yazılır, bir seviye
+/// adı (`error | ...`) servis adı sayılmaz.
+fn onek_sonu(satir: &[u8]) -> Option<Result<usize, ()>> {
+    let ad_mi = |bayt: &u8| {
+        bayt.is_ascii_lowercase() || bayt.is_ascii_digit() || matches!(bayt, b'-' | b'_' | b'.')
+    };
+    let ad = satir
+        .iter()
+        .position(|bayt| !ad_mi(bayt))
+        .unwrap_or(satir.len());
+    if ad == 0 || ad > 100 || !satir[0].is_ascii_alphanumeric() {
+        return None;
+    }
+    let bosluk = satir[ad..].iter().take_while(|bayt| **bayt == b' ').count();
+    match &satir[ad + bosluk..] {
+        [] | [b'|'] => Some(Err(())),
+        [b'|', b' ', ..] if bosluk > 0 && !seviye_mi(&satir[..ad]) => Some(Ok(ad + bosluk + 2)),
+        // Boş bir satır: `app-1  |`
+        [b'|', b'\r' | b'\n', ..] if bosluk > 0 => Some(Ok(ad + bosluk + 1)),
+        _ => None,
+    }
+}
+
+fn seviye_mi(ad: &[u8]) -> bool {
+    [
+        "trace",
+        "debug",
+        "info",
+        "notice",
+        "warn",
+        "warning",
+        "error",
+        "critical",
+        "fatal",
+        "alert",
+        "emergency",
+    ]
+    .iter()
+    .any(|seviye| seviye.as_bytes() == ad)
+}
+
+/// Metinde bir renk kodu var mı: `ESC [ 3 1 m`
+fn renkli_mi(metin: &[u8]) -> bool {
+    metin.windows(2).enumerate().any(|(yer, ikili)| {
+        ikili == b"\x1b["
+            && metin[yer + 2..]
+                .iter()
+                .find(|bayt| !(bayt.is_ascii_digit() || **bayt == b';'))
+                == Some(&b'm')
+    })
+}
+
+/// Terminalin denetim dizileri (`ESC [ ... harf`) atılmış satır.
+fn renksiz(satir: &[u8]) -> Cow<'_, [u8]> {
+    if !satir.contains(&0x1b) {
+        return Cow::Borrowed(satir);
+    }
+    let mut kalan = satir;
+    let mut sonuc = Vec::with_capacity(satir.len());
+    while let Some(yer) = kalan.iter().position(|bayt| *bayt == 0x1b) {
+        sonuc.extend_from_slice(&kalan[..yer]);
+        kalan = &kalan[yer + 1..];
+        if let Some(dizi) = kalan.strip_prefix(b"[") {
+            // Parametreler 0x20–0x3f, son harf 0x40–0x7e
+            let son = dizi.iter().position(|bayt| !(0x20..=0x3f).contains(bayt));
+            kalan = son.map_or(&[], |son| &dizi[son + 1..]);
+        }
+    }
+    sonuc.extend_from_slice(kalan);
+    Cow::Owned(sonuc)
+}
+
+/// Bir kat zarfı, gelen parçalardan soyar.
+#[derive(Debug)]
+pub struct Soyucu {
+    zarf: Zarf,
+    /// Tamamlanmamış ham satır (UTF-16'da tamamlanmamış karakter).
+    bekleyen: Vec<u8>,
+    /// Bölünmüş bir satırın `stdout` ve `stderr`deki parçaları.
+    parcalar: [Vec<u8>; 2],
+    /// Program kendi zamanını yazıyor: zarfınki eklenmez.
+    zamanli: bool,
+}
+
+/// Zarfın içindeki satır.
+struct Ic<'a> {
+    metin: Cow<'a, [u8]>,
+    /// Bölünmüş bir satırın sonuncu olmayan parçası değil mi?
+    tam: bool,
+    hata_akisi: bool,
+    zaman: Option<&'a str>,
+}
+
+impl<'a> Ic<'a> {
+    fn tam(metin: &'a [u8]) -> Self {
+        Ic {
+            metin: Cow::Borrowed(metin),
+            tam: true,
+            hata_akisi: false,
+            zaman: None,
+        }
+    }
+}
+
+impl Soyucu {
+    fn new(zarf: Zarf, zamanli: bool) -> Self {
+        Soyucu {
+            zarf,
+            bekleyen: Vec::new(),
+            parcalar: [Vec::new(), Vec::new()],
+            zamanli,
+        }
+    }
+
+    /// Ham bir parçanın içindekileri `cikti`ya ekler.
+    pub fn ekle(&mut self, mut ham: &[u8], cikti: &mut Vec<u8>) {
+        if let Zarf::Utf16 { buyuk } = self.zarf {
+            return self.utf16(ham, buyuk, cikti);
+        }
+        while let Some(son) = ham.iter().position(|bayt| *bayt == b'\n') {
+            let (satir, kalan) = ham.split_at(son + 1);
+            ham = kalan;
+            if self.bekleyen.is_empty() {
+                self.satir(satir, cikti);
+            } else {
+                let mut butun = std::mem::take(&mut self.bekleyen);
+                butun.extend_from_slice(satir);
+                self.satir(&butun, cikti);
+                butun.clear();
+                self.bekleyen = butun;
+            }
+        }
+        self.bekleyen.extend_from_slice(ham);
+        // Satır sonu olmayan dev bir girdi belleği doldurmasın
+        if self.bekleyen.len() > SATIR_SINIRI {
+            cikti.append(&mut self.bekleyen);
+        }
+    }
+
+    /// Girdi bitti: tamamlanmamış ne varsa verilir.
+    pub fn bitir(&mut self, cikti: &mut Vec<u8>) {
+        if !self.bekleyen.is_empty() {
+            let satir = std::mem::take(&mut self.bekleyen);
+            match self.zarf {
+                Zarf::Utf16 { .. } => cikti.extend_from_slice("\u{fffd}".as_bytes()),
+                _ => self.satir(&satir, cikti),
+            }
+        }
+        for parca in &mut self.parcalar {
+            if !parca.is_empty() {
+                cikti.append(parca);
+                cikti.push(b'\n');
+            }
+        }
+    }
+
+    /// Verilen ham baytlardan henüz çıktıya geçmemiş olanların sayısı; bölünmüş bir satır
+    /// bekliyorsa None.
+    fn bekleyen(&self) -> Option<u64> {
+        let bolunmus = self.parcalar.iter().any(|parca| !parca.is_empty());
+        (!bolunmus).then_some(self.bekleyen.len() as u64)
+    }
+
+    /// `ham` satır sonuyla biter; girdinin son satırı bitmeyebilir.
+    fn satir(&mut self, ham: &[u8], cikti: &mut Vec<u8>) {
+        let satir = ham.strip_suffix(b"\n").unwrap_or(ham);
+        let ic = match self.zarf {
+            Zarf::Docker => docker(satir),
+            Zarf::Cri => cri(satir),
+            Zarf::Onek => onekli(satir),
+            Zarf::Zaman => zaman_onekli(satir),
+            Zarf::Renk | Zarf::Utf16 { .. } => None,
+        }
+        .unwrap_or(Ic::tam(satir));
+        let bekleyen = &mut self.parcalar[usize::from(ic.hata_akisi)];
+        if !ic.tam && bekleyen.len() + ic.metin.len() <= SATIR_SINIRI {
+            bekleyen.extend_from_slice(&ic.metin);
+            return;
+        }
+        let butun = if bekleyen.is_empty() {
+            ic.metin
+        } else {
+            let mut butun = std::mem::take(bekleyen);
+            butun.extend_from_slice(&ic.metin);
+            Cow::Owned(butun)
+        };
+        let metin = renksiz(&butun);
+        if let Some(zaman) = ic.zaman
+            && self.zamani_eksik_mi(&metin, zaman)
+        {
+            cikti.extend_from_slice(zaman.as_bytes());
+            cikti.push(b' ');
+        }
+        cikti.extend_from_slice(&metin);
+        if ham.ends_with(b"\n") {
+            cikti.push(b'\n');
+        }
+    }
+
+    /// Satır, önüne zaman yazılsa okunacak bir kayıt mı?
+    fn zamani_eksik_mi(&mut self, metin: &[u8], zaman: &str) -> bool {
+        if self.zamanli {
+            return false;
+        }
+        let harfle = match metin {
+            [b'[', ilk, ..] | [ilk, ..] => ilk.is_ascii_alphabetic(),
+            [] => return false,
+        };
+        let kendi_zamani = match metin {
+            [b'{', ..] => true,
+            [b'[', kalan @ ..] => yil_mi(kalan),
+            _ => yil_mi(metin),
+        };
+        if !harfle {
+            self.zamanli = kendi_zamani;
+            return false;
+        }
+        let Ok(metin) = str::from_utf8(metin) else {
+            return false;
+        };
+        if metin_logu::ayristir(metin).is_some() {
+            self.zamanli = true;
+            return false;
+        }
+        metin_logu::ayristir(&[zaman, " ", metin].concat()).is_some()
+    }
+
+    fn utf16(&mut self, ham: &[u8], buyuk: bool, cikti: &mut Vec<u8>) {
+        let mut veri = std::mem::take(&mut self.bekleyen);
+        veri.extend_from_slice(ham);
+        let birim = |ikili: &[u8; 2]| match buyuk {
+            true => u16::from_be_bytes(*ikili),
+            false => u16::from_le_bytes(*ikili),
+        };
+        let (mut ikililer, _) = veri.as_chunks::<2>();
+        // Bir çiftin ilk yarısı sıradaki parçayı bekler
+        if let [bas @ .., son] = ikililer
+            && (0xd800..0xdc00).contains(&birim(son))
+        {
+            ikililer = bas;
+        }
+        let son = 2 * ikililer.len();
+        let birimler = ikililer.iter().map(birim);
+        for harf in char::decode_utf16(birimler) {
+            let harf = harf.unwrap_or(char::REPLACEMENT_CHARACTER);
+            // Bayt sırası işareti
+            if harf != '\u{feff}' {
+                cikti.extend_from_slice(harf.encode_utf8(&mut [0; 4]).as_bytes());
+            }
+        }
+        veri.drain(..son);
+        self.bekleyen = veri;
+    }
+}
+
+/// `{"log":"...\n","stream":"stderr","time":"2026-12-29T10:00:01.123456789Z"}`
+fn docker(satir: &[u8]) -> Option<Ic<'_>> {
+    let satir = str::from_utf8(satir).ok()?;
+    let ham = satir.strip_prefix(str::from_utf8(DOCKER).ok()?)?;
+    let mut kacis = false;
+    let son = ham.bytes().position(|bayt| {
+        let son = bayt == b'"' && !kacis;
+        kacis = bayt == b'\\' && !kacis;
+        son
+    })?;
+    let (ham, alanlar) = ham.split_at(son);
+    let (_, zaman) = alanlar.split_once("\"time\":\"")?;
+    let zaman = zaman.split('"').next()?;
+    let tam = ham.ends_with("\\n");
+    let ham = ham.strip_suffix("\\n").unwrap_or(ham);
+    Some(Ic {
+        metin: match metni_coz(ham) {
+            Cow::Borrowed(metin) => Cow::Borrowed(metin.as_bytes()),
+            Cow::Owned(metin) => Cow::Owned(metin.into_bytes()),
+        },
+        tam,
+        hata_akisi: alanlar.contains("\"stream\":\"stderr\""),
+        zaman: zaman_mi(zaman.as_bytes()).then_some(zaman),
+    })
+}
+
+/// `2026-12-29T10:00:01.123456789Z stderr F ...`. `F:etiket` de olabilir.
+fn cri(satir: &[u8]) -> Option<Ic<'_>> {
+    let mut alanlar = satir.splitn(4, |bayt| *bayt == b' ');
+    let zaman = alanlar.next().filter(|zaman| zaman_mi(zaman))?;
+    let hata_akisi = match alanlar.next()? {
+        b"stdout" => false,
+        b"stderr" => true,
+        _ => return None,
+    };
+    let etiket = alanlar.next()?.trim_ascii_end();
+    let tam = match etiket.first()? {
+        b'F' => true,
+        b'P' => false,
+        _ => return None,
+    };
+    Some(Ic {
+        metin: Cow::Borrowed(alanlar.next().unwrap_or(b"")),
+        tam,
+        hata_akisi,
+        zaman: str::from_utf8(zaman).ok(),
+    })
+}
+
+fn onekli(satir: &[u8]) -> Option<Ic<'_>> {
+    if satir.starts_with(b"[pod/") {
+        let son = satir.iter().position(|bayt| *bayt == b']')?;
+        let metin = &satir[son + 1..];
+        return Some(Ic::tam(metin.strip_prefix(b" ").unwrap_or(metin)));
+    }
+    let son = match onek_sonu(satir)? {
+        Ok(son) => son,
+        Err(()) if satir.ends_with(b"|") => satir.len(),
+        Err(()) => return None,
+    };
+    Some(Ic::tam(&satir[son..]))
+}
+
+fn zaman_onekli(satir: &[u8]) -> Option<Ic<'_>> {
+    let bosluk = satir.iter().take(41).position(|bayt| *bayt == b' ');
+    let (zaman, metin) = satir.split_at(bosluk.unwrap_or(satir.len().min(41)));
+    zaman_mi(zaman).then(|| Ic::tam(metin.strip_prefix(b" ").unwrap_or(metin)))
+}
+
+/// Soyulmuş bir konumun ham karşılığı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Durak {
+    acik: u64,
+    ham: u64,
+    zamanli: bool,
+}
+
+const BASTAN: Durak = Durak {
+    acik: 0,
+    ham: 0,
+    zamanli: false,
+};
+
+/// Son duraktan bu yana yeterince yol alındıysa yenisi.
+fn durak_ekle(duraklar: &mut Vec<Durak>, soyucu: &Soyucu, acik: u64, ham: u64) {
+    let son = duraklar.last().map_or(0, |durak| durak.acik);
+    if acik >= son + DURAK_ARALIGI
+        && let Some(bekleyen) = soyucu.bekleyen()
+    {
+        duraklar.push(Durak {
+            acik,
+            ham: ham - bekleyen,
+            zamanli: soyucu.zamanli,
+        });
+    }
+}
+
+/// Bir katı soyulmuş girdi.
+pub struct Soyulan<R> {
+    kaynak: R,
+    soyucu: Soyucu,
+    cikti: Vec<u8>,
+    /// `cikti[bas..]` sıradaki.
+    bas: usize,
+    /// `cikti`nın sonunun soyulmuş metindeki yeri.
+    acik: u64,
+    /// Kaynaktan okunan bayt.
+    ham: u64,
+    duraklar: Vec<Durak>,
+    bitti: bool,
+}
+
+impl<R: BufRead> Soyulan<R> {
+    fn new(kaynak: R, zarf: Zarf) -> Self {
+        Soyulan::durakli(kaynak, zarf, vec![BASTAN])
+    }
+
+    fn durakli(kaynak: R, zarf: Zarf, duraklar: Vec<Durak>) -> Self {
+        Soyulan {
+            kaynak,
+            soyucu: Soyucu::new(zarf, false),
+            cikti: Vec::new(),
+            bas: 0,
+            acik: 0,
+            ham: 0,
+            duraklar,
+            bitti: false,
+        }
+    }
+
+    fn konum(&self) -> u64 {
+        self.acik - (self.cikti.len() - self.bas) as u64
+    }
+}
+
+impl<R: BufRead> BufRead for Soyulan<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        while self.bas == self.cikti.len() && !self.bitti {
+            let ham = self.kaynak.fill_buf()?;
+            let okunan = ham.len();
+            self.cikti.clear();
+            self.bas = 0;
+            if okunan == 0 {
+                self.soyucu.bitir(&mut self.cikti);
+                self.bitti = true;
+            } else {
+                self.soyucu.ekle(ham, &mut self.cikti);
+                self.kaynak.consume(okunan);
+                self.ham += okunan as u64;
+            }
+            self.acik += self.cikti.len() as u64;
+            if !self.bitti {
+                durak_ekle(&mut self.duraklar, &self.soyucu, self.acik, self.ham);
+            }
+        }
+        Ok(&self.cikti[self.bas..])
+    }
+
+    fn consume(&mut self, adet: usize) {
+        self.bas = (self.bas + adet).min(self.cikti.len());
+    }
+}
+
+impl<R: BufRead> Read for Soyulan<R> {
+    fn read(&mut self, hedef: &mut [u8]) -> io::Result<usize> {
+        let hazir = self.fill_buf()?;
+        let adet = hazir.len().min(hedef.len());
+        hedef[..adet].copy_from_slice(&hazir[..adet]);
+        self.consume(adet);
+        Ok(adet)
+    }
+}
+
+impl<R: BufRead + Seek> Seek for Soyulan<R> {
+    fn seek(&mut self, yer: SeekFrom) -> io::Result<u64> {
+        let hedef = match yer {
+            SeekFrom::Start(hedef) => hedef,
+            SeekFrom::Current(fark) => (self.konum())
+                .checked_add_signed(fark)
+                .ok_or(io::ErrorKind::InvalidInput)?,
+            // Soyulmuş boy soyulmadan bilinmez
+            SeekFrom::End(_) => return Err(io::ErrorKind::Unsupported.into()),
+        };
+        let tamponun_basi = self.acik - self.cikti.len() as u64;
+        if (tamponun_basi..=self.acik).contains(&hedef) {
+            self.bas = (hedef - tamponun_basi) as usize;
+            return Ok(hedef);
+        }
+        let onceki = self.duraklar.partition_point(|durak| durak.acik <= hedef);
+        let durak = onceki.checked_sub(1).map_or(BASTAN, |no| self.duraklar[no]);
+        if hedef < self.acik || durak.acik > self.acik {
+            self.kaynak.seek(SeekFrom::Start(durak.ham))?;
+            self.soyucu = Soyucu::new(self.soyucu.zarf, durak.zamanli);
+            self.cikti.clear();
+            (self.bas, self.acik, self.ham) = (0, durak.acik, durak.ham);
+            self.bitti = false;
+        }
+        while self.konum() < hedef {
+            let hazir = self.fill_buf()?.len();
+            if hazir == 0 {
+                break;
+            }
+            let kalan = usize::try_from(hedef - self.konum()).unwrap_or(usize::MAX);
+            self.consume(hazir.min(kalan));
+        }
+        Ok(self.konum())
+    }
+}
+
+/// Girdinin en dıştaki zarfı. Girdi yine başındadır.
+pub fn basina_bak(
+    akis: &mut (impl Read + Seek + ?Sized),
+    desenli: bool,
+) -> io::Result<Option<Zarf>> {
+    let mut bas = [0; BAS];
+    let okunan = bas_oku(akis, &mut bas)?;
+    akis.seek(SeekFrom::Start(0))?;
+    Ok(match bul(&bas[..okunan], desenli) {
+        Karar::Var(zarf) => Some(zarf),
+        Karar::Bekle | Karar::Yok => None,
+    })
+}
+
+/// En dıştaki zarfı `zarf` olan girdinin bütün zarflarını soyar.
+pub fn soy<'a>(
+    akis: impl Okunan + 'a,
+    zarf: Zarf,
+    desenli: bool,
+) -> io::Result<Box<dyn Okunan + 'a>> {
+    let mut soyulan: Box<dyn Okunan + 'a> = Box::new(Soyulan::new(akis, zarf));
+    for _ in 1..EN_COK_KAT {
+        match basina_bak(&mut *soyulan, desenli)? {
+            Some(zarf) => soyulan = Box::new(Soyulan::new(soyulan, zarf)),
+            None => break,
+        }
+    }
+    Ok(soyulan)
+}
+
+/// `soy` gibi, bir kez okunabilen bir akış için.
+pub fn borudan<'a>(
+    mut akis: Box<dyn BufRead + 'a>,
+    desenli: bool,
+) -> io::Result<Box<dyn BufRead + 'a>> {
+    for _ in 0..EN_COK_KAT {
+        let mut bas = [0; BAS];
+        let okunan = bas_oku(&mut akis, &mut bas)?;
+        let tamami = io::Cursor::new(bas).take(okunan as u64).chain(akis);
+        akis = match bul(&bas[..okunan], desenli) {
+            Karar::Var(zarf) => Box::new(Soyulan::new(tamami, zarf)),
+            _ => return Ok(Box::new(tamami)),
+        };
+    }
+    Ok(akis)
+}
+
+/// Canlı izlenen, parça parça gelen bir girdinin zarflarını soyar.
+#[derive(Debug)]
+pub struct CanliSoyucu {
+    desenli: bool,
+    /// Karar verilene kadar gelenler.
+    bas: Vec<u8>,
+    karar: bool,
+    katlar: Vec<Soyucu>,
+    acik: u64,
+    ham: u64,
+    duraklar: Vec<Durak>,
+}
+
+impl CanliSoyucu {
+    pub fn new(desenli: bool) -> Self {
+        CanliSoyucu {
+            desenli,
+            bas: Vec::new(),
+            karar: false,
+            katlar: Vec::new(),
+            acik: 0,
+            ham: 0,
+            duraklar: vec![BASTAN],
+        }
+    }
+
+    /// Bir parçanın soyulmuş hali.
+    pub fn ekle<'a>(&mut self, parca: &'a [u8]) -> Cow<'a, [u8]> {
+        self.ham += parca.len() as u64;
+        if !self.karar {
+            if self.bas.is_empty() && bul(parca, self.desenli) == Karar::Yok {
+                self.karar = true;
+                return Cow::Borrowed(parca);
+            }
+            self.bas.extend_from_slice(parca);
+            return Cow::Owned(self.karar_ver(false));
+        }
+        if self.katlar.is_empty() {
+            return Cow::Borrowed(parca);
+        }
+        let mut veri = Cow::Borrowed(parca);
+        for kat in &mut self.katlar {
+            let mut cikti = Vec::with_capacity(veri.len());
+            kat.ekle(&veri, &mut cikti);
+            veri = Cow::Owned(cikti);
+        }
+        self.acik += veri.len() as u64;
+        if let [kat] = &self.katlar[..] {
+            durak_ekle(&mut self.duraklar, kat, self.acik, self.ham);
+        }
+        veri
+    }
+
+    /// Gelenlere bakıp karar verir. `son`: beklenmez, belli değilse zarf yoktur.
+    fn karar_ver(&mut self, son: bool) -> Vec<u8> {
+        let mut katlar = Vec::new();
+        let mut veri = self.bas.clone();
+        while katlar.len() < EN_COK_KAT {
+            match bul(&veri, self.desenli) {
+                Karar::Bekle if !son && self.bas.len() < SATIR_SINIRI => return Vec::new(),
+                Karar::Bekle | Karar::Yok => break,
+                Karar::Var(zarf) => {
+                    let mut kat = Soyucu::new(zarf, false);
+                    let mut cikti = Vec::new();
+                    kat.ekle(&veri, &mut cikti);
+                    katlar.push(kat);
+                    veri = cikti;
+                }
+            }
+        }
+        self.karar = true;
+        self.katlar = katlar;
+        self.bas = Vec::new();
+        self.acik = veri.len() as u64;
+        veri
+    }
+
+    /// Kararı bekleyen baytlar var mı?
+    pub fn kararsiz(&self) -> bool {
+        !self.bas.is_empty()
+    }
+
+    /// Girdi sessiz: ilk satır yarım kaldıysa olduğu gibi verilir.
+    pub fn sessiz(&mut self) -> Vec<u8> {
+        if self.kararsiz() {
+            self.karar_ver(true)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Girdi bitti: bekleyen ne varsa. Sonraki parça yeni bir girdinin başıdır.
+    pub fn bitir(&mut self) -> Vec<u8> {
+        let mut veri = self.sessiz();
+        let mut kalan = Vec::new();
+        for kat in &mut self.katlar {
+            let mut cikti = Vec::new();
+            kat.ekle(&kalan, &mut cikti);
+            kat.bitir(&mut cikti);
+            kalan = cikti;
+        }
+        veri.append(&mut kalan);
+        *self = CanliSoyucu::new(self.desenli);
+        veri
+    }
+
+    /// İzlenen dosyayı örnekler için baştan açar. Konumlar `ekle`nin verdiklerinindir; tek kat
+    /// zarfta duraklar da kullanılır.
+    pub fn ac<'a>(&self, kaynak: impl Okunan + 'a) -> Box<dyn Okunan + 'a> {
+        if let [kat] = &self.katlar[..] {
+            let duraklar = self.duraklar.clone();
+            return Box::new(Soyulan::durakli(kaynak, kat.zarf, duraklar));
+        }
+        let mut akis: Box<dyn Okunan + 'a> = Box::new(kaynak);
+        for kat in &self.katlar {
+            akis = Box::new(Soyulan::new(akis, kat.zarf));
+        }
+        akis
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+    use std::io::Cursor;
+
+    /// Girdinin soyulmuş hali: dosya, boru ve canlı izleme gibi okununca aynı olmalı.
+    fn soyulmus(ham: &[u8]) -> String {
+        let mut dosya = Cursor::new(ham.to_vec());
+        let mut metin = Vec::new();
+        match basina_bak(&mut dosya, false).unwrap() {
+            Some(zarf) => {
+                let mut acik = soy(dosya, zarf, false).unwrap();
+                acik.read_to_end(&mut metin).unwrap();
+            }
+            None => metin = ham.to_vec(),
+        }
+        let mut boru = Vec::new();
+        borudan(Box::new(Cursor::new(ham.to_vec())), false)
+            .unwrap()
+            .read_to_end(&mut boru)
+            .unwrap();
+        assert_eq!(boru, metin);
+        for boy in [1, 2, 3, 7, 64, ham.len().max(1)] {
+            let mut soyucu = CanliSoyucu::new(false);
+            let mut canli = Vec::new();
+            for parca in ham.chunks(boy) {
+                canli.extend_from_slice(&soyucu.ekle(parca));
+            }
+            canli.extend_from_slice(&soyucu.bitir());
+            let canli = String::from_utf8_lossy(&canli).into_owned();
+            assert_eq!(canli, String::from_utf8_lossy(&metin), "parça {boy}");
+        }
+        String::from_utf8(metin).unwrap()
+    }
+
+    const LARAVEL: &str = "[2026-12-29 10:00:01] production.ERROR: Ödeme \"alınamadı\" {\"id\":1}";
+
+    fn docker_satiri(metin: &str, akis: &str) -> String {
+        let metin = metin.replace('\\', "\\\\").replace('"', "\\\"");
+        let metin = metin.replace('\n', "\\n");
+        format!(
+            "{{\"log\":\"{metin}\",\"stream\":\"{akis}\",\"time\":\"2026-12-29T07:00:01.123456789Z\"}}\n"
+        )
+    }
+
+    #[test]
+    fn kapsayici_loglari_soyulur() {
+        let beklenen = format!("{LARAVEL}\n#0 /srv/a.php(12): x()\n\nson\n");
+        let satirlar = || beklenen.lines();
+        let docker: String = satirlar()
+            .map(|satir| docker_satiri(&format!("{satir}\n"), "stderr"))
+            .collect();
+        assert_eq!(soyulmus(docker.as_bytes()), beklenen);
+        for onek in [
+            "2026-12-29T07:00:01.123456789Z stderr F ",
+            "2026-12-29T10:00:01.123456789+03:00 stdout F ",
+            "app-1  | ",
+            "[pod/web-5d9/app] ",
+            "2026-12-29T07:00:01.123456789Z ",
+        ] {
+            let ham: String = satirlar().map(|s| format!("{onek}{s}\n")).collect();
+            assert_eq!(soyulmus(ham.as_bytes()), beklenen, "{onek}");
+        }
+        // Boş satırda boşluk da yazılmayabilir
+        assert_eq!(soyulmus(b"app-1  | a\napp-1  |\nb\n"), "a\n\nb\n");
+    }
+
+    #[test]
+    fn bolunmus_satirlar_akis_akis_birlesir() {
+        let docker = [
+            docker_satiri("bir ", "stdout"),
+            docker_satiri("[2026] iki ", "stderr"),
+            docker_satiri("tamam\n", "stdout"),
+            docker_satiri("tamam\n", "stderr"),
+            docker_satiri("yarım", "stderr"),
+        ]
+        .concat();
+        let beklenen = "bir tamam\n[2026] iki tamam\nyarım\n";
+        assert_eq!(soyulmus(docker.as_bytes()), beklenen);
+        let zaman = "2026-12-29T07:00:01.123456789Z";
+        let cri = format!(
+            "{zaman} stdout P bir \n{zaman} stderr P [2026] iki \n{zaman} stdout F tamam\n{zaman} stderr F:x tamam\n{zaman} stderr P yarım\n"
+        );
+        assert_eq!(soyulmus(cri.as_bytes()), beklenen);
+    }
+
+    #[test]
+    fn zarfi_olmayan_metin_oldugu_gibi_kalir() {
+        for metin in [
+            "",
+            "\n",
+            "{",
+            "[",
+            "a",
+            "app |",
+            LARAVEL,
+            "{\"level\":\"error\",\"msg\":\"a\"}\n",
+            "{\"log\":{\"level\":\"error\"},\"message\":\"a\"}\n",
+            "2026-12-29T10:00:01.123Z ERROR magaza: a\n",
+            "2026-12-29T10:00:01.123Z [12] ERROR a\n",
+            "2026-12-29T10:00:01Z stdout a\n",
+            "2026-12-29 10:00:01 | ERROR | magaza:al:42 - a\n",
+            "error | a\nerror | b\n",
+            "Dec 29 10:00:01 web1 sshd[812]: a | b\n",
+            "time=2026-12-29T10:00:01Z level=error msg=a\n",
+            "203.0.113.7 - - [29/Dec/2026:10:00:01 +0300] \"GET / HTTP/1.1\" 500 12\n",
+            "[2026-12-29 10:00:01] production.ERROR: \x1b[31mkırmızı\x1b[0m\n",
+        ] {
+            assert_eq!(soyulmus(metin.as_bytes()), metin);
+        }
+        // Zarflı bir logda zarfı olmayan ya da yarım kalmış bir satır
+        let ham = [&docker_satiri("a\n", "stdout"), "düz\n{\"log\":\"yar"].concat();
+        assert_eq!(soyulmus(ham.as_bytes()), "a\ndüz\n{\"log\":\"yar");
+    }
+
+    #[test]
+    fn utf16_ve_ic_ice_zarflar() {
+        let metin = format!("app-1  | {LARAVEL}\r\napp-1  | 😀 \x1b[31mson\x1b[0m\r\n");
+        let beklenen = format!("{LARAVEL}\r\n😀 son\r\n");
+        for buyuk in [false, true] {
+            let ham: Vec<u8> = ["\u{feff}", &metin]
+                .concat()
+                .encode_utf16()
+                .flat_map(|birim| match buyuk {
+                    true => birim.to_be_bytes(),
+                    false => birim.to_le_bytes(),
+                })
+                .collect();
+            assert_eq!(soyulmus(&ham), beklenen);
+            // Yarım kalan son karakter
+            assert_eq!(
+                soyulmus(&ham[..ham.len() - 1]),
+                beklenen.strip_suffix('\n').unwrap().to_owned() + "\u{fffd}"
+            );
+        }
+    }
+
+    #[test]
+    fn renkler_atilir() {
+        let ham = "\x1b[2m2026-12-29T10:00:01Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[1;38;5;9mmagaza\x1b[0m: a\x1b[K\n";
+        assert_eq!(
+            soyulmus(ham.as_bytes()),
+            "2026-12-29T10:00:01Z ERROR magaza: a\n"
+        );
+        // Satırın sonunda kesilmiş bir dizi
+        assert_eq!(renksiz(b"a\x1b[3"), &b"a"[..]);
+        assert_eq!(renksiz(b"a\x1b"), &b"a"[..]);
+    }
+
+    #[test]
+    fn zamanini_yazmayan_satira_zarfin_zamani_eklenir() {
+        let zaman = "2026-12-29T07:00:01.123456789Z";
+        let soy = |satirlar: &[&str]| {
+            let ham: String = satirlar
+                .iter()
+                .map(|satir| docker_satiri(&format!("{satir}\n"), "stderr"))
+                .collect();
+            soyulmus(ham.as_bytes())
+        };
+        assert_eq!(
+            soy(&[
+                "Sunucu açılıyor",
+                "ERROR:root:bağlantı koptu",
+                "fail: Magaza.Odeme[0]",
+                "      bağlantı koptu",
+                "Error: bağlantı koptu",
+                "    at al (/srv/a.js:1:2)",
+            ]),
+            format!(
+                "Sunucu açılıyor\n{zaman} ERROR:root:bağlantı koptu\n{zaman} fail: Magaza.Odeme[0]\n      bağlantı koptu\n{zaman} Error: bağlantı koptu\n    at al (/srv/a.js:1:2)\n"
+            )
+        );
+        // Kendi zamanını yazan programda böyle bir satır kaydın devamıdır
+        for ilk in [
+            LARAVEL,
+            "2026-12-29 10:00:01 ERROR a",
+            "ERROR 2026-12-29 10:00:01 a",
+        ] {
+            assert_eq!(
+                soy(&[ilk, "Error: bağlantı koptu"]),
+                format!("{ilk}\nError: bağlantı koptu\n")
+            );
+        }
+    }
+
+    #[test]
+    fn desenle_yalnizca_utf16_cozulur() {
+        let docker = docker_satiri("a\n", "stdout");
+        assert_eq!(bul(docker.as_bytes(), true), Karar::Yok);
+        assert_eq!(
+            bul(b"\xff\xfea\0", true),
+            Karar::Var(Zarf::Utf16 { buyuk: false })
+        );
+    }
+
+    #[test]
+    fn geriye_ve_ileriye_gidilir() {
+        // Birkaç durak: satırlar, arada bölünmüş olanlar ve zamanı eklenenler
+        let mut ham = String::new();
+        for no in 0..4_000 {
+            let akis = ["stdout", "stderr"][no % 2];
+            match no % 7 {
+                0 => ham += &docker_satiri(&format!("yarım {no} "), akis),
+                1 => ham += &docker_satiri(&format!("ERROR:root:{no} hatası\n"), akis),
+                _ => ham += &docker_satiri(&format!("satır {no} {}\n", "x".repeat(no % 90)), akis),
+            }
+        }
+        let butun = soyulmus(ham.as_bytes()).into_bytes();
+        assert!(butun.len() as u64 > 2 * DURAK_ARALIGI);
+        let mut canli = CanliSoyucu::new(false);
+        for parca in ham.as_bytes().chunks(4_007) {
+            canli.ekle(parca);
+        }
+        let tamponlu = |ham: &String| {
+            io::BufReader::with_capacity(4_099, Cursor::new(ham.clone().into_bytes()))
+        };
+        let mut bastan = Soyulan::new(tamponlu(&ham), Zarf::Docker);
+        io::copy(&mut bastan, &mut io::sink()).unwrap();
+        assert!(bastan.duraklar.len() > 2 && canli.duraklar.len() > 2);
+        let mut girdiler: [Box<dyn Okunan>; 3] = [
+            Box::new(bastan),
+            Box::new(Soyulan::new(
+                Cursor::new(ham.clone().into_bytes()),
+                Zarf::Docker,
+            )),
+            canli.ac(tamponlu(&ham)),
+        ];
+        let mut tohum = 7usize;
+        for _ in 0..60 {
+            tohum = tohum
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let yer = (tohum >> 20) % (butun.len() + 100);
+            for girdi in &mut girdiler {
+                let varilan = girdi.seek(SeekFrom::Start(yer as u64)).unwrap();
+                assert_eq!(varilan, yer.min(butun.len()) as u64);
+                let mut okunan = Vec::new();
+                girdi.by_ref().take(300).read_to_end(&mut okunan).unwrap();
+                let yer = yer.min(butun.len());
+                assert_eq!(okunan, butun[yer..(yer + 300).min(butun.len())], "{yer}");
+            }
+        }
+        assert!(girdiler[0].seek(SeekFrom::End(0)).is_err());
+    }
+}
