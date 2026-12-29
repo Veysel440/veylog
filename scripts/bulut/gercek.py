@@ -388,7 +388,9 @@ class Denetim:
                 "gz": "gzip -c", "gz9": "gzip -9c", "pigz.gz": "pigz -c", "xz": "xz -c",
                 "xz9": "xz -9ec", "xzt": "xz -T4 --block-size=1MiB -c", "bz2": "bzip2 -c",
                 "pbz2": "pbzip2 -c", "zst": "zstd -qc", "zst19": "zstd -q -19 --long=27 -c",
-                "zstf": "zstd -q --fast=3 -c", "pzst": "pzstd -qc"}.items():
+                "zstf": "zstd -q --fast=3 -c", "pzst": "pzstd -qc", "lz4": "lz4 -qc",
+                "bagli.lz4": "lz4 -q9 -BD -BX -B4 --content-size -c",
+                "saglamasiz.lz4": "lz4 -q --no-frame-crc -B5 -c"}.items():
             if shutil.which(komut.split()[0]) is None:
                 eksik.append(komut.split()[0])
                 continue
@@ -434,11 +436,46 @@ class Denetim:
                 iste(rapor[alan] == beklenen[alan], f"{os.path.basename(yol)}: {alan}")
         iste(len(paketler) >= 5, f"{len(paketler)} zip")
 
+    def tar_dosyalari(self):
+        """Each log in a tar is a log of its own, whatever its name, order and compression."""
+        uzun = "cok/" + "uzun-bir-klasor-adi/" * 8
+        gunler = []
+        for gun in (1, 2, 3):
+            gunler.append(self.yaz(f"tar/{uzun}laravel-{gun}.log", "".join(
+                f"[2026-12-0{gun} 10:{no // 60:02}:{no % 60:02}] a.ERROR: siparis {no} gun\n"
+                for no in range(3000))))
+        beklenen = self.rapor(*gunler)
+        adlar = [os.path.relpath(g, self.yol("tar")) for g in gunler]
+        with gzip.open(gunler[2] + ".gz", "wt") as dosya:
+            dosya.write(open(gunler[2]).read())
+        ters, karisik = adlar[::-1], [*adlar[:2], adlar[2] + ".gz"]
+        paketler = 0
+        for bicim in ("gnu", "pax", "oldgnu"):
+            for uzanti, sikistiran in (("tar", []), ("tgz", ["-z"]), ("txz", ["-J"]), ("tbz", ["-j"]),
+                                       ("tzst", ["--zstd"]), ("tar.lz4", ["-I", "lz4"])):
+                for sira, icindeki in (("ters", ters), ("karisik", karisik), ("klasor", None)):
+                    if icindeki is None:
+                        icindeki = ["--exclude=*.gz", "cok"]
+                    yol = self.yol(f"{bicim}-{sira}.{uzanti}")
+                    self.calistir("tar", f"--format={bicim}", *sikistiran, "-cf", yol, *icindeki,
+                                  cwd=self.yol("tar"))
+                    rapor = self.rapor(yol)
+                    ad = os.path.basename(yol)
+                    iste([d["records"] for d in rapor["files"]] == [3000] * 3, f"{ad}: dosyalar")
+                    for alan in ("records", "levels", "time_range", "patterns"):
+                        iste(rapor[alan] == beklenen[alan], f"{ad}: {alan}")
+                    if sira != "karisik":
+                        boru = self.boru(yol)
+                        iste(boru["records"] == 9000, f"{ad}: borudan {boru['records']}")
+                    paketler += 1
+        iste(paketler == 54, f"{paketler} arşiv")
+
     def hepsi(self):
         """(name, reason or None) of each check."""
         for ad in ("java_util_logging", "python_logging", "php_hata_logu", "go_slog", "ruby_logger",
                    "dotnet_konsolu", "nginx", "apache", "postgresql", "mysql", "syslog",
-                   "docker_gunlugu", "cloud_init", "sikistirma", "zip_dosyalari"):
+                   "docker_gunlugu", "cloud_init", "sikistirma", "zip_dosyalari",
+                   "tar_dosyalari"):
             try:
                 getattr(self, ad)()
                 yield ad, None

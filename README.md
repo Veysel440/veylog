@@ -139,9 +139,9 @@ in Turkish; the report around them is in English.
   lines and invalid UTF-8. The logs of nginx, Apache, PHP and PHP-FPM, syslog, and the text and JSON
   logs of Java, Python and other programs are read without any option; a different format can be given with `--pattern` and
   `--time-format`.
-- **Compressed logs.** `.gz`, `.xz`, `.zst`, `.bz2` and `.zip` files are read without extracting them to
-  the disk, and without a library. Each file in a `.zip` counts as a log of its own; plain and compressed
-  files can be mixed.
+- **Compressed logs.** `.gz`, `.xz`, `.zst`, `.bz2`, `.lz4`, `.zip` and `.tar` files are read without
+  extracting them to the disk, and without a library. Each file in a `.zip` or a `.tar.gz` counts as a log of
+  its own; plain and compressed files can be mixed.
 - **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
   records.
 - **Large logs.** A synthetic log of 100 GB is summarized in 12 to 18 minutes, depending on the processor, with 80 MB of memory
@@ -309,7 +309,7 @@ veylog --safe --format html storage/logs/laravel.log > report.html
 # Which errors were never seen before? The file remembers them between runs
 veylog --memory veylog-memory.json storage/logs/laravel.log
 
-# Compressed logs (.gz, .xz, .zst, .bz2) and a .zip with any number of logs are read as they are
+# Compressed logs (.gz, .xz, .zst, .bz2, .lz4) and archives of logs (.zip, .tar.gz...) are read as they are
 veylog storage/logs/laravel-2026-10-24.log.gz
 veylog logs-of-december.zip
 
@@ -959,11 +959,13 @@ src/
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── girdiler.rs      several files: * and ? in names, the order of the files
 ├── acici.rs         reads gzip and zip files: DEFLATE without a library, checked with CRC-32
-├── acici/           the other compressions, without a library either
+├── acici/           the other compressions and tar, without a library either
 │   ├── ortak.rs     what they share: the input, the window of past output, seeking
 │   ├── xz.rs        .xz: LZMA2, with CRC-32, CRC-64 and SHA-256
 │   ├── bzip2.rs     .bz2: Huffman codes and the Burrows–Wheeler transform
 │   ├── zstd.rs      .zst: FSE and Huffman codes, with XXH64
+│   ├── lz4.rs       .lz4: the frame format, with XXH32
+│   ├── tar.rs       the logs in a tar, read one after the other from a single open stream
 │   └── testler.rs   files written by the real tools, cut and damaged ones (testler/ornekler.rs)
 ├── okuyucu.rs       reads the input line by line; sparse index for re-reading a record
 ├── izle.rs          --watch: splits appended bytes into lines, detects rotation, redraws the report

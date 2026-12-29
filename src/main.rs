@@ -121,8 +121,8 @@ fn main() {
         kullanim_hatasi(&SecenekHatasi::IzlemeTekDosyaIzler);
     }
     secenekler.dosya.clone_from(&dosyalar[0]);
-    let dosyalar = girdiler::zipleri_ac(dosyalar);
-    // Bir zip canlı izlenemez; içinde kaç dosya olduğu değil, bu söylenir
+    let dosyalar = girdiler::arsivleri_ac(dosyalar);
+    // Bir arşiv canlı izlenemez; içinde kaç dosya olduğu değil, bu söylenir
     let cok_dosya = dosyalar.len() > 1 && secenekler.izleme.is_none();
     // `-` standart girdidir: `zcat laravel-2026-10-24.log.gz | veylog -`
     let standart_girdi = !cok_dosya && secenekler.dosya.as_os_str() == "-";
@@ -768,11 +768,11 @@ fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> O
     let mut bas = Vec::with_capacity(4);
     dosya.seek(SeekFrom::Start(0)).ok()?;
     dosya.take(4).read_to_end(&mut bas).ok()?;
-    // gzip, xz, bzip2, zstd ve zip açılmıştır (`acici`)
+    // gzip, xz, bzip2, zstd, lz4, zip ve tar açılmıştır (`acici`)
     let sikistirilmis = [
         &[b'7', b'z', 0xbc, 0xaf][..], // 7z
         b"Rar!",                       // rar
-        &[0x04, 0x22, 0x4d, 0x18],     // lz4
+        &[0x02, 0x21, 0x4c, 0x18],     // lz4'ün eski biçimi
         &[0x1f, 0x9d],                 // compress (.Z)
         b"LZIP",                       // lzip
     ]
@@ -781,10 +781,10 @@ fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> O
     if sikistirilmis {
         return Some(match lang::current() {
             Lang::Tr => format!(
-                "Uyarı: {gosterilen_yol} veylog'un açamadığı bir yolla sıkıştırılmış (7z, rar, lz4...); açıp standart girdiden verin (ör. lz4 -dc dosya.log.lz4 | veylog -)."
+                "Uyarı: {gosterilen_yol} veylog'un açamadığı bir yolla sıkıştırılmış (7z, rar...); açıp standart girdiden verin (ör. 7z x -so loglar.7z | veylog -)."
             ),
             Lang::En => format!(
-                "Warning: {gosterilen_yol} is compressed in a way veylog cannot read (7z, rar, lz4...); decompress it into standard input (e.g. lz4 -dc file.log.lz4 | veylog -)."
+                "Warning: {gosterilen_yol} is compressed in a way veylog cannot read (7z, rar...); decompress it into standard input (e.g. 7z x -so logs.7z | veylog -)."
             ),
         });
     }

@@ -222,11 +222,13 @@ bir iştir.
 - Birden çok dosyada (`veylog "laravel-*.log"`) desen yalnızca dosya adında olabilir, klasör adında
   olamaz. Dosyalar bütün olarak sıralanır: iki sunucunun aynı saatlerdeki logları kayıt kayıt iç içe
   geçirilmez.
-- 7z, rar ve lz4 dosyaları açılmaz (`lz4 -dc ... | veylog -`). `.tar.gz` açılır ama içindeki dosyalar ayrılmaz:
-  her birinin ilk kaydı tar'ın başlığıyla aynı satırda kaldığı için kaybolur; `tar -xzOf ... | veylog -` ile
-  verin. Parolalı bir zip, LZMA ya da Deflate64 ile yapılmış bir zip, zip'in içindeki zip, sözlükle
-  sıkıştırılmış bir `.zst` ve süzgeç kullanan bir `.xz` okunmaz. Sıkıştırılmış bir dosya canlı izlenemez, zip
-  borudan okunamaz.
+- 7z ve rar dosyaları açılmaz (`7z x -so ... | veylog -`). Parolalı bir zip, LZMA ya da Deflate64 ile yapılmış
+  bir zip, bir arşivin içindeki arşiv, delikli dosyası (`tar --sparse`) olan bir tar, sözlükle sıkıştırılmış bir
+  `.zst` ya da `.lz4`, lz4'ün eski biçimi (`lz4 -l`) ve süzgeç kullanan bir `.xz` okunmaz. Sıkıştırılmış bir
+  dosya canlı izlenemez, zip borudan okunamaz. Borudan gelen bir tar'ın içinde sıkıştırılmış dosya olamaz.
+- Sıkıştırılmış bir tar'da loglar kayıtlarının sırasının tersine duruyorsa arşiv her log için baştan açılır.
+  30 log ve 150 MB metinle rapor 3,2 saniye yerine 6 saniye sürdü; süre log sayısıyla daha da uzar. Çok
+  sayıda log varsa arşivi önce çıkarın.
 - Gizli veriler biçimlerinden ya da önlerindeki addan tanınır
   ([kurallar](nasil-calisir.md#gizli-veriler)); sıradan bir kelimeye benzeyen bir parola kalır.
   Tersine, `session_id = 4056` gibi zararsız bir değer de `<GIZLI>` olur.

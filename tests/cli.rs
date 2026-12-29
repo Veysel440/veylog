@@ -1512,7 +1512,7 @@ fn duz_metin_olmayan_dosyada_ne_yapilacagi_soylenir() {
         .flat_map(u16::to_le_bytes)
         .collect();
     for (ad, icerik, beklenen) in [
-        ("tur.log.lz4", &b"\x04\x22\x4d\x18\xff\n\xfe"[..], "lz4 -dc"),
+        ("tur.log.7z", &b"7z\xbc\xaf\x27\x1c\n\xfe"[..], "7z x -so"),
         ("tur-utf16.log", &utf16, "UTF-16"),
     ] {
         let dosya = gecici_dosya(ad, icerik);
@@ -1646,9 +1646,44 @@ fn zip(dosyalar: &[(&str, u16, &[u8])]) -> Vec<u8> {
     zip
 }
 
-/// İçinde birden çok dosya olan bir zip, içindekiler tek tek verilmiş gibi okunur.
+/// `veylog` gibi, standart girdiden bu veriyle.
+fn veylog_girdiyle(argumanlar: &[&str], girdi: &[u8]) -> Output {
+    let mut surec = Command::new(env!("CARGO_BIN_EXE_veylog"))
+        .args(argumanlar)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Sonuna kadar okumadan çıkarsa boru kapanır; çıktısı denetlenir
+    surec.stdin.take().unwrap().write_all(girdi).ok();
+    surec.wait_with_output().unwrap()
+}
+
+/// Bir tar arşivi; adı `/` ile biten bir klasördür.
+fn tar(dosyalar: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut arsiv = Vec::new();
+    for (ad, metin) in dosyalar {
+        let mut baslik = [0; 512];
+        baslik[..ad.len()].copy_from_slice(ad.as_bytes());
+        baslik[124..135].copy_from_slice(format!("{:011o}", metin.len()).as_bytes());
+        baslik[136..147].copy_from_slice(b"15314471640");
+        baslik[148..156].fill(b' ');
+        baslik[156] = if ad.ends_with('/') { b'5' } else { b'0' };
+        baslik[257..265].copy_from_slice(b"ustar\x0000");
+        let toplam: u32 = baslik.iter().map(|&bayt| u32::from(bayt)).sum();
+        baslik[148..155].copy_from_slice(format!("{toplam:06o}\0").as_bytes());
+        arsiv.extend(baslik);
+        arsiv.extend(*metin);
+        arsiv.resize(arsiv.len().next_multiple_of(512), 0);
+    }
+    arsiv.resize(arsiv.len() + 1024, 0);
+    arsiv
+}
+
+/// İçinde birden çok dosya olan bir zip ya da tar, içindekiler tek tek verilmiş gibi okunur.
 #[test]
-fn zipin_icindeki_dosyalar_tek_tek_okunur() {
+fn arsivin_icindeki_dosyalar_tek_tek_okunur() {
     let gunler = [22, 23, 24].map(|gun| {
         (0..200)
             .map(|no| {
@@ -1673,18 +1708,23 @@ fn zipin_icindeki_dosyalar_tek_tek_okunur() {
         ("log/22.log", 0, gunler[0].as_bytes()),
     ];
     fs::write(yol("log.zip"), zip(&uyeler)).unwrap();
-    for argumanlar in [
+    let uyeler = uyeler.map(|(ad, _, veri)| (ad, veri));
+    fs::write(yol("log.tar"), tar(&uyeler)).unwrap();
+    fs::write(yol("log.tgz"), gzip(&tar(&uyeler))).unwrap();
+    let argumanlar = [
         &["--bicim", "json"][..],
         &["--bicim", "json", "--son", "25sa", "--ani-artis", "5"],
         &["--hepsi", "--bicim", "json", "--guvenli"],
-    ] {
+    ];
+    let denemeler = ["log.zip", "log.tar", "log.tgz"].map(|arsiv| argumanlar.map(|a| (arsiv, a)));
+    for (arsiv, argumanlar) in denemeler.into_iter().flatten() {
         let rapor = |adlar: &[&str]| {
             let cikti = veylog(&[argumanlar, adlar].concat());
             assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
             assert_eq!(metin(&cikti.stderr), "");
             serde_json::from_slice::<serde_json::Value>(&cikti.stdout).unwrap()
         };
-        let mut zipten = rapor(&[&yol("log.zip")]);
+        let mut zipten = rapor(&[&yol(arsiv)]);
         let mut tek_tek = rapor(&[&yol("22.log"), &yol("23.log"), &yol("24.log")]);
         let adlar: Vec<String> = zipten["files"]
             .as_array()
@@ -1695,8 +1735,8 @@ fn zipin_icindeki_dosyalar_tek_tek_okunur() {
         if argumanlar.contains(&"--guvenli") {
             assert_eq!(adlar, ["22.log", "23.log", "24.log"]);
         } else {
-            assert_eq!(zipten["file"], format!("{} (3 files)", yol("log.zip")));
-            let beklenen = [22, 23, 24].map(|no| format!("{}/log/{no}.log", yol("log.zip")));
+            assert_eq!(zipten["file"], format!("{} (3 files)", yol(arsiv)));
+            let beklenen = [22, 23, 24].map(|no| format!("{}/log/{no}.log", yol(arsiv)));
             assert_eq!(adlar, beklenen);
         }
         // Adlar dışında aynı rapor
@@ -1706,8 +1746,43 @@ fn zipin_icindeki_dosyalar_tek_tek_okunur() {
                 dosya.as_object_mut().unwrap().remove("file");
             }
         }
-        assert_eq!(zipten, tek_tek, "{argumanlar:?}");
+        assert_eq!(zipten, tek_tek, "{arsiv} {argumanlar:?}");
     }
+
+    // Tek dosyalı tar dosyanın kendisi gibidir; borudan gelen tar'ın metinleri art arda okunur
+    let ozet = |cikti: &Output| {
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        let mut json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        json.as_object_mut().unwrap().remove("file");
+        json
+    };
+    let duzler = [22, 23, 24].map(|no| fs::read(yol(&format!("{no}.log"))).unwrap());
+    fs::write(
+        yol("tek.tar"),
+        tar(&[("a/", b""), ("a/22.log", &duzler[0])]),
+    )
+    .unwrap();
+    assert_eq!(
+        ozet(&veylog(&["--bicim", "json", &yol("tek.tar")])),
+        ozet(&veylog(&["--bicim", "json", &yol("22.log")]))
+    );
+    let sirali = [
+        ("22", &duzler[0][..]),
+        ("23", &duzler[1]),
+        ("24", &duzler[2]),
+    ];
+    assert_eq!(
+        ozet(&veylog_girdiyle(
+            &["--bicim", "json", "-"],
+            &gzip(&tar(&sirali))
+        )),
+        ozet(&veylog_girdiyle(
+            &["--bicim", "json", "-"],
+            &duzler.concat()
+        ))
+    );
+    let cikti = veylog(&["--izle", &yol("log.tar")]);
+    assert!(metin(&cikti.stderr).contains("canlı izlenemez"));
 
     // Okunamayan bir üye adıyla bildirilir
     let bilinmeyen: [(&str, u16, &[u8]); 2] = [("a.log", 0, b"x"), ("b.log", 14, b"y")];

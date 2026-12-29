@@ -6,7 +6,8 @@
 //!
 //! - **gzip** (RFC 1952): art arda eklenmiş üyeleriyle (`cat a.gz b.gz > c.gz`) birlikte.
 //! - **zip**: içindeki her dosya ayrı bir logdur (`uyeler`).
-//! - **xz**, **bzip2**, **zstd**: `xz`, `bzip2` ve `zstd` modülleri.
+//! - **xz**, **bzip2**, **zstd**, **lz4**: aynı adlı modüller.
+//! - **tar**, sıkıştırılmış ya da düz: içindeki her dosya ayrı bir logdur (`tar` modülü).
 //!
 //! Açılan veri de sıkıştırılmışsa (zip'in içindeki `laravel.log.gz`) o da açılır, en fazla
 //! `EN_COK_KAT` kez.
@@ -22,7 +23,9 @@
 //! bir dosyanın ortasına gidilemez: geriye gitmek baştan açmaktır, ileriye gitmek açıp atmak.
 
 mod bzip2;
+mod lz4;
 mod ortak;
+mod tar;
 #[cfg(test)]
 mod testler;
 mod xz;
@@ -31,19 +34,20 @@ mod zstd;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::sync::Arc;
 
 use crate::TAMPON;
 use crate::datetime::DateTime;
 use crate::lang::{self, Lang};
 use bzip2::Bzip2;
+use lz4::Lz4;
 use ortak::{Acik, EN_BUYUK_PENCERE};
+use tar::{TarArsivi, TarMetni, TarUyesi, tar_mi};
 use xz::Xz;
 use zstd::Zstd;
 
 /// Sıkıştırılmış bir dosyanın içi de sıkıştırılmış olabilir.
 const EN_COK_KAT: usize = 3;
-/// Türü anlamaya yeten bayt.
-const IMZA: usize = 6;
 /// Bir kopyalama en fazla bu kadar geriye bakar (RFC 1951).
 const PENCERE: usize = 32 * 1024;
 /// Bir seferde açılan bayt.
@@ -62,14 +66,18 @@ pub enum AciciHatasi {
     Sifreli,
     /// Zip'in bilinmeyen bir sıkıştırma yöntemi.
     Yontem(u16),
-    /// Zip'in içinde bir değil, bu kadar dosya var ve hangisinin okunacağı söylenmedi.
+    /// Arşivin içinde bir değil, bu kadar dosya var ve hangisinin okunacağı söylenmedi.
     DosyaSayisi(usize),
-    /// Loglarda kullanılmayan bir özellik: sözlük, süzgeç.
+    /// Loglarda kullanılmayan bir özellik: sözlük, süzgeç, delikli dosya.
     Desteklenmez,
     /// Açmak için saklanandan çok geçmiş gerekiyor.
     BuyukPencere,
-    /// Zip'in dizini sonundadır: baştan sona okunan bir veriden (boru, başka bir zip) açılamaz.
+    /// Zip'in dizini sonundadır: baştan sona okunan bir veriden (boru, başka bir arşiv) açılamaz.
     ZipAkisi,
+    /// Arşivin içinde bir tar var.
+    IcIceTar,
+    /// Borudan gelen tar'ın içinde sıkıştırılmış bir dosya var.
+    TarBorusu,
     /// Canlı izlenmek istendi.
     Izlenemez,
 }
@@ -100,21 +108,21 @@ impl fmt::Display for AciciHatasi {
             (AciciHatasi::Izlenemez, Lang::En) => {
                 f.write_str("a compressed file cannot be watched live, it is read without --watch")
             }
-            (AciciHatasi::DosyaSayisi(0), Lang::Tr) => f.write_str("zip'in içinde dosya yok"),
-            (AciciHatasi::DosyaSayisi(0), Lang::En) => f.write_str("the zip has no file in it"),
+            (AciciHatasi::DosyaSayisi(0), Lang::Tr) => f.write_str("arşivin içinde dosya yok"),
+            (AciciHatasi::DosyaSayisi(0), Lang::En) => f.write_str("the archive has no file in it"),
             (AciciHatasi::DosyaSayisi(sayi), Lang::Tr) => write!(
                 f,
-                "zip'in içinde {sayi} dosya var; standart girdi yerine dosyanın adını verin"
+                "arşivin içinde {sayi} dosya var; standart girdi yerine dosyanın adını verin"
             ),
             (AciciHatasi::DosyaSayisi(sayi), Lang::En) => write!(
                 f,
-                "the zip has {sayi} files in it; give the name of the file instead of standard input"
+                "the archive has {sayi} files in it; give the name of the file instead of standard input"
             ),
             (AciciHatasi::Desteklenmez, Lang::Tr) => {
-                f.write_str("sıkıştırma desteklenmeyen bir özellik kullanıyor (sözlük, süzgeç)")
+                f.write_str("sıkıştırma desteklenmeyen bir özellik kullanıyor (sözlük, süzgeç, delikli dosya)")
             }
             (AciciHatasi::Desteklenmez, Lang::En) => {
-                f.write_str("the compression uses an unsupported feature (dictionary, filter)")
+                f.write_str("the compression uses an unsupported feature (dictionary, filter, sparse file)")
             }
             (AciciHatasi::BuyukPencere, Lang::Tr) => write!(
                 f,
@@ -127,10 +135,22 @@ impl fmt::Display for AciciHatasi {
                 EN_BUYUK_PENCERE >> 20
             ),
             (AciciHatasi::ZipAkisi, Lang::Tr) => {
-                f.write_str("zip borudan ya da başka bir zip'in içinden okunamaz; dosyayı verin")
+                f.write_str("zip borudan ya da başka bir arşivin içinden okunamaz; dosyayı verin")
             }
             (AciciHatasi::ZipAkisi, Lang::En) => f.write_str(
-                "a zip cannot be read from a pipe or from inside another zip; give the file itself",
+                "a zip cannot be read from a pipe or from inside another archive; give the file itself",
+            ),
+            (AciciHatasi::IcIceTar, Lang::Tr) => {
+                f.write_str("arşivin içinde bir tar var; onu çıkarıp verin")
+            }
+            (AciciHatasi::IcIceTar, Lang::En) => {
+                f.write_str("the archive has a tar in it; extract it and give that file")
+            }
+            (AciciHatasi::TarBorusu, Lang::Tr) => f.write_str(
+                "borudan gelen tar'ın içinde sıkıştırılmış bir dosya var; tar dosyasının adını verin",
+            ),
+            (AciciHatasi::TarBorusu, Lang::En) => f.write_str(
+                "the tar from the pipe has a compressed file in it; give the name of the tar file",
             ),
         }
     }
@@ -145,9 +165,9 @@ impl From<AciciHatasi> for io::Error {
 }
 
 /// Okunup yeniden okunabilen bir veri.
-pub trait Okunan: BufRead + Seek {}
+pub trait Okunan: BufRead + Seek + Send {}
 
-impl<T: BufRead + Seek> Okunan for T {}
+impl<T: BufRead + Seek + Send> Okunan for T {}
 
 /// Yeniden okunabilen bir log dosyası: düz ya da sıkıştırılmış.
 pub enum Akis {
@@ -155,7 +175,7 @@ pub enum Akis {
     Sikisik(Box<dyn Okunan>, Option<DateTime>),
 }
 
-/// Verinin sıkıştırılma biçimi, ilk `IMZA` baytından.
+/// Verinin sıkıştırılma biçimi, ilk altı baytından.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tur {
     Gzip,
@@ -163,6 +183,7 @@ enum Tur {
     Xz,
     Bzip2,
     Zstd,
+    Lz4,
 }
 
 impl Tur {
@@ -175,32 +196,48 @@ impl Tur {
             [b'B', b'Z', b'h', b'1'..=b'9', 0x31, 0x41, ..]
             | [b'B', b'Z', b'h', b'1'..=b'9', 0x17, 0x72, ..] => Some(Tur::Bzip2),
             _ if zstd::zstd_mi(bas) => Some(Tur::Zstd),
+            _ if bas.starts_with(&lz4::BASI) => Some(Tur::Lz4),
             _ => None,
         }
     }
 }
 
 impl Akis {
-    /// Dosyanın başında durur. Zip'in içinde tek dosya olmalıdır; birden çoksa `uyeler` ve `uye`.
+    /// Dosyanın başında durur. Bir arşivin içinde tek dosya olmalıdır; birden çoksa `arsiv_uyeleri`.
     pub fn ac(mut dosya: File) -> io::Result<Akis> {
-        let mut bas = [0; IMZA];
-        let okunan = bas_oku(&mut dosya, &mut bas)?;
-        dosya.seek(SeekFrom::Start(0))?;
-        match Tur::bul(&bas[..okunan]) {
-            None => Ok(Akis::Duz(BufReader::with_capacity(TAMPON, dosya))),
-            Some(Tur::Zip) => {
-                let uyeler = uyeler(&mut dosya)?;
-                match &uyeler[..] {
-                    [uye] => Akis::uye(dosya, uye),
-                    _ => Err(AciciHatasi::DosyaSayisi(uyeler.len()).into()),
-                }
-            }
-            Some(tur) => Ok(Akis::Sikisik(icini_ac(turu_ac(dosya, tur)?)?, None)),
+        let tur = turu(&mut dosya)?;
+        if tur == (None, false) {
+            return Ok(Akis::Duz(BufReader::with_capacity(TAMPON, dosya)));
+        }
+        if tur.0 == Some(Tur::Zip) {
+            let uyeler = uyeler(&mut dosya)?;
+            return match &uyeler[..] {
+                [uye] => Akis::zip_uyesi(dosya, uye),
+                _ => Err(AciciHatasi::DosyaSayisi(uyeler.len()).into()),
+            };
+        }
+        let (acik, tar) = acik_hali(dosya)?;
+        if !tar {
+            return Ok(Akis::Sikisik(acik, None));
+        }
+        let (arsiv, uyeler) = TarArsivi::new(acik)?;
+        match &uyeler[..] {
+            [uye] => Akis::tar_uyesi(&arsiv, uye, || Err(io::ErrorKind::Unsupported.into())),
+            _ => Err(AciciHatasi::DosyaSayisi(uyeler.len()).into()),
         }
     }
 
+    fn tar_uyesi(
+        arsiv: &Arc<TarArsivi>,
+        uye: &TarUyesi,
+        ac: impl FnOnce() -> io::Result<File>,
+    ) -> io::Result<Akis> {
+        let acik = arsiv.uye(uye, || Ok(acik_hali(ac()?)?.0))?;
+        Ok(Akis::Sikisik(tarsiz(Box::new(acik))?, uye.tarih))
+    }
+
     /// Zip'in içindeki bir dosya.
-    pub fn uye(mut zip: File, uye: &ZipUyesi) -> io::Result<Akis> {
+    fn zip_uyesi(mut zip: File, uye: &ZipUyesi) -> io::Result<Akis> {
         let (girdi, yontem) = uye_verisi(&mut zip, uye)?;
         let beklenen = Some((girdi.crc, girdi.boy));
         let dilim = |zip| Dilim::new(zip, girdi.yer, girdi.sikisik);
@@ -210,10 +247,10 @@ impl Akis {
             95 => Box::new(Acik::<Xz, _>::new(dilim(zip)?, beklenen)),
             _ => Box::new(Acici::zip(zip, girdi)?),
         };
-        Ok(Akis::Sikisik(icini_ac(acik)?, uye.tarih()))
+        Ok(Akis::Sikisik(tarsiz(acik)?, uye.tarih))
     }
 
-    /// Zip'te yazan, içindeki logun son değiştiği an: zip'in kendisi sonradan yapılmıştır.
+    /// Arşivde yazan, içindeki logun son değiştiği an: arşivin kendisi sonradan yapılmıştır.
     pub fn tarih(&self) -> Option<DateTime> {
         match self {
             Akis::Duz(_) => None,
@@ -222,28 +259,103 @@ impl Akis {
     }
 }
 
-fn turu_ac<K: Read + Seek + 'static>(kaynak: K, tur: Tur) -> io::Result<Box<dyn Okunan>> {
+fn turu_ac<K: Read + Seek + Send + 'static>(kaynak: K, tur: Tur) -> io::Result<Box<dyn Okunan>> {
     Ok(match tur {
         Tur::Gzip => Box::new(Acici::gzip(kaynak)),
         Tur::Xz => Box::new(Acik::<Xz, _>::new(kaynak, None)),
         Tur::Bzip2 => Box::new(Acik::<Bzip2, _>::new(kaynak, None)),
         Tur::Zstd => Box::new(Acik::<Zstd, _>::new(kaynak, None)),
+        Tur::Lz4 => Box::new(Acik::<Lz4, _>::new(kaynak, None)),
         Tur::Zip => return Err(AciciHatasi::ZipAkisi.into()),
     })
 }
 
-/// Açılan veri de sıkıştırılmışsa onu da açar.
-fn icini_ac(mut acik: Box<dyn Okunan>) -> io::Result<Box<dyn Okunan>> {
-    for _ in 1..EN_COK_KAT {
-        let mut bas = [0; IMZA];
-        let okunan = bas_oku(&mut acik, &mut bas)?;
-        acik.seek(SeekFrom::Start(0))?;
-        let Some(tur) = Tur::bul(&bas[..okunan]) else {
-            break;
-        };
-        acik = turu_ac(acik, tur)?;
+/// Verinin sıkıştırılma biçimi; sıkıştırılmamışsa bir tar mı? Başında durur.
+fn turu(akis: &mut (impl Read + Seek + ?Sized)) -> io::Result<(Option<Tur>, bool)> {
+    let mut bas = [0; tar::PARCA];
+    let okunan = bas_oku(akis, &mut bas)?;
+    akis.seek(SeekFrom::Start(0))?;
+    let bas = &bas[..okunan];
+    let tur = Tur::bul(bas);
+    Ok((tur, tur.is_none() && tar_mi(bas)))
+}
+
+/// Dosyanın açılmış hali ve onun bir tar olup olmadığı.
+fn acik_hali(mut dosya: File) -> io::Result<(Box<dyn Okunan>, bool)> {
+    match turu(&mut dosya)? {
+        (None, tar) => Ok((Box::new(BufReader::with_capacity(TAMPON, dosya)), tar)),
+        (Some(tur), _) => icini_ac(turu_ac(dosya, tur)?),
     }
-    Ok(acik)
+}
+
+/// Açılan veri de sıkıştırılmışsa onu da açar. En içteki bir tar mı?
+fn icini_ac(mut acik: Box<dyn Okunan>) -> io::Result<(Box<dyn Okunan>, bool)> {
+    for _ in 1..EN_COK_KAT {
+        match turu(&mut *acik)? {
+            (None, tar) => return Ok((acik, tar)),
+            (Some(tur), _) => acik = turu_ac(acik, tur)?,
+        }
+    }
+    let tar = turu(&mut *acik)?.1;
+    Ok((acik, tar))
+}
+
+/// Bir arşivin içindeki dosyanın açılmış hali.
+fn tarsiz(acik: Box<dyn Okunan>) -> io::Result<Box<dyn Okunan>> {
+    match icini_ac(acik)? {
+        (acik, false) => Ok(acik),
+        (_, true) => Err(AciciHatasi::IcIceTar.into()),
+    }
+}
+
+/// Bir arşivin içindeki dosya.
+#[derive(Debug, Clone)]
+pub enum ArsivUyesi {
+    Zip(ZipUyesi),
+    Tar(Arc<TarArsivi>, TarUyesi),
+}
+
+impl ArsivUyesi {
+    /// Arşivdeki yolu: `log/laravel.log`.
+    pub fn ad(&self) -> &str {
+        match self {
+            ArsivUyesi::Zip(uye) => &uye.ad,
+            ArsivUyesi::Tar(_, uye) => &uye.ad,
+        }
+    }
+
+    /// Dosyayı okumak için açar. `arsiv`: arşivin dosyasını açar.
+    pub fn ac(&self, arsiv: impl FnOnce() -> io::Result<File>) -> io::Result<Akis> {
+        match self {
+            ArsivUyesi::Zip(uye) => Akis::zip_uyesi(arsiv()?, uye),
+            ArsivUyesi::Tar(acik, uye) => Akis::tar_uyesi(acik, uye, arsiv),
+        }
+    }
+}
+
+/// Dosya bir arşivse içindeki dosyalar, değilse None.
+pub fn arsiv_uyeleri(mut dosya: File) -> io::Result<Option<Vec<ArsivUyesi>>> {
+    match turu(&mut dosya)? {
+        (None, false) => return Ok(None),
+        (Some(Tur::Zip), _) => {
+            let uyeler = uyeler(&mut dosya)?;
+            return Ok(Some(uyeler.into_iter().map(ArsivUyesi::Zip).collect()));
+        }
+        _ => {}
+    }
+    let (acik, tar) = acik_hali(dosya)?;
+    if !tar {
+        return Ok(None);
+    }
+    let (arsiv, uyeler) = TarArsivi::new(acik)?;
+    let uye = |uye| ArsivUyesi::Tar(Arc::clone(&arsiv), uye);
+    Ok(Some(uyeler.into_iter().map(uye).collect()))
+}
+
+/// İşletim sisteminin arşive kendiliğinden eklediği bir dosya mı?
+fn eklenen_mi(ad: &[u8]) -> bool {
+    let kisa = ad.rsplit(|&bayt| bayt == b'/').next().unwrap_or(ad);
+    ad.starts_with(b"__MACOSX/") || kisa == b".DS_Store" || kisa.starts_with(b"._")
 }
 
 /// Bir dosyanın `bas`tan başlayan `boy` baytı, tek başına bir dosyaymış gibi.
@@ -324,29 +436,30 @@ impl Seek for Akis {
     }
 }
 
-/// Dosya sıkıştırılmışsa canlı izlenemez: sonuna satır eklenmez. Dosyanın başında durur.
+/// Dosya sıkıştırılmışsa ya da bir arşivse canlı izlenemez: sonuna satır eklenmez. Dosyanın
+/// başında durur.
 pub fn izlenebilir_mi(dosya: &mut File) -> io::Result<()> {
-    let mut bas = [0; IMZA];
-    let okunan = bas_oku(dosya, &mut bas)?;
-    dosya.seek(SeekFrom::Start(0))?;
-    if Tur::bul(&bas[..okunan]).is_some() {
+    if turu(dosya)? != (None, false) {
         return Err(AciciHatasi::Izlenemez.into());
     }
     Ok(())
 }
 
-/// Bir kez okunabilen bir akış (boru): sıkıştırılmışsa açılır. Zip borudan okunamaz.
+/// Bir kez okunabilen bir akış (boru): sıkıştırılmışsa açılır, tar ise içindeki metinler art arda
+/// okunur. Zip borudan okunamaz.
 pub fn borudan<'a>(mut akis: Box<dyn BufRead + 'a>) -> io::Result<Box<dyn BufRead + 'a>> {
-    for _ in 0..EN_COK_KAT {
-        let mut bas = [0; IMZA];
+    for kat in 0..=EN_COK_KAT {
+        let mut bas = [0; tar::PARCA];
         let okunan = bas_oku(&mut akis, &mut bas)?;
         let tamami = io::Cursor::new(bas).take(okunan as u64).chain(akis);
-        akis = match Tur::bul(&bas[..okunan]) {
+        akis = match Tur::bul(&bas[..okunan]).filter(|_| kat < EN_COK_KAT) {
+            None if tar_mi(&bas[..okunan]) => return Ok(Box::new(TarMetni::new(tamami))),
             None => return Ok(Box::new(tamami)),
             Some(Tur::Gzip) => Box::new(Acici::gzip(tamami)),
             Some(Tur::Xz) => Box::new(Acik::<Xz, _>::new(tamami, None)),
             Some(Tur::Bzip2) => Box::new(Acik::<Bzip2, _>::new(tamami, None)),
             Some(Tur::Zstd) => Box::new(Acik::<Zstd, _>::new(tamami, None)),
+            Some(Tur::Lz4) => Box::new(Acik::<Lz4, _>::new(tamami, None)),
             Some(Tur::Zip) => return Err(AciciHatasi::ZipAkisi.into()),
         };
     }
@@ -354,7 +467,7 @@ pub fn borudan<'a>(mut akis: Box<dyn BufRead + 'a>) -> io::Result<Box<dyn BufRea
 }
 
 /// Akışın ilk baytları; daha kısaysa olduğu kadarı.
-pub fn bas_oku(akis: &mut impl Read, bas: &mut [u8]) -> io::Result<usize> {
+pub fn bas_oku(akis: &mut (impl Read + ?Sized), bas: &mut [u8]) -> io::Result<usize> {
     let mut okunan = 0;
     while okunan < bas.len() {
         match akis.read(&mut bas[okunan..]) {
@@ -657,12 +770,6 @@ pub struct ZipUyesi {
     tarih: Option<DateTime>,
     /// `yer`: dosyanın başlığının zip'teki yeri.
     girdi: ZipGirdisi,
-}
-
-impl ZipUyesi {
-    pub fn tarih(&self) -> Option<DateTime> {
-        self.tarih
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1139,18 +1246,6 @@ impl<R: Read + Seek> Sarilan for Acici<R> {
     }
 }
 
-/// Dosya bir zip'se içindeki dosyalar, değilse None. Dosyanın başında durur.
-pub fn zip_uyeleri(dosya: &mut File) -> io::Result<Option<Vec<ZipUyesi>>> {
-    let mut bas = [0; IMZA];
-    let okunan = bas_oku(dosya, &mut bas)?;
-    let bulunan = match Tur::bul(&bas[..okunan]) {
-        Some(Tur::Zip) => Some(uyeler(dosya)?),
-        _ => None,
-    };
-    dosya.seek(SeekFrom::Start(0))?;
-    Ok(bulunan)
-}
-
 /// Zip'in sonundaki dizinden içindeki dosyalar. Klasörler ve işletim sistemlerinin eklediği
 /// dosyalar (`__MACOSX/`, `.DS_Store`) sayılmaz.
 fn uyeler(zip: &mut (impl Read + Seek)) -> io::Result<Vec<ZipUyesi>> {
@@ -1198,8 +1293,7 @@ fn uyeler(zip: &mut (impl Read + Seek)) -> io::Result<Vec<ZipUyesi>> {
         let alan = |kayma, boy| sayi(&dizin, yer + kayma, boy).ok_or_else(bozuk);
         let (ad_boyu, ek_boyu) = (alan(28, 2)? as usize, alan(30, 2)? as usize);
         let ad = dizin.get(yer + 46..yer + 46 + ad_boyu).ok_or_else(bozuk)?;
-        let eklenen = ad.starts_with(b"__MACOSX/") || ad.ends_with(b".DS_Store");
-        if !ad.ends_with(b"/") && !eklenen {
+        if !ad.ends_with(b"/") && !eklenen_mi(ad) {
             let ekler = dizin
                 .get(yer + 46 + ad_boyu..yer + 46 + ad_boyu + ek_boyu)
                 .ok_or_else(bozuk)?;
@@ -1769,7 +1863,7 @@ mod deflate_testleri {
             return Err(AciciHatasi::DosyaSayisi(uyeler.len()).into());
         };
         let (girdi, _) = uye_verisi(&mut zip, uye)?;
-        Ok((Acici::zip(zip, girdi)?, uye.tarih()))
+        Ok((Acici::zip(zip, girdi)?, uye.tarih))
     }
 
     fn zip_ac(zip: &[u8]) -> io::Result<Vec<u8>> {

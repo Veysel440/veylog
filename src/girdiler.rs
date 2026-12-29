@@ -16,7 +16,7 @@
 //! satırıyla birleşmez, bir dosyanın başındaki sahipsiz satırlar önceki dosyanın son kaydına
 //! eklenmez (`cat a.log b.log | veylog -` ile fark budur).
 //!
-//! İçinde birden çok dosya olan bir zip, o dosyalar tek tek verilmiş gibidir.
+//! İçinde birden çok dosya olan bir arşiv (zip, tar), o dosyalar tek tek verilmiş gibidir.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -24,7 +24,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::acici::{self, Akis, ZipUyesi};
+use crate::acici::{self, Akis, ArsivUyesi};
 use crate::datetime::{TimeZone, ZoneConverter};
 use crate::lang::{self, Lang};
 use crate::okuyucu;
@@ -164,23 +164,23 @@ fn uyar(desen: &str, ad: &str) -> bool {
     desen[d..].iter().all(|&harf| harf == '*')
 }
 
-/// Okunacak bir dosya: diskte ya da bir zip'in içinde.
+/// Okunacak bir dosya: diskte ya da bir arşivin içinde.
 #[derive(Debug)]
 pub struct Secilen {
     pub yol: PathBuf,
-    uye: Option<ZipUyesi>,
+    uye: Option<ArsivUyesi>,
 }
 
-/// İçinde birden çok dosya olan zip'lerin yerine içlerindeki dosyaları koyar. Açılamayan ya da
+/// İçinde birden çok dosya olan arşivlerin yerine içlerindeki dosyaları koyar. Açılamayan ya da
 /// bozuk bir dosya olduğu gibi kalır; hatası okunurken bildirilir.
-pub fn zipleri_ac(dosyalar: Vec<PathBuf>) -> Vec<Secilen> {
+pub fn arsivleri_ac(dosyalar: Vec<PathBuf>) -> Vec<Secilen> {
     let mut secilenler = Vec::with_capacity(dosyalar.len());
     for yol in dosyalar {
         // Bir borunun ilk baytları okunursa kaybolur
         let duz = yol.as_os_str() != "-" && fs::metadata(&yol).is_ok_and(|bilgi| bilgi.is_file());
         let uyeler = duz
             .then_some(&yol)
-            .and_then(|yol| acici::zip_uyeleri(&mut dosyayi_ac(yol).ok()?).ok()?)
+            .and_then(|yol| acici::arsiv_uyeleri(dosyayi_ac(yol).ok()?).ok()?)
             .filter(|uyeler| uyeler.len() > 1);
         match uyeler {
             Some(uyeler) => secilenler.extend(uyeler.into_iter().map(|uye| Secilen {
@@ -206,8 +206,8 @@ enum Kaynak {
     /// Diskteki bir dosya. Yeniden okunacağı zaman yeniden açılır: günlük bir logun yüzlerce
     /// dosyası aynı anda açık kalmasın.
     Dosya(PathBuf),
-    /// Bir zip'in içindeki dosya.
-    ZipUyesi(PathBuf, ZipUyesi),
+    /// Bir arşivin içindeki dosya.
+    Uye(PathBuf, ArsivUyesi),
     /// Bir borunun ya da standart girdinin kopyası: bir kez okunabildikleri için baştan
     /// kopyalanırlar.
     Kopya(GeciciDosya),
@@ -218,7 +218,7 @@ impl Girdi {
     pub fn ac(&self) -> io::Result<Akis> {
         let dosya = match &self.kaynak {
             Kaynak::Dosya(yol) => dosyayi_ac(yol)?,
-            Kaynak::ZipUyesi(yol, uye) => return Akis::uye(dosyayi_ac(yol)?, uye),
+            Kaynak::Uye(yol, uye) => return uye.ac(|| dosyayi_ac(yol)),
             Kaynak::Kopya(gecici) => {
                 let mut dosya = gecici.dosya().try_clone()?;
                 dosya.seek(SeekFrom::Start(0))?;
@@ -242,7 +242,7 @@ pub fn hazirla(
         let standart = dosya.as_os_str() == "-";
         let ad = match uye {
             _ if standart => standart_girdi_adi().to_owned(),
-            Some(uye) => format!("{}/{}", dosya.display(), uye.ad),
+            Some(uye) => format!("{}/{}", dosya.display(), uye.ad()),
             None => dosya.display().to_string(),
         };
         let sonuc = (|| {
@@ -250,7 +250,7 @@ pub fn hazirla(
             let kaynak = if standart {
                 Kaynak::Kopya(kopyala(&mut io::stdin().lock())?)
             } else if let Some(uye) = uye {
-                Kaynak::ZipUyesi(dosya.clone(), uye.clone())
+                Kaynak::Uye(dosya.clone(), uye.clone())
             } else {
                 let mut acik = dosyayi_ac(dosya).map_err(Hata::Okuma)?;
                 if duz_dosya_mi(&acik) {
