@@ -4,8 +4,10 @@
 //! - **Erişim logu** (nginx'in `combined`'ı, Apache'nin `common` ve `combined`'ı):
 //!   `203.0.113.7 - - [29/Dec/2026:10:00:01 +0300] "GET /siparis/15?a=1 HTTP/1.1" 500 12 ...`
 //! - **nginx'in hata logu**: `2026/12/29 10:00:01 [error] 12#12: *5 connect() failed ..., client: ...`
-//! - **Her satırı bir JSON nesnesi olan loglar**, bir zaman ve bir mesaj alanı varsa. Alanların
-//!   adları yaygın kütüphanelerinkidir (`ZAMAN`, `MESAJ`, `SEVIYE`).
+//! - **JSON nesnelerinden oluşan loglar**, bir zaman ve bir mesaj alanı varsa. Alanların adları
+//!   yaygın kütüphanelerinkidir (`ZAMAN`, `MESAJ`, `SEVIYE`). Nesne birden çok satıra yayılmış
+//!   olabilir (`json_blok`).
+//! - **syslog** (`syslog` modülü).
 //!
 //! Bu satırlar bir Laravel kaydının içinde de geçebilir (bir istek gövdesi, bir komutun çıktısı).
 //! Bu yüzden yalnızca Laravel'in hiçbir kaydı okunmamışken denenirler (`kayit::Baglam`).
@@ -21,6 +23,7 @@ use crate::datetime::{self, DateTime};
 use crate::json_okuyucu::{self, Deger};
 use crate::kayit::Seviye;
 use crate::satir_bicimi::seviye_oku;
+use crate::syslog;
 
 /// Bir satırdan okunan kayıt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,13 +39,28 @@ pub struct GenelKayit<'a> {
     pub taninmayan_seviye: bool,
 }
 
-/// Satır bu loglardan birinin kaydıysa kayıt.
-pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
+impl GenelKayit<'_> {
+    /// Satırdan ödünç almayan kopyası.
+    pub fn sahiplen(self) -> GenelKayit<'static> {
+        GenelKayit {
+            zaman: Cow::Owned(self.zaman.into_owned()),
+            mesaj: Cow::Owned(self.mesaj.into_owned()),
+            seviye: self.seviye,
+            hata_durumu: self.hata_durumu,
+            taninmayan_seviye: self.taninmayan_seviye,
+        }
+    }
+}
+
+/// Satır bu loglardan birinin kaydıysa kayıt. `tarih`: log en geç ne zaman yazıldı (`syslog`).
+pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> {
     match satir.as_bytes().first()? {
         b'{' => json_satiri(satir),
-        b'0'..=b'9' => nginx_hatasi(satir).or_else(|| erisim(satir)),
+        b'0'..=b'9' => nginx_hatasi(satir)
+            .or_else(|| erisim(satir))
+            .or_else(|| syslog::ayristir(satir, tarih)),
         // Adres yerine makine adı ya da IPv6 (`::1`) de olabilir
-        _ => erisim(satir),
+        _ => syslog::ayristir(satir, tarih).or_else(|| erisim(satir)),
     }
 }
 
@@ -77,11 +95,10 @@ fn erisim(satir: &str) -> Option<GenelKayit<'_>> {
 /// `29/Dec/2026:10:00:01 +0300` → `2026-12-29 10:00:01+0300`. Her satırda okunduğu ve her alanın
 /// yeri belli olduğu için `TimeFormat` yerine elle: rakamları ve takvimi `is_record_time` denetler.
 fn erisim_zamani(metin: &str) -> Option<String> {
-    const AYLAR: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
     if metin.len() != 26 || !metin.is_ascii() || &metin[20..21] != " " {
         return None;
     }
-    let ay = AYLAR.find(&metin[3..6]).filter(|yer| yer % 3 == 0)? / 3 + 1;
+    let ay = syslog::ay_no(&metin.as_bytes()[3..6])?;
     if &metin[2..3] != "/" || &metin[6..7] != "/" || &metin[11..12] != ":" {
         return None;
     }
@@ -185,7 +202,8 @@ const SEVIYE: [&str; 7] = [
     "@l",
 ];
 
-fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
+/// Bir zamanı ve bir mesajı olan JSON nesnesi.
+pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
     let deger = json_okuyucu::genel_oku(satir).ok()?;
     let zaman = ZAMAN.iter().find_map(|ad| zaman_oku(deger.alan(ad)?))?;
     let mesaj = MESAJ.iter().find_map(|ad| deger.alan(ad)?.metin())?;
@@ -253,7 +271,7 @@ mod testler {
 
     /// `(zaman, seviye, mesaj, hata durumu)`
     fn oku(satir: &str) -> Option<(String, Seviye, String, Option<u16>)> {
-        ayristir(satir).map(|kayit| {
+        ayristir(satir, None).map(|kayit| {
             assert!(datetime::is_record_time(&kayit.zaman), "{}", kayit.zaman);
             (
                 kayit.zaman.into_owned(),
@@ -449,7 +467,10 @@ mod testler {
 
     #[test]
     fn taninmayan_seviye_sayilir() {
-        let kayit = ayristir(r#"{"time":"2026-12-29T07:00:01Z","level":"SUCCESS","msg":"a"}"#);
+        let kayit = ayristir(
+            r#"{"time":"2026-12-29T07:00:01Z","level":"SUCCESS","msg":"a"}"#,
+            None,
+        );
         let kayit = kayit.unwrap();
         assert_eq!(
             (kayit.seviye, kayit.taninmayan_seviye),

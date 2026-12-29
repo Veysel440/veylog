@@ -108,6 +108,10 @@ impl DateTime {
             + i64::from(self.second)
     }
 
+    pub fn year(self) -> u16 {
+        self.year
+    }
+
     /// Are the two moments on the same day?
     pub fn same_day(self, other: DateTime) -> bool {
         (self.year, self.month, self.day) == (other.year, other.month, other.day)

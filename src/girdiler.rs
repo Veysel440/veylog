@@ -26,7 +26,9 @@ use crate::lang::{self, Lang};
 use crate::okuyucu;
 use crate::rapor::gorunur;
 use crate::satir_bicimi::SatirBicimi;
-use crate::{GeciciDosya, Hata, TAMPON, dosyayi_ac, duz_dosya_mi, standart_girdi_adi};
+use crate::{
+    GeciciDosya, Hata, TAMPON, dosyayi_ac, duz_dosya_mi, simdi, son_yazma, standart_girdi_adi,
+};
 
 /// Bir ada uyan dosya yok ya da klasör okunamadı.
 #[derive(Debug)]
@@ -160,6 +162,8 @@ fn uyar(desen: &str, ad: &str) -> bool {
 pub struct Girdi {
     /// Raporda ve mesajlarda gösterilecek adı.
     pub ad: String,
+    /// Satırlarının biçimi, dosyanın tarihiyle.
+    pub bicim: SatirBicimi,
     kaynak: Kaynak,
 }
 
@@ -204,11 +208,13 @@ pub fn hazirla(
             dosya.display().to_string()
         };
         let sonuc = (|| {
+            let mut tarih = simdi();
             let kaynak = if standart {
                 Kaynak::Kopya(kopyala(&mut io::stdin().lock())?)
             } else {
                 let mut acik = dosyayi_ac(dosya).map_err(Hata::Okuma)?;
                 if duz_dosya_mi(&acik) {
+                    tarih = son_yazma(&acik);
                     Kaynak::Dosya(dosya.clone())
                 } else {
                     Kaynak::Kopya(kopyala(&mut acik)?)
@@ -216,10 +222,11 @@ pub fn hazirla(
             };
             let girdi = Girdi {
                 ad: ad.clone(),
+                bicim: bicim.tarihli(tarih),
                 kaynak,
             };
             let acik = girdi.ac().map_err(Hata::Okuma)?;
-            let ilk = okuyucu::ilk_zaman(acik, bicim, &mut cevirici).map_err(Hata::Okuma)?;
+            let ilk = okuyucu::ilk_zaman(acik, &girdi.bicim, &mut cevirici).map_err(Hata::Okuma)?;
             Ok((ilk, girdi))
         })();
         girdiler.push(sonuc.map_err(|hata| (hata, ad))?);

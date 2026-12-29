@@ -139,10 +139,17 @@ bir iştir.
   dilimsiz bir logdaki zamanları değiştiremez.
 - Saat dilimi adla (`Europe/Istanbul`) verilemez, farkla verilir (`+03:00`); yaz saati
   değişikliğini kayıtlardaki farklar zaten taşır.
-- Laravel'inkinden başka yalnızca üç tür log kendiliğinden tanınır: erişim logları, nginx'in hata
-  logu ve her satırı bir JSON nesnesi olan loglar
+- Laravel'inkinden başka yalnızca dört tür log kendiliğinden tanınır: erişim logları, nginx'in hata
+  logu, syslog ve JSON nesnelerinden oluşan loglar
   ([ayrıntılar](nasil-calisir.md#laravelin-yazmadığı-loglar)). Java, Python ya da PHP-FPM'in metin
-  logları `--desen` ister. syslog hiç okunamaz: zamanında yıl yoktur.
+  logları `--desen` ister.
+- syslog'un geleneksel biçiminde yıl yazmaz, dosyanın tarihinden bulunur. Bir yıldan eski kayıtlar sonraki
+  yıla kayar. Tarihi korunmadan kopyalanmış eski bir dosyada bütün yıllar yanlış olabilir; ay, gün, saat
+  ve kayıtların arası doğrudur (yılbaşını aşan log dışında). Zamanı UTC mi yerel mi, satırda yazmaz.
+- syslog'da seviye çoğu zaman yazmaz: böyle bir kayıt, bir hata bile olsa INFO sayılır.
+- Satırlara yayılmış bir JSON nesnesi 1 MB'ı geçerse okunmaz, satırları yetim ya da devam sayılır. Bir
+  nesnenin kapandığı satırda başlayan sonraki nesne (`}, {`) okunur; önünde önceki nesnenin alanları da
+  varsa (`"a": 1}, {`) okunmaz.
 - Başka bir erişim logu biçimi (`log_format` ile değiştirilmiş) ancak `combined` gibi başlıyorsa
   okunur; sonuna eklenen alanlar (süre gibi) okunmaz.
 - Erişim logunda yolun içindeki adlar (`/urunler/kirmizi-ayakkabi`) maskelenmez: her ürün ayrı bir

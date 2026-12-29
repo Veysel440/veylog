@@ -2989,6 +2989,86 @@ fn erisim_logu_kendiliginden_okunur() {
     fs::remove_file(&yol).ok();
 }
 
+/// Yılı dosyanın tarihinden bulunur; ön tarama (`--son`) ve dosyanın yeniden okunması
+/// (`--ani-artis`) da aynı yılı bulur.
+#[test]
+fn syslog_kendiliginden_okunur() {
+    let mut log = String::new();
+    for (gun, saat) in [("Dec 30", 10), ("Jan  2", 11), ("Jan  2", 12)] {
+        for dakika in 0..60 {
+            log.push_str(&format!(
+                "{gun} {saat}:{dakika:02}:01 web1 sshd[{dakika}]: error: kex {dakika} failed\n"
+            ));
+        }
+    }
+    let yol = gecici_dosya("syslog", log.as_bytes());
+    // 2027-01-03 00:00:00 UTC
+    let tarih = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_934_400);
+    fs::File::options()
+        .write(true)
+        .open(&yol)
+        .unwrap()
+        .set_modified(tarih)
+        .unwrap();
+    let yol_metni = yol.to_str().unwrap();
+    // İki dosya olarak verilince de: her dosyanın kendi tarihi vardır
+    for (argumanlar, kayit, ilk) in [
+        (&[yol_metni][..], 180, "2026-12-30 10:00:01"),
+        (
+            &["--ani-artis", "30", yol_metni],
+            180,
+            "2026-12-30 10:00:01",
+        ),
+        (&["--son", "3sa", yol_metni], 120, "2027-01-02 11:00:01"),
+        (
+            &["--son", "3sa", yol_metni, yol_metni],
+            120,
+            "2027-01-02 11:00:01",
+        ),
+    ] {
+        let cikti = veylog(&[&["--bicim", "json"][..], argumanlar].concat());
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        assert_eq!(metin(&cikti.stderr), "", "{argumanlar:?}");
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        let satir = &json["patterns"]["rows"][0];
+        assert_eq!(satir["pattern"], "sshd: error: kex <NUM> failed");
+        assert_eq!(satir["count"], kayit, "{argumanlar:?}");
+        assert_eq!(satir["level"], "ERROR");
+        assert_eq!(json["time_range"]["oldest"], ilk, "{argumanlar:?}");
+        assert_eq!(json["time_range"]["newest"], "2027-01-02 12:59:01");
+    }
+    fs::remove_file(&yol).ok();
+}
+
+/// Girintili JSON ve JSON dizisi, satır başına bir nesneyle aynı raporu verir.
+#[test]
+fn satirlara_yayilmis_json_okunur() {
+    let nesne = |no: usize, ara: &str| {
+        format!(
+            "{{{ara}\"time\": \"2026-12-29T10:00:{no:02}Z\",{ara}\"level\": \"error\",{ara}\"msg\": \"odeme {no} reddedildi\"{ara}}}"
+        )
+    };
+    let tek: Vec<_> = (0..40).map(|no| nesne(no, "")).collect();
+    let yayik: Vec<_> = (0..40).map(|no| nesne(no, "\n  ")).collect();
+    let mut kaliplar = Vec::new();
+    for log in [
+        tek.join("\n"),
+        yayik.join("\n"),
+        format!("[\n{}\n]\n", yayik.join(",\n")),
+        format!("[{}]", tek.join(",")),
+    ] {
+        let yol = gecici_dosya("yayik.json", log.as_bytes());
+        let cikti = veylog(&["--bicim", "json", yol.to_str().unwrap()]);
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        assert_eq!(metin(&cikti.stderr), "", "{log}");
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        assert_eq!(json["records"], 40);
+        kaliplar.push(json["patterns"].clone());
+        fs::remove_file(&yol).ok();
+    }
+    assert!(kaliplar.iter().all(|kalip| *kalip == kaliplar[0]));
+}
+
 /// Seviyesi yazılı ama tanınmayan bir JSON kaydı atılmaz, INFO sayılır ve bildirilir.
 #[test]
 fn genel_json_logunda_taninmayan_seviye_bildirilir() {

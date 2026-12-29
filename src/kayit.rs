@@ -34,9 +34,10 @@ use std::borrow::Cow;
 use std::iter;
 use std::mem;
 
-use crate::datetime;
+use crate::datetime::{self, DateTime};
 use crate::genel_log::{self, GenelKayit};
 use crate::istisna_metni::{self, IstisnaMetni};
+use crate::json_blok::{self, Durum, JsonBlok};
 use crate::json_okuyucu::{self, Deger, Onek};
 use crate::metin::son_konumu;
 use crate::satir_bicimi::{Baslik, BaslikYeri, SatirBicimi, Tanima};
@@ -426,6 +427,7 @@ pub struct KayitToplayici {
     /// Devam satırlarının bayt ve satır sınırları; None ise (`Default`) `DEVAM_SINIRI` ve
     /// `DEVAM_SATIR_SINIRI`. Testlerde daha küçük sınırlar verilir.
     sinirlar: Option<(usize, usize)>,
+    bloklar: Bloklar,
     sayilar: SatirSayilari,
 }
 
@@ -471,6 +473,11 @@ impl KayitToplayici {
         self.baglam = Baglam::Yok;
     }
 
+    /// Canlı izlemede şu an: yılı yazmayan kayıtlar için (`syslog`).
+    pub fn tarih_ver(&mut self, simdi: DateTime) {
+        self.bicim = self.bicim.tarihli(simdi);
+    }
+
     /// Satır sonu gelmemiş bu satır yazılmakta olan bir JSON kaydının ortasında mı kesiliyor?
     /// Canlı izlemede devamı gelebilir. Laravel'in yazmadığı bir logda her satır ayrı bir kayıttır:
     /// sonu gelmemiş her satır yarım olabilir.
@@ -504,6 +511,11 @@ impl KayitToplayici {
         son.is_some_and(|parca| {
             (baglam == Baglam::Json || parca.starts_with('{')) && json_ortasinda_mi(parca)
         })
+    }
+
+    /// Satırlara yayılmış bir JSON nesnesinin ortasında mı?
+    pub fn blok_acik(&self) -> bool {
+        self.bloklar.acik.is_some()
     }
 
     /// Toplanmakta olan kayıt bir metin kaydı mı? Ardından gelen satırlar onun devamı olabilir.
@@ -552,16 +564,38 @@ impl KayitToplayici {
         konum: u64,
         alici: &mut A,
     ) -> bool {
-        let Some((kayit, taninmayan_seviye)) = genel_kayit(&self.bicim, satir) else {
+        if self.bicim.desenli() {
             return false;
-        };
-        self.bitir(alici);
-        let bilgi = self.yeni_kayit(konum, 0);
-        self.baglam = Baglam::Genel;
-        self.sayilar.taninmayan_seviye += usize::from(taninmayan_seviye);
-        alici.kayit(&kayit, bilgi);
-        self.bekleyen = Bekleyen::Verildi;
-        true
+        }
+        // Dışarı alınırlar: olaylar `self`i değiştirir
+        let mut bloklar = mem::take(&mut self.bloklar);
+        let bicim = mem::take(&mut self.bicim);
+        let baglam = self.satir_baglami;
+        let islendi = bloklar.satir(&bicim, satir, konum, baglam, |olay| {
+            self.genel_olay(olay, alici);
+        });
+        self.bloklar = bloklar;
+        self.bicim = bicim;
+        islendi
+    }
+
+    fn genel_olay<A: KayitAlici + ?Sized>(&mut self, olay: GenelOlay<'_>, alici: &mut A) {
+        match olay {
+            GenelOlay::Kayit(kayit, yer, devam) => {
+                self.bitir(alici);
+                self.satir_baglami = yer.baglam;
+                let bilgi = self.yeni_kayit(yer.konum, yer.parca);
+                self.baglam = Baglam::Genel;
+                self.sayilar.taninmayan_seviye += usize::from(kayit.taninmayan_seviye);
+                self.sayilar.devam += devam;
+                alici.kayit(&Kayit::genelden(kayit), bilgi);
+                self.bekleyen = Bekleyen::Verildi;
+            }
+            GenelOlay::Kayip(satir) if matches!(self.bekleyen, Bekleyen::Yok) => {
+                self.sayilar.yetim += satir;
+            }
+            GenelOlay::Kayip(satir) => self.sayilar.devam += satir,
+        }
     }
 
     /// Tam bir JSON kaydı.
@@ -637,6 +671,9 @@ impl KayitToplayici {
     /// Toplanmakta olan kaydı tamamlar ve alıcıya verir. Girdi bitince çağrılır; yeni bir kayıt
     /// başlayınca da kendiliğinden çağrılır.
     pub fn bitir<A: KayitAlici + ?Sized>(&mut self, alici: &mut A) {
+        if let Some(kayip) = self.bloklar.birak() {
+            self.genel_olay(GenelOlay::Kayip(kayip), alici);
+        }
         // Ödünç alma kuralı: kayıt `self`in alanlarından ödünç alırken `self.bekleyen`
         // değiştirilemez; bu yüzden önce dışarı alınır
         let bekleyen = mem::take(&mut self.bekleyen);
@@ -715,6 +752,7 @@ impl KayitToplayici {
 pub struct BaslangicTarayici<'b> {
     bicim: &'b SatirBicimi,
     baglam: Baglam,
+    bloklar: Bloklar,
 }
 
 impl<'b> BaslangicTarayici<'b> {
@@ -722,6 +760,7 @@ impl<'b> BaslangicTarayici<'b> {
         BaslangicTarayici {
             bicim,
             baglam: Baglam::Yok,
+            bloklar: Bloklar::default(),
         }
     }
 
@@ -740,12 +779,18 @@ impl<'b> BaslangicTarayici<'b> {
             alan(Kayit::basliktan(baslik));
             return;
         }
-        if self.baglam.genel_olabilir()
-            && let Some((kayit, _)) = genel_kayit(self.bicim, satir)
-        {
-            self.baglam = Baglam::Genel;
-            alan(kayit);
-            return;
+        if self.baglam.genel_olabilir() && !self.bicim.desenli() {
+            let baglam = self.baglam;
+            let islendi = self.bloklar.satir(self.bicim, satir, 0, baglam, |olay| {
+                if let GenelOlay::Kayit(kayit, ..) = olay {
+                    self.baglam = Baglam::Genel;
+                    // Kayıt bloğun metninden ödünç alıyor olabilir, satırdan değil
+                    alan(Kayit::genelden(kayit.sahiplen()));
+                }
+            });
+            if islendi {
+                return;
+            }
         }
         satirin_parcalari(satir, self.baglam, |_, parca| {
             if let Parca::Kayit(kayit) = parca {
@@ -756,20 +801,135 @@ impl<'b> BaslangicTarayici<'b> {
     }
 }
 
-/// Başlık olmayan satır Laravel'in yazmadığı bir logun kaydıysa kayıt; ve seviyesi yazılıp da
-/// tanınmadı mı? `--desen` verildiyse kullanıcı biçimi söylemiştir, bakılmaz.
+/// Laravel'in yazmadığı bir logun kayıtları (`genel_log`): toplayıcı ve ön tarama aynı kararı
+/// versin diye ortaktır.
+#[derive(Debug, Default)]
+struct Bloklar {
+    /// Satırlara yayılmış, henüz kapanmamış bir JSON nesnesi (`json_blok`) ve başladığı yer.
+    acik: Option<(JsonBlok, BlokYeri)>,
+}
+
+/// Bir kaydın başladığı yer: `KayitBilgisi`ndeki gibi.
+#[derive(Debug, Clone, Copy)]
+struct BlokYeri {
+    konum: u64,
+    /// Satırda ondan önce başlayan kayıt sayısı.
+    parca: u32,
+    baglam: Baglam,
+    /// Satır önceki nesnenin son satırı olarak sayıldı mı: `}, {`
+    sayildi: bool,
+}
+
+enum GenelOlay<'k> {
+    /// Bir kayıt ve başladığı satırdan sonra gelen satırlarının sayısı.
+    Kayit(GenelKayit<'k>, BlokYeri, usize),
+    /// Bir kayda ait çıkmayan bu kadar satır.
+    Kayip(usize),
+}
+
+impl Bloklar {
+    /// Bir satırı işler; kayıtlar ve bırakılan satırlar `al`a verilir. Satır burada
+    /// sayılmadıysa false.
+    ///
+    /// Bir kayıt, başladığı satırın başından yeniden okunabilmelidir: satırın başında önceki
+    /// nesnenin alanları varsa (`"a": 1}, {`) ardında başlayan nesneye bakılmaz.
+    fn satir(
+        &mut self,
+        bicim: &SatirBicimi,
+        satir: &str,
+        konum: u64,
+        baglam: Baglam,
+        mut al: impl FnMut(GenelOlay<'_>),
+    ) -> bool {
+        // Monolog'un satırında da bir zaman ve bir mesaj vardır; o Laravel'in kaydıdır
+        let monolog_gibi = satir.trim_start().starts_with('{') && kayit_alanlari_var(satir);
+        let mut yeri = BlokYeri {
+            konum,
+            parca: 0,
+            baglam,
+            sayildi: false,
+        };
+        let mut bas = 0;
+        let durum = match &mut self.acik {
+            Some((blok, _)) if !monolog_gibi => blok.besle(satir),
+            _ => Durum::Gecersiz,
+        };
+        match (durum, self.acik.take()) {
+            (Durum::Suruyor, Some((mut blok, yer))) => {
+                blok.devam += 1;
+                self.acik = Some((blok, yer));
+                return true;
+            }
+            (Durum::Bitti(son), Some((mut blok, yer))) => {
+                blok.devam += 1;
+                match genel_log::json_satiri(blok.metin()) {
+                    Some(kayit) => al(GenelOlay::Kayit(kayit, yer, blok.devam)),
+                    None => al(GenelOlay::Kayip(kayip_satir(&blok, yer))),
+                }
+                yeri.sayildi = true;
+                let kapanis = [']', '}', ',', ' ', '\t'];
+                if !satir[..son].trim_start_matches(kapanis).is_empty() {
+                    return true;
+                }
+                bas = son;
+            }
+            (_, acik) => {
+                if let Some((blok, yer)) = acik {
+                    al(GenelOlay::Kayip(kayip_satir(&blok, yer)));
+                }
+                if let Some(kayit) = genel_kayit(bicim, satir, monolog_gibi) {
+                    al(GenelOlay::Kayit(kayit, yeri, 0));
+                    return true;
+                }
+                if monolog_gibi {
+                    return false;
+                }
+            }
+        }
+        while let Some(yer) = json_blok::nesne_basi(&satir[bas..]) {
+            bas += yer;
+            let mut blok = JsonBlok::default();
+            match blok.besle(&satir[bas..]) {
+                Durum::Bitti(son) => bas += son,
+                Durum::Suruyor => {
+                    self.acik = Some((blok, yeri));
+                    return true;
+                }
+                Durum::Gecersiz => break,
+            }
+            if let Some(kayit) = genel_log::json_satiri(blok.metin()) {
+                al(GenelOlay::Kayit(kayit, yeri, 0));
+                yeri.parca += 1;
+                yeri.sayildi = true;
+            }
+        }
+        yeri.sayildi
+    }
+
+    /// Kapanmamış nesneyi bırakır: kaç satırıydı.
+    fn birak(&mut self) -> Option<usize> {
+        let (blok, yer) = self.acik.take()?;
+        Some(kayip_satir(&blok, yer))
+    }
+}
+
+/// Bırakılan bir nesnenin henüz sayılmamış satırları.
+fn kayip_satir(blok: &JsonBlok, yer: BlokYeri) -> usize {
+    blok.devam + usize::from(!yer.sayildi)
+}
+
+/// Satırın tamamı Laravel'in yazmadığı bir logun kaydıysa kayıt.
 #[inline(never)]
-fn genel_kayit<'a>(bicim: &SatirBicimi, satir: &'a str) -> Option<(Kayit<'a>, bool)> {
-    if bicim.desenli() {
+fn genel_kayit<'a>(
+    bicim: &SatirBicimi,
+    satir: &'a str,
+    monolog_gibi: bool,
+) -> Option<GenelKayit<'a>> {
+    let genel = genel_log::ayristir(satir, bicim.tarih())?;
+    if monolog_gibi && json_satiri_ayristir(satir).is_some() {
         return None;
     }
-    let genel = genel_log::ayristir(satir)?;
-    // Monolog'un satırında da bir zaman ve bir mesaj vardır; o Laravel'in kaydıdır
-    if json_satiri_ayristir(satir).is_some() {
-        return None;
-    }
-    let taninmayan_seviye = genel.taninmayan_seviye;
-    Some((Kayit::genelden(genel), taninmayan_seviye))
+    Some(genel)
 }
 
 /// Satır köşeli parantez içinde bir zamanla mı başlıyor: `[2026-10-24 14:03:11] ...`
@@ -1220,16 +1380,17 @@ mod testler {
     }
 
     /// Laravel'in yazmadığı satırlar (`genel_log`).
-    const GENEL: [&str; 3] = [
+    const GENEL: [&str; 4] = [
         r#"203.0.113.7 - - [24/Oct/2026:10:00:05 +0300] "GET /a/1?t=2 HTTP/1.1" 500 12 "-" "-""#,
         "2026/10/24 10:00:05 [error] 12#12: *5 a, client: 203.0.113.7",
         r#"{"time":"2026-10-24T10:00:05Z","level":"error","msg":"a"}"#,
+        "2026-10-24T10:00:05+03:00 web1 app[7]: error: a",
     ];
 
     #[test]
     fn laravelin_yazmadigi_satirlar_da_kayittir() {
         let (kayitlar, sayilar) = topla(&GENEL.join("\n"));
-        assert_eq!((sayilar.kayit, sayilar.devam, sayilar.yetim), (3, 0, 0));
+        assert_eq!((sayilar.kayit, sayilar.devam, sayilar.yetim), (4, 0, 0));
         assert!(kayitlar.iter().all(|kayit| kayit.seviye == Seviye::Error));
         assert_eq!(kayitlar[0].mesaj, "GET /a/1");
         // Kaydın ardındaki tanınmayan satır onun devamıdır, ilk kayıttan önceki yetimdir
@@ -1239,6 +1400,76 @@ mod testler {
         // JSON'daki çok satırlı mesajın ilk satırı kullanılır
         let (kayitlar, _) = topla(r#"{"ts":1792836005,"msg":"ilk\nikinci"}"#);
         assert_eq!(kayitlar[0].mesaj, "ilk");
+    }
+
+    /// JSON nesneleri satırlara yayılabilir; her satır yine tam olarak bir yerde sayılır.
+    #[test]
+    fn satirlara_yayilmis_json_kayittir() {
+        let nesne = |no| {
+            format!(
+                "{{\n  \"time\": 179283600{no},\n  \"level\": \"error\",\n  \"msg\": \"a{no}\"\n}}"
+            )
+        };
+        let tek = |no| format!("{{\"time\":179283600{no},\"msg\":\"a{no}\"}}");
+        let (bir, iki, uc) = (nesne(1), nesne(2), nesne(3));
+        for (metin, kayit, devam, yetim) in [
+            (format!("{bir}\n{iki}\n{uc}"), 3, 12, 0),
+            (format!("[\n{bir},\n{iki},\n{uc}\n]"), 3, 13, 1),
+            (
+                format!("[\n{},\n{},\n{}\n]", tek(1), tek(2), tek(3)),
+                3,
+                1,
+                1,
+            ),
+            // Yarım kalan nesne ardındakini yutmaz
+            (format!("{bir}\n{{\n  \"time\": 1,\n{iki}\n{uc}"), 3, 14, 0),
+            (
+                format!("{{\n  \"time\": 1,\n{}\n{}\n{}", tek(1), tek(2), tek(3)),
+                3,
+                0,
+                2,
+            ),
+            (format!("{bir}\n{iki}\n{uc}\n{{\n  \"time\": 1,"), 3, 14, 0),
+            // Kayıt olmayan bir nesne
+            (
+                format!("{{\n\"a\": 1\n}}\n{bir}\n{{\n}}\n{iki}\n{uc}"),
+                3,
+                14,
+                3,
+            ),
+        ] {
+            let (kayitlar, sayilar) = topla(&metin);
+            let mesajlar: Vec<_> = kayitlar.iter().map(|kayit| kayit.mesaj.as_str()).collect();
+            assert_eq!(mesajlar, ["a1", "a2", "a3"], "{metin}");
+            assert_eq!(
+                (sayilar.kayit, sayilar.devam, sayilar.yetim),
+                (kayit, devam, yetim),
+                "{metin}"
+            );
+            assert_eq!(sayilar.satir, kayit + devam + yetim, "{metin}");
+        }
+        // Tek satırda bir dizi; bir nesnenin bittiği satırda sonrakinin başlaması
+        let (kayitlar, _) = topla(&format!("[{},{},{}]", tek(1), tek(2), tek(3)));
+        assert_eq!(kayitlar.len(), 3);
+        let (kayitlar, _) = topla(&format!("[{bir}, {iki}, {uc}]"));
+        assert_eq!(kayitlar.len(), 3);
+    }
+
+    /// Laravel'in JSON logu yarım bir satırla başlıyorsa kayıtları blok sanılmaz.
+    #[test]
+    fn yarim_monolog_satiri_ardindaki_kayitlari_yutmaz() {
+        let tam = r#"{"message":"a","context":{},"level_name":"ERROR","datetime":"2026-10-24T10:00:01+00:00"}"#;
+        for yarim in [
+            "{",
+            r#"{"message":"b","context":"#,
+            r#"{"message":"b","context":["#,
+        ] {
+            let (kayitlar, sayilar) = topla(&format!("{yarim}\n{tam}\n{tam}"));
+            assert_eq!((kayitlar.len(), sayilar.yetim), (2, 1), "{yarim}");
+        }
+        let metin = "[2026-10-24 10:00:01] local.ERROR: a";
+        let (kayitlar, sayilar) = topla(&format!("{{\n\"a\": 1,\n{metin}\n{{\n}}"));
+        assert_eq!((kayitlar.len(), sayilar.yetim, sayilar.devam), (1, 2, 2));
     }
 
     /// Bir Laravel kaydının ardındaki benzer satırlar onun metnidir: bir komutun çıktısı, bir

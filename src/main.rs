@@ -21,6 +21,7 @@ mod html;
 mod istisna_metni;
 mod izle;
 mod json;
+mod json_blok;
 mod json_okuyucu;
 mod karsilastirma;
 mod kayit;
@@ -37,6 +38,7 @@ mod rapor;
 mod satir_bicimi;
 mod semantic;
 mod stats;
+mod syslog;
 mod tanik;
 mod time_format;
 mod tui;
@@ -415,6 +417,10 @@ fn ozet_cikar(
     } else {
         Some(dosyayi_ac(&secenekler.dosya).map_err(Hata::Okuma)?)
     };
+    let bicim = secenekler
+        .rapor
+        .satir_bicimi
+        .tarihli(dosya.as_ref().map_or_else(simdi, son_yazma));
     let mut kopya = None;
     let mut depo;
     // Normal bir dosya değilse (boru, aygıt) standart girdi gibi bir kez okunur
@@ -422,18 +428,15 @@ fn ozet_cikar(
         Some(dosya) if duz_dosya_mi(&dosya) => {
             let mut girdi = BufReader::with_capacity(TAMPON, dosya);
             let en_yeni = if on_tarama {
-                let en_yeni = okuyucu::en_yeni_zaman(
-                    &mut girdi,
-                    &secenekler.rapor.satir_bicimi,
-                    secenekler.rapor.saat_dilimi,
-                )
-                .map_err(Hata::Okuma)?;
+                let en_yeni =
+                    okuyucu::en_yeni_zaman(&mut girdi, &bicim, secenekler.rapor.saat_dilimi)
+                        .map_err(Hata::Okuma)?;
                 girdi.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
                 en_yeni
             } else {
                 None
             };
-            depo = depoyu_doldur(secenekler, en_yeni, &mut girdi)?;
+            depo = depoyu_doldur(secenekler, &bicim, en_yeni, &mut girdi)?;
             Some(girdi)
         }
         akis => {
@@ -458,7 +461,7 @@ fn ozet_cikar(
                         // Ön tarama girdiyi kopyalar; asıl okuma kopyadan yapılır
                         let en_yeni = okuyucu::en_yeni_zaman(
                             &mut kopyalayan,
-                            &secenekler.rapor.satir_bicimi,
+                            &bicim,
                             secenekler.rapor.saat_dilimi,
                         )
                         .map_err(Hata::Okuma)?;
@@ -467,12 +470,13 @@ fn ozet_cikar(
                         kopyasi.seek(SeekFrom::Start(0)).map_err(Hata::Kopya)?;
                         depo = depoyu_doldur(
                             secenekler,
+                            &bicim,
                             en_yeni,
                             BufReader::with_capacity(TAMPON, kopyasi),
                         )?;
                         kopya = Some(gecici);
                     } else {
-                        depo = depoyu_doldur(secenekler, None, &mut kopyalayan)?;
+                        depo = depoyu_doldur(secenekler, &bicim, None, &mut kopyalayan)?;
                         // Kopya yalnızca ani artışların örnekleri için: yazılamadıysa (disk
                         // dolu) rapor yine çıkar, örnekler depodakilerden seçilir
                         match kopyayi_bitir(kopyalayan) {
@@ -482,7 +486,7 @@ fn ozet_cikar(
                         }
                     }
                 }
-                None => depo = depoyu_doldur(secenekler, None, ic)?,
+                None => depo = depoyu_doldur(secenekler, &bicim, None, ic)?,
             }
             None
         }
@@ -559,7 +563,7 @@ fn coklu_ozet_cikar(
     if secenekler.rapor.filtre.sonu_gerekir() {
         let mut cevirici = datetime::ZoneConverter::new(dilim);
         for girdi in &girdiler {
-            let bulunan = okuyucu::dosyadaki_en_yeni_zaman(ac(girdi), bicim, &mut cevirici)
+            let bulunan = okuyucu::dosyadaki_en_yeni_zaman(ac(girdi), &girdi.bicim, &mut cevirici)
                 .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)));
             en_yeni = en_yeni.max(bulunan);
         }
@@ -573,7 +577,7 @@ fn coklu_ozet_cikar(
         }
         let gosterilen_ad = gorunur(&girdi.ad);
         let mut acik = ac(girdi);
-        let sonuc = okuyucu::oku(&mut acik, bicim, &mut depo)
+        let sonuc = okuyucu::oku(&mut acik, &girdi.bicim, &mut depo)
             .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gosterilen_ad));
         okuma_uyarilari(sonuc, Some(&mut acik), &gosterilen_ad, bicim);
         toplam.ekle(sonuc);
@@ -590,7 +594,7 @@ fn coklu_ozet_cikar(
         depo.filtre().copied(),
         depo.saat_dilimi(),
     )
-    .bicimle(bicim.clone())
+    .bicimlerle(girdiler.iter().map(|girdi| girdi.bicim.clone()).collect())
     .maskeyle(depo.maskeleyici().clone());
     let mut ozet = Ozet::hesapla(
         yol_metni.to_owned(),
@@ -654,10 +658,15 @@ fn degisti_uyarisi(gosterilen_yol: &str) {
 /// Filtreyi logun sonuna göre çözer, girdiyi okuyup depoyu doldurur.
 fn depoyu_doldur(
     secenekler: &Secenekler,
+    bicim: &satir_bicimi::SatirBicimi,
     en_yeni: Option<datetime::DateTime>,
     girdi: impl io::BufRead,
 ) -> Result<Depo, Hata> {
-    Depo::doldur(depo_ayarlari(secenekler, en_yeni)?, girdi).map_err(Hata::Okuma)
+    let ayarlar = DepoAyarlari {
+        satir_bicimi: bicim.clone(),
+        ..depo_ayarlari(secenekler, en_yeni)?
+    };
+    Depo::doldur(ayarlar, girdi).map_err(Hata::Okuma)
 }
 
 /// Deponun ayarları. `en_yeni`: ön taramada bulunan en yeni kaydın zamanı; filtre logun
@@ -870,6 +879,25 @@ pub(crate) fn dosyayi_ac(yol: &Path) -> io::Result<File> {
         return Err(io::Error::from(io::ErrorKind::IsADirectory));
     }
     File::open(yol)
+}
+
+/// Dosyanın içindeki kayıtlar en geç bu anda yazıldı; bilinmiyorsa şimdi. UTC'dir.
+pub(crate) fn son_yazma(dosya: &File) -> datetime::DateTime {
+    dosya
+        .metadata()
+        .and_then(|bilgi| bilgi.modified())
+        .map_or_else(|_| simdi(), utc)
+}
+
+pub(crate) fn simdi() -> datetime::DateTime {
+    utc(SystemTime::now())
+}
+
+fn utc(an: SystemTime) -> datetime::DateTime {
+    let saniye = an.duration_since(UNIX_EPOCH).map_or(0, |gecen| {
+        i64::try_from(gecen.as_secs()).unwrap_or(i64::MAX)
+    });
+    datetime::DateTime::from_epoch_seconds(saniye)
 }
 
 /// Yeniden okunamayan bir girdinin örnek kaynağı: hiçbir kaydı bulamaz. Standart girdi ani
