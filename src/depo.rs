@@ -674,7 +674,7 @@ impl Depo {
     }
 
     /// Girdiyi baştan sona okuyup depoyu doldurur.
-    pub fn doldur(ayarlar: DepoAyarlari, girdi: impl BufRead) -> io::Result<Depo> {
+    pub fn doldur(ayarlar: DepoAyarlari, girdi: impl BufRead + Send) -> io::Result<Depo> {
         let mut depo = Depo::new(ayarlar);
         // Biçim depodan ödünç alınamaz: depo okuma boyunca alıcı olarak değişir
         let bicim = depo.satir_bicimi.clone();

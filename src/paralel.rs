@@ -18,8 +18,11 @@
 //!
 //! Bölünecek yer bulunamazsa (megabaytlarca süren tek bir kayıt) parça yine satır satır okunur.
 //!
+//! **Okuma.** Girdiyi (boruyu, sıkıştırılmış dosyayı açanı) bir başka iş parçacığı önden okur
+//! (`OnOkuyan`): kayıtlar katılırken boruya yazan program beklemez.
+//!
 //! **Bellek.** Aynı anda en çok işçi sayısının iki katı kadar parça vardır; ana iş parçacığı yenisini
-//! okumadan önce sıradakini katar.
+//! almadan önce sıradakini katar. Önden okunan da sınırlıdır.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -27,7 +30,7 @@ use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::io::{self, BufRead, Cursor, Read};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 
@@ -49,6 +52,8 @@ const PARCA: usize = 1 << 20;
 /// Girdinin bu kadarlık başı tek başına okunur: bağlam öğrenilir, küçük bir log için iş parçacığı
 /// başlatılmaz.
 const ILK_PARCA: usize = 256 << 10;
+/// Önden okunan bir blok parçanın dörtte biridir; en çok bu kadarı bekler.
+const EN_COK_BLOK: usize = 16;
 /// İşçi sayısının sınırı. Sıralı iş toplamın onda biri kadardır, daha çoğu onu bekler; bellek de
 /// işçiyle birlikte artar.
 const EN_COK_ISCI: usize = 8;
@@ -59,7 +64,11 @@ const ARANAN_SATIR: usize = 1 << 14;
 const AYRISTIRILAN_SATIR: usize = 256;
 
 /// Girdiyi baştan sona okuyup kayıtlarını depoya verir: `okuyucu::oku` gibi, birden çok çekirdekle.
-pub fn oku<R: BufRead>(girdi: R, bicim: &SatirBicimi, depo: &mut Depo) -> io::Result<OkumaSonucu> {
+pub fn oku<R: BufRead + Send>(
+    girdi: R,
+    bicim: &SatirBicimi,
+    depo: &mut Depo,
+) -> io::Result<OkumaSonucu> {
     // İşletim sistemi süreci birkaç çekirdeğe sınırladıysa (`taskset`, cgroup) o kadar
     let cekirdek = thread::available_parallelism().map_or(1, usize::from);
     oku_ile(
@@ -247,7 +256,7 @@ impl Katan<'_> {
 }
 
 /// `oku`; testlerde küçük parçalarla ve belli sayıda işçiyle.
-fn oku_ile<R: BufRead>(
+fn oku_ile<R: BufRead + Send>(
     mut girdi: R,
     bicim: &SatirBicimi,
     depo: &mut Depo,
@@ -286,6 +295,7 @@ fn oku_ile<R: BufRead>(
             alan.spawn(move || isci.calis(isler, &sonuc_ver));
         }
         drop(sonuc_ver);
+        let mut girdi = OnOkuyan::baslat(alan, girdi, parca_boyu.div_ceil(4));
         let mut yolda = Yolda {
             sonuclar,
             hazir: BTreeMap::new(),
@@ -355,6 +365,83 @@ fn oku_ile<R: BufRead>(
         }
         Ok(katan.bitir())
     })
+}
+
+/// Başka bir iş parçacığında önden okunan girdi.
+struct OnOkuyan {
+    bloklar: Receiver<io::Result<Vec<u8>>>,
+    /// Okunmuş bloklar yeniden doldurulmak üzere geri verilir.
+    bosalan: Sender<Vec<u8>>,
+    blok: Vec<u8>,
+    yer: usize,
+    bitti: bool,
+}
+
+impl OnOkuyan {
+    fn baslat<'a, R: BufRead + Send + 'a>(
+        alan: &'a thread::Scope<'a, '_>,
+        girdi: R,
+        boy: usize,
+    ) -> Self {
+        let (blok_ver, bloklar) = mpsc::sync_channel(EN_COK_BLOK);
+        let (bosalan, boslar) = mpsc::channel();
+        alan.spawn(move || Self::doldur(girdi, boy, &blok_ver, &boslar));
+        OnOkuyan {
+            bloklar,
+            bosalan,
+            blok: Vec::new(),
+            yer: 0,
+            bitti: false,
+        }
+    }
+
+    /// Girdiyi sonuna ya da ilk hataya kadar okur; sonunu boş bir blok bildirir.
+    fn doldur<R: BufRead>(
+        mut girdi: R,
+        boy: usize,
+        blok_ver: &SyncSender<io::Result<Vec<u8>>>,
+        boslar: &Receiver<Vec<u8>>,
+    ) {
+        loop {
+            let mut blok = boslar.try_recv().unwrap_or_default();
+            blok.clear();
+            // Bitmiş bir girdi bir daha okunmaz: terminal yeni satırlar beklerdi
+            let sonuc = ekle(&mut girdi, &mut blok, boy);
+            let son = !matches!(sonuc, Ok(false));
+            // Alan kalmadıysa okuma yarıda bırakılmıştır
+            if blok_ver.send(sonuc.map(|_| blok)).is_err() || son {
+                let _ = blok_ver.send(Ok(Vec::new()));
+                return;
+            }
+        }
+    }
+}
+
+impl Read for OnOkuyan {
+    fn read(&mut self, hedef: &mut [u8]) -> io::Result<usize> {
+        let okunan = self.fill_buf()?.read(hedef)?;
+        self.consume(okunan);
+        Ok(okunan)
+    }
+}
+
+impl BufRead for OnOkuyan {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.yer == self.blok.len() && !self.bitti {
+            // Kanal ancak okuyan çöktüyse son blok gelmeden kapanır
+            let yeni = self.bloklar.recv().expect("okuyan son bloğu bildirir")?;
+            self.bitti = yeni.is_empty();
+            let eski = std::mem::replace(&mut self.blok, yeni);
+            self.yer = 0;
+            // Okuyan bittiyse geri verilecek kimse yoktur
+            let _ = self.bosalan.send(eski);
+        }
+        Ok(&self.blok[self.yer..])
+    }
+
+    fn consume(&mut self, adet: usize) {
+        self.yer += adet;
+    }
 }
 
 /// Tampona en çok `boy` bayt ekler; girdi bittiyse true.

@@ -461,9 +461,10 @@ fn ozet_cikar(
             Some(girdi)
         }
         None => {
-            let ic: Box<dyn io::BufRead + '_> = match &akis {
+            let ic: Box<dyn io::BufRead + Send + '_> = match &akis {
                 Some(akis) => Box::new(BufReader::with_capacity(TAMPON, akis)),
-                None => Box::new(io::stdin().lock()),
+                // Kilidi alınmış standart girdi başka bir iş parçacığında okunamaz
+                None => Box::new(BufReader::with_capacity(TAMPON, io::stdin())),
             };
             let mut ic = acici::borudan(ic)
                 .and_then(|ic| zarf::borudan(ic, desenli))
@@ -705,7 +706,7 @@ fn depoyu_doldur(
     secenekler: &Secenekler,
     bicim: &satir_bicimi::SatirBicimi,
     en_yeni: Option<datetime::DateTime>,
-    girdi: impl io::BufRead,
+    girdi: impl io::BufRead + Send,
 ) -> Result<Depo, Hata> {
     let ayarlar = DepoAyarlari {
         satir_bicimi: bicim.clone(),
