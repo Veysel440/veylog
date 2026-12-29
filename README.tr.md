@@ -136,6 +136,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   standart girdi, bozuk JSON satırları ve geçersiz UTF-8. nginx ve Apache erişim logları, nginx'in
   hata logu, syslog ve başka kütüphanelerin JSON logları da seçeneksiz okunur; başka bir biçim `--desen` ve
   `--zaman-bicimi` ile verilir.
+- **Sıkıştırılmış loglar.** `.gz` dosyaları ve içinde tek bir log olan `.zip`'ler diske açılmadan okunur; düz
+  ve sıkıştırılmış dosyalar birlikte verilebilir.
 - **Birden çok dosya, tek rapor.** `veylog "laravel-*.log"` günlük logları kayıtlarının sırasıyla
   okur.
 - **Büyük loglar.** 100 GB'lık yapay bir log işlemciye göre 12–18 dakikada, 80 MB bellekle özetlenir
@@ -301,8 +303,10 @@ veylog --dil tr --guvenli --bicim html storage/logs/laravel.log > rapor.html
 # Hangi hatalar daha önce hiç görülmedi? Dosya onları çalıştırmalar arasında hatırlar
 veylog --hafiza veylog-hafiza.json storage/logs/laravel.log
 
-# Sıkıştırılmış bir günlük log ya da sunucudaki bir log: dosya yerine - standart girdidir
-zcat laravel-2026-10-24.log.gz | veylog -
+# Sıkıştırılmış günlük loglar (.gz ya da içinde tek dosya olan .zip) olduğu gibi okunur
+veylog storage/logs/laravel-2026-10-24.log.gz
+
+# Sunucudaki bir log: dosya yerine - standart girdidir
 ssh sunucu 'cat /var/www/magaza/storage/logs/laravel.log' | veylog -
 
 # Logu canlı izle: her 2 saniyede yeni kayıtlara bak, son bir saati göster; Ctrl+C ile çık
@@ -916,6 +920,7 @@ src/
 ├── komut_satiri.rs  seçenekler, yardım metni, hata mesajları, yazım hatasına öneri
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
 ├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
+├── acici.rs         gzip ve zip dosyalarını okur: kütüphanesiz DEFLATE, CRC-32 ile denetlenir
 ├── okuyucu.rs       girdiyi satır satır okur; bir kaydı yeniden okumak için seyrek dizin
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
 ├── tui/             --arayuz: etkileşimli arayüz

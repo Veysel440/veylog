@@ -4,6 +4,7 @@
 mod accuracy_parity;
 #[cfg(test)]
 mod accuracy_source_formats;
+mod acici;
 mod ani_artis;
 mod butce;
 mod columns;
@@ -53,6 +54,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use acici::Akis;
 use depo::{Depo, DepoAyarlari};
 use filtre::FiltreHatasi;
 use hafiza::{Hafiza, HafizaHatasi};
@@ -417,16 +419,21 @@ fn ozet_cikar(
     } else {
         Some(dosyayi_ac(&secenekler.dosya).map_err(Hata::Okuma)?)
     };
-    let bicim = secenekler
-        .rapor
-        .satir_bicimi
-        .tarihli(dosya.as_ref().map_or_else(simdi, son_yazma));
+    let mut tarih = dosya.as_ref().map_or_else(simdi, son_yazma);
+    // Normal bir dosya değilse (boru, aygıt) standart girdi gibi bir kez okunur
+    let (girdi, akis) = match dosya {
+        Some(dosya) if duz_dosya_mi(&dosya) => {
+            let girdi = Akis::ac(dosya).map_err(Hata::Okuma)?;
+            tarih = girdi.tarih().unwrap_or(tarih);
+            (Some(girdi), None)
+        }
+        akis => (None, akis),
+    };
+    let bicim = secenekler.rapor.satir_bicimi.tarihli(tarih);
     let mut kopya = None;
     let mut depo;
-    // Normal bir dosya değilse (boru, aygıt) standart girdi gibi bir kez okunur
-    let mut girdi = match dosya {
-        Some(dosya) if duz_dosya_mi(&dosya) => {
-            let mut girdi = BufReader::with_capacity(TAMPON, dosya);
+    let mut girdi = match girdi {
+        Some(mut girdi) => {
             let en_yeni = if on_tarama {
                 let en_yeni =
                     okuyucu::en_yeni_zaman(&mut girdi, &bicim, secenekler.rapor.saat_dilimi)
@@ -439,11 +446,12 @@ fn ozet_cikar(
             depo = depoyu_doldur(secenekler, &bicim, en_yeni, &mut girdi)?;
             Some(girdi)
         }
-        akis => {
+        None => {
             let ic: Box<dyn io::BufRead + '_> = match &akis {
                 Some(akis) => Box::new(BufReader::with_capacity(TAMPON, akis)),
                 None => Box::new(io::stdin().lock()),
             };
+            let ic = acici::borudan(ic).map_err(Hata::Okuma)?;
             let gecici = if on_tarama {
                 Some(GeciciDosya::olustur().map_err(Hata::Kopya)?)
             } else if secenekler.rapor.ani_artis.is_some() {
@@ -716,6 +724,7 @@ fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> O
     let mut bas = Vec::with_capacity(4);
     dosya.seek(SeekFrom::Start(0)).ok()?;
     dosya.take(4).read_to_end(&mut bas).ok()?;
+    // gzip ve zip açılmıştır (`acici`); burada görülen, sıkıştırılmış dosyanın içindekidir
     let sikistirilmis = [
         &[0x1f, 0x8b][..],         // gzip
         &[0x28, 0xb5, 0x2f, 0xfd], // zstd
@@ -728,10 +737,10 @@ fn dosya_turu_uyarisi(dosya: &mut (impl Read + Seek), gosterilen_yol: &str) -> O
     if sikistirilmis {
         return Some(match lang::current() {
             Lang::Tr => format!(
-                "Uyarı: {gosterilen_yol} sıkıştırılmış bir dosya; açıp standart girdiden verin (ör. gzip -dc dosya.log.gz | veylog -)."
+                "Uyarı: {gosterilen_yol} gzip ve zip dışında bir yolla sıkıştırılmış; açıp standart girdiden verin (ör. xz -dc dosya.log.xz | veylog -)."
             ),
             Lang::En => format!(
-                "Warning: {gosterilen_yol} is a compressed file; decompress it into standard input (e.g. gzip -dc file.log.gz | veylog -)."
+                "Warning: {gosterilen_yol} is compressed with something other than gzip or zip; decompress it into standard input (e.g. xz -dc file.log.xz | veylog -)."
             ),
         });
     }

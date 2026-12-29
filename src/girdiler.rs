@@ -17,10 +17,11 @@
 //! eklenmez (`cat a.log b.log | veylog -` ile fark budur).
 
 use std::cmp::Ordering;
-use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::fs;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use crate::acici::Akis;
 use crate::datetime::{TimeZone, ZoneConverter};
 use crate::lang::{self, Lang};
 use crate::okuyucu;
@@ -178,7 +179,7 @@ enum Kaynak {
 
 impl Girdi {
     /// Girdiyi baştan okumak için açar.
-    pub fn ac(&self) -> io::Result<BufReader<File>> {
+    pub fn ac(&self) -> io::Result<Akis> {
         let dosya = match &self.kaynak {
             Kaynak::Dosya(yol) => dosyayi_ac(yol)?,
             Kaynak::Kopya(gecici) => {
@@ -187,7 +188,7 @@ impl Girdi {
                 dosya
             }
         };
-        Ok(BufReader::with_capacity(TAMPON, dosya))
+        Akis::ac(dosya)
     }
 }
 
@@ -220,12 +221,15 @@ pub fn hazirla(
                     Kaynak::Kopya(kopyala(&mut acik)?)
                 }
             };
-            let girdi = Girdi {
+            let mut girdi = Girdi {
                 ad: ad.clone(),
                 bicim: bicim.tarihli(tarih),
                 kaynak,
             };
             let acik = girdi.ac().map_err(Hata::Okuma)?;
+            if let Some(tarih) = acik.tarih() {
+                girdi.bicim = bicim.tarihli(tarih);
+            }
             let ilk = okuyucu::ilk_zaman(acik, &girdi.bicim, &mut cevirici).map_err(Hata::Okuma)?;
             Ok((ilk, girdi))
         })();

@@ -203,7 +203,7 @@ bir iştir.
   yapmaz: belleği kayıt başına 1–3 bayt büyür. `--ani-artis` ile bellek dolu dakika sayısıyla da büyür.
 - 262 144'ten fazla farklı ham mesaj varsa "farklı mesaj" sayısı tahmindir (±%0,4); önünde
   `≈` yazar. Öteki bütün sayılar tamdır.
-- `--ani-artis` ile borudan gelen standart girdi (`zcat ... | veylog -`) okunurken geçici bir
+- `--ani-artis` ile borudan gelen standart girdi (`ssh ... | veylog -`) okunurken geçici bir
   dosyaya kopyalanır: girdi kadar disk yeri gerekir. Dosya oluşturulur oluşturulmaz silinir;
   diskte kalmaz. Dosyaya yönlendirilmiş standart girdi (`veylog - < laravel.log`) kopyalanmaz.
 - Bir satırın 256 MB'tan uzun kısmı okunmaz; bir başlık satırının ve bir JSON kaydının
@@ -212,7 +212,8 @@ bir iştir.
   ([akışlı okuma](nasil-calisir.md#akışlı-okuma-ve-bellek)). İlk 64 KB'ı aynı olan iki dev
   mesaj aynı mesaj sayılır. Gerçek loglarda satırlar bunun çok altındadır.
 - Birden çok dosyada (`veylog "laravel-*.log"`) desen yalnızca dosya adında olabilir, klasör adında
-  olamaz; sıkıştırılmış dosyalar açılmaz (`zcat ... | veylog -`). Dosyalar bütün olarak
+  olamaz; xz, zstd ve bzip2 dosyaları açılmaz (`xz -dc ... | veylog -`), içinde birden çok
+  dosya olan ya da parolalı bir zip okunmaz, sıkıştırılmış bir dosya canlı izlenemez. Dosyalar bütün olarak
   sıralanır: iki sunucunun aynı saatlerdeki logları kayıt kayıt iç içe geçirilmez.
 - Gizli veriler biçimlerinden ya da önlerindeki addan tanınır
   ([kurallar](nasil-calisir.md#gizli-veriler)); sıradan bir kelimeye benzeyen bir parola kalır.

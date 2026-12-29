@@ -12,6 +12,11 @@ grows with the number of records.
 
 ### Added
 
+- Compressed logs are read as they are: `veylog laravel-2026-10-24.log.gz`. gzip files, also from a pipe,
+  and zip files with one file in them are recognized by their first bytes and decompressed while reading,
+  without a library and without writing the text of a file to the disk. The report is the same as that of the plain
+  file. A damaged or cut off file is an error with exit code 1, not a report of what could be read. Before,
+  such a file gave an empty report and a warning.
 - syslog is read without any option: the traditional format, rsyslog's with ISO 8601 times and RFC 5424.
   The traditional format does not write the year; it is found from the date of the file, or from now for
   standard input and `--watch`. That is right for every record of the last year of the file. The message is
