@@ -179,7 +179,7 @@ fn program(metin: &str) -> Option<(&str, &str)> {
 }
 
 /// Mesajın başındaki seviye: `error: ...`, `[ERROR] ...`, `<warn> ...`
-fn bastaki_seviye(metin: &str) -> Option<Seviye> {
+pub fn bastaki_seviye(metin: &str) -> Option<Seviye> {
     let ilk = metin.split(' ').next()?;
     let ciplak = ilk.strip_suffix(':').unwrap_or(ilk);
     let sarili = [('[', ']'), ('<', '>'), ('(', ')')]

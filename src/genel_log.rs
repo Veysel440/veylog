@@ -8,6 +8,7 @@
 //!   yaygın kütüphanelerinkidir (`ZAMAN`, `MESAJ`, `SEVIYE`). Nesne birden çok satıra yayılmış
 //!   olabilir (`json_blok`).
 //! - **syslog** (`syslog` modülü).
+//! - **Zamanı ve seviyesi yazan metin logları** (`metin_logu`): PHP, Apache'nin hata logu, Java, Python.
 //!
 //! Bu satırlar bir Laravel kaydının içinde de geçebilir (bir istek gövdesi, bir komutun çıktısı).
 //! Bu yüzden yalnızca Laravel'in hiçbir kaydı okunmamışken denenirler (`kayit::Baglam`).
@@ -22,6 +23,7 @@ use std::borrow::Cow;
 use crate::datetime::{self, DateTime};
 use crate::json_okuyucu::{self, Deger};
 use crate::kayit::Seviye;
+use crate::metin_logu;
 use crate::satir_bicimi::seviye_oku;
 use crate::syslog;
 
@@ -57,10 +59,14 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
     match satir.as_bytes().first()? {
         b'{' => json_satiri(satir),
         b'0'..=b'9' => nginx_hatasi(satir)
+            .or_else(|| metin_logu::ayristir(satir))
             .or_else(|| erisim(satir))
             .or_else(|| syslog::ayristir(satir, tarih)),
+        b'[' => metin_logu::ayristir(satir),
         // Adres yerine makine adı ya da IPv6 (`::1`) de olabilir
-        _ => syslog::ayristir(satir, tarih).or_else(|| erisim(satir)),
+        _ => syslog::ayristir(satir, tarih)
+            .or_else(|| erisim(satir))
+            .or_else(|| metin_logu::ayristir(satir)),
     }
 }
 
@@ -395,7 +401,7 @@ mod testler {
             "2026-12-29 10:00:01 [error] 1#1: a",
             "2026/12/29 10:00:0ı [error] 1#1: a",
         ] {
-            assert_eq!(oku(satir), None, "{satir}");
+            assert_eq!(nginx_hatasi(satir), None, "{satir}");
         }
     }
 

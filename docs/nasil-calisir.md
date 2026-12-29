@@ -280,13 +280,16 @@ Laravel'in biçimini tarif eden bir desenle okununca da varsayılanla aynı rapo
 ### Laravel'in yazmadığı loglar
 
 Uygulamanın önündeki sunucunun ve çevresindeki programların logları da çoğu zaman aynı yerdedir.
-Bunların en yaygın dört türü seçeneksiz okunur (`src/genel_log.rs`):
+Bunların en yaygın türleri seçeneksiz okunur (`src/genel_log.rs`):
 
 ```text
 203.0.113.7 - - [29/Dec/2026:10:00:01 +0300] "GET /siparis/15?a=1 HTTP/1.1" 500 12 "-" "Mozilla/5.0"
 2026/12/29 10:00:01 [error] 12#12: *5 connect() failed (111: Connection refused), client: 203.0.113.7
 {"time":"2026-12-29T10:00:01Z","level":"error","msg":"odeme reddedildi"}
 Dec 29 10:00:01 web1 sshd[812]: Failed password for root
+[29-Dec-2026 10:00:01 UTC] PHP Warning:  Undefined variable $a in /srv/a.php on line 3
+2026-12-29 10:00:01,123 ERROR [main] com.magaza.Odeme - baglanti koptu
+2026-12-29 10:00:01,123 - magaza.odeme - ERROR - baglanti koptu
 ```
 
 - **Erişim logunda** (nginx'in `combined`'ı, Apache'nin `common`, `combined` ve `vhost_combined`'ı)
@@ -327,6 +330,22 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   payıdır. Dosya 3 Ocak 2027'de yazıldıysa `Jan  2` 2027'dir, `Dec 30` 2026. Sonuç dosyanın son bir yılındaki
   her kayıt için kesindir: aynı günün bir yıl sonrası sınırı aşar. Önceki satırlara bakılmadığı için logun
   ortasından okumak da aynı yılı verir.
+- **Zamanı ve seviyesi yazan metin logları** (`src/metin_logu.rs`). Java, Python, .NET ve Go
+  kütüphanelerinin satır düzeni ayarlanabilir, bu yüzden biçimler tek tek sayılmaz. Ortak olan kural
+  şudur: satır tarihli bir zamanla başlar; seviyeye kadar yalnızca köşeli parantezli bir alan (`[main]`),
+  bir sayı ya da ayraçlar (`-`, `|`, sekme) arasında tek bir kelime gelebilir. Seviye zamandan önce de
+  yazılabilir. Aralarında başka bir şey varsa satır bir cümledir, kayıt değildir:
+  `2026-12-29 10:00:01 Yedek alındı, ERROR yok`.
+  - Mesaj modülün adı ve metindir: `magaza.odeme: baglanti koptu`. Modül adının önündeki süreç numarası
+    ve iş parçacığı her satırda başkadır, okunmaz. Ada yapışık satır numarası da (`odeme.py:42`) atılır.
+  - Seviyesi yazmayan satır bir önceki kaydın devamıdır: yığın izleri, PostgreSQL'in `DETAIL` satırları.
+  - PostgreSQL'in `LOG`'u ve loguru'nun `SUCCESS`'i INFO'dur.
+- **PHP'nin hata logu** ve PHP-FPM'inki. Fatal error ve Parse error CRITICAL, Recoverable fatal error ERROR,
+  Warning WARNING, Notice, Deprecated ve Strict Standards NOTICE'tir. Türü mesajda kalır. `error_log()` ile yazılan metin,
+  başında bir seviye yoksa INFO'dur. Saat dilimi adla yazıldığı için (`Europe/Istanbul`) yalnızca `UTC`
+  okunur, ötekiler dilimi yazılmamış sayılır.
+- **Apache'nin hata logunda** sürecin, istemcinin ve `referer`in bilgileri okunmaz. mod_php'nin yazdığı
+  hatanın seviyesi türünden gelir.
 
 **Yanlış tanıma.** Bu satırlar bir Laravel kaydının içinde de geçebilir: bir komutun çıktısı, bir
 isteğin gövdesi. Bu yüzden yalnızca Laravel'in hiçbir kaydı okunmamışken denenirler; ilk Laravel

@@ -33,6 +33,7 @@ mod laravel_lab;
 mod markdown;
 mod mask;
 mod metin;
+mod metin_logu;
 mod okuyucu;
 mod parmak_izi;
 mod rapor;

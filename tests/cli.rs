@@ -3089,6 +3089,63 @@ fn erisim_logu_kendiliginden_okunur() {
     fs::remove_file(&yol).ok();
 }
 
+/// Java, Python ve PHP'nin logları: yığın izleri kendi kaydınındır, süzme ve yeniden okuma da
+/// aynı kayıtları bulur.
+#[test]
+fn metin_loglari_kendiliginden_okunur() {
+    let java = |dakika| {
+        format!(
+            "2026-10-24 10:{dakika:02}:01,123 ERROR [exec-{dakika}] com.magaza.Odeme - siparis {dakika} reddedildi\njava.sql.SQLException: a\n\tat com.magaza.Odeme.al(Odeme.java:42)\n"
+        )
+    };
+    let python = |dakika| {
+        format!(
+            "[2026-10-24 10:{dakika:02}:01 +0300] [{dakika}] [ERROR] siparis {dakika} reddedildi\nTraceback (most recent call last):\nValueError: a\n"
+        )
+    };
+    let php = |dakika| {
+        format!(
+            "[24-Oct-2026 10:{dakika:02}:01 UTC] PHP Fatal error:  Uncaught PDOException: siparis {dakika} in /srv/a.php:3\nStack trace:\n#0 {{main}}\n"
+        )
+    };
+    let bicimler: [(String, _, _); 3] = [
+        (
+            (0..60).map(java).collect(),
+            "ERROR",
+            "com.magaza.Odeme: siparis <NUM> reddedildi",
+        ),
+        (
+            (0..60).map(python).collect(),
+            "ERROR",
+            "siparis <NUM> reddedildi",
+        ),
+        (
+            (0..60).map(php).collect(),
+            "CRITICAL",
+            "Fatal error: Uncaught PDOException: siparis <NUM> in <PATH>:<NUM>",
+        ),
+    ];
+    for (log, seviye, kalip) in bicimler {
+        let yol = gecici_dosya("metin.log", log.as_bytes());
+        let yol_metni = yol.to_str().unwrap();
+        for (argumanlar, kayit) in [
+            (&[][..], 60),
+            (&["--ani-artis", "30"], 60),
+            (&["--son", "9dk"], 10),
+        ] {
+            let cikti = veylog(&[&["--bicim", "json", yol_metni][..], argumanlar].concat());
+            assert_eq!(metin(&cikti.stderr), "", "{argumanlar:?}");
+            let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+            assert_eq!(json["continuation_lines"], 120, "{kalip}");
+            let satir = &json["patterns"]["rows"][0];
+            assert_eq!(satir["pattern"], kalip);
+            assert_eq!(satir["level"], seviye, "{kalip}");
+            assert_eq!(satir["count"], kayit, "{kalip} {argumanlar:?}");
+        }
+        fs::remove_file(&yol).ok();
+    }
+}
+
 /// Yılı dosyanın tarihinden bulunur; ön tarama (`--son`) ve dosyanın yeniden okunması
 /// (`--ani-artis`) da aynı yılı bulur.
 #[test]

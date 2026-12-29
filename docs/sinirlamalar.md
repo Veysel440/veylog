@@ -139,10 +139,14 @@ bir iştir.
   dilimsiz bir logdaki zamanları değiştiremez.
 - Saat dilimi adla (`Europe/Istanbul`) verilemez, farkla verilir (`+03:00`); yaz saati
   değişikliğini kayıtlardaki farklar zaten taşır.
-- Laravel'inkinden başka yalnızca dört tür log kendiliğinden tanınır: erişim logları, nginx'in hata
-  logu, syslog ve JSON nesnelerinden oluşan loglar
-  ([ayrıntılar](nasil-calisir.md#laravelin-yazmadığı-loglar)). Java, Python ya da PHP-FPM'in metin
-  logları `--desen` ister.
+- Laravel'in yazmadığı bir metin logu ancak satırlarında tarih ve seviye yazıyorsa kendiliğinden tanınır
+  ([ayrıntılar](nasil-calisir.md#laravelin-yazmadığı-loglar)). Yalnızca saat yazan (`10:00:01.123 [main]
+  ERROR ...`), seviyeyi alttaki satıra yazan (`java.util.logging`), zamanı yazmayan (`ERROR:root:...`) ya da
+  `level=error msg="..."` biçimindeki loglar `--desen` ister. Seviyesi yazmayan bir kayıt sayılmaz, bir öncekinin devamı
+  olur.
+- Java ve Python loglarında istisnanın sınıfı ve yığın izi okunmaz: kayıtlar mesajlarına göre gruplanır.
+  PHP'nin hata logunda da öyledir, ama istisnanın sınıfı mesajın içindedir.
+- PHP'nin hata logunda saat dilimi `UTC` değilse adı (`Europe/Istanbul`) farka çevrilmez.
 - syslog'un geleneksel biçiminde yıl yazmaz, dosyanın tarihinden bulunur. Bir yıldan eski kayıtlar sonraki
   yıla kayar. Tarihi korunmadan kopyalanmış eski bir dosyada bütün yıllar yanlış olabilir; ay, gün, saat
   ve kayıtların arası doğrudur (yılbaşını aşan log dışında). Zamanı UTC mi yerel mi, satırda yazmaz.

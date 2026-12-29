@@ -40,6 +40,7 @@ use crate::istisna_metni::{self, IstisnaMetni};
 use crate::json_blok::{self, Durum, JsonBlok};
 use crate::json_okuyucu::{self, Deger, Onek};
 use crate::metin::son_konumu;
+use crate::metin_logu;
 use crate::satir_bicimi::{Baslik, BaslikYeri, SatirBicimi, Tanima};
 
 /// Laravel log seviyeleri. Sıralama önem sırasıdır: Debug en düşük, Emergency en yüksek.
@@ -312,10 +313,18 @@ impl Baglam {
 
     /// Satırın başlığına bakıldıktan sonraki bağlam. Seviyesi tanınmayan ya da yarım kalmış bir
     /// başlık kayıt sayılmaz ama metin biçimindedir: ardındaki satırlar onun devamıdır.
-    fn baslikla(self, tanima: &Tanima<'_>, baslik_satiri: &str) -> Baglam {
+    fn baslikla(self, bicim: &SatirBicimi, tanima: &Tanima<'_>, baslik_satiri: &str) -> Baglam {
         match tanima {
             Tanima::Baslik(_) | Tanima::TaninmayanSeviye => Baglam::Metin,
-            Tanima::Degil if zamanla_baslar(baslik_satiri) => Baglam::Metin,
+            // `[2026-12-29 10:00:01] [ERROR] ...` başka bir kütüphanenin kaydı olabilir
+            Tanima::Degil
+                if zamanla_baslar(baslik_satiri)
+                    && (!self.genel_olabilir()
+                        || bicim.desenli()
+                        || metin_logu::ayristir(baslik_satiri).is_none()) =>
+            {
+                Baglam::Metin
+            }
             Tanima::Degil => self,
         }
     }
@@ -497,7 +506,7 @@ impl KayitToplayici {
             return false;
         }
         // İlk kayıttan önce de satırın sonunda bir JSON kaydı başlamış olabilir
-        let baglam = match self.baglam.baslikla(&tanima, baslik_satiri) {
+        let baglam = match self.baglam.baslikla(&self.bicim, &tanima, baslik_satiri) {
             Baglam::Yok => Baglam::Json,
             baglam => baglam,
         };
@@ -529,7 +538,7 @@ impl KayitToplayici {
         let satir = satir_basi(satir);
         let baslik_satiri = bayt_siniri(satir, BASLIK_SINIRI);
         let tanima = self.bicim.tani(baslik_satiri);
-        self.baglam = self.baglam.baslikla(&tanima, baslik_satiri);
+        self.baglam = self.baglam.baslikla(&self.bicim, &tanima, baslik_satiri);
         self.satir_baglami = self.baglam;
         match tanima {
             Tanima::Baslik(baslik) => {
@@ -774,7 +783,7 @@ impl<'b> BaslangicTarayici<'b> {
         let satir = satir_basi(satir);
         let baslik_satiri = bayt_siniri(satir, BASLIK_SINIRI);
         let tanima = self.bicim.tani(baslik_satiri);
-        self.baglam = self.baglam.baslikla(&tanima, baslik_satiri);
+        self.baglam = self.baglam.baslikla(self.bicim, &tanima, baslik_satiri);
         if let Tanima::Baslik(baslik) = tanima {
             alan(Kayit::basliktan(baslik));
             return;
@@ -1380,17 +1389,21 @@ mod testler {
     }
 
     /// Laravel'in yazmadığı satırlar (`genel_log`).
-    const GENEL: [&str; 4] = [
+    const GENEL: [&str; 8] = [
         r#"203.0.113.7 - - [24/Oct/2026:10:00:05 +0300] "GET /a/1?t=2 HTTP/1.1" 500 12 "-" "-""#,
         "2026/10/24 10:00:05 [error] 12#12: *5 a, client: 203.0.113.7",
         r#"{"time":"2026-10-24T10:00:05Z","level":"error","msg":"a"}"#,
         "2026-10-24T10:00:05+03:00 web1 app[7]: error: a",
+        "2026-10-24 10:00:05,123 ERROR [main] com.magaza.Odeme - a",
+        "[2026-10-24 10:00:05] [ERROR] a",
+        "[24-Oct-2026 10:00:05 UTC] ERROR: a",
+        "[Sat Oct 24 10:00:05 2026] [core:error] a",
     ];
 
     #[test]
     fn laravelin_yazmadigi_satirlar_da_kayittir() {
         let (kayitlar, sayilar) = topla(&GENEL.join("\n"));
-        assert_eq!((sayilar.kayit, sayilar.devam, sayilar.yetim), (4, 0, 0));
+        assert_eq!((sayilar.kayit, sayilar.devam, sayilar.yetim), (8, 0, 0));
         assert!(kayitlar.iter().all(|kayit| kayit.seviye == Seviye::Error));
         assert_eq!(kayitlar[0].mesaj, "GET /a/1");
         // Kaydın ardındaki tanınmayan satır onun devamıdır, ilk kayıttan önceki yetimdir
