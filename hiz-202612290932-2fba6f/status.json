@@ -1,8 +1,15 @@
 {
  "basladi": "2026-12-29T09:33:02Z",
  "betik_sha": "cb7536e4892b0551bfdb1895cac6597fff81d084",
+ "bitti": "2026-12-29T09:37:30Z",
  "depo": "Veysel440/veylog",
- "durum": "RUNNING",
+ "dosyalar": {
+  "environment.json": "f33cfabe65946680f0b0955c23c26c5eb161b99cd3c87d6cec8af583fe5ac3ca",
+  "results.json": "b245503d77849aa3cb7e684a1bb515b3b1b56183393db03f37fb1c58901e743b",
+  "summary.md": "877797f3c59d609b8f3ee128163a84126540b7b825ba80204f4a5e195bfe922b"
+ },
+ "durum": "COMPLETED",
+ "hata": null,
  "kosu": "52492011827",
  "profil": "hiz",
  "run_id": "hiz-202612290932-2fba6f",
