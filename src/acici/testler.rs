@@ -23,7 +23,9 @@ fn hatasi(sonuc: io::Result<Vec<u8>>) -> AciciHatasi {
 /// Bir dosya gibi açılır ve gezilebilir.
 fn gezilebilir(veri: Vec<u8>) -> Box<dyn Okunan> {
     let tur = Tur::bul(&veri).unwrap();
-    icini_ac(turu_ac(Cursor::new(veri), tur).unwrap()).unwrap()
+    icini_ac(turu_ac(Cursor::new(veri), tur).unwrap())
+        .unwrap()
+        .0
 }
 
 /// Araçların sıkıştırdığı metin.
