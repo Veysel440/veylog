@@ -153,7 +153,7 @@ yüzdelik farklar ölçüm gürültüsüdür.
 Sel, her kelimenin kendi konumunda kaç mesajda geçtiğiyle tarif edilir. Payı p olan kelimenin şaşırtıcılığı −ln p'dir;
 kelimeler birbirinden bağımsız dağılsaydı bir kelime kümesi n·e^(−toplam şaşırtıcılık) mesajda birlikte görülürdü. Ölçülen bundan
 yeterince çoksa kelimeleri bir araya getiren rastlantı değildir. Sıra: aileler (tek satır), tekrar edenler, yabancılar.
-Süre O(n·w), bellek konum sayısından bağımsız sabit boylu tablolar: en çok 4 milyon sayaç.
+Süre O(n·w), bellek mesaj başına birkaç bayt ve en çok 4 milyon sayaçlık tablolardır.
 
 Satır sayısı yalnızca seçilenlerin payına bakar: %5'e kadar hepsi (en çok 1.000), %10'da 50, arada orantılı.
 
