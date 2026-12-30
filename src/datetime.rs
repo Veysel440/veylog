@@ -355,8 +355,17 @@ impl ZoneConverter {
     /// The record's time in the report's time zone, and the record's zone. `text`: the record's
     /// time as written in the log.
     pub fn convert(&mut self, text: &str) -> (DateTime, RecordZone) {
-        let local = DateTime::from_record(text);
-        let Some(own) = TimeZone::from_record(text) else {
+        let (local, own) = record_parts(text);
+        self.convert_parts(local, own)
+    }
+
+    /// `convert` for a time that has already been read (`record_parts`).
+    pub fn convert_parts(
+        &mut self,
+        local: DateTime,
+        own: Option<TimeZone>,
+    ) -> (DateTime, RecordZone) {
+        let Some(own) = own else {
             return (local, RecordZone::Missing);
         };
         let zone = *self.zone.get_or_insert(own);
@@ -382,6 +391,11 @@ impl ZoneConverter {
     pub fn is_given(&self) -> bool {
         self.given
     }
+}
+
+/// The time of a record as it is written in the log, and its zone if one is written.
+pub fn record_parts(text: &str) -> (DateTime, Option<TimeZone>) {
+    (DateTime::from_record(text), TimeZone::from_record(text))
 }
 
 /// The value of `--compare`: the moment at which the log is split in two.

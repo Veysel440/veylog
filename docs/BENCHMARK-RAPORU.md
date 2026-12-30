@@ -4,20 +4,22 @@
 
 ## Son durum (29 Aralık 2026)
 
-Yapay loglar; süre ortancadır. Karşılaştırılan önceki sürüm `28a3807`'dir. Ayrıntı: [bellek analizi](BELLEK-ANALIZI.md#ölçümler).
+Yapay loglar, 4 çekirdek; süre ortancadır. Karşılaştırılan önceki sürüm tek çekirdekte okuyan `eb8fe50`'dir. Ayrıntı:
+[birden çok çekirdek](#birden-çok-çekirdek).
 
 | Log | Süre | Tepe bellek | Önceki sürüme göre |
 |---|---:|---:|---|
-| Olağan 500 MB, disk | 3,6 sn | 13 MB | süre +%0,5 (işlemci, 8 diziliş), bellek aynı |
-| Sel 500 MB, disk | 4,5 sn | 228 MB | süre +%1,6, bellek +%1,5 |
-| Olağan 10 GB, akış | 111 sn | 79 MB | süre −%1,2, bellek 140 → 79 MB |
-| Sel 10 GB, akış | 122 sn | 463 MB | süre −%0,2, bellek 524 → 463 MB |
-| Olağan 100 GB, akış | 1.096 sn | 80 MB | süre −%0,8, bellek 1.372 → 80 MB |
+| Olağan 500 MB, disk | 0,98 sn | 38 MB | süre −%61,7, bellek 13,5 → 38,2 MB |
+| Sel 500 MB, disk | 1,50 sn | 247 MB | süre −%55,4, bellek 239 → 247 MB |
+| Olağan 10 GB, akış | 47,9 sn | 105 MB | süre −%50,8, bellek 79 → 105 MB |
+| Sel 10 GB, akış | 46,4 sn | 496 MB | süre −%57,4, bellek 470 → 496 MB |
+| Olağan 100 GB, akış | 390 sn | 110 MB | süre −%51,5, bellek 79 → 110 MB |
 
 Satırlar farklı işlemcilerde ölçüldü: süreleri birbiriyle değil, yalnızca önceki sürümle karşılaştırılır.
 
-17 Aralık'taki sürüme göre olağan log %5,2 daha çok işlemci süresi ister; en büyük kalem gizli verilerin
-aranmasıdır ([kalan yavaşlama](#kalan-yavaşlamanın-nedeni)).
+Toplam işlemci süresi önceki sürümden borudan okurken %3–17, diskten okurken %42–47 fazladır
+([neden](#birden-çok-çekirdek)). Ondan önce de olağan log 17 Aralık'taki sürüme göre %5,2 daha
+çok işlemci süresi istiyordu; en büyük kalem gizli verilerin aranmasıdır ([kalan yavaşlama](#kalan-yavaşlamanın-nedeni)).
 
 ## Nadir hata koruması: ilk ölçümler
 
@@ -256,7 +258,70 @@ PR 24 (`429663a`). Talimatların hangi fonksiyonda çalıştığı dört sürüm
   (32 → 28 ns, toplamda yaklaşık %0,7). İkisi de eklenmedi. Bedel, parolaları ve anahtarları gizlemenin karşılığıdır.
 - Görevler: `yerlesim-202612281819-6788b4`, `iz-202612281851-f79839`, `iz-202612281933-ab7d46`.
 
+## Birden çok çekirdek
+
+29 Aralık 2026. Satırlar ayrılırken, ayrıştırılırken ve maskelenirken birkaç çekirdek çalışır; kalıplar, sayılar ve
+bellek sınırı logun sırasıyla tek iş parçacığında ilerler
+([nasıl](nasil-calisir.md#akışlı-okuma-ve-bellek)). Taban `eb8fe50` (`main`), ölçülen `b0f488b`; 4 çekirdek,
+ortanca [en az–en çok].
+
+| Log | Tekrar | Süre (sn) | İşlemci süresi (sn) | Tepe bellek (MB) | İşlemci |
+|---|---:|---|---|---|---|
+| Olağan 500 MB, disk | 9 | 2,56 [2,51–2,77] → **0,98** [0,96–1,09] (−%61,7) | 2,56 → 3,76 (+%47,1) | 13,5 → 38,2 | Xeon 6973P-C |
+| Olağan 500 MB, akış | 9 | 3,88 [3,79–4,11] → **1,94** [1,55–2,10] (−%50,1) | 3,12 → 3,22 (+%3,4) | 13,6 → 38,1 | aynı |
+| Sel 500 MB, disk | 5 | 3,37 [3,34–3,50] → **1,50** [1,44–1,52] (−%55,4) | 3,36 → 4,78 (+%42,0) | 239 → 247 | aynı |
+| Olağan 10 GB, akış | 3 | 97,4 [96,3–99,4] → **47,9** [47,8–48,9] (−%50,8) | 77,9 → 84,5 (+%8,4) | 79 → 105 | EPYC 9V74 |
+| Sel 10 GB, akış | 3 | 108,9 [108,5–109,9] → **46,4** [45,1–47,6] (−%57,4) | 90,7 → 106,5 (+%17,4) | 470 → 496 | aynı |
+| Olağan 100 GB, akış | 2 | 805 [802–809] → **390** [390–390] (−%51,5) | 647 → 669 (+%3,3) | 79 → 110 | Xeon 6973P-C |
+
+- 100 GB 870 milyon kayıttır: saniyede 2,2 milyon kayıt, 256 MB. Tek çekirdekte 1,1 milyondu.
+- **İşlemci süresi neden artıyor?** Yapılan iş artmadı: aynı 20 MB'lık log %4,6 (sel %2,1) daha az talimatla okunuyor.
+  Diskten okurken dört sanal çekirdeğin dördü de doludur; ikisi bir gerçek çekirdeği paylaştığında her biri yavaşlar.
+  Artışın bundan geldiği büyük olasılıktır, ayrıca ölçülmedi.
+- **Ara sürüm.** İlk paralel sürüm (`4185c09`) 100 GB'ı EPYC 7763'te 1.129 saniyeden 566 saniyeye indirdi
+  (−%49,9, 2 tekrar), 10 GB'ta dört çekirdeğin ortalama 1,75'ini kullanabildi: boruyu okuyan iş parçacığı
+  ötekileri bekletiyordu. Girdiyi önden okuyan ayrı bir iş parçacığı eklendi.
+- **Neden dört kat değil?** Üreteç de aynı dört çekirdekte çalışır, kümeleme tek iş parçacığındadır ve makinenin dört
+  çekirdeği sanaldır. Yerelde, 8 çekirdekli bir dizüstü işlemcide (i5-12450H) diskten okunan olağan 200 MB 4,8 kat hızlandı
+  (1,22 → 0,25 sn).
+- **Bellek.** Fark, okunmayı bekleyen parçalar ve iş parçacıklarının kendi arabellekleridir; logun boyuyla büyümez.
+- **Doğruluk.** 196 rapor (7 log × 7 seçenek × 4 biçim) ve sıkıştırılmış, borudan ya da birden çok dosyayla okunan
+  50'den çok rapor daha önceki sürümle bayt bayt aynı. Testler rastgele, karışık biçimli logları 97 bayttan 5 KB'a
+  parçalarla, iki ve üç işçiyle okur; sonuç tek iş parçacığındakiyle aynı olmalıdır.
+- Görevler: `hiz-202612292052-e985f6`, `hacim-10-202612291923-2529a5`, `hacim-100-202612291948-44743f`, `hacim-100-202612291914-1835e3` (ara
+  sürüm), `hacim-10-202612291852-aeb9c1` (ara sürüm).
+
+### Başka araçların yanında
+
+Aynı makine (EPYC 9V74, 4 çekirdek), aynı 1 GB'lık yapay erişim logu (5,0 milyon kayıt), 5 tekrarın ortancası. Her araç logun
+bütününü okudu; bunu kendi raporundaki sayı gösterir.
+
+| Araç | Ne yaptı | Süre (sn) | Saniyede kayıt | Tepe bellek (MB) |
+|---|---|---:|---:|---:|
+| `wc -l` (alt sınır) | satırları saydı | 0,11 | — | — |
+| **veylog** | kalıpları, sayıları ve zamanları çıkardı, maskeledi | **2,24** | 2,25 milyon | 33 |
+| veylog, önceki sürüm | aynısı, tek çekirdekte | 5,81 | 864 bin | 17 |
+| lnav 0.14.1 | durum kodlarını saydı (SQL) | 15,56 | 323 bin | 288 |
+| angle-grinder 0.19.6 | durum kodlarını saydı | 22,56 | 223 bin | 5 |
+| GoAccess 1.13.1, 4 iş parçacığı | bütün panelleri, JSON | 47,43 | 106 bin | 334 |
+| GoAccess 1.13.1, 1 iş parçacığı | aynısı | 71,37 | 70 bin | 321 |
+
+Kalıp çıkaran en yakın akraba Drain3 0.9.11'dir (Python). 50 MB'lık olağan Laravel logunda Drain3 2,52 saniye (saniyede 173 bin
+kayıt), veylog 0,13 saniye (3,4 milyon) sürdü.
+
+Bu tablo "hangisi daha iyi" sorusunu yanıtlamaz:
+
+- Araçlar başka işler yapar. GoAccess ziyaretçi, adres ve tarayıcı panelleri üretir; lnav etkileşimli bir görüntüleyicidir ve
+  logu dizinler. Her birine kendi yapabildiğine göre hafif bir iş verildi, aynı iş değil.
+- Tek bir yapay log, tek bir makine. Ayarları her aracın varsayılanıdır; kendi yazarları daha hızlısını bulabilir.
+- Drain3 yorumlanan bir dilde yazılmıştır; fark algoritmanın değil, büyük ölçüde dilin farkıdır.
+
+Görev: `benzerler-202612291855-fdedc9` (veylog'un ara sürümüyle, `4185c09`).
+
 ## Yapılmayan ve tamamlanmayan testler
+
+- `benzerler-duman-202612291852-4a65a3` başarısız oldu: Drain3'ün satır sayımı yığın izlerini kayıt sayıyordu.
+  Düzeltilip yinelendi.
 
 - `hiz-202612271830-78ffe0`: uzak makinede valgrind kurulamadığı için başarısız oldu. Sonucu kabul edilmedi,
   kurulum düzeltilip yinelendi.

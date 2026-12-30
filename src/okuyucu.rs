@@ -92,16 +92,16 @@ impl SeyrekDizin {
     }
 
     /// Bir kaydı ekler; sıra numaraları artarak eklenir. `dosya`: kaydın okunan kaçıncı
-    /// dosyada olduğu. `girdi_basi`: kayıt o girdinin ilk kaydı mı?
+    /// dosyada olduğu. `girdi_basi`: kayıt o girdinin ilk kaydı mı? `bozuk_zamani`: kayıt bozuk bir
+    /// JSON satırıysa (`Kayit::bozuk`) zamanı, değilse boş.
     pub fn ekle(
         &mut self,
         sira: usize,
         dosya: usize,
         girdi_basi: bool,
-        kayit: &Kayit<'_>,
+        bozuk_zamani: &str,
         bilgi: KayitBilgisi,
     ) {
-        let zaman = if kayit.bozuk() { kayit.zaman() } else { "" };
         self.dizine(DizinKaydi {
             sira,
             dosya,
@@ -109,7 +109,7 @@ impl SeyrekDizin {
             konum: bilgi.konum,
             parca: bilgi.parca,
             baglam: bilgi.baglam,
-            zaman: zaman.to_owned(),
+            zaman: bozuk_zamani.to_owned(),
         });
     }
 
@@ -182,7 +182,7 @@ impl<R: BufRead> SatirOkuyucu<R> {
     }
 
     /// Girdinin içinde bir yerden okur; konumlar `konum`dan başlayarak sayılır.
-    fn konumdan(girdi: R, konum: u64) -> Self {
+    pub fn konumdan(girdi: R, konum: u64) -> Self {
         SatirOkuyucu {
             girdi,
             tampon: Vec::new(),
@@ -201,10 +201,14 @@ impl<R: BufRead> SatirOkuyucu<R> {
         }
     }
 
-    /// Şimdiye kadar geçersiz UTF-8 baytı görüldü mü? (testler için)
-    #[cfg(test)]
-    pub(crate) fn gecersiz_utf8(&self) -> bool {
+    /// Şimdiye kadar geçersiz UTF-8 baytı görüldü mü?
+    pub fn gecersiz_utf8(&self) -> bool {
         self.gecersiz_utf8
+    }
+
+    /// Bir sonraki satırın başının konumu.
+    pub fn konum(&self) -> u64 {
+        self.konum
     }
 
     /// Bir sonraki satır (satır sonu olmadan) ve başının konumu; girdi bittiyse None.
@@ -1020,7 +1024,9 @@ mod testler {
 
     impl KayitAlici for HerKayitDizinde {
         fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
-            self.dizin.ekle(self.kayitlar.len(), 0, false, kayit, bilgi);
+            let bozuk_zamani = if kayit.bozuk() { kayit.zaman() } else { "" };
+            self.dizin
+                .ekle(self.kayitlar.len(), 0, false, bozuk_zamani, bilgi);
             self.kayitlar.push((
                 kayit.mesaj().to_owned(),
                 kayit.seviye(),

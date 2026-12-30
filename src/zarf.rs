@@ -658,9 +658,9 @@ pub fn soy<'a>(
 
 /// `soy` gibi, bir kez okunabilen bir akış için.
 pub fn borudan<'a>(
-    mut akis: Box<dyn BufRead + 'a>,
+    mut akis: Box<dyn BufRead + Send + 'a>,
     desenli: bool,
-) -> io::Result<Box<dyn BufRead + 'a>> {
+) -> io::Result<Box<dyn BufRead + Send + 'a>> {
     for _ in 0..EN_COK_KAT {
         let mut bas = [0; BAS];
         let okunan = bas_oku(&mut akis, &mut bas)?;

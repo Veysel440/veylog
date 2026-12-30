@@ -301,7 +301,7 @@ impl<T> Hash for Gosterilen<T> {
 }
 
 /// Konum adayı: istisnanın fırlatıldığı yer ya da yığın izindeki bir satır.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 struct Aday<'a> {
     konum: Konum<'a>,
     /// Satır isteği yalnızca bir sonraki adıma mı iletiyor (`return $next($request);`)?
@@ -520,7 +520,7 @@ impl fmt::Display for ParmakIzi {
 
 /// Bir kaydın istisnasından parmak izi için okunanlar. Konuma henüz karar verilmemiştir:
 /// kök gerekirse logun başka kayıtlarından gelir. Adlar ve yollar çözülmüş haldedir.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Hash)]
 pub struct Istisna<'k> {
     sinif: Cow<'k, str>,
     /// İçten dışa: önce istisnanın fırlatıldığı yer, sonra sırayla oraya giden çağrılar.
@@ -800,6 +800,7 @@ impl<'k> Istisna<'k> {
                 .collect(),
             sablon: self.sablon.as_deref().map(str::to_owned),
             http_durumu: self.http_durumu,
+            yabanci: self.yabanci,
         }
     }
 }
@@ -813,6 +814,7 @@ pub struct IstisnaTaslagi {
     adaylar: Vec<TaslakAdayi>,
     sablon: Option<String>,
     http_durumu: Option<u16>,
+    yabanci: bool,
 }
 
 /// Taslaktaki bir aday: `Aday`ın satırlardan bağımsız kopyası.
@@ -834,6 +836,22 @@ impl IstisnaTaslagi {
         self.sinif.len() + self.sablon.as_ref().map_or(0, String::len) + adaylar.sum::<usize>()
     }
 
+    /// Taslak bu istisnanınki mi?
+    pub fn ayni(&self, istisna: &Istisna<'_>) -> bool {
+        let ayni_aday = |(taslak, aday): (&TaslakAdayi, &Aday<'_>)| {
+            taslak.dosya == *aday.konum.dosya
+                && taslak.satir == aday.konum.satir
+                && taslak.iletici == aday.iletici
+                && taslak.metot.as_deref() == aday.metot.as_deref()
+        };
+        self.sinif == istisna.sinif
+            && self.sablon.as_deref() == istisna.sablon.as_deref()
+            && self.http_durumu == istisna.http_durumu
+            && self.yabanci == istisna.yabanci
+            && self.adaylar.len() == istisna.adaylar.len()
+            && self.adaylar.iter().zip(&istisna.adaylar).all(ayni_aday)
+    }
+
     /// Taslağın istisnası, taslaktan ödünç alarak.
     pub fn istisna(&self) -> Istisna<'_> {
         Istisna {
@@ -852,8 +870,7 @@ impl IstisnaTaslagi {
                 .collect(),
             sablon: self.sablon.as_deref().map(Cow::Borrowed),
             http_durumu: self.http_durumu,
-            // Yabancı bir istisnanın kökü hep bellidir, taslağı olmaz
-            yabanci: false,
+            yabanci: self.yabanci,
         }
     }
 }

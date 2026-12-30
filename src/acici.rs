@@ -467,7 +467,9 @@ pub fn izlenebilir_mi(dosya: &mut File) -> io::Result<()> {
 
 /// Bir kez okunabilen bir akış (boru): sıkıştırılmışsa açılır, tar ise içindeki metinler art arda
 /// okunur. Zip borudan okunamaz.
-pub fn borudan<'a>(mut akis: Box<dyn BufRead + 'a>) -> io::Result<Box<dyn BufRead + 'a>> {
+pub fn borudan<'a>(
+    mut akis: Box<dyn BufRead + Send + 'a>,
+) -> io::Result<Box<dyn BufRead + Send + 'a>> {
     for kat in 0..=EN_COK_KAT {
         let mut bas = [0; tar::PARCA];
         let okunan = bas_oku(&mut akis, &mut bas)?;

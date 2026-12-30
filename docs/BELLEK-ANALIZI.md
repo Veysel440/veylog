@@ -15,6 +15,10 @@ istiyordu. Bellek kayıt sayısıyla büyümüyor: 10 GB'ta 79 MB, 100 GB'ta 80 
 | < 750 MB | geçildi |
 | ≤ 512 MB | geçildi (81 MB) |
 
+Log artık birkaç çekirdekte okunur (29 Aralık): okunmayı bekleyen parçalar ve iş parçacıklarının arabellekleri dört
+çekirdekte 8–31 MB ekler, logun boyuyla büyümez. 100 GB 110 MB'la özetlenir ([ölçümler](BENCHMARK-RAPORU.md#birden-çok-çekirdek));
+bu belgedeki öteki sayılar tek çekirdekte okuyan sürümündür.
+
 Bu, farklı mesaj sayısı az olan olağan log içindir. 512 MB'lık iç bütçe yalnızca programın saydığı metin ve
 kümeleri sınırlar; işletim sisteminin gördüğü bellek ondan büyük olabilir. Bütçeyi dolduran sellerde tepe
 444 MB (10 GB sel) ile 685 MB (çok satırlı kayıtlar, 512 MB sınırında; `dogruluk-202612281438-3b26b8`, eski sütunlarla) arasında ölçüldü.
