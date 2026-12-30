@@ -63,7 +63,7 @@ use crate::columns::{Detail, RecordColumns, Summary};
 use crate::datetime::{self, DateTime, RecordZone, TimeZone, ZoneConverter};
 use crate::distinct::DistinctCounter;
 use crate::drain::{self, Cluster, Clusterer, Share};
-use crate::filtre::CozulmusFiltre;
+use crate::filtre::{CozulmusFiltre, LogunSonu};
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::mask::{CustomMask, Masker};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
@@ -325,7 +325,10 @@ pub struct Depo {
     aralik: Option<Aralik>,
     /// Okunan en yeni kaydın zamanı, filtreye uymasa da. Canlı izlemede kayan pencere ona göre
     /// çözülür: seviye filtresine uymayan kayıtlar da logun sonunu ilerletir.
-    okunan_en_yeni: Option<DateTime>,
+    logun_sonu: LogunSonu,
+    /// Bundan sonraki bir kayıt logun sonunu belirlemez (`LogunSonu::siniri`); yalnızca canlı
+    /// izlemede bilinir.
+    son_siniri: Option<DateTime>,
     /// Saat dilimi sayılarının kaç kayıttan sayıldığı; None ise depodaki kayıtlardan. Zaman
     /// penceresinde (`pencere`) dilim sayıları okunan bütün kayıtlarındır.
     dilim_kapsami: Option<usize>,
@@ -438,10 +441,7 @@ impl Depo {
         // Zaman raporun saat diliminde: filtre de bu dilimdedir. Dilim, filtreye uymayan
         // kayıtlarla da belirlenir; ön tarama ve yeniden okuma da her kayda bakar.
         let (zaman, dilim) = self.cevirici.convert_parts(yazilan, dilim);
-        self.okunan_en_yeni = Some(
-            self.okunan_en_yeni
-                .map_or(zaman, |en_yeni| en_yeni.max(zaman)),
-        );
+        self.logun_sonu.ekle(zaman, self.son_siniri);
         // Kaydın depodaki sıra numarası: filtreye uyan kayıtlar arasında kaçıncı olduğu
         let sira = self.columns.len();
         let gecer = match &self.filtre {
@@ -523,7 +523,9 @@ impl Depo {
     /// Başka bir iş parçacığının işlediği kayıtları katar (`paralel`): `KayitAlici::kayit` onları
     /// teker teker almış gibi.
     pub fn parcayi_kat(&mut self, parca: &Islenmis) {
-        self.okunan_en_yeni = self.okunan_en_yeni.max(parca.elenen_en_yeni);
+        if let Some(zaman) = parca.elenen_en_yeni {
+            self.logun_sonu.ekle(zaman, self.son_siniri);
+        }
         let mut yazilanlar: Vec<Option<Yazilan>> = vec![None; parca.cesitler.len()];
         let istisnalar: Vec<Istisna<'_>> =
             (parca.istisnalar.iter().map(IstisnaTaslagi::istisna)).collect();
@@ -890,7 +892,8 @@ impl Depo {
             en_eski: None,
             en_yeni: None,
             aralik: None,
-            okunan_en_yeni: None,
+            logun_sonu: LogunSonu::default(),
+            son_siniri: None,
             dilim_kapsami: None,
             ham_mesajlar: DistinctCounter::default(),
             maskeliler: Vec::new(),
@@ -1059,7 +1062,8 @@ impl Depo {
             en_eski,
             en_yeni,
             aralik,
-            okunan_en_yeni: self.okunan_en_yeni,
+            logun_sonu: self.logun_sonu,
+            son_siniri: self.son_siniri,
             dilim_kapsami: Some(self.dilim_kapsami()),
             ham_mesajlar: self.ham_mesajlar.clone(),
             maskeliler: self.maskeliler.clone(),
@@ -1570,9 +1574,15 @@ impl Depo {
         self.aralik
     }
 
-    /// Okunan en yeni kaydın zamanı, filtreye uymasa da.
+    /// Okunan en yeni kaydın zamanı, filtreye uymasa da. Şu andan ileri tarihli bir kayıt, başka
+    /// kayıt varsa sayılmaz (`LogunSonu`).
     pub fn okunan_en_yeni(&self) -> Option<DateTime> {
-        self.okunan_en_yeni
+        self.logun_sonu.zaman()
+    }
+
+    /// Canlı izlemede şu an: bundan ileri tarihli kayıtlar logun sonu sayılmaz.
+    pub fn simdi_ver(&mut self, simdi: DateTime) {
+        self.son_siniri = Some(LogunSonu::siniri(simdi));
     }
 
     /// Raporun saat dilimi: verildiyse o, verilmediyse logda saat dilimi yazılı ilk kaydınki.

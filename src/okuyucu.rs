@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 
 use crate::datetime::{DateTime, TimeZone, ZoneConverter};
-use crate::filtre::CozulmusFiltre;
+use crate::filtre::{CozulmusFiltre, LogunSonu};
 use crate::kayit::{
     Baglam, BaslangicTarayici, Kayit, KayitAlici, KayitBilgisi, KayitToplayici, SatirSayilari,
     Seviye,
@@ -324,8 +324,9 @@ pub fn oku<R: BufRead, A: KayitAlici + ?Sized>(
     })
 }
 
-/// Girdiyi baştan sona tarar ve en yeni kaydın zamanını, raporun saat diliminde bulur; hiç
-/// kayıt yoksa None. `dilim`: `--saat-dilimi`; None ise depodaki gibi logdan belirlenir.
+/// Girdiyi baştan sona tarar ve en yeni kaydın zamanını, raporun saat diliminde bulur. Dosyanın
+/// tarihinden (`SatirBicimi::tarih`) ileride olan kayıtlar ayrı tutulur (`LogunSonu`).
+/// `dilim`: `--saat-dilimi`; None ise depodaki gibi logdan belirlenir.
 ///
 /// Logun sonuna göre çözülen filtreler (`--son 2sa`, `--baslangic 15:00`) için bir ön taramadır.
 /// Kayıtlar toplanmaz: yalnızca bir kaydın başladığı satırlara bakılır.
@@ -333,7 +334,7 @@ pub fn en_yeni_zaman<R: BufRead>(
     girdi: R,
     bicim: &SatirBicimi,
     dilim: Option<TimeZone>,
-) -> io::Result<Option<DateTime>> {
+) -> io::Result<LogunSonu> {
     dosyadaki_en_yeni_zaman(girdi, bicim, &mut ZoneConverter::new(dilim))
 }
 
@@ -343,17 +344,18 @@ pub fn dosyadaki_en_yeni_zaman<R: BufRead>(
     girdi: R,
     bicim: &SatirBicimi,
     cevirici: &mut ZoneConverter,
-) -> io::Result<Option<DateTime>> {
+) -> io::Result<LogunSonu> {
     let mut okuyucu = SatirOkuyucu::new(girdi);
     let mut tarayici = BaslangicTarayici::new(bicim);
-    let mut en_yeni = None;
+    let sinir = bicim.tarih().map(LogunSonu::siniri);
+    let mut sonu = LogunSonu::default();
     while let Some((satir, konum)) = okuyucu.sonraki()? {
         tarayici.satir(&satir, konum, |kayit| {
             let (zaman, _) = cevirici.convert(kayit.zaman());
-            en_yeni = Some(en_yeni.map_or(zaman, |en_yeni: DateTime| en_yeni.max(zaman)));
+            sonu.ekle(zaman, sinir);
         });
     }
-    Ok(en_yeni)
+    Ok(sonu)
 }
 
 /// Girdinin ilk kaydının zamanı; hiç kayıt yoksa None. Kaydın başladığı satırdan sonrası
@@ -1154,7 +1156,9 @@ mod testler {
     #[test]
     fn en_yeni_zaman_kayit_baslangiclarindan_bulunur() {
         assert_eq!(
-            en_yeni_zaman("".as_bytes(), &SatirBicimi::default(), None).unwrap(),
+            en_yeni_zaman("".as_bytes(), &SatirBicimi::default(), None)
+                .unwrap()
+                .zaman(),
             None
         );
         // Sırasız kayıtlar, JSON, BOM; bilinmeyen seviyeli satır ve devam satırları kayıt değil
@@ -1165,7 +1169,9 @@ mod testler {
                      [2026-10-24 12:00:00] local.HATA: kayıt değil\n\
                      [2026-10-24 09:00:00] local.INFO: d";
         assert_eq!(
-            en_yeni_zaman(metin.as_bytes(), &SatirBicimi::default(), None).unwrap(),
+            en_yeni_zaman(metin.as_bytes(), &SatirBicimi::default(), None)
+                .unwrap()
+                .zaman(),
             Some(DateTime::from_record("2026-10-24 11:00:00"))
         );
 
@@ -1173,7 +1179,9 @@ mod testler {
         let metin = "[2026-10-24T11:00:00+03:00] local.INFO: a\n\
                      [2026-10-24T09:30:00+00:00] local.INFO: b";
         assert_eq!(
-            en_yeni_zaman(metin.as_bytes(), &SatirBicimi::default(), None).unwrap(),
+            en_yeni_zaman(metin.as_bytes(), &SatirBicimi::default(), None)
+                .unwrap()
+                .zaman(),
             Some(DateTime::from_record("2026-10-24 12:30:00"))
         );
         assert_eq!(
@@ -1182,7 +1190,8 @@ mod testler {
                 &SatirBicimi::default(),
                 TimeZone::parse("Z")
             )
-            .unwrap(),
+            .unwrap()
+            .zaman(),
             Some(DateTime::from_record("2026-10-24 09:30:00"))
         );
     }
@@ -1414,11 +1423,15 @@ mod testler {
         assert!(kaynak.degisti());
         // Ön tarama da desenle okur
         assert_eq!(
-            en_yeni_zaman(metin.as_bytes(), &bicim, None).unwrap(),
+            en_yeni_zaman(metin.as_bytes(), &bicim, None)
+                .unwrap()
+                .zaman(),
             Some(DateTime::from_record("2026-10-24 10:00:00"))
         );
         assert_eq!(
-            en_yeni_zaman(metin.as_bytes(), &SatirBicimi::default(), None).unwrap(),
+            en_yeni_zaman(metin.as_bytes(), &SatirBicimi::default(), None)
+                .unwrap()
+                .zaman(),
             None
         );
     }

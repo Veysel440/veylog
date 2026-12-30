@@ -10,6 +10,11 @@
 //! öncesidir, yalnızca saat verilmiş bir sınır (`--baslangic 15:00`) logun son gününe
 //! uygulanır (`--karsilastir` gibi). O zaman log önce bir kez taranıp en yeni kaydı bulunur
 //! (`on_tarama`), sonra filtreyle okunur.
+//!
+//! **İleri tarihli kayıtlar.** Saati bozuk bir sunucunun 2031 tarihli tek kaydı logun sonu değildir:
+//! bir kayıt, dosyanın son yazıldığı andan sonra yazılmış olamaz. Ondan bir günden fazla ileride olan
+//! kayıtlar logun sonunu belirlemez (`LogunSonu`); bir gün, logun yerel saatle, dosyanın tarihinin
+//! UTC ile yazılmasının payıdır.
 
 use std::fmt;
 
@@ -63,6 +68,17 @@ impl Filtre {
         Ok(cozulmus)
     }
 
+    /// Yalnızca saati yazılmış başlangıç logun son kaydından sonraya düşüyorsa o an: hiçbir kayıt
+    /// uymaz. Önceki gün istenmiş olabilir (log 00:10'da bitiyor, `--baslangic 15:00`) ya da log o
+    /// saatten beri sessizdir; ikisi logdan ayırt edilemez.
+    pub fn logdan_sonra_baslar(&self, en_yeni: Option<DateTime>) -> Option<DateTime> {
+        let nokta = self.baslangic.filter(|_| self.son.is_none())?;
+        let en_yeni = en_yeni?;
+        matches!(nokta, TimePoint::TimeOfDay { .. })
+            .then(|| nokta.resolve(en_yeni))
+            .filter(|ani| *ani > en_yeni)
+    }
+
     /// Sınırları çözer; aralık boş olsa da hata vermez, hiçbir kayıt uymaz. Canlı izlemede:
     /// log ilerledikçe pencere boşalabilir (`--baslangic 09:00 --bitis 2026-10-25`).
     ///
@@ -90,6 +106,48 @@ impl Filtre {
             baslangic,
             bitis: self.bitis.and_then(coz),
         }
+    }
+}
+
+const GUN: i64 = 86_400;
+
+/// Okunan kayıtlardan logun sonu, yani en yeni kaydın zamanı.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LogunSonu {
+    en_yeni: Option<DateTime>,
+    /// Log yazılırken daha gelmemiş bir zamanı olan kayıtların en yenisi.
+    ileri: Option<DateTime>,
+}
+
+impl LogunSonu {
+    /// Log en son `tarih`te yazıldıysa bir kaydın en geç olabileceği an.
+    pub fn siniri(tarih: DateTime) -> DateTime {
+        DateTime::from_epoch_seconds(tarih.epoch_seconds() + GUN)
+    }
+
+    /// `sinir`: `siniri`; None ise bilinmiyor.
+    #[inline]
+    pub fn ekle(&mut self, zaman: DateTime, sinir: Option<DateTime>) {
+        let yer = match sinir {
+            Some(sinir) if zaman > sinir => &mut self.ileri,
+            _ => &mut self.en_yeni,
+        };
+        *yer = (*yer).max(Some(zaman));
+    }
+
+    pub fn birlestir(&mut self, diger: LogunSonu) {
+        self.en_yeni = self.en_yeni.max(diger.en_yeni);
+        self.ileri = self.ileri.max(diger.ileri);
+    }
+
+    /// Bütün kayıtlar ileri tarihliyse yanlış olan dosyanın tarihidir: en yenileri alınır.
+    pub fn zaman(&self) -> Option<DateTime> {
+        self.en_yeni.or(self.ileri)
+    }
+
+    /// Logun sonu sayılmayan ileri tarihli bir kayıt varsa zamanı.
+    pub fn sayilmayan(&self) -> Option<DateTime> {
+        self.ileri.filter(|_| self.en_yeni.is_some())
     }
 }
 
@@ -333,6 +391,52 @@ mod testler {
         assert!(Filtre::default().bos_mu());
         let cozulmus = filtre.coz(None).unwrap();
         assert_eq!((cozulmus.baslangic(), cozulmus.bitis()), (None, None));
+    }
+
+    #[test]
+    fn saatten_once_biten_log_bildirilir() {
+        let son = zaman("2026-10-25 00:10:00");
+        let filtre = |baslangic| Filtre {
+            baslangic: TimePoint::parse(baslangic),
+            ..Filtre::default()
+        };
+        let ani = Some(zaman("2026-10-25 10:30:00"));
+        assert_eq!(filtre("10:30").logdan_sonra_baslar(Some(son)), ani);
+        // Tarihi de yazılmış bir başlangıçta kuşku yoktur; son kayıt pencerededir
+        for baslangic in ["2026-10-25 10:30", "00:05", "00:10"] {
+            assert_eq!(filtre(baslangic).logdan_sonra_baslar(Some(son)), None);
+        }
+        assert_eq!(filtre("10:30").logdan_sonra_baslar(None), None);
+    }
+
+    #[test]
+    fn ileri_tarihli_kayit_logun_sonu_degildir() {
+        let sinir = Some(LogunSonu::siniri(zaman("2026-10-25 10:00:00")));
+        let sonu = |zamanlar: &[&str], sinir| {
+            let mut sonu = LogunSonu::default();
+            for an in zamanlar {
+                sonu.ekle(zaman(an), sinir);
+            }
+            (sonu.zaman(), sonu.sayilmayan())
+        };
+        let (gercek, dilimli, ileri) = (
+            "2026-10-25 09:00:00",
+            "2026-10-26 00:00:00",
+            "2031-01-01 00:00:00",
+        );
+        assert_eq!(sonu(&[], sinir), (None, None));
+        assert_eq!(
+            sonu(&[ileri, gercek], sinir),
+            (Some(zaman(gercek)), Some(zaman(ileri)))
+        );
+        // Yerel saat UTC'den ileride
+        assert_eq!(
+            sonu(&[gercek, dilimli], sinir),
+            (Some(zaman(dilimli)), None)
+        );
+        // Hepsi ileri tarihli: dosyanın tarihi yanlıştır
+        assert_eq!(sonu(&[ileri], sinir), (Some(zaman(ileri)), None));
+        assert_eq!(sonu(&[gercek, ileri], None), (Some(zaman(ileri)), None));
     }
 
     #[test]

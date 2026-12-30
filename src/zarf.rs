@@ -21,6 +21,9 @@
 //! (`ERROR:root:...`, `fail: Magaza[0]`, `Error: ...`), ama Docker ve Kubernetes onu her satıra
 //! yazar. Satır yalnızca bu yüzden okunamıyorsa zarfın zamanı önüne eklenir. Program kendi zamanını
 //! yazıyorsa eklenmez: orada `Error: ...` bir önceki kaydın devamıdır (`Soyucu::zamanli`).
+//! Program yalnızca saati yazıyorsa (`10:00:01 ERROR ...`) saatinin önüne günü eklenir: zarfın
+//! zamanına en yakın gün. Zarfın zamanı UTC, programın saati yereldir; fark 12 saatten azsa en yakın
+//! gün doğru gündür.
 //!
 //! **Geriye gitmek.** Örnekler için log yeniden okunur; konumlar soyulmuş metindedir. Her
 //! `DURAK_ARALIGI` baytta bir, soyulmuş ve ham konumun ikisi birden saklanır (`Durak`): geri gitmek
@@ -35,6 +38,7 @@ use crate::genel_log;
 use crate::json_okuyucu::metni_coz;
 use crate::metin_logu;
 use crate::okuyucu::SATIR_SINIRI;
+use crate::saatli;
 
 /// Karar için girdinin en fazla bu kadar baytına bakılır.
 pub const BAS: usize = 512;
@@ -388,14 +392,21 @@ impl Soyucu {
             butun.extend_from_slice(&ic.metin);
             Cow::Owned(butun)
         };
-        let metin = renksiz(&butun);
+        let mut metin = &renksiz(&butun)[..];
         if let Some(zaman) = ic.zaman
-            && self.zamani_eksik_mi(&metin, zaman)
+            && !self.zamanli
         {
-            cikti.extend_from_slice(zaman.as_bytes());
-            cikti.push(b' ');
+            if let Some((yer, gun)) = saatli::gunu_eksik_mi(metin, zaman) {
+                cikti.extend_from_slice(&metin[..yer]);
+                cikti.extend_from_slice(gun.as_bytes());
+                cikti.push(b' ');
+                metin = &metin[yer..];
+            } else if self.zamani_eksik_mi(metin, zaman) {
+                cikti.extend_from_slice(zaman.as_bytes());
+                cikti.push(b' ');
+            }
         }
-        cikti.extend_from_slice(&metin);
+        cikti.extend_from_slice(metin);
         if ham.ends_with(b"\n") {
             cikti.push(b'\n');
         }
@@ -403,9 +414,6 @@ impl Soyucu {
 
     /// Satır, önüne zaman yazılsa okunacak bir kayıt mı?
     fn zamani_eksik_mi(&mut self, metin: &[u8], zaman: &str) -> bool {
-        if self.zamanli {
-            return false;
-        }
         if self.zarf == Zarf::Zaman {
             return self.zamanla_mi_okunur(metin, zaman);
         }
@@ -1052,6 +1060,63 @@ mod testler {
                 format!("{ilk}\nError: bağlantı koptu\n")
             );
         }
+    }
+
+    /// Yalnızca saati yazan bir programın günü kapsayıcının zamanındandır, dosyanınkinden değil.
+    #[test]
+    fn saatli_satira_zarfin_gunu_eklenir() {
+        for (zaman, satir, beklenen) in [
+            (
+                "2024-03-05T10:00:01.5Z",
+                "10:00:01.123 [main] ERROR c.m.Odeme - a",
+                "2024-03-05 10:00:01.123 [main] ERROR c.m.Odeme - a",
+            ),
+            (
+                "2024-03-05T10:00:01.5Z",
+                "[10:00:01 ERR] a",
+                "[2024-03-05 10:00:01 ERR] a",
+            ),
+            (
+                "2024-03-05T10:00:01.5Z",
+                "ERROR 10:00:01 a",
+                "ERROR 2024-03-05 10:00:01 a",
+            ),
+            // Programın saati yerel: +3'te gün değişmiş, −5'te daha değişmemiş
+            (
+                "2024-02-29T22:30:00.5Z",
+                "01:30:00 ERROR a",
+                "2024-03-01 01:30:00 ERROR a",
+            ),
+            (
+                "2024-03-01T03:30:00.5Z",
+                "22:30:00 ERROR a",
+                "2024-02-29 22:30:00 ERROR a",
+            ),
+            // Kayıt olmayan satırlar
+            (
+                "2024-03-05T10:00:01.5Z",
+                "10:00:01 basladi",
+                "10:00:01 basladi",
+            ),
+            ("2024-03-05T10:00:01.5Z", "sayac 10:00:01", "sayac 10:00:01"),
+        ] {
+            let docker =
+                format!("{{\"log\":\"{satir}\\n\",\"stream\":\"stdout\",\"time\":\"{zaman}\"}}\n");
+            let cri = format!("{zaman} stdout F {satir}\n");
+            for ham in [docker, cri] {
+                assert_eq!(soyulmus(ham.as_bytes()), format!("{beklenen}\n"), "{ham}");
+            }
+            let dokuz = zaman.replace(".5Z", ".500000000Z");
+            let ham = format!("{dokuz} {satir}\n");
+            assert_eq!(soyulmus(ham.as_bytes()), format!("{beklenen}\n"), "{ham}");
+        }
+        // Tarihini yazan programda saatli satır bir kaydın metnidir
+        let ham = [LARAVEL, "10:00:01 ERROR a"]
+            .map(|satir| docker_satiri(&format!("{satir}\n"), "stderr"));
+        assert_eq!(
+            soyulmus(ham.concat().as_bytes()),
+            format!("{LARAVEL}\n10:00:01 ERROR a\n")
+        );
     }
 
     /// `docker logs -t`: programın kendi başlangıç metni zarfı gizlemez.

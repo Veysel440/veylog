@@ -93,6 +93,7 @@ gider: başlık, devam ya da yetim.
   - Python, .NET ve Node varsayılan olarak zaman yazmaz (`ERROR:root:...`, `fail: Magaza[0]`, `Error: ...`).
     Satır yalnızca bu yüzden okunamıyorsa zarfın zamanı kullanılır. Program kendi zamanını yazıyorsa
     kullanılmaz: orada `Error: ...` bir önceki kaydın devamıdır.
+  - Program yalnızca saati yazıyorsa (`10:00:01 ERROR ...`) günü zarfın zamanından bulunur: ona en yakın gün.
   - Örnekler için geri dönülünce log baştan soyulmaz: her 1 MB'ta bir soyulmuş ve ham konum birlikte saklanır.
   - `--desen` verilmişse yalnızca UTF-16 çözülür: desen satırın dosyadaki haline göre yazılmıştır.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
@@ -1303,10 +1304,14 @@ ornekler/laravel.log: 205 satır
 | `--bitis 2026-10-25` | Bu andan önceki | Hariç: `--bitis 2026-10-25` 24 Ekim'in son saniyesine kadardır. |
 | `--son 2sa` | En yeni kayıttan iki saat öncesinden bu yana | Dahil. Birimler `sn`, `dk`, `sa`, `g` (ya da `s`, `m`, `h`, `d`); birleştirilebilir: `1sa30dk`. |
 
-Zamanlar `--karsilastir` gibi yazılır; yalnızca saat verilirse logun son gününe uygulanır.
+Zamanlar `--karsilastir` gibi yazılır; yalnızca saat verilirse logun son gününe uygulanır. Log o gün
+`--baslangic`ın saatinden önce bitiyorsa (son kayıt 00:10, `--baslangic 15:00`) hiçbir kayıt uymaz; standart hataya
+yazılan not önceki günün nasıl isteneceğini söyler.
 `--son` ve yalnızca saat verilmiş sınırlar logun sonunu, yani en yeni kaydı bilmeyi
 gerektirir. Kayıtlar her zaman zaman sırasıyla yazılmadığı için en yeni kayıt dosyanın
-sonundaki kayıt olmayabilir: log önce baştan sona taranır. Taramada kayıtlar toplanmaz,
+sonundaki kayıt olmayabilir: log önce baştan sona taranır. Dosyanın son yazıldığı andan bir günden fazla ileri
+tarihli bir kayıt (saati bozuk bir sunucu) logun sonu sayılmaz, standart hataya yazılır; bütün kayıtlar
+öyleyse yanlış olan dosyanın tarihidir ve en yenileri alınır. Taramada kayıtlar toplanmaz,
 yalnızca bir kaydın başladığı satırlara bakılır. Bir borudan gelen standart girdi
 (`ssh ... | veylog -`) yalnızca bir kez okunabildiği için tarama sırasında geçici bir dosyaya
 kopyalanır ve asıl okuma kopyadan yapılır; kopya yazılamazsa (disk dolu) rapor çıkmaz, çıkış
