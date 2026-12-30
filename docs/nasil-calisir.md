@@ -1415,8 +1415,9 @@ birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir
   sorarlar ve ikisi de okumadan önce bellidir: farklı yandaki kayıtlar tek özete girmez. Bu yüzden
   `--ani-artis` ile özetler dolu dakika sayısıyla büyümeyi sürdürür. Karşılaştırma kayıtların kümelenip
   kümelenmediğine de bakar; bunun için 15 dakikalık dilimler yeter. Bir günden uzun loglarda dilim, log uzadıkça
-  ikiye katlanır: alt grup başına en çok yüz kadar özet kalır. Uzun bir dilim kısalarının tam katıdır, hiçbir özet
-  bir sınırı aşmaz.
+  ikiye katlanır: alt grup başına en çok yüz kadar özet kalır (nokta yalnızca bir saatse her gün için bir tane
+  daha). Uzun bir dilim kısalarının tam katıdır, hiçbir özet bir sınırı aşmaz. Zamanlar geri gidebilir: saatleri
+  bir saat farklı iki sunucu aynı dosyaya yazıyorsa her kayıt kendi diliminin özetine eklenir, yeni bir özet açılmaz.
 - **İkinci tur** kayıtların sırasını ister, özet ise sırayı yalnızca ilk kaydına kadar bilir. Parçadaki
   kayıtlar kümeleri değiştirmiyorsa sonuç yine birebir aynıdır (bir mesajın tekrarı o zaman ilk kaydının
   kümesine düşer). Değiştiriyorsa sonuç, kayıtları o parçanın içinde yer değiştirmiş bir logun kesin
