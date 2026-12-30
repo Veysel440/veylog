@@ -148,7 +148,12 @@ veylog --hafiza veylog-hafiza.json --hafiza-salt-okunur laravel.log
 - **İlk çalıştırma** dosyayı oluşturur ve hiçbir şeyi ilk kez saymaz: karşılaştıracak bir şey yoktur.
   `--hata-ver ilk-kez` verildiyse veylog bunu uyarıyla söyler.
 - **Kimlik:** kalıp ve istisnanın parmak izi. Kalıp loga göre değişebilir (dün `Kuyruk durdu:
-  emails`, bugün `Kuyruk durdu: <*>`); bu yüzden `<*>` karşısındaki kelimeyle aynı sayılır.
+  emails`, bugün `Kuyruk durdu: <*>`); bu yüzden `<*>` karşısındaki kelimeyle aynı sayılır. İstisnası
+  olmayan mesajlarda iki kalıbın kelimelerinin en az yarısı ortak olmalıdır: `Aktarım <*> <*> <*> <*>`
+  biliniyorken `Aktarım durdu çünkü disk doldu` yine ilk kez görülmüş sayılır.
+- **Seviye:** bir hata ancak daha önce de hata olarak görüldüyse bilinir. ERROR'ın altında bilinen bir
+  kalıp ERROR olarak, ERROR bilinen bir kalıp CRITICAL ya da üstü olarak gelirse yeniden listelenir;
+  böylece bir grup en çok üç kez ilk kez görülmüş sayılabilir.
 - **Dosya** düz bir JSON'dur: kalıplar, istisna sınıfları ve yerleri, seviyeler, zamanlar. Örnek
   mesaj ve sayı yoktur; aynı log iki kez özetlenirse dosya değişmez. Kalıplar maskelenir ama
   tamamen anonim değildir: dosya rapor kadar özenle saklanmalıdır.

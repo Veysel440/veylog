@@ -205,7 +205,9 @@ Yalnızca `--hafiza` ile vardır.
 
 - `new_file`: dosya bu çalıştırmadan önce yok muydu? O zaman hiçbir grup ilk kez sayılmaz.
 - `seen_groups` ve `unseen_groups`: önceden bilinen gruplardan bu raporda görülenler ve
-  görülmeyenler. İlk kez görülenler ikisinde de yoktur.
+  görülmeyenler. İlk kez görülenler ikisinde de yoktur. Bilinen bir kalıp yalnızca
+  [seviyesi yükseldiği için](karsilastirma-ve-ani-artis.md#hafıza-ilk-kez-görülenler) listelendiyse
+  grubu görülenlerde sayılır, satırı da `first_seen` içindedir.
 - `first_seen.rows` tablo satırlarıyla aynı alanları taşır; `--ilk` onlara da uygulanır.
 
 Hafıza dosyasının kendisi de JSON'dur. `groups` içindeki `pattern` kalıbın metni, `wildcards`

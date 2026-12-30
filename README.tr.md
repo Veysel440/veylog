@@ -693,6 +693,10 @@ değişken olarak tanımadığı bir değer kalabilir; dosyaya rapor gibi davran
 dosya güncellenir, yani bir hata bir kez bildirilir; `--hafiza-salt-okunur` ile, bu seçenek olmadan
 yapılan bir çalıştırma onu kabul edene kadar bildirilir.
 
+Bir hata ancak daha önce de hataysa bilinir: INFO bilinen bir mesaj ERROR olarak, ERROR bilinen bir mesaj
+CRITICAL olarak gelirse listelenir. Çok genel bir kalıp da (`Aktarım <*> <*> <*>`) ona uyan her mesajı
+bilinen yapmaz.
+
 ### Paylaşılacak rapor
 
 Bilinen gizli veriler her raporda maskelenir, ama sıradan bir kelimeye benzeyen bir ad ya da parola
