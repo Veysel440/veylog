@@ -18,6 +18,10 @@
 //!
 //! Her artışa bir güven etiketi verilir: güçlü ya da zayıf (`guven` modülü).
 //!
+//! Hiçbir dilimi sıçramadan yükselip kalan kalıplar ayrıca aranır: süren artışlar (`guven::suren`). Medyan
+//! logun bütününündür; logun çoğunu kaplayan ya da yavaşça büyüyen bir sorunu göremez. Yarısı zaten güçlü
+//! sıçramalardan oluşan bir süren artış ikinci kez yazılmaz.
+//!
 //! Yalnızca WARNING ve üstündeki kayıtlar sayılır. INFO ve DEBUG kayıtları çoğu zaman trafikle
 //! birlikte gün içinde inip çıkar; tek bir olağan seviye bunu açıklayamaz ve yoğun saatlerin
 //! her dakikası sıçrama gibi görünür. Seviyeye kalıp satırının değil her kaydın kendisine
@@ -40,11 +44,12 @@ use std::io;
 use crate::columns::Summary;
 use crate::datetime::DateTime;
 use crate::depo::Depo;
+use crate::guven::suren::Arayici;
 use crate::guven::{self, Guven};
 use crate::kayit::Seviye;
 use crate::okuyucu::{OrnekIstegi, OrnekKaynagi};
 use crate::rapor::KalipAnalizi;
-use crate::stats::median_and_mad;
+use crate::stats::{MedianMad, median_and_mad};
 
 /// Sıçrama sayılmak için puanın geçmesi gereken eşik (Iglewicz ve Hoaglin, 1993).
 pub const ESIK: f64 = 3.5;
@@ -63,7 +68,8 @@ pub const EN_UZUN_DILIM: u16 = 1_440;
 /// Ani artış aranan en düşük seviye.
 pub const EN_DUSUK_SEVIYE: Seviye = Seviye::Warning;
 
-/// Bir kalıbın ani artışı: sayısı olağanın üstünde olan art arda dilimler; en az biri sıçramış.
+/// Bir kalıbın ani artışı: sayısı olağanın üstünde olan art arda dilimler; en az biri sıçramış. Ya da süren
+/// bir artış: art arda dilimlerin toplamı öncesindekinin en az iki katı.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AniArtis {
     /// Satırın `KalipAnalizi::satirlar` içindeki sırası.
@@ -73,7 +79,12 @@ pub struct AniArtis {
     /// Artıştaki ilk kaydın maskelenmemiş mesajı. Satırın örneği bir INFO kaydı olabilir; bu
     /// her zaman sayılan bir kayıttır.
     pub ornek: String,
-    /// Kalıbın olağan seviyesi: dilim başına kayıt sayısının medyanı.
+    /// Hiçbir dilimi sıçramadan bulunan, süren bir artış mı?
+    pub suren: bool,
+    /// Log bittiğinde artış da sürüyor muydu?
+    pub bitmedi: bool,
+    /// Kalıbın olağan seviyesi: dilim başına kayıt sayısının medyanı. Süren artışta hemen öncesinin
+    /// ortalaması.
     pub olagan: f64,
     /// Kalıbın olağan dalgalanması: sayıların medyandan mutlak sapmalarının medyanı.
     pub mad: f64,
@@ -89,7 +100,7 @@ pub struct AniArtis {
     pub zirve_baslangic: DateTime,
     pub zirve_bitis: DateTime,
     pub zirve_adet: usize,
-    /// Zirve dilimin puanı; artışın en yüksek puanı.
+    /// Zirve dilimin puanı; artışın en yüksek puanı. Süren artışta en belirgin penceresininki.
     pub puan: f64,
     pub guven: Guven,
 }
@@ -149,6 +160,53 @@ impl DoluDilim {
         self.son = self.son.max(kayitlar.max_time);
         self.seviye = self.seviye.max(seviye);
     }
+}
+
+impl AniArtis {
+    /// `grup`: artışın dolu dilimleri, sırayla; boş olamaz. Örneği sonradan bulunur. Olağanı, puanı ve türü
+    /// bir sıçramanınkidir; süren artış kendininkileri yazar.
+    fn new(
+        satir: usize,
+        grup: &[DoluDilim],
+        olagan: MedianMad,
+        dilim_basi: impl Fn(i64) -> DateTime,
+    ) -> AniArtis {
+        // `max_by_key` eşitlikte sonuncuyu verir; ters çevrilmiş anahtarla `min_by_key` ilkini
+        let zirve = grup
+            .iter()
+            .min_by_key(|dilim| Reverse(dilim.adet))
+            .expect("artışın en az bir dolu dilimi vardır");
+        let (ilk, son) = (&grup[0], &grup[grup.len() - 1]);
+        AniArtis {
+            satir,
+            seviye: grup
+                .iter()
+                .map(|dilim| dilim.seviye)
+                .max()
+                .unwrap_or(zirve.seviye),
+            ornek: String::new(),
+            suren: false,
+            bitmedi: false,
+            olagan: olagan.median,
+            mad: olagan.mad,
+            baslangic: dilim_basi(ilk.numara),
+            bitis: dilim_basi(son.numara + 1),
+            dilim_sayisi: grup.len(),
+            kayit_sayisi: grup.iter().map(|dilim| dilim.adet).sum(),
+            ilk: DateTime::from_epoch_seconds(ilk.ilk),
+            son: DateTime::from_epoch_seconds(son.son),
+            zirve_baslangic: dilim_basi(zirve.numara),
+            zirve_bitis: dilim_basi(zirve.numara + 1),
+            zirve_adet: zirve.adet,
+            puan: puan(zirve.adet, olagan),
+            guven: Guven::Guclu,
+        }
+    }
+}
+
+/// Bir dilimin puanı: sayısı olağandan kaç standart sapma uzakta.
+fn puan(adet: usize, olagan: MedianMad) -> f64 {
+    CARPAN * (adet as f64 - olagan.median) / olagan.mad.max(EN_AZ_MAD)
 }
 
 impl AniArtislar {
@@ -235,6 +293,17 @@ impl AniArtislar {
             toplam: sonuc.dilim_sayisi,
             trafik: &trafik,
         };
+        // Logun herhangi bir kaydı olan dilimleri: uzun sessizlikler süren artışlarda zamandan sayılmaz
+        let mut dolular: Vec<usize> = satir_dilimleri
+            .iter()
+            .flatten()
+            .map(|dolu| sirasi(dolu.numara))
+            .chain(trafik.iter().map(|dilim| dilim.sira))
+            .collect();
+        dolular.sort_unstable();
+        dolular.dedup();
+        let surenler = Arayici::new(&zemin, &dolular);
+        drop(dolular);
 
         // Artışların ilk kayıtları: örnekleri en sonda topluca bulunur
         let mut ornek_kayitlari = Vec::new();
@@ -247,8 +316,6 @@ impl AniArtislar {
             // Kaydı olmayan dilimler 0 sayılır. Dizi boş olamaz: log en az `EN_AZ_DILIM` dilim.
             let olagan = median_and_mad(sonuc.dilim_sayisi - dolu.len(), &sayilar)
                 .expect("dilim dizisi boş değil");
-            let puan =
-                |adet: usize| CARPAN * (adet as f64 - olagan.median) / olagan.mad.max(EN_AZ_MAD);
             // Olağanın üstündeki dilimler: sayısı medyanı geçenler. Boş bir dilim olağanın
             // üstünde olamaz (0, medyanı geçemez); bu yüzden yalnızca dolulara bakılır.
             let ustundekiler: Vec<(usize, &DoluDilim)> = dolu
@@ -263,52 +330,24 @@ impl AniArtislar {
             for sirali_grup in ustundekiler
                 .chunk_by(|(_, onceki), (_, sonraki)| sonraki.numara == onceki.numara + 1)
             {
-                let grup: Vec<&DoluDilim> = sirali_grup.iter().map(|(_, dilim)| *dilim).collect();
-                // `max_by_key` eşitlikte sonuncuyu verir; ters çevrilmiş anahtarla `min_by_key`
-                // ilkini
-                let zirve = grup
-                    .iter()
-                    .min_by_key(|dilim| Reverse(dilim.adet))
-                    .expect("`chunk_by` boş grup vermez");
+                // Art arda dilimler dizide de art ardadır
+                let (ilk, son) = (sirali_grup[0].0, sirali_grup[sirali_grup.len() - 1].0);
+                let grup = &dolu[ilk..=son];
                 // En yüksek puan zirvenindir: zirve sıçramadıysa gruptaki hiçbir dilim sıçramadı
-                if puan(zirve.adet) <= ESIK {
+                if grup.iter().all(|dilim| puan(dilim.adet, olagan) <= ESIK) {
                     continue;
                 }
-                let (ilk, son) = (grup[0], grup[grup.len() - 1]);
-                ornek_kayitlari.push((ilk.ilk_kayit, ilk.ilk_alt_grup));
+                let mut artis = AniArtis::new(sira, grup, olagan, dilim_basi);
+                artis.bitmedi = dolu[son].numara == son_dilim;
+                ornek_kayitlari.push((dolu[ilk].ilk_kayit, dolu[ilk].ilk_alt_grup));
                 sicramalar.push(guven::Sicrama {
-                    ilk: sirali_grup[0].0,
-                    son: sirali_grup[sirali_grup.len() - 1].0,
-                    zirve: zirve.adet,
-                    fazla: zirve.adet as f64 - olagan.median,
+                    ilk,
+                    son,
+                    zirve: artis.zirve_adet,
+                    fazla: artis.zirve_adet as f64 - olagan.median,
                 });
-                sonuc.artislar.push(AniArtis {
-                    satir: sira,
-                    seviye: grup
-                        .iter()
-                        .map(|dilim| dilim.seviye)
-                        .max()
-                        .expect("`chunk_by` boş grup vermez"),
-                    // Örnekler aşağıda bulunur
-                    ornek: String::new(),
-                    olagan: olagan.median,
-                    mad: olagan.mad,
-                    baslangic: dilim_basi(ilk.numara),
-                    bitis: dilim_basi(son.numara + 1),
-                    dilim_sayisi: grup.len(),
-                    kayit_sayisi: grup.iter().map(|dilim| dilim.adet).sum(),
-                    ilk: DateTime::from_epoch_seconds(ilk.ilk),
-                    son: DateTime::from_epoch_seconds(son.son),
-                    zirve_baslangic: dilim_basi(zirve.numara),
-                    zirve_bitis: dilim_basi(zirve.numara + 1),
-                    zirve_adet: zirve.adet,
-                    puan: puan(zirve.adet),
-                    // Etiketler satırın bütün artışları bilinince verilir
-                    guven: Guven::Guclu,
-                });
-            }
-            if sicramalar.is_empty() {
-                continue;
+                // Etiketler satırın bütün artışları bilinince verilir
+                sonuc.artislar.push(artis);
             }
             let satirin_dilimleri: Vec<guven::Dilim> = dolu
                 .iter()
@@ -317,14 +356,42 @@ impl AniArtislar {
                     adet: dilim.adet,
                 })
                 .collect();
-            let etiketler = guven::etiketle(&zemin, &satirin_dilimleri, &sicramalar, |adet| {
-                puan(adet) > ESIK
-            });
-            for (artis, guven) in sonuc.artislar[satirin_ilk_artisi..]
-                .iter_mut()
-                .zip(etiketler)
-            {
-                artis.guven = guven;
+            // Güçlü sıçramaların dilimleri
+            let mut guclu = Vec::new();
+            if !sicramalar.is_empty() {
+                let etiketler = guven::etiketle(&zemin, &satirin_dilimleri, &sicramalar, |adet| {
+                    puan(adet, olagan) > ESIK
+                });
+                let artislar = &mut sonuc.artislar[satirin_ilk_artisi..];
+                for ((artis, sicrama), guven) in artislar.iter_mut().zip(&sicramalar).zip(etiketler)
+                {
+                    artis.guven = guven;
+                    if guven.guclu() {
+                        let dilimleri = &satirin_dilimleri[sicrama.ilk..=sicrama.son];
+                        guclu.push((dilimleri[0].sira, dilimleri[0].sira + dilimleri.len()));
+                    }
+                }
+            }
+            for suren in surenler.ara(&satirin_dilimleri) {
+                // Güçlü sıçramalar artışın yarısını anlatıyorsa ikinci bir satır yeni bir şey söylemez
+                let anlatilan: usize = guclu
+                    .iter()
+                    .map(|&(ilk, son)| son.min(suren.son).saturating_sub(ilk.max(suren.ilk)))
+                    .sum();
+                if 2 * anlatilan >= suren.son - suren.ilk {
+                    continue;
+                }
+                let yeri = |sinir| satirin_dilimleri.partition_point(|dilim| dilim.sira < sinir);
+                let grup = &dolu[yeri(suren.ilk)..yeri(suren.son)];
+                ornek_kayitlari.push((grup[0].ilk_kayit, grup[0].ilk_alt_grup));
+                sonuc.artislar.push(AniArtis {
+                    suren: true,
+                    bitmedi: suren.bitmedi,
+                    olagan: suren.olagan,
+                    dilim_sayisi: suren.son - suren.ilk,
+                    puan: suren.puan,
+                    ..AniArtis::new(sira, grup, olagan, dilim_basi)
+                });
             }
         }
         let mesajlar = mesajlari_bul(&ornek_kayitlari, depo, ornekler)?;
@@ -695,8 +762,10 @@ mod testler {
             }
         }
         let (ani, _) = hesapla(&satirlar.join("\n"), 1);
-        assert_eq!(ani.artislar.len(), 1, "{:?}", ani.artislar);
-        let artis = &ani.artislar[0];
+        // Yarım saatlerin basamakları ayrıca süren artışlardır
+        let sicramalar: Vec<&AniArtis> = ani.artislar.iter().filter(|a| !a.suren).collect();
+        assert_eq!(sicramalar.len(), 1, "{:?}", ani.artislar);
+        let artis = sicramalar[0];
         assert_eq!((artis.olagan, artis.mad), (5.0, 2.0));
         assert_eq!(artis.zirve_adet, 17);
         assert_eq!(artis.puan, CARPAN * 12.0 / 2.0);

@@ -10,7 +10,8 @@ birleşmiş hâlidir (`a548d33`). Bütün loglar yapaydır; gerçek Laravel logu
 | Seldeki 10.000 nadir hatanın kaçı kendi satırında? | çoğu senaryoda ~1.000 | çoğu senaryoda ≥ 9.997 | %99 | PR 30 |
 | INFO selindeki tek CRITICAL görünür mü? | 0 / 2 | 2 / 2 | hepsi | PR 32 |
 | Farklı Laravel hataları ayrı satırda mı? (kesinlik) | 0,928 | 0,992 | — | PR 33 |
-| "Güçlü" denen ani artışların yanlışı | %40–51 | %9–13 | < %5: **ulaşılmadı** | PR 31 |
+| "Güçlü" denen ani artışların yanlışı | %40–51 | %2,3–2,9 | < %5: ulaşıldı, yapay loglarda | PR 31, 48 |
+| Saatlerce süren olayların kaçı bulunuyor? | %21–41 | %81–89 | — | süren artışlar, [bölüm 4](#4-ani-artışlar) |
 
 ## 1. Nadir hatalar
 
@@ -107,14 +108,32 @@ yeni bir hatayı ayırmadı; bu yüzden kapalı kaldı.
 
 Günlük yapay loglar, her dilim uzunluğu için 2.280 log.
 
-| Dilim | Güçlü denenlerin yanlışı: önce | sonra | Bulunan olay: önce | sonra |
-|---|---:|---:|---:|---:|
-| 1 dk | %40 | %10 | %78 | %75 |
-| 5 dk | %51 | %13 | %91 | %91 |
-| 10 dk | %44 | %9 | %89 | %88 |
+| Dilim | Güçlü denenlerin yanlışı: ilk | PR 31 | PR 48 | Bulunan olay: ilk | PR 31 | PR 48 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 dk | %40 | %8–10 | **%2,6** | %78 | %75–76 | %75 |
+| 5 dk | %51 | %12–13 | **%2,9** | %91 | %90–91 | %88 |
+| 10 dk | %44 | %9–10 | **%2,3** | %89 | %87–88 | %84 |
 
-Zayıf yanlar: kendi başına çok dalgalanan kalıplar, saatlerce süren olay (%29 bulunur), iki saatte yavaşça
-yükselen olay (%4). Zayıf denen artışlar listede kalır.
+PR 31 sütunundaki aralık iki ayrı ölçümdür; ikincisi PR 48 ile aynı loglardadır. PR 48, kendi başına dalgalanan bir
+kalıpta artışı kalıbın kendi tepeleriyle [karşılaştırır](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar). Bedeli:
+böyle bir kalıptaki gerçek olayların güçlü denenleri %95'ten %68'e indi (5 dakikalık dilim). Bilerek zor seçilmiş
+dört dalga türünde yanlış %58–65'ten %15–20'ye, bulunan olay %66–87'den %49–54'e indi.
+
+Bu etiketin göremediği iki olay türü vardı: saatlerce süren (yaklaşık %20'si bulunurdu) ve yavaşça yükselen (%2–23).
+
+**Süren artışlar** (30 Aralık 2026). Tek dilimler yerine art arda dilimlerin toplamına bakan ikinci bir kural onları
+bulur; [yöntemi ve kanıtı](karsilastirma-ve-ani-artis.md#süren-artışlar). Yöntemin seçiminde bakılmamış tohumlarla, her
+durum 120 log; "önce" PR 48:
+
+| Loglar | Dilim | Yanlış, önce | sonra | Bulunan olay, önce | sonra |
+|---|---|---:|---:|---:|---:|
+| Yukarıdaki karışım | 1 / 5 / 10 dk | %3,3 / 1,8 / 2,2 | %3,5 / 1,9 / 2,0 | %75 / 88 / 85 | **%97 / 96 / 92** |
+| Uzun süren olaylar | 1 / 5 / 10 dk | %3,0 / 1,5 / 1,6 | %1,2 / 0,6 / 0,8 | %21 / 30 / 41 | **%89 / 85 / 81** |
+| Bir haftalık loglar | 1 / 5 / 10 dk | %25 / 9,1 / 2,6 | %3,5 / 2,2 / 1,8 | %4 / 17 / 31 | **%96 / 93 / 88** |
+| Dört zor dalga türü | 1 / 5 / 10 dk | %16 / 23 / 27 | %23 / 26 / 30 | %48 / 54 / 52 | %56 / 56 / 54 |
+
+Zayıf yan: kayıtları kümeler hâlinde gelen kalıplar. Orada bulunan olay 2–8 puan artarken güçlü denenlerin yanlışı da
+3–7 puan arttı. Zayıf denen artışlar listede kalır.
 
 ## 5. Kök neden
 

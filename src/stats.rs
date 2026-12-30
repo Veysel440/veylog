@@ -48,6 +48,41 @@ pub fn binomial_upper_tail(n: usize, k: usize, p: f64) -> f64 {
     (ln_max + sum.ln()).exp().min(1.0)
 }
 
+/// Is P(X ≥ k), X ~ Binom(n, p), below `limit`? The same answer as comparing
+/// `binomial_upper_tail`, without adding up the tail of a large n.
+///
+/// With D = k·ln(k/np) + (n − k)·ln((n − k)/n(1 − p)) and np < k < n:
+///
+/// ```text
+/// exp(−D) / √(8k(1 − k/n)) ≤ P(X = k) ≤ P(X ≥ k) ≤ exp(−D)
+/// ```
+///
+/// The right side is the Chernoff bound (Hoeffding, 1963, theorem 1), the left side a bound on
+/// one term from Stirling's formula (Ash, Information Theory, section 4.7). The tail is only added
+/// up when the limit falls between the two.
+pub fn binomial_tail_is_below(n: usize, k: usize, p: f64, limit: f64) -> bool {
+    /// More than the rounding error of D.
+    const MARGIN: f64 = 1e-6;
+    if 0 < k && k < n && 0.0 < p && p < 1.0 && limit > 0.0 {
+        let (trials, successes) = (n as f64, k as f64);
+        let failures = trials - successes;
+        // At or below the mean the tail is above 1/4 (Greenberg and Mohri, 2014)
+        if successes <= trials * p && limit <= 0.25 {
+            return false;
+        }
+        let share = successes / trials;
+        let distance = successes * (share / p).ln() + failures * ((1.0 - share) / (1.0 - p)).ln();
+        if successes > trials * p && -distance + MARGIN < limit.ln() {
+            return true;
+        }
+        let one_term = -distance - 0.5 * (8.0 * successes * (1.0 - share)).ln();
+        if one_term - MARGIN >= limit.ln() {
+            return false;
+        }
+    }
+    binomial_upper_tail(n, k, p) < limit
+}
+
 /// ln C(n, k): the natural logarithm of the number of ways to choose k things out of n.
 ///
 /// C(n, k) = C(n, n − k), so the shorter side is summed.
@@ -226,6 +261,56 @@ mod tests {
         assert_eq!(poisson_upper_tail(1, 0.0), 0.0);
         // Far too small for f64: zero, not NaN
         assert_eq!(poisson_upper_tail(1_000_000, 1.0), 0.0);
+    }
+
+    #[test]
+    fn limit_check_agrees_with_the_whole_tail() {
+        let mut compared = 0;
+        for n in [1, 2, 7, 40, 300, 5_000] {
+            for p in [1e-4, 0.05, 0.3, 0.5, 0.8, 0.97] {
+                for step in 0..=60 {
+                    let k = n * step / 60;
+                    let tail = binomial_upper_tail(n, k, p);
+                    // Limits far from the tail, and just above and below it
+                    for limit in [
+                        1e-9,
+                        1e-3,
+                        0.2,
+                        0.9,
+                        tail * 0.999,
+                        tail * 1.001,
+                        tail * 0.3,
+                        tail * 3.0,
+                    ] {
+                        assert_eq!(
+                            binomial_tail_is_below(n, k, p, limit),
+                            tail < limit,
+                            "{n} {k} {p} {limit}: {tail}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(compared, 6 * 6 * 61 * 8);
+        // A billion records take no time
+        assert!(binomial_tail_is_below(
+            1_000_000_000,
+            600_000_000,
+            0.5,
+            1e-9
+        ));
+        assert!(!binomial_tail_is_below(
+            1_000_000_000,
+            500_000_000,
+            0.5,
+            1e-9
+        ));
+        // Certain and impossible outcomes
+        assert!(!binomial_tail_is_below(10, 0, 0.5, 0.5));
+        assert!(binomial_tail_is_below(10, 11, 0.5, 0.5));
+        assert!(binomial_tail_is_below(10, 3, 0.0, 0.5));
+        assert!(!binomial_tail_is_below(10, 3, 1.0, 0.5));
     }
 
     /// Many trials with a small probability each are nearly Poisson.

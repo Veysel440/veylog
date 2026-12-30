@@ -751,7 +751,7 @@ fn write_spikes(
                 text(ondalik(spike.olagan)),
                 text(ondalik_kisa(spike.puan)),
                 text(ani_artis_aciklamasi(spike, scale.times)),
-                text(guven_metni(spike.guven)),
+                text(guven_metni(spike)),
             )?;
             let row = &ozet.analiz.satirlar[spike.satir];
             let span = (spike.ilk, spike.son);

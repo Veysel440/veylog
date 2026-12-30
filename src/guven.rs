@@ -13,6 +13,8 @@
 //!    - *Trafik.* WARNING'in altındaki kayıtlar o dilimde kaç katına çıktıysa taban da o kadar büyür.
 //!    - *Dalga.* Kayıtları bağımsız gelmeyen bir kalıbın sayıları Poisson'dan çok oynar. Ne kadar oynadığı
 //!      logun parçalarında ölçülür (varyans / ortalama, parçaların medyanı) ve kuyruk ona göre genişler.
+//!      Dalganın ara sıra gelen tepeleri bu kuyruktan da uzundur; böyle bir kalıpta artış, parçaların
+//!      tepelerinden beklenenin de üstünde olmalıdır (`tepeler`).
 //! 2. **Kalıbın alışkanlığı değil.** Log `PARCA` eşit parçaya bölünür. Benzer bir sıçrama başka
 //!    `EN_COK_PARCA` ya da daha çok parçada da varsa artış yineleniyordur: saatte bir toplu yazan bir iş
 //!    gibi. Benzer: olağanı en az `BENZER` katı kadar aşan ya da farkı tesadüf olabilecek bir sıçrama.
@@ -23,7 +25,13 @@
 //! Sabitler yapay loglarla seçildi (`docs/karsilastirma-ve-ani-artis.md`). İş, dolu dilim ve
 //! artış sayısıyla doğru orantılıdır; artışlar birbiriyle tek tek karşılaştırılmaz.
 
+use std::cell::OnceCell;
+
 use crate::stats::{median, poisson_upper_tail};
+use tepeler::Tepeler;
+
+pub mod suren;
+mod tepeler;
 
 /// Taban, dilimden önceki bu kadar dakikanın medyanıdır. Dilim sayısı sabit olsaydı 10
 /// dakikalık dilimlerde taban önceki on saatten, sabahınki geceden gelirdi: her sabahın
@@ -113,6 +121,7 @@ pub fn etiketle(
         dilimler,
         en_az_taban: (kayit as f64 / toplam as f64 / 2.0).clamp(EN_AZ_TABAN, 1.0),
         dalga: dalga(toplam, dilimler),
+        tepeler: OnceCell::new(),
     };
     let yeri = |sicrama: &Sicrama| parca(dilimler[sicrama.ilk].sira, toplam);
     let sinir = ANLAMLILIK / toplam as f64;
@@ -123,8 +132,10 @@ pub fn etiketle(
             let mut en_az = Ihtimal::KESIN;
             for dilim in &dilimler[sicrama.ilk..=sicrama.son] {
                 if sicradi(dilim.adet) {
-                    en_az = en_az.en_az(kalip.ihtimal(sicrama, *dilim));
-                    if en_az.hepsiyle < sinir {
+                    let ihtimal = kalip.ihtimal(sicrama, *dilim);
+                    en_az = en_az.en_az(ihtimal);
+                    if ihtimal.hepsiyle < sinir && kalip.dalgayi_asiyor(sicrama, dilim.sira) {
+                        en_az.dalgayi_asiyor = true;
                         break;
                     }
                 }
@@ -155,6 +166,9 @@ pub fn etiketle(
                     // Kalıp logun yarısından çoğunda böyle dalgalanıyor
                     Guven::Yinelenen
                 };
+            }
+            if !ihtimal.dalgayi_asiyor {
+                return Guven::Yinelenen;
             }
             let benzer = |parca: usize| {
                 en_fazla[parca] >= BENZER * sicrama.fazla
@@ -190,6 +204,8 @@ struct Ihtimal {
     trafikle: f64,
     /// Kalıbın dalgası da hesaba katılınca: etiketi bu belirler.
     hepsiyle: f64,
+    /// Tesadüf olmayan dilimlerinden biri dalganın tepelerini de aşıyor mu?
+    dalgayi_asiyor: bool,
 }
 
 impl Ihtimal {
@@ -197,6 +213,7 @@ impl Ihtimal {
         yalin: 1.0,
         trafikle: 1.0,
         hepsiyle: 1.0,
+        dalgayi_asiyor: false,
     };
 
     fn en_az(self, oteki: Ihtimal) -> Ihtimal {
@@ -204,6 +221,7 @@ impl Ihtimal {
             yalin: self.yalin.min(oteki.yalin),
             trafikle: self.trafikle.min(oteki.trafikle),
             hepsiyle: self.hepsiyle.min(oteki.hepsiyle),
+            dalgayi_asiyor: self.dalgayi_asiyor || oteki.dalgayi_asiyor,
         }
     }
 }
@@ -214,21 +232,42 @@ struct Kalip<'a> {
     en_az_taban: f64,
     /// Sayıların varyansının ortalamasına oranı; Poisson'da 1.
     dalga: f64,
+    /// Dalganın tepeleri; ilk gerektiğinde ölçülür. Kalıp dalgalı değilse None.
+    tepeler: OnceCell<Option<Tepeler>>,
 }
 
 impl Kalip<'_> {
-    /// `sicrama`nın bu dolu dilimi tesadüf olabilir mi?
-    fn ihtimal(&self, sicrama: &Sicrama, Dilim { sira, adet }: Dilim) -> Ihtimal {
-        let pencere =
-            (PENCERE_DAKIKA / usize::from(self.zemin.dilim_dakika.max(1))).max(EN_AZ_PENCERE);
-        let (bas, son) = if sira >= EN_AZ_ONCE {
+    fn pencere(&self) -> usize {
+        (PENCERE_DAKIKA / usize::from(self.zemin.dilim_dakika.max(1))).max(EN_AZ_PENCERE)
+    }
+
+    /// `sicrama`nın `sira`daki diliminin tabanı hangi dilimlerden alınır?
+    fn taban_araligi(&self, sicrama: &Sicrama, sira: usize) -> (usize, usize) {
+        let pencere = self.pencere();
+        if sira >= EN_AZ_ONCE {
             (sira.saturating_sub(pencere), sira)
         } else {
             let bas = self.dilimler[sicrama.son].sira + 1;
             (bas, self.zemin.toplam.min(bas + pencere))
+        }
+    }
+
+    /// Artış, `sira`daki diliminde, kalıbın kendi dalgasının tepelerinden de belirgin mi?
+    fn dalgayi_asiyor(&self, sicrama: &Sicrama, sira: usize) -> bool {
+        let Some(tepeler) = self.tepeler.get_or_init(|| Tepeler::olc(self)) else {
+            return true;
         };
+        let (bas, son) = self.taban_araligi(sicrama, sira);
         let taban = ortanca(self.dilimler, bas, son).max(self.en_az_taban);
-        let trafikli = taban * self.trafigin_kati(sira, bas, son).max(1.0);
+        let trafik = self.olagan_trafik(sira, bas, son);
+        tepeler.asiyor(self, sira, |k| taban * self.trafigin_kati(k, trafik))
+    }
+
+    /// `sicrama`nın bu dolu dilimi tesadüf olabilir mi?
+    fn ihtimal(&self, sicrama: &Sicrama, Dilim { sira, adet }: Dilim) -> Ihtimal {
+        let (bas, son) = self.taban_araligi(sicrama, sira);
+        let taban = ortanca(self.dilimler, bas, son).max(self.en_az_taban);
+        let trafikli = taban * self.trafigin_kati(sira, self.olagan_trafik(sira, bas, son));
         let olcu = |taban: f64, dalga: f64| match adet as f64 >= EN_AZ_KAT * taban {
             true => kuyruk(adet, taban, dalga),
             false => 1.0,
@@ -237,24 +276,43 @@ impl Kalip<'_> {
             yalin: olcu(taban, 1.0),
             trafikle: olcu(trafikli, 1.0),
             hepsiyle: olcu(trafikli, self.dalga),
+            dalgayi_asiyor: false,
         }
     }
 
-    /// WARNING'in altındaki kayıtlar bu dilimde, tabanın alındığı dilimlerdekinin en az kaç katı? Az
-    /// kayıtta rastgele bir artış bir hatayı gizlemesin diye sayının iki standart sapma altı alınır.
-    fn trafigin_kati(&self, sira: usize, bas: usize, son: usize) -> f64 {
-        let trafik = self.zemin.trafik;
+    /// Tabanı `bas..son`dan alınan `sira`daki dilimin olağan trafiği; hiç dilim yoksa None.
+    fn olagan_trafik(&self, sira: usize, bas: usize, son: usize) -> Option<f64> {
         // Artış logun sonuna kadar sürüyorsa ardında dilim yoktur: önündekiler, az da olsa
         let (bas, son) = if bas < son { (bas, son) } else { (0, sira) };
-        if bas == son {
-            return 1.0;
-        }
-        let Ok(yer) = trafik.binary_search_by_key(&sira, |dilim| dilim.sira) else {
-            return 1.0;
-        };
-        let adet = trafik[yer].adet as f64;
-        ((adet - 2.0 * adet.sqrt()) / ortanca(trafik, bas, son).max(1.0)).min(EN_COK_TRAFIK)
+        (bas < son).then(|| ortanca(self.zemin.trafik, bas, son))
     }
+
+    /// WARNING'in altındaki kayıtlar bu dilimde `olagan`ın en az kaç katı? Azalan trafik tabanı
+    /// küçültmez.
+    fn trafigin_kati(&self, sira: usize, olagan: Option<f64>) -> f64 {
+        olagan.map_or(1.0, |olagan| {
+            trafik_kati(adedi(self.zemin.trafik, sira), olagan).max(1.0)
+        })
+    }
+}
+
+/// Trafik `adet` kayıtken `olagan`ın en az kaç katı? Az kayıtta rastgele bir artış bir hatayı
+/// gizlemesin diye sayının iki standart sapma altı alınır.
+fn trafik_kati(adet: usize, olagan: f64) -> f64 {
+    let adet = adet as f64;
+    ((adet - 2.0 * adet.sqrt()) / olagan.max(1.0)).min(EN_COK_TRAFIK)
+}
+
+/// `sira`daki dilimin sayısı.
+fn adedi(dilimler: &[Dilim], sira: usize) -> usize {
+    dilimler
+        .binary_search_by_key(&sira, |dilim| dilim.sira)
+        .map_or(0, |yer| dilimler[yer].adet)
+}
+
+/// `no`uncu parçanın ilk dilimi.
+fn parca_basi(no: usize, toplam: usize) -> usize {
+    (no as u128 * toplam as u128).div_ceil(PARCA as u128) as usize
 }
 
 /// Ortalaması `taban` olan sayıların `adet`e ulaşma ihtimali; Poisson'dan `dalga` kat geniş.
@@ -283,9 +341,8 @@ fn dalga(toplam: usize, dilimler: &[Dilim]) -> f64 {
     let mut oranlar: Vec<f64> = dilimler
         .chunk_by(|a, b| parca(a.sira, toplam) == parca(b.sira, toplam))
         .map(|dolular| {
-            let no = parca(dolular[0].sira, toplam) as u128;
-            let basi = |no: u128| (no * toplam as u128).div_ceil(PARCA as u128);
-            let uzunluk = (basi(no + 1) - basi(no)) as f64;
+            let no = parca(dolular[0].sira, toplam);
+            let uzunluk = (parca_basi(no + 1, toplam) - parca_basi(no, toplam)) as f64;
             let toplami: f64 = dolular.iter().map(|dilim| dilim.adet as f64).sum();
             let kareler: f64 = dolular
                 .iter()
@@ -296,8 +353,16 @@ fn dalga(toplam: usize, dilimler: &[Dilim]) -> f64 {
         })
         .collect();
     oranlar.resize(PARCA, 1.0);
-    oranlar.sort_unstable_by(f64::total_cmp);
-    ((oranlar[PARCA / 2 - 1] + oranlar[PARCA / 2]) / 2.0).max(1.0)
+    parcalarin_dilimi(&mut oranlar, 0.5).max(1.0)
+}
+
+/// Parçaların değerlerinin `oran` dilimi (0,5: medyan), aradaki değerlere göre orantılı. Diziyi sıralar.
+fn parcalarin_dilimi(degerler: &mut [f64], oran: f64) -> f64 {
+    degerler.sort_unstable_by(f64::total_cmp);
+    let yer = (degerler.len() - 1) as f64 * oran;
+    let alt = degerler[yer as usize];
+    let ust = degerler[yer.ceil() as usize];
+    alt + (ust - alt) * yer.fract()
 }
 
 #[cfg(test)]
@@ -579,6 +644,64 @@ mod testler {
         assert_eq!(guclu, [728]);
     }
 
+    /// Dakikada 2 kayıt yazan, saatte bir farklı yüksekte bir tepe yapan kalıp: çoğu 8–30, biri 60.
+    fn oynak(sira: usize) -> usize {
+        const TEPELER: [usize; 24] = [
+            16, 9, 25, 12, 18, 8, 30, 14, 11, 21, 60, 16, 10, 38, 13, 17, 9, 23, 15, 11, 28, 12,
+            19, 34,
+        ];
+        if sira % 60 == 5 {
+            TEPELER[sira / 60]
+        } else {
+            2
+        }
+    }
+
+    /// Hiçbir tepesi ötekine benzemese de, dalgası ara sıra böyle yükselen bir kalıbın en yüksek tepesi
+    /// olay değildir. Tepelerin hepsinden çok yükseği ya da o yükseklikte süreni olaydır.
+    #[test]
+    fn dalganin_kendi_tepesi_guclu_degildir() {
+        let guclu = |adet: &dyn Fn(usize) -> usize| -> Vec<usize> {
+            gunun_etiketleri(2, adet, |_| 40)
+                .into_iter()
+                .filter(|(_, guven)| guven.guclu())
+                .map(|(sira, _)| sira)
+                .collect()
+        };
+        assert!(guclu(&oynak).is_empty());
+        assert_eq!(
+            gunun_etiketleri(2, oynak, |_| 40)[10],
+            (605, Guven::Yinelenen)
+        );
+        assert_eq!(
+            guclu(&|sira| if sira == 930 { 600 } else { oynak(sira) }),
+            [930]
+        );
+        assert!(guclu(&|sira| if sira == 930 { 60 } else { oynak(sira) }).is_empty());
+        assert_eq!(
+            guclu(&|sira| if (930..933).contains(&sira) {
+                60
+            } else {
+                oynak(sira)
+            }),
+            [930, 931, 932]
+        );
+    }
+
+    /// Trafikle birlikte dalgalanan bir kalıbın tepeleri kendi dalgası değildir: trafik düzken aynı
+    /// yükseklik bir olaydır.
+    #[test]
+    fn trafigin_dalgasi_kalibin_dalgasi_sayilmaz() {
+        let dalga = |sira| oynak(sira).min(20);
+        let olayli = |sira| if sira == 930 { 40 } else { dalga(sira) };
+        for (sira, guven) in gunun_etiketleri(2, olayli, |sira| 20 * dalga(sira)) {
+            assert_eq!(guven.guclu(), sira == 930, "{sira} {guven:?}");
+        }
+        for (sira, guven) in gunun_etiketleri(2, olayli, |_| 40) {
+            assert!(!guven.guclu(), "{sira}");
+        }
+    }
+
     /// Saatlik işin rastgele büyük çıkan bir turu da alışkanlıktır.
     #[test]
     fn saatlik_isin_buyuk_turu_yineleniyordur() {
@@ -598,6 +721,11 @@ mod testler {
     fn etiketler_artislarin_sayisiyla_yavaslamaz() {
         // 100 bin ayrı artış; ikili karşılaştırma 10 milyar adım olurdu
         let sayilar: Vec<_> = (0..100_000).map(|sira| (sira * 3, 8)).collect();
+        assert_eq!(etiketler(300_000, &sayilar).len(), 100_000);
+        // Dalgalı kalıbın tepeleri ölçülürken de
+        let sayilar: Vec<_> = (0..100_000)
+            .map(|sira| (sira * 3, if sira % 97 == 0 { 40 } else { 8 }))
+            .collect();
         assert_eq!(etiketler(300_000, &sayilar).len(), 100_000);
     }
 }

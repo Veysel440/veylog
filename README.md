@@ -113,7 +113,8 @@ in Turkish; the report around them is in English.
 - **Spikes.** `--spikes 5` counts each pattern's WARNING and above records in five-minute
   slices and finds the moments when it jumps above its usual level. The usual level is the
   median and the spread is the MAD, so the burst being searched for cannot distort its own
-  baseline. Each spike is marked strong or weak, with the reason.
+  baseline. Each spike is marked strong or weak, with the reason. Problems that rise slowly or go on
+  for hours without a single slice standing out are found as well.
 - **Errors never seen before.** `--memory <file>` remembers the error groups of earlier runs and
   lists the ones seen for the first time; `--fail-on first-seen` makes a CI step stop on them.
 - **Live watching.** `--watch` prints the report, then keeps reading new records and redraws it
@@ -631,6 +632,12 @@ before it, and the pattern does not jump like that all over the log. The rest ar
 the reason: `close to its recent level`, `rises with the traffic` (the INFO and DEBUG records rose as
 much) or `repeats often` (a job that writes its warnings every hour). `--fail-on spike` counts both.
 
+An error logged every three minutes for three hours never jumps. For such **sustained** rises, stretches of
+several slices are compared with the time just before them, and the report says when the rise began, when it
+ended or that it was `still going at the end of the log`. For a pattern whose records come independently at a
+constant rate, the chance of one false sustained rise in the whole log is at most 1%
+([proof and measurements, in Turkish](docs/karsilastirma-ve-ani-artis.md#süren-artışlar)).
+
 ### Categorical positions
 
 The log of a queue worker ([ornekler/kuyruk.log](ornekler/kuyruk.log)): job classes, event
@@ -823,7 +830,8 @@ laravel.log
    errors.
 5. **Statistics.** For comparisons, a conditional binomial test of two Poisson rates; for
    spikes, the median and MAD of the per-slice counts, then a check against the hour before, the
-   traffic and the habits of the pattern that decides between strong and weak.
+   traffic and the habits of the pattern that decides between strong and weak; for rises that last, the
+   same binomial test on stretches of up to two hours.
 6. **Live watching.** With `--watch`, the store keeps its reading state: appended bytes flow
    into lines, lines into records and records into the store, and the report is regenerated
    from the store at every redraw. Because continuation lines may still follow, the last record
@@ -944,7 +952,8 @@ cargo test
 - Records without a time zone (Laravel's default format) are taken to be in the report's time
   zone; `--timezone` cannot change their times.
 - Spike detection ignores daily cycles, which is why only WARNING and above are considered. In
-  synthetic days 9–13% of the spikes marked strong were no real event.
+  synthetic days 2–4% of the spikes marked strong were no real event; for patterns whose records come in
+  irregular bursts it was 23–30%.
 - veylog shows what happened together, not what caused it: it does not name root causes.
 - Passwords and tokens are recognized by their shape or the name before them; one that looks like an
   ordinary word stays. `--safe` writes only known words instead.
@@ -1038,6 +1047,7 @@ src/
 ├── karsilastirma.rs comparison of two time ranges
 ├── ani_artis.rs     slices, median and MAD, modified z-score, double threshold
 ├── guven.rs         how far to trust a spike: strong or weak, and why
+├── guven/           how high a bursty pattern's own peaks go (tepeler.rs), rises that last (suren.rs)
 ├── stats.rs         binomial and Poisson tails; median and MAD over sparse arrays
 ├── datetime.rs      date and time arithmetic, time zones
 ├── json.rs          JSON output

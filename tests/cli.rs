@@ -738,6 +738,111 @@ fn ani_artislarin_guveni() {
     assert!(metin(&cikti.stderr).contains("25 ani artış"));
 }
 
+/// Hiçbir dakikası sıçramayan iki sorun: üç saat boyunca üç dakikada bir hata, logun son iki saatinde de iki
+/// dakikada bir uyarı. İkisi de süren artış olarak yazılır, ikincisinin bitmediği söylenir. Bir dakikada
+/// patlayan üçüncüsü yalnızca sıçramadır.
+#[test]
+fn suren_artislar() {
+    let mut satirlar = Vec::new();
+    for dakika in 0..720 {
+        let an = format!("2026-10-24 {:02}:{:02}", 8 + dakika / 60, dakika % 60);
+        satirlar.push(format!("[{an}:10] local.INFO: Sipariş oluşturuldu"));
+        if (360..540).contains(&dakika) && dakika % 3 == 0 {
+            satirlar.push(format!(
+                "[{an}:20] local.ERROR: Kargo servisi yanıt vermedi"
+            ));
+        }
+        if dakika >= 600 && dakika % 2 == 0 {
+            satirlar.push(format!("[{an}:30] local.WARNING: Stok servisi yavaş"));
+        }
+        if dakika == 200 {
+            satirlar.extend(
+                (40..52).map(|saniye| format!("[{an}:{saniye}] local.ERROR: Ödeme reddedildi")),
+            );
+        }
+    }
+    let log = satirlar.join("\n");
+    let calistir = |secenekler: &[&str]| {
+        let secenekler = [&["--ani-artis", "1"], secenekler, &["-"]].concat();
+        girdiyle(&secenekler, &log, &[])
+    };
+
+    let stdout = metin(&calistir(&["--dil", "tr"]).stdout);
+    for parca in [
+        "puan > 3,5): 3 (3 güçlü)\n",
+        "artış: 11:20–11:21 arası 12 kayıt; güçlü\n",
+        "artış: 14:00–16:58 arası 178 dilimde 60 kayıt, zirve 14:00–14:01; güçlü (süren artış)\n",
+        "artış: 18:00–19:59 arası 119 dilimde 60 kayıt, zirve 18:00–18:01; \
+         güçlü (süren artış, logun sonunda hâlâ var)\n",
+    ] {
+        assert!(stdout.contains(parca), "{parca}\n{stdout}");
+    }
+    let stdout = metin(&calistir(&["--dil", "en"]).stdout);
+    for parca in [
+        "peak 14:00–14:01; strong (sustained)\n",
+        "peak 18:00–18:01; strong (sustained, still going at the end of the log)\n",
+    ] {
+        assert!(stdout.contains(parca), "{parca}\n{stdout}");
+    }
+
+    let stdout = metin(&calistir(&["--bicim", "json"]).stdout);
+    let rapor: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let artislar: Vec<_> = rapor["spikes"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|satir| {
+            let artis = &satir["spike"];
+            let alan = |ad: &str| artis[ad].as_str().unwrap();
+            (
+                satir["pattern"].as_str().unwrap(),
+                (alan("kind"), artis["ongoing"].as_bool().unwrap()),
+                (alan("start"), alan("end")),
+                (artis["slices"].as_u64(), artis["records"].as_u64()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        artislar,
+        [
+            (
+                "Ödeme reddedildi",
+                ("jump", false),
+                ("2026-10-24 11:20:00", "2026-10-24 11:21:00"),
+                (Some(1), Some(12)),
+            ),
+            (
+                "Stok servisi yavaş",
+                ("sustained", true),
+                ("2026-10-24 18:00:00", "2026-10-24 19:59:00"),
+                (Some(119), Some(60)),
+            ),
+            (
+                "Kargo servisi yanıt vermedi",
+                ("sustained", false),
+                ("2026-10-24 14:00:00", "2026-10-24 16:58:00"),
+                (Some(178), Some(60)),
+            ),
+        ]
+    );
+
+    let stdout = metin(&calistir(&["--dil", "tr", "--bicim", "markdown"]).stdout);
+    assert_eq!(stdout.matches(" (güçlü, süren) | ").count(), 2, "{stdout}");
+    assert_eq!(stdout.matches(" (güçlü) | ").count(), 1, "{stdout}");
+    let stdout = metin(&calistir(&["--dil", "tr", "--bicim", "html"]).stdout);
+    assert_eq!(stdout.matches("; güçlü (süren artış)</td>").count(), 1);
+    assert_eq!(
+        stdout
+            .matches("; güçlü (süren artış, logun sonunda hâlâ var)</td>")
+            .count(),
+        1
+    );
+
+    let cikti = calistir(&["--dil", "tr", "--hata-ver", "ani-artis"]);
+    assert_eq!(cikti.status.code(), Some(3));
+    assert!(metin(&cikti.stderr).contains("3 ani artış"));
+}
+
 /// İki saatlik bir log: "Kuyruk <SAYI> dolu" on dakikada bir WARNING, 11:00'de 8 WARNING'lik bir
 /// artış. Artışın ilk kaydı ("Kuyruk 50 dolu") kalıbın ilk kaydı değil: örneği bulmak için log
 /// yeniden okunmalı.

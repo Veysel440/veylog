@@ -275,7 +275,8 @@ fn karsilastirma_yaz(
 }
 
 /// Ani artış bölümü: başlık ve puanı en yüksek olan artışların tablosu. Zirve hücresinde zirve
-/// dilimin aralığı da yazar: `6 (16:10–16:20)`; puan hücresinde güven: `4,0 (güçlü)`. Seviye, ilk, son ve örnek artışın
+/// dilimin aralığı da yazar: `6 (16:10–16:20)`; puan hücresinde güven: `4,0 (güçlü)`,
+/// `9,1 (güçlü, süren)`. Seviye, ilk, son ve örnek artışın
 /// kayıtlarındandır.
 fn ani_artis_yaz(
     cikti: &mut impl Write,
@@ -305,7 +306,9 @@ fn ani_artis_yaz(
         let puan = format!(
             "{} ({})",
             ondalik_kisa(artis.puan),
-            if artis.guven.guclu() {
+            if artis.suren {
+                lang::pick("güçlü, süren", "strong, sustained")
+            } else if artis.guven.guclu() {
                 lang::pick("güçlü", "strong")
             } else {
                 lang::pick("zayıf", "weak")

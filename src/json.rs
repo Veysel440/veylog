@@ -416,7 +416,7 @@ fn ani_artis_json(ozet: &Ozet, ani_artislar: &AniArtislar) -> Json {
 /// Bir ani artış: kalıp satırının alanları, kalıbın olağan seviyesi ve artışın kendisi.
 /// Satırın alanları (seviye, ilk, son, örnek) bütün kalıbındır; artışınkiler "spike"ta.
 ///
-/// "weak_reason" güçlü bir artışta null'dır.
+/// "weak_reason" güçlü bir artışta null'dır. "ongoing": logun sonunda da sürüyor.
 fn artis_json(ozet: &Ozet, artis: &AniArtis) -> Json {
     let (guven, neden) = match artis.guven {
         Guven::Guclu => ("strong", Json::Yok),
@@ -439,6 +439,11 @@ fn artis_json(ozet: &Ozet, artis: &AniArtis) -> Json {
                 ("first", zaman(artis.ilk)),
                 ("last", zaman(artis.son)),
                 ("sample", metin(&artis.ornek)),
+                (
+                    "kind",
+                    metin(if artis.suren { "sustained" } else { "jump" }),
+                ),
+                ("ongoing", Json::Mantiksal(artis.bitmedi)),
                 ("confidence", metin(guven)),
                 ("weak_reason", neden),
                 (
@@ -950,6 +955,8 @@ mod testler {
                 "first": "2026-10-24 16:10:02",
                 "last": "2026-10-24 16:16:02",
                 "sample": "cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://api.odeme.test/v1/tahsilat",
+                "kind": "jump",
+                "ongoing": false,
                 "confidence": "strong",
                 "weak_reason": null,
                 "peak": {
@@ -995,6 +1002,8 @@ mod testler {
                 "first": "2026-10-24 10:30:30",
                 "last": "2026-10-24 10:32:36",
                 "sample": "Kuyruk dolu",
+                "kind": "jump",
+                "ongoing": false,
                 "confidence": "strong",
                 "weak_reason": null,
                 "peak": {

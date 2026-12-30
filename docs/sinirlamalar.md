@@ -348,23 +348,32 @@ bir iştir.
 - Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
   tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
 - Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.
-- Ani artışlarda olağan seviye bütün log için tektir; günlük döngü hesaba katılmaz. Gündüz
-  sıklaşan bir kalıbın yoğun saatleri, özellikle uzun dilimlerde, artış gibi görünebilir. Bu
-  yüzden yalnızca WARNING ve üstündeki kayıtlara bakılır; INFO ve DEBUG'daki artışlar
-  aranmaz.
-- Kalıcı bir seviye değişimi (bir dağıtımdan sonra sürekli görülmeye başlayan bir hata) kısa
-  dilimlerde artış sayılmaz, uzun dilimlerde sayılır. Bunun için `--karsilastir` daha
-  uygundur.
+- Ani artışlarda bir dilimin karşılaştırıldığı olağan seviye bütün log için tektir; günlük döngü hesaba
+  katılmaz. Gündüz sıklaşan bir kalıbın yoğun saatleri, özellikle uzun dilimlerde, artış gibi görünebilir.
+  Bu yüzden yalnızca WARNING ve üstündeki kayıtlara bakılır; INFO ve DEBUG'daki artışlar aranmaz.
+- [Süren artışlar](karsilastirma-ve-ani-artis.md#süren-artışlar) kalıcı bir seviye değişimini de bulur (bir
+  dağıtımdan sonra sürekli görülmeye başlayan bir hata), ama:
+  - İki saatte 10 kaydı bile olmayan bir hata aranmaz. Bunun için `--karsilastir` daha uygundur.
+  - Logda INFO ve DEBUG yoksa trafik bilinmez ve yalnızca en çok 32 dakikalık yükselişlere bakılır; 8 dakikadan uzun
+    dilimlerde hiç aranmaz. Benzetimde böyle olayların 1 ve 5 dakikalık dilimlerde %71–76'sı, 10 dakikalıkta %26'sı
+    bulundu.
+  - INFO yazmayan, hataları mesaiyle birlikte başlayan bir uygulamanın sabahı bir günlük bir logda olay gibi görünür:
+    benzetimde günlerin %68–73'ünde güçlü bir artış yazıldı (süren artışlar eklenmeden önce de %33–73'ünde). Bir
+    haftalık loglarda her gün yinelendiği görüldü ve hiç yazılmadı.
+  - Kayıtları kümeler hâlinde gelen kalıplarda güçlü denenlerin dörtte biri (10 dakikalık dilimlerde %30'u) gerçek bir
+    olay değildi; gerçek olayların da yarısına yakını bulunmadı.
+  - Aynı gün birbirine yakın birkaç uzun olay birbirinin "olağan"ı olabilir: 100 dakikalık üç olaydan 1 ve 5 dakikalık
+    dilimlerde %99 ve %92'si, 10 dakikalıkta yalnızca %2'si bulundu.
 - Kayıtlarını toplu yazan kalıplar her seferinde artış sayılabilir: her çalıştığında 6–8
   uyarı yazan saatlik bir iş, dakikalık dilimlerde günde 24 artış verir. Medyan ve MAD
   düzenli tekrarı tanımaz.
-- Artışların [güçlü ve zayıf](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar) etiketi bir
-  tahmindir, yapay loglarla ayarlandı. Çok dalgalı trafikte gerçek bir olay zayıf, olağan bir sıçrama
-  güçlü yazılabilir. Birkaç günde bir yinelenen bir iş kısa bir logda alışkanlık olarak tanınmaz.
-  Uzun süren bir olayın kesilip yeniden başlayan sonraki parçaları, olayın kendi düzeyine alışıldığı
-  için zayıf yazılır; başı güçlüdür. Uzun dilimlerde (10 dakika ve üstü) az kayıtla başlayıp süren
-  bir hatanın başı da zayıf kalabilir. Etiket kayıtların tamamına bakılarak verilir: canlı izlemede
-  log büyüdükçe değişebilir.
+- Artışların [güçlü ve zayıf](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar) etiketi bir tahmindir,
+  yapay loglarla ayarlandı. Kayıtları zaten kümeler hâlinde gelen bir kalıpta, o kümelerin yüksekliğindeki
+  gerçek bir olay zayıf yazılır (benzetimde üçte biri, sert dalgalarda yarıdan çoğu); seyrek olarak olağan bir
+  sıçrama da güçlü yazılabilir. Birkaç günde bir yinelenen bir iş kısa bir logda alışkanlık olarak tanınmaz.
+  Uzun süren bir olayın kesilip yeniden başlayan sonraki parçaları, olayın kendi düzeyine alışıldığı için zayıf
+  yazılır; başı güçlüdür, olayın bütünü ayrıca süren bir artış olarak yazılabilir. Etiket kayıtların tamamına
+  bakılarak verilir: canlı izlemede log büyüdükçe değişebilir.
 - Normalde görülmeyen bir hata, bir dilimde en az 6 kaydı olunca artış sayılır; daha küçük
   patlamalar kaçabilir.
 - Sayılar tam sayı olduğu için MAD da kaba adımlarla değişir ve dakikada birkaç kayıt yazan
