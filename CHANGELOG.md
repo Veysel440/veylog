@@ -163,6 +163,8 @@ grows with the number of records.
   records of other programs after it. At the start of a log all of them were lost, in the middle those after it,
   without a warning. `docker logs -t` is also recognized when the program first prints a banner. Lines that look
   like records of another program but follow a Laravel line in a mixed log are now reported on standard error.
+- A record after bytes that are not valid UTF-8, which an interrupted write can leave at the start of a line, is
+  read. It was counted as a line of the record before it, whatever its level.
 
 ### Changed
 

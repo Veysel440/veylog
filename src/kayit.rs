@@ -1181,9 +1181,10 @@ fn laravel_bicimli(satir: &str) -> bool {
         })
 }
 
-/// Satırın başındaki BOM ve NUL baytları atılmış hali.
+/// Satırın başındaki BOM, NUL ve okunamayan baytlar (`�`) atılmış hali. Yarım kalmış bir yazmadan
+/// kalan bozuk baytların ardındaki kayıt, onlarsız başlıyormuş gibi okunur.
 pub fn satir_basi(satir: &str) -> &str {
-    satir.trim_start_matches(['\u{feff}', '\0'])
+    satir.trim_start_matches(['\u{feff}', '\0', '\u{fffd}'])
 }
 
 /// Başlık olmayan bir satırın bir parçası.

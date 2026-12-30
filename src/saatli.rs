@@ -24,7 +24,7 @@ use std::io::{self, BufRead};
 
 use crate::datetime::DateTime;
 use crate::genel_log::GenelKayit;
-use crate::kayit::BaslangicTarayici;
+use crate::kayit::{BaslangicTarayici, satir_basi};
 use crate::metin_logu;
 use crate::okuyucu::SatirOkuyucu;
 use crate::satir_bicimi::SatirBicimi;
@@ -200,7 +200,7 @@ pub fn gunleri_bul(girdi: impl BufRead, bicim: &SatirBicimi) -> io::Result<Optio
         {
             return Ok(None);
         }
-        if !kayitli && let Some(saat) = saat(satir.trim_start_matches(['\u{feff}', '\0'])) {
+        if !kayitli && let Some(saat) = saat(satir_basi(&satir)) {
             sayac.ekle(konum, saat);
         }
         son = konum + 1;
