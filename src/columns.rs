@@ -1166,3 +1166,194 @@ mod tests {
         }
     }
 }
+
+/// Bounded proofs, checked with Kani (`docs/KANI-DOGRULAMA.md`). They are not compiled otherwise.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+    use crate::datetime::DateTime;
+
+    /// The seconds from the year 0 to the end of 9999: no log is longer.
+    const LONGEST_LOG: i64 = 315_569_520_000;
+
+    /// Any summary of the subgroup 7. The counts of three of them can be added.
+    fn any_summary() -> Summary {
+        let count = kani::any();
+        kani::assume(count <= usize::MAX / 3);
+        Summary {
+            subgroup: 7,
+            count,
+            first: kani::any(),
+            min_time: kani::any(),
+            earliest: kani::any(),
+            max_time: kani::any(),
+            latest: kani::any(),
+        }
+    }
+
+    fn merged(mut a: Summary, b: Summary) -> Summary {
+        a.merge(&b);
+        a
+    }
+
+    #[kani::proof]
+    fn merge_is_commutative_and_keeps_the_count() {
+        let (a, b) = (any_summary(), any_summary());
+        let both = merged(a, b);
+        assert_eq!(both, merged(b, a));
+        assert_eq!(both.count, a.count + b.count);
+        assert_eq!(both.subgroup, a.subgroup);
+    }
+
+    #[kani::proof]
+    fn merge_is_associative() {
+        let (a, b, c) = (any_summary(), any_summary(), any_summary());
+        assert_eq!(merged(merged(a, b), c), merged(a, merged(b, c)));
+    }
+
+    /// For any records before it, as long as their numbers are smaller and their times in order.
+    #[kani::proof]
+    fn add_later_is_merge() {
+        let before = any_summary();
+        let (number, time) = (kani::any(), kani::any());
+        kani::assume(before.first < number && before.earliest < number && before.latest < number);
+        kani::assume(before.min_time <= before.max_time);
+        kani::cover!(time == before.min_time && time < before.max_time);
+        kani::cover!(time == before.max_time);
+        let mut added = before;
+        added.add_later(number, time);
+        assert_eq!(added, merged(before, Summary::of_record(number, time, 7)));
+    }
+
+    #[kani::proof]
+    fn zigzag_round_trip() {
+        let n: i64 = kani::any();
+        let code = zigzag_encode(n);
+        assert_eq!(zigzag_decode(code), n);
+        // Twice the absolute value, one less for a negative number
+        assert_eq!(
+            code,
+            n.unsigned_abs()
+                .wrapping_mul(2)
+                .wrapping_sub(u64::from(n < 0))
+        );
+        let code = kani::any();
+        assert_eq!(zigzag_encode(zigzag_decode(code)), code);
+    }
+
+    /// Every number: 1 to 10 bytes, no more than its bits need.
+    #[kani::proof]
+    #[kani::unwind(11)]
+    fn leb128_round_trip() {
+        let n: u64 = kani::any();
+        let mut bytes = Vec::with_capacity(10);
+        write_leb128(&mut bytes, n);
+        let bits = (u64::BITS - n.leading_zeros()).max(1);
+        assert_eq!(bytes.len(), bits.div_ceil(7) as usize);
+        let mut pos = 0;
+        assert_eq!(read_leb128(&bytes, &mut pos), n);
+        assert_eq!(pos, bytes.len());
+    }
+
+    /// Every time after every other one, every subgroup.
+    #[kani::proof]
+    #[kani::unwind(11)]
+    fn record_round_trip() {
+        let (first, before): (usize, i64) = (kani::any(), kani::any());
+        let (time, subgroup): (i64, u32) = (kani::any(), kani::any());
+        kani::assume(first < usize::MAX);
+        let mut chunk = Chunk {
+            summaries: false,
+            bytes: Vec::with_capacity(LONGEST_RECORD),
+            first,
+            time: before,
+        };
+        let mut last_time = before;
+        write_record(&mut chunk.bytes, &mut last_time, time, subgroup);
+        assert_eq!(last_time, time);
+        assert!(chunk.bytes.len() <= LONGEST_RECORD);
+        let mut records = chunk.iter();
+        assert_eq!(
+            records.next(),
+            Some(Summary::of_record(first, time, subgroup))
+        );
+        assert_eq!(records.next(), None);
+    }
+
+    /// The shortest of 900, 1,800, 3,600... that divides the log into at most `BURST_SLICES` whole
+    /// slices. A longer log thus never has a shorter length, and every length is a multiple of the
+    /// shorter ones.
+    #[kani::proof]
+    #[kani::unwind(25)]
+    fn burst_slice_is_the_shortest_that_is_enough() {
+        let seconds = kani::any();
+        kani::assume((-LONGEST_LOG..=LONGEST_LOG).contains(&seconds));
+        let length = burst_slice(seconds);
+        let doubled = (0..24).any(|power| length == BURST_SLICE << power);
+        assert!(doubled);
+        // `seconds / length <= BURST_SLICES`, without a division
+        assert!(seconds < (BURST_SLICES + 1) * length);
+        assert!(length == BURST_SLICE || seconds >= (BURST_SLICES + 1) * (length / 2));
+    }
+
+    /// `of` is equal for two times only if every part of it is. Times of 32 bits: 1901 to 2038.
+    fn check_borders(every: Option<i64>, burst: Option<i64>, at: Option<TimePoint>) {
+        let borders = Borders {
+            slices: Slices { every, at },
+            burst,
+        };
+        let (time, later) = (kani::any::<i32>().into(), kani::any::<i32>().into());
+        kani::assume(time <= later);
+        let same = |length: Option<i64>| {
+            length.is_none_or(|length| time.div_euclid(length) == later.div_euclid(length))
+        };
+        let same_side = match at {
+            None => true,
+            Some(TimePoint::Full(point)) => {
+                (time >= point.epoch_seconds()) == (later >= point.epoch_seconds())
+            }
+            Some(TimePoint::TimeOfDay {
+                hour,
+                minute,
+                second,
+            }) => {
+                let point = i64::from(hour) * 3_600 + i64::from(minute) * 60 + i64::from(second);
+                (time - point).div_euclid(SECONDS_PER_DAY)
+                    == (later - point).div_euclid(SECONDS_PER_DAY)
+            }
+        };
+        let same_place = same(every) && same(burst) && same_side;
+        kani::cover!(same_place && time < later);
+        kani::cover!(!same_place);
+        assert_eq!(borders.of(time) == borders.of(later), same_place);
+    }
+
+    #[kani::proof]
+    fn borders_of_spikes() {
+        check_borders(Some(300), None, None);
+    }
+
+    #[kani::proof]
+    fn borders_of_a_moment() {
+        let point = DateTime::from_parts(2026, 10, 24, 15, 30, 7);
+        check_borders(None, Some(BURST_SLICE), point.map(TimePoint::Full));
+    }
+
+    #[kani::proof]
+    fn borders_of_a_time_of_day() {
+        let (hour, minute, second) = (kani::any(), kani::any(), kani::any());
+        kani::assume(hour < 24 && minute < 60 && second < 60);
+        let at = TimePoint::TimeOfDay {
+            hour,
+            minute,
+            second,
+        };
+        check_borders(None, Some(BURST_SLICE), Some(at));
+    }
+
+    #[kani::proof]
+    fn borders_of_everything() {
+        let point = DateTime::from_parts(2026, 10, 24, 15, 30, 7);
+        check_borders(Some(420), Some(BURST_SLICE), point.map(TimePoint::Full));
+    }
+}
