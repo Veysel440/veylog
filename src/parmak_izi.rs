@@ -840,7 +840,7 @@ impl<'k> Istisna<'k> {
         };
         let satir = (metin.lines().map(str::trim)).find(|satir| !satir.is_empty())?;
         let satir = bayt_siniri(satir, MESAJ_SINIRI);
-        if satir == mesaj.trim() {
+        if satir == mesaj {
             return None;
         }
         let metin = maskeleyici.mask(satir);
@@ -1181,21 +1181,31 @@ fn metin_sonu<'a>(metin: &'a str, satir: &str, yer: Option<usize>) -> &'a str {
         .unwrap_or("")
 }
 
+/// `kelimesiyle_icerir` bundan kısa bir metni olduğu yerde karşılaştırır.
+const KISA_METIN: usize = 32;
+
 /// Metin `aranan`ı kelimeleri bölmeden içeriyor mu? `Kart 5 gecersiz`, `Olmadi: Kart 5 gecersiz`in
 /// içindedir; `art`, `Kart`ın içinde sayılmaz.
+///
+/// Kısa bir metinde standart kütüphanenin arayıcısını kurmak aramadan uzun sürer: ilk baytı aranır,
+/// gerisi karşılaştırılır. Uzun metinde bu, kendini yineleyen bir girdide (`-----...x`) iki boyun
+/// çarpımı kadar sürebilir; standart arama iki boyun toplamıyla sınırlıdır.
 fn kelimesiyle_icerir(metin: &str, aranan: &str) -> bool {
-    // Önce ilk bayt aranır, `metin` modülündeki gibi. UTF-8'de bir harfin ilk baytı başka bir harfin
-    // içinde olamaz: bulunan yer harf sınırıdır
+    let ayrik = |bas: usize| {
+        !(metin[..bas].chars().next_back()).is_some_and(char::is_alphanumeric)
+            && !(metin[bas + aranan.len()..].chars().next()).is_some_and(char::is_alphanumeric)
+    };
+    if aranan.len() > KISA_METIN {
+        return metin.match_indices(aranan).any(|(bas, _)| ayrik(bas));
+    }
+    // UTF-8'de bir harfin ilk baytı başka bir harfin içinde olamaz: bulunan yer harf sınırıdır
     let baytlar = metin.as_bytes();
     let Some(&ilk) = aranan.as_bytes().first() else {
         return true;
     };
     let yerler = (baytlar.iter().enumerate()).filter(|&(_, &bayt)| bayt == ilk);
-    yerler.map(|(bas, _)| bas).any(|bas| {
-        baytlar[bas..].starts_with(aranan.as_bytes())
-            && !(metin[..bas].chars().next_back()).is_some_and(char::is_alphanumeric)
-            && !(metin[bas + aranan.len()..].chars().next()).is_some_and(char::is_alphanumeric)
-    })
+    (yerler.map(|(bas, _)| bas))
+        .any(|bas| baytlar[bas..].starts_with(aranan.as_bytes()) && ayrik(bas))
 }
 
 /// Maskeli metnin en fazla `METIN_SINIRI` karakterlik başı; kısaldıysa sonunda ` ...` olur. Kelime
@@ -3358,6 +3368,35 @@ Stack trace:
             assert!(!tur.aciklama().is_empty());
         }
         assert_eq!(KonumTuru::ayristir("dosya"), None);
+    }
+
+    /// Her yerde baştan karşılaştırılsaydı bu boyda dakikalar sürerdi. Metne kullanıcının yazdığı bir
+    /// şey de girebilir.
+    #[test]
+    fn kendini_yineleyen_uzun_metin_bir_kez_okunur() {
+        let mesaj = "-".repeat(1 << 23);
+        let metin = "-".repeat(1 << 22) + "x";
+        assert!(!kelimesiyle_icerir(&mesaj, &metin));
+        assert!(kelimesiyle_icerir(&(mesaj + "x"), &metin));
+    }
+
+    /// İki arama aynı sonucu verir.
+    #[test]
+    fn kisa_ve_uzun_metin_ayni_aranir() {
+        for boy in KISA_METIN - 3..KISA_METIN + 4 {
+            let metin = format!("ö{} yok", "a".repeat(boy - 6));
+            assert_eq!(metin.len(), boy);
+            for (mesaj, beklenen) in [
+                (metin.clone(), true),
+                (format!("Olmadı: {metin}."), true),
+                (format!("{metin}tu {metin}"), true),
+                (format!("ş{metin}"), false),
+                (format!("{metin}tu"), false),
+                (metin[..boy - 1].to_owned(), false),
+            ] {
+                assert_eq!(kelimesiyle_icerir(&mesaj, &metin), beklenen, "{mesaj}");
+            }
+        }
     }
 
     #[test]
