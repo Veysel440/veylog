@@ -15,14 +15,14 @@
 
 use std::borrow::Cow;
 
-use super::{YabanciIstisna, YabanciYer};
+use super::{Baslik, YabanciIstisna, YabanciYer};
 
 #[derive(Default)]
 pub struct Ruby<'a> {
     /// `Sınıf (mesaj):` ya da `...: mesaj (Sınıf)`; çerçevelerden önce, en son bulunan.
-    sinif: Option<&'a str>,
+    sinif: Option<Baslik<'a>>,
     /// `Sınıf: mesaj`
-    zayif: Option<&'a str>,
+    zayif: Option<Baslik<'a>>,
     cerceve_var: bool,
     yer: Option<YabanciYer<'a>>,
     /// Paketleri kendi içinde (`vendor/bundle`) olan projenin klasörü.
@@ -61,14 +61,15 @@ impl<'a> Ruby<'a> {
     }
 
     fn baslik(&mut self, satir: &'a str) {
-        if let Some((sinif, _)) = rails_basligi(satir) {
-            self.sinif = self.sinif.or(Some(sinif));
-        } else if let Some(sinif) = sondaki_sinif(satir) {
-            self.sinif = Some(sinif);
+        if let Some((sinif, mesaj)) = rails_basligi(satir) {
+            self.sinif = self.sinif.or(Some((sinif, Some(mesaj))));
+        } else if let Some((mesaj, sinif)) = sondaki_sinif(satir) {
+            self.sinif = Some((sinif, Some(mesaj)));
         } else {
-            let sinif = satir.split_once(": ").map(|(sinif, _)| sinif);
-            let sinif = sinif.or(satir.strip_suffix(':'));
-            self.zayif = self.zayif.or(sinif.filter(|sinif| sinif_adi_mi(sinif)));
+            let baslik = (satir.split_once(": "))
+                .map(|(sinif, mesaj)| (sinif, Some(mesaj)))
+                .or(satir.strip_suffix(':').map(|sinif| (sinif, None)));
+            self.zayif = (self.zayif).or(baslik.filter(|(sinif, _)| sinif_adi_mi(sinif)));
         }
     }
 
@@ -82,7 +83,7 @@ impl<'a> Ruby<'a> {
                 self.baslik(etiketsiz(satir));
             }
         }
-        let sinif = self.sinif.or(self.zayif)?;
+        let (sinif, mesaj) = self.sinif.or(self.zayif)?;
         if let (Some(kok), Some(yer)) = (self.kok, &mut self.yer)
             && let Cow::Borrowed(dosya) = yer.dosya
             && let Some(kisa) = dosya.strip_prefix(kok).and_then(|d| d.strip_prefix('/'))
@@ -91,6 +92,7 @@ impl<'a> Ruby<'a> {
         }
         Some(YabanciIstisna {
             sinif,
+            mesaj,
             yer: self.yer,
         })
     }
@@ -114,10 +116,10 @@ pub fn rails_basligi(satir: &str) -> Option<(&str, &str)> {
     (kesin && sinif_adi_mi(sinif)).then_some((sinif, mesaj))
 }
 
-/// `baglanti koptu (Magaza::OdemeHatasi)` → sınıf.
-fn sondaki_sinif(satir: &str) -> Option<&str> {
-    let (_, sinif) = satir.strip_suffix(')')?.rsplit_once('(')?;
-    sinif_adi_mi(sinif).then_some(sinif)
+/// `baglanti koptu (Magaza::OdemeHatasi)` → mesaj ve sınıf.
+fn sondaki_sinif(satir: &str) -> Option<(&str, &str)> {
+    let (mesaj, sinif) = satir.strip_suffix(')')?.rsplit_once('(')?;
+    sinif_adi_mi(sinif).then_some((mesaj, sinif))
 }
 
 fn sinif_adi_mi(ad: &str) -> bool {

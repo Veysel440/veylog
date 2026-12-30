@@ -96,9 +96,10 @@ fn log(
                 i % 250
             )),
             1 => log.push_str(&format!(
-                "[{time}] local.ERROR: Payment {i} failed: {a} {b} (code '{a}') {{\"exception\":\"[object] ({class}(code: {code}): {b} at {app}.php:{line})\n[stacktrace]\n#0 {root}/vendor/laravel/x.php(5): App\\\\{f}->{f}()\n#1 {app}.php({line}): App\\\\{f}->{f}('{a}')\n#2 {{main}}\n\"}} \n",
+                "[{time}] local.ERROR: Payment {i} failed: {a} {b} (code '{a}') {{\"exception\":\"[object] ({class}(code: {code}): Payment {reason} for {b} at {app}.php:{line})\n[stacktrace]\n#0 {root}/vendor/laravel/x.php(5): App\\\\{f}->{f}()\n#1 {app}.php({line}): App\\\\{f}->{f}('{a}')\n#2 {{main}}\n\"}} \n",
                 class = name(100 + i % 5),
                 code = code(i),
+                reason = ["rejected", "failed", "cancelled"][i / 6 % 3],
                 f = name(200 + i % 7),
                 line = 10 + i % 7,
             )),
@@ -106,7 +107,7 @@ fn log(
                 "[{time}] local.CRITICAL: SQLSTATE[HY000] connection refused {{\"exception\":\"[object] (PDOException(code: 0): {a} at {app}.php:7)\"}} \n"
             )),
             3 => log.push_str(&format!(
-                "{{\"message\":\"Kuyruk {a} dolu\",\"context\":{{\"x\":\"{b}\",\"exception\":{{\"class\":\"{}\",\"message\":\"{a}\",\"code\":{},\"file\":\"{app}.php:9\"}}}},\"level\":300,\"level_name\":\"WARNING\",\"channel\":\"{b}\",\"datetime\":\"{}+00:00\",\"extra\":{{}}}}\n",
+                "{{\"message\":\"Kuyruk {a} dolu\",\"context\":{{\"x\":\"{b}\",\"exception\":{{\"class\":\"{}\",\"message\":\"Queue is full: {a}\",\"code\":{},\"file\":\"{app}.php:9\"}}}},\"level\":300,\"level_name\":\"WARNING\",\"channel\":\"{b}\",\"datetime\":\"{}+00:00\",\"extra\":{{}}}}\n",
                 name(300 + i % 3),
                 code(i),
                 time.replace(' ', "T"),
@@ -159,7 +160,14 @@ fn safe_report_does_not_depend_on_the_rest() {
         }
         // It is not equal because it is empty
         let report = text(&reports[0].stdout);
-        for expected in ["laravel.log", "User", "logged in from", "PDOException"] {
+        for expected in [
+            "laravel.log",
+            "User",
+            "logged in from",
+            "PDOException",
+            // From the texts of exceptions
+            "Payment rejected for ",
+        ] {
             assert!(
                 report.contains(expected),
                 "{format:?}: {expected}\n{report}"

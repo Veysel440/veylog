@@ -81,12 +81,13 @@ fn metot(ad: &str) -> Option<&str> {
     (!ad.is_empty() && !ad.contains('<')).then_some(ad)
 }
 
-/// Çerçevelerden önceki bir satır: `TypeError: mesaj`, `Error [ERR_KOD]: mesaj`, `OdemeHatasi`.
-pub fn baslik(satir: &str) -> Option<&str> {
+/// Çerçevelerden önceki bir satır: `TypeError: mesaj`, `Error [ERR_KOD]: mesaj`, `OdemeHatasi`. Sınıf
+/// ve ondan sonrası.
+pub fn baslik(satir: &str) -> Option<(&str, &str)> {
     let satir = satir.strip_prefix("Uncaught ").unwrap_or(satir);
     let (sinif, kalan) = satir.split_at(satir.find([':', ' ']).unwrap_or(satir.len()));
     let ayrik = kalan.is_empty() || kalan.starts_with(':') || kalan.starts_with(" [");
-    (ayrik && adi_mi(sinif)).then_some(sinif)
+    (ayrik && adi_mi(sinif)).then_some((sinif, kalan))
 }
 
 fn adi_mi(sinif: &str) -> bool {
@@ -107,7 +108,7 @@ pub fn mesajdaki_sinif(mesaj: &str) -> Option<&str> {
                     .take(32)
                     .map(|(yer, _)| yer + 1),
             )
-            .filter_map(|yer| Some((baslik(&ilk_satir[yer..])?, yer)))
+            .filter_map(|yer| Some((baslik(&ilk_satir[yer..])?.0, yer)))
     };
     let iki_nokta = |(sinif, yer): &(&str, usize)| ilk_satir[yer + sinif.len()..].starts_with(": ");
     let cok_kelimeli = |sinif: &str| {

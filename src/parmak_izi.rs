@@ -108,9 +108,9 @@ use std::iter;
 
 use crate::istisna_metni::IstisnaMetni;
 use crate::json_okuyucu::{Deger, metni_coz};
-use crate::kayit::Kayit;
+use crate::kayit::{Kayit, MESAJ_SINIRI, bayt_siniri};
 use crate::lang;
-use crate::mask::safe;
+use crate::mask::{Masker, safe};
 use crate::metin::{bol, konumu, sagdan_konumlar, son_konumu};
 use crate::yigin_izi::YabanciIstisna;
 
@@ -530,7 +530,21 @@ pub struct Istisna<'k> {
     http_durumu: Option<u16>,
     /// PHP'nin değil başka bir dilin istisnası (`yigin_izi`): yeri bellidir, kök aranmaz.
     yabanci: bool,
+    /// İstisnanın kendi metni. Kimliğe katılmaz, taslağa da girmez: kayıt okunurken bir kez
+    /// kaydın mesajıyla karşılaştırılır (`farkli_metin`).
+    metin: Gosterilen<Option<HamMetin<'k>>>,
 }
+
+/// İstisnanın metni, logda yazıldığı gibi.
+#[derive(Debug, Clone, Copy)]
+struct HamMetin<'k> {
+    ham: &'k str,
+    /// Bir JSON metninin içinden mi: `\"`, `\\` çözülecek mi?
+    kacisli: bool,
+}
+
+/// Saklanan bir istisna metni en fazla bu kadar karakterdir: bir SQL sorgusu sayfalarca sürebilir.
+const METIN_SINIRI: usize = 300;
 
 /// Erişim logundaki bir hatanın sınıfı durumuyla birliktedir: `HTTP 500`. Durum böylece hafızada
 /// da kimliğin parçasıdır. Logdaki bir ad böyleyse sınıf sayılmaz (`sinif_adi`), karışmazlar.
@@ -560,6 +574,7 @@ impl<'k> Istisna<'k> {
                 sablon: None,
                 http_durumu: None,
                 yabanci: false,
+                metin: Gosterilen(None),
             });
         }
         match kayit.json_istisna() {
@@ -586,6 +601,10 @@ impl<'k> Istisna<'k> {
             sablon: None,
             http_durumu: None,
             yabanci: true,
+            metin: Gosterilen(istisna.mesaj.map(|ham| HamMetin {
+                ham,
+                kacisli: false,
+            })),
         }
     }
 
@@ -599,8 +618,10 @@ impl<'k> Istisna<'k> {
         // 1. İstisna başlığı: "[object] (Sınıf(code: 0): mesaj at /yol/Dosya.php:88)"
         //    `find_map` yineleyiciyi tüketmez, ödünç alır (`&mut`): bulduğu satırda durur,
         //    kalan satırlar aşağıdaki döngüye kalır.
-        let ((sinif, kod), mut baslik_sonu) =
+        let ((sinif, kod, metin), mut baslik_sonu) =
             satirlar.find_map(|satir| sinif_bul(satir).map(|bulunan| (bulunan, satir)))?;
+        // Metnin boş olmayan ilk satırı ve o satırın tamamı
+        let (mut metin, mut metin_satiri) = (metin, baslik_sonu);
 
         // 2. Başlık "[stacktrace]" satırına kadar sürer: istisna mesajı da çok satırlı
         //    olabilir ve fırlatıldığı yer başlığın son satırının sonundadır. Ardından yığın
@@ -620,7 +641,15 @@ impl<'k> Istisna<'k> {
                 // Kırpılmamış hali saklanır: " at /yol/Dosya.php:88)" satırındaki baştaki
                 // boşluk, " at " aramasının parçasıdır
                 baslik_sonu = satir;
+                if metin.trim().is_empty() {
+                    (metin, metin_satiri) = (satir, satir);
+                }
             }
+        }
+        let yer = firlatildigi_yer(baslik_sonu);
+        // Başlığın son satırında metinden sonra fırlatıldığı yer gelir
+        if std::ptr::eq(metin_satiri, baslik_sonu) {
+            metin = metin_sonu(metin, metin_satiri, yer.as_ref().map(|&(_, bas)| bas));
         }
 
         // 3. Adaylar içten dışa sıralı: önce istisnanın fırlatıldığı yer, sonra sırayla
@@ -632,10 +661,14 @@ impl<'k> Istisna<'k> {
 
         Some(Istisna {
             sinif,
-            adaylar: adaylari_kur(firlatildigi_yer(baslik_sonu), &cerceveler, true),
+            adaylar: adaylari_kur(yer.map(|(konum, _)| konum), &cerceveler, true),
             sablon,
             http_durumu: http_hatasi(kod),
             yabanci: false,
+            metin: Gosterilen(Some(HamMetin {
+                ham: metin,
+                kacisli: true,
+            })),
         })
     }
 
@@ -662,9 +695,8 @@ impl<'k> Istisna<'k> {
                 metot: None,
             })
             .collect();
-        let sablon = istisna
-            .alan("message")
-            .and_then(Deger::ham_metin)
+        let metin = istisna.alan("message").and_then(Deger::ham_metin);
+        let sablon = metin
             .and_then(sablon_yolu)
             .filter(|_| view_hatasi_mi(&sinif))
             .map(metni_coz);
@@ -680,6 +712,7 @@ impl<'k> Istisna<'k> {
             sablon,
             http_durumu,
             yabanci: false,
+            metin: Gosterilen(metin.map(|ham| HamMetin { ham, kacisli: true })),
         })
     }
 
@@ -705,6 +738,8 @@ impl<'k> Istisna<'k> {
             // PHP'nin istisna metninde kod yazmaz
             http_durumu: None,
             yabanci: false,
+            // Kaydın mesajı zaten istisnanın metnidir
+            metin: Gosterilen(None),
         }
     }
 
@@ -782,6 +817,34 @@ impl<'k> Istisna<'k> {
             http_durumu: self.http_durumu,
             konu: None,
         }
+    }
+
+    /// İstisnanın metninin boş olmayan ilk satırı. Metin yoksa ya da kaydın mesajı onu olduğu gibi
+    /// söylüyorsa None: `report($e)`nin kaydında mesaj metnin kendisidir, `'Olmadı: '.$e->getMessage()`
+    /// de onu içerir. Aynı şey iki kez yazılmaz, o kayıtlarda metin maskelenmez de.
+    ///
+    /// Güvenli raporda (`guvenli`) yalnızca eşitliğe bakılır: karar gizlenen kelimelere bağlı olamaz
+    /// (`safe`, 3. teorem). Eşit metinlerin maskelileri de eşittir.
+    pub fn soylenmeyen_satir(&self, mesaj: &str, guvenli: bool) -> Option<Cow<'k, str>> {
+        let HamMetin { ham, kacisli } = self.metin.0?;
+        let metin = match kacisli {
+            true => metni_coz(ham),
+            false => Cow::Borrowed(ham),
+        };
+        let satir = match metin {
+            Cow::Borrowed(metin) => Cow::Borrowed(ilk_dolu_satir(metin)?),
+            Cow::Owned(metin) => Cow::Owned(ilk_dolu_satir(&metin)?.to_owned()),
+        };
+        let soyluyor = satir == mesaj || !guvenli && kelimesiyle_icerir(mesaj, &satir);
+        (!soyluyor).then_some(satir)
+    }
+
+    /// İstisnanın metni, kaydın mesajı onu söylemiyorsa: mesajlar gibi maskelenmiş ilk satırı.
+    /// `mesaj`: kaydın mesajı; `maskeli`: onun maskelenmiş hali.
+    pub fn farkli_metin(&self, mesaj: &str, maskeli: &str, maskeleyici: &Masker) -> Option<String> {
+        let satir = self.soylenmeyen_satir(mesaj, maskeleyici.safe)?;
+        let metin = maskeleyici.mask(&satir);
+        gosterilecek_metin(&metin, maskeli, maskeleyici.safe).map(Cow::into_owned)
     }
 
     /// İstisnanın satırlardan bağımsız bir kopyası; parmak izi sonradan çıkarılabilsin.
@@ -871,6 +934,7 @@ impl IstisnaTaslagi {
             sablon: self.sablon.as_deref().map(Cow::Borrowed),
             http_durumu: self.http_durumu,
             yabanci: self.yabanci,
+            metin: Gosterilen(None),
         }
     }
 }
@@ -1101,14 +1165,105 @@ fn sablon_yolu(metin: &str) -> Option<&str> {
     (!yol.contains("(View: ")).then_some(yol)
 }
 
-/// İstisna başlığından sınıf adını (kaçışları çözülmüş) ve kodunu alır:
-/// `{"exception":"[object] (ErrorException(code: 0): ...` → `ErrorException`, `0`
-fn sinif_bul(satir: &str) -> Option<(Cow<'_, str>, &str)> {
+/// Başlığın son satırındaki metinden fırlatıldığı yeri atar. `metin`: `satir`ın sonu; `yer`: ` at `in
+/// satırdaki yeri, bulunduysa. Yer yoksa metnin nerede bittiği bilinmez: boş.
+///
+/// Satır sonları kaçışlı yazılmışsa (`allowInlineLineBreaks` kapalı) yığın izi de aynı satırdadır;
+/// oradaki bir yer metnin sonu değildir.
+fn metin_sonu<'a>(metin: &'a str, satir: &str, yer: Option<usize>) -> &'a str {
+    if let Some((onu, _)) = bol(metin, "\\n[stacktrace]") {
+        return firlatildigi_yer(onu).map_or("", |(_, son)| &onu[..son]);
+    }
+    let bas = satir.len() - metin.len();
+    yer.and_then(|yer| metin.get(..yer.checked_sub(bas)?))
+        .unwrap_or("")
+}
+
+/// `kelimesiyle_icerir` bundan kısa bir metni olduğu yerde karşılaştırır.
+const KISA_METIN: usize = 32;
+
+/// Metin `aranan`ı kelimeleri bölmeden içeriyor mu? `Kart 5 gecersiz`, `Olmadi: Kart 5 gecersiz`in
+/// içindedir; `art`, `Kart`ın içinde sayılmaz.
+///
+/// Kısa bir metinde standart kütüphanenin arayıcısını kurmak aramadan uzun sürer: ilk baytı aranır,
+/// gerisi karşılaştırılır. Uzun metinde bu, kendini yineleyen bir girdide (`-----...x`) iki boyun
+/// çarpımı kadar sürebilir; standart arama iki boyun toplamıyla sınırlıdır.
+fn kelimesiyle_icerir(metin: &str, aranan: &str) -> bool {
+    let ayrik = |bas: usize| {
+        !(metin[..bas].chars().next_back()).is_some_and(char::is_alphanumeric)
+            && !(metin[bas + aranan.len()..].chars().next()).is_some_and(char::is_alphanumeric)
+    };
+    let Some(son) = metin.len().checked_sub(aranan.len()) else {
+        return false;
+    };
+    // En sık yeri mesajın sonudur: `'Olmadı: '.$e->getMessage()`
+    if metin.ends_with(aranan) && ayrik(son) {
+        return true;
+    }
+    // Çoğu mesajda hiç geçmez; standart kütüphane bunu aşağıdaki aramalardan çabuk görür
+    if !metin.contains(aranan) {
+        return false;
+    }
+    if aranan.len() > KISA_METIN {
+        return metin.match_indices(aranan).any(|(bas, _)| ayrik(bas));
+    }
+    // UTF-8'de bir harfin ilk baytı başka bir harfin içinde olamaz: bulunan yer harf sınırıdır
+    let baytlar = metin.as_bytes();
+    let Some(&ilk) = aranan.as_bytes().first() else {
+        return true;
+    };
+    let yerler = (baytlar.iter().enumerate()).filter(|&(_, &bayt)| bayt == ilk);
+    (yerler.map(|(bas, _)| bas))
+        .any(|bas| baytlar[bas..].starts_with(aranan.as_bytes()) && ayrik(bas))
+}
+
+/// Metnin boş olmayan ilk satırı, bir mesajdan uzun olmayan kadarı.
+fn ilk_dolu_satir(metin: &str) -> Option<&str> {
+    let mut satirlar = metin.lines().map(str::trim);
+    satirlar
+        .find(|satir| !satir.is_empty())
+        .map(|satir| bayt_siniri(satir, MESAJ_SINIRI))
+}
+
+/// Maskelenmiş bir istisna metninin raporda gösterilecek hali, `METIN_SINIRI`na kısaltılmış. Kaydın
+/// maskeli mesajı onu söylüyorsa ya da güvenli raporda hiçbir kelimesi kalmadıysa None.
+pub fn gosterilecek_metin<'m>(
+    metin: &'m str,
+    maskeli_mesaj: &str,
+    guvenli: bool,
+) -> Option<Cow<'m, str>> {
+    let bos = metin.is_empty() || guvenli && metin == safe::HIDDEN;
+    (!bos && !kelimesiyle_icerir(maskeli_mesaj, metin)).then(|| metni_sinirla(metin, guvenli))
+}
+
+/// Maskeli metnin en fazla `METIN_SINIRI` karakterlik başı; kısaldıysa sonunda ` ...` olur. Kelime
+/// bölünmez: güvenli raporda bir kelimenin başı listede olmayan bir kelime olurdu.
+fn metni_sinirla(metin: &str, guvenli: bool) -> Cow<'_, str> {
+    // Karakterleri baytlarından çok olamaz
+    if metin.len() <= METIN_SINIRI {
+        return Cow::Borrowed(metin);
+    }
+    let Some((son, _)) = metin.char_indices().nth(METIN_SINIRI) else {
+        return Cow::Borrowed(metin);
+    };
+    let bas = match metin[..son].rfind(char::is_whitespace) {
+        Some(bosluk) => metin[..bosluk].trim_end(),
+        None if guvenli => safe::HIDDEN,
+        None => &metin[..son],
+    };
+    Cow::Owned(format!("{bas} ..."))
+}
+
+/// İstisna başlığından sınıf adını (kaçışları çözülmüş), kodunu ve satırda onlardan sonra gelen
+/// metni alır: `{"exception":"[object] (ErrorException(code: 0): Olmadı at ...` → `ErrorException`,
+/// `0`, `Olmadı at ...`
+fn sinif_bul(satir: &str) -> Option<(Cow<'_, str>, &str, &str)> {
     // İstisnası olmayan her kaydın her satırına bakılır
     let (_, sonrasi) = bol(satir, "[object] (")?;
     let (sinif, kalan) = bol(sonrasi, "(code: ")?;
-    let kod = kalan.split_once(')').map_or("", |(kod, _)| kod);
-    Some((sinif_adi(sinif)?, kod))
+    let (kod, kalan) = kalan.split_once(')').unwrap_or_default();
+    let metin = kalan.strip_prefix(':').unwrap_or("");
+    Some((sinif_adi(sinif)?, kod, metin))
 }
 
 /// Kod bir HTTP hatasının durumuysa (400–599) o: `404`. SQLSTATE (`23000`, `42S02`), MySQL'in
@@ -1162,7 +1317,9 @@ fn sinif_gecerli(sinif: &str) -> bool {
 /// ilki ikili aramayla seçilir. Her ` at `'te satırın geri kalanını yeniden taramak, ` at ` ve
 /// `)` ile dolu dev bir istisna mesajında (ör. 50 KB'lık ` at x)` tekrarı) programı dakikalarca
 /// meşgul ederdi.
-fn firlatildigi_yer(satir: &str) -> Option<Konum<'_>> {
+///
+/// Dönen sayı o ` at `in satırdaki yeridir: istisnanın metni orada biter.
+fn firlatildigi_yer(satir: &str) -> Option<(Konum<'_>, usize)> {
     // `:satır)` biçimindeki bitişler: iki noktanın yeri ve satır numarası. Her `)`'ten geriye
     // yalnızca hemen önündeki rakamlara bakılır; bir rakam dizisi tek bir `)`'in önündedir,
     // bu yüzden bütün bakılanlar satırın boyu kadardır.
@@ -1197,16 +1354,17 @@ fn firlatildigi_yer(satir: &str) -> Option<Konum<'_>> {
                 .get(..2)
                 .is_some_and(|bas| bas[0].is_ascii_alphabetic() && bas[1] == b':');
         if mutlak {
-            ilk = Some((dosya, satir_no));
+            ilk = Some((dosya, satir_no, konum));
             break;
         }
-        ilk.get_or_insert((dosya, satir_no));
+        ilk.get_or_insert((dosya, satir_no, konum));
     }
-    let (dosya, satir_no) = ilk?;
-    Some(Konum {
+    let (dosya, satir_no, yeri) = ilk?;
+    let konum = Konum {
         dosya: metni_coz(dosya),
         satir: Some(satir_no),
-    })
+    };
+    Some((konum, yeri))
 }
 
 /// Yığın izindeki bir satırı ayrıştırır:
@@ -1942,14 +2100,14 @@ mod testler {
             let baslik = format!("[object] ({yazilan}(code: 0): x");
             let bulunan = sinif_bul(&baslik);
             assert_eq!(
-                bulunan.as_ref().map(|(sinif, _)| &**sinif),
+                bulunan.as_ref().map(|(sinif, _, _)| &**sinif),
                 sinif,
                 "{yazilan}"
             );
         }
         assert_eq!(
             sinif_bul(r#"{"exception":"[object] (class@anonymous(code: 0): x"#),
-            Some((Cow::Borrowed("class@anonymous"), "0"))
+            Some((Cow::Borrowed("class@anonymous"), "0", " x"))
         );
     }
 
@@ -2463,6 +2621,7 @@ mod testler {
             sablon: None,
             http_durumu: None,
             yabanci: false,
+            metin: Gosterilen(None),
         };
         let kokler = |kokler: &[&str]| -> BTreeSet<String> {
             kokler.iter().map(|kok| kok.to_string()).collect()
@@ -3124,7 +3283,7 @@ Stack trace:
             ),
         ] {
             assert_eq!(
-                firlatildigi_yer(baslik),
+                firlatildigi_yer(baslik).map(|(konum, _)| konum),
                 Some(Konum {
                     dosya: Cow::Borrowed(dosya),
                     satir: Some(satir)
@@ -3146,7 +3305,7 @@ Stack trace:
         let dev = format!("x{} at /a.php:5)", " at y)".repeat(200_000));
         let bas = std::time::Instant::now();
         assert_eq!(
-            firlatildigi_yer(&dev),
+            firlatildigi_yer(&dev).map(|(konum, _)| konum),
             Some(Konum {
                 dosya: Cow::Borrowed("/a.php"),
                 satir: Some(5)
@@ -3241,5 +3400,57 @@ Stack trace:
             assert!(!tur.aciklama().is_empty());
         }
         assert_eq!(KonumTuru::ayristir("dosya"), None);
+    }
+
+    /// Her yerde baştan karşılaştırılsaydı bu boyda dakikalar sürerdi. Metne kullanıcının yazdığı bir
+    /// şey de girebilir.
+    #[test]
+    fn kendini_yineleyen_uzun_metin_bir_kez_okunur() {
+        let mesaj = "-".repeat(1 << 23);
+        let metin = "-".repeat(1 << 22) + "x";
+        assert!(!kelimesiyle_icerir(&mesaj, &metin));
+        assert!(kelimesiyle_icerir(&(mesaj + "x"), &metin));
+    }
+
+    /// İki arama aynı sonucu verir.
+    #[test]
+    fn kisa_ve_uzun_metin_ayni_aranir() {
+        for boy in KISA_METIN - 3..KISA_METIN + 4 {
+            let metin = format!("ö{} yok", "a".repeat(boy - 6));
+            assert_eq!(metin.len(), boy);
+            for (mesaj, beklenen) in [
+                (metin.clone(), true),
+                (format!("Olmadı: {metin}."), true),
+                (format!("{metin}tu {metin}"), true),
+                (format!("ş{metin}"), false),
+                (format!("{metin}tu"), false),
+                (metin[..boy - 1].to_owned(), false),
+            ] {
+                assert_eq!(kelimesiyle_icerir(&mesaj, &metin), beklenen, "{mesaj}");
+            }
+        }
+    }
+
+    #[test]
+    fn istisna_metni_kelime_sinirinda_aranir_ve_kisalir() {
+        assert!(kelimesiyle_icerir("Olmadi: Kart 5 yok", "Kart 5 yok"));
+        assert!(kelimesiyle_icerir("(Kart)", "Kart"));
+        assert!(!kelimesiyle_icerir("Kartlar", "Kart"));
+        assert!(!kelimesiyle_icerir("eKart", "Kart"));
+        assert!(kelimesiyle_icerir("Kartlar Kart", "Kart"));
+        assert!(kelimesiyle_icerir("Şu ödeme: şu", "ödeme"));
+        assert!(!kelimesiyle_icerir("önödeme", "ödeme"));
+
+        assert_eq!(metni_sinirla("kısa", false), "kısa");
+        let tam = "ş".repeat(METIN_SINIRI);
+        assert_eq!(metni_sinirla(&tam, false), tam);
+        // Boşluksuz: olduğu yerde; güvenli raporda kelimenin başı gösterilmez
+        let uzun = "ş".repeat(METIN_SINIRI + 1);
+        assert_eq!(metni_sinirla(&uzun, false), format!("{tam} ..."));
+        assert_eq!(metni_sinirla(&uzun, true), "<*> ...");
+        let uzun = "abcdefg ".repeat(100);
+        let kelimeler = metni_sinirla(&uzun, false);
+        assert!(kelimeler.ends_with("abcdefg ..."), "{kelimeler}");
+        assert!(kelimeler.chars().count() <= METIN_SINIRI + 4);
     }
 }

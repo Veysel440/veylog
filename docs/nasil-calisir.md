@@ -969,6 +969,54 @@ geliyorsa ayrı satırlarda görünür. Aynı yerden gelen farklı kalıplar ise
 çünkü bir yardımcı fonksiyondaki tek bir `throw` birbirinden bağımsız birçok hatanın ortak
 yeri olabilir.
 
+### İstisnanın metni
+
+Bağlamda verilen bir istisnada kaydın mesajı yalnızca ne yapılamadığını söyler, neden istisnanın
+metnindedir:
+
+```php
+Log::error('Siparis tamamlanamadi', ['exception' => $e]);
+```
+
+Metin satırın altında, `istisna:` ile gösterilir (aşağıdaki, programın gerçek çıktısıdır):
+
+```text
+$ veylog --dil tr laravel.log
+laravel.log: 30 satır
+  Kayıt         : 6
+  Devam satırı  : 24
+  Yetim satır   : 0
+  Zaman aralığı : 2026-12-30 11:00:00 → 2026-12-30 11:00:05
+
+Seviyeler:
+  ERROR        6
+
+Kalıplar: 1 farklı mesaj → maskeleyince 1 → Drain ile 1 kalıp (eşik 0,7) → parmak iziyle 1 grup
+  adet  seviye     ilk       son       kalıp
+     6  ERROR      11:00:00  11:00:05  Siparis tamamlanamadi
+                                       konum: /var/www/app/Services/Odeme.php:12, cek() (OdemeHatasi)
+                                       istisna: Kart limiti yetersiz ×3
+                                                Banka baglantisi koptu ×3
+```
+
+- **Yinelenmez.** Kaydın mesajında geçen bir metin gösterilmez: `report($e)`, yakalanmayan istisna ve
+  `'Olmadı: '.$e->getMessage()` onu zaten söyler. `Log::error($e)`de mesaj metnin kendisidir. Önce mesajın ve
+  metnin logda yazılan hallerine, sonra maskelenmişlerine bakılır; birinde geçmesi yeter. Böylece
+  `password=...` mesajında gizlenen bir değer, tek başına bir istisna metni olarak da görünmez. Güvenli raporda
+  yalnızca maskelenmiş hallerine bakılır.
+- **Mesajlar gibi maskelenir.** Gizli değerler, e-postalar ve sayılar yer tutucu olur; güvenli raporda yalnızca
+  bilinen kelimeler kalır.
+- **Kısadır.** Boş olmayan ilk satırı alınır, en çok 300 karakteri; bir SQL sorgusu sayfalarca sürebilir.
+  Terminalde her metin 80 karakterlik sütuna sığdırılır.
+- **Gruplamaz.** Farklı metinler aynı satırda kalır: en sık üçü adetleriyle, kalanı `+4 başka` diye yazılır.
+- **Sınırlıdır.** Bir mesajın bir istisnasıyla ilk 32 farklı metin saklanır (güvenli raporda bir mesajla 256);
+  sonrakiler sayılır ama listelenmez: `68 kayıtta listelenmeyen metinler`. Saklanan her metin 200 bayt ve kendi
+  boyu kadar, o metnin kayıtları için açılan alt grup da ötekiler kadar yer tutar; ikisi de
+  [bellek bütçesine](#bellek-sınırı) yazılır. Bütçe dolduktan sonra yeni metin saklanmaz: yer, yeni hatalara kalır.
+
+Java, Python, .NET, Node.js, Ruby ve Go istisnalarında metin yığın izinin başlığından okunur; iç içe istisnalarda
+sınıfı gösterilen istisnanınkidir.
+
 ### Satır değil fonksiyon
 
 Satır numarası kodla birlikte değişir. Bir dağıtım `SiparisServisi.php`'nin başına dört satır
@@ -1341,12 +1389,13 @@ Her kayıttan özet için gerekenler bir depoya alınır:
 
 | Depoda | Ne kadar yer tutar | Ne için |
 |---|---|---|
-| Alt gruplar: maskeli mesajı, Drain kümesi, istisnası (konumun gösterilen satırıyla) ve seviyesi aynı olan kayıtlar; her birinin kayıt sayısı, ilk kaydının mesajı, ilk ve son zamanı, en geç kaydının sırası | farklı alt grup başına | Kalıp tablosu |
+| Alt gruplar: maskeli mesajı, Drain kümesi, istisnası (konumun gösterilen satırıyla), istisnasının metni ve seviyesi aynı olan kayıtlar; her birinin kayıt sayısı, ilk kaydının mesajı, ilk ve son zamanı, en geç kaydının sırası | farklı alt grup başına | Kalıp tablosu |
 | Her farklı maskeli mesaj, bir kez; Drain'in o mesaj için son bulduğu küme | farklı mesaj başına | Drain |
 | Drain'in kalıpları: kümeyi açan maskeli mesajın metni (yukarıdakiyle paylaşılır) ve belirteçlerinin yerleri | kalıbın belirteci başına 8 bayt | Kalıp tablosu |
 | Kayıt sütunları: kayıtların zamanı ve alt grubu | kayıt başına 1–3 bayt, 64 MB'tan sonra özetlenir | İkinci tur, karşılaştırma, ani artışlar |
 | Seyrek dizin: her 1024 kayıtta bir (çok uzun loglarda daha seyrek) kaydın dosyadaki yeri | en fazla birkaç MB | Bir kaydın mesajını yeniden okumak |
 | Parmak izleri, proje kökleri, kökü bekleyen istisnalar | farklı istisna başına | Konum sütunu |
+| İstisnaların mesajda yazmayan metinleri, maskelenmiş | mesaj ve istisna başına en çok 32 farklı metin | `istisna:` satırı |
 | Farklı ham mesaj sayısı | en fazla 4–8 MB, sonra 64 KB | "45 farklı mesaj" |
 
 Bellek böylece dosyanın boyuyla değil, farklı mesajların sayısı ve uzunluğuyla büyür:

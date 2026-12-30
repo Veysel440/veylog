@@ -12,6 +12,12 @@ grows with the number of records.
 
 ### Added
 
+- The text of an exception given in the context (`Log::error('Order failed', ['exception' => $e])`) is in the
+  report when the message of the record does not say it: `exception: Card limit exceeded ×3` below the row, in
+  Markdown, HTML and the details of `--tui` as well, and in JSON as `exception.messages` (`values`, `others`,
+  `unlisted_records`), only on such rows. Before, the reason was in no output. The texts are masked like messages,
+  only their first line is read, up to 300 characters, and the first 32 different ones of a message and an exception
+  are kept. The rows themselves do not change. This includes the exceptions of Java, Python, .NET, Node.js, Ruby and Go.
 - The logs of containers are read as the logs inside them: Docker's `json-file`, Kubernetes and Podman (CRI),
   `docker logs -t`, `docker compose logs` and `kubectl logs --prefix`. Lines that the runtime has split are put
   together again. Where a program writes a level but no time, as Python, .NET and Node.js do by default, the time

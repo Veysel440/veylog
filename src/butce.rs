@@ -69,6 +69,11 @@ pub fn istisna_payi(boy: usize) -> usize {
     400 + 3 * boy
 }
 
+/// Bir istisnanın kendi metni: metni, listedeki yeri ve sahibinin numaraları arasındaki yeri.
+pub fn istisna_metni_payi(metin: &str) -> usize {
+    200 + metin.len()
+}
+
 /// Bir alt grup. `ornek`: kendi örneğinin boyu; maskeli mesajla paylaşıyorsa 0. `istisna`:
 /// istisnası varsa boyu; o zaman kendi satırını açabilir, kalıp ve örnek o satıra kopyalanır,
 /// kalıptaki `joker` konumun her biri için de bir değer listesi tutulur.

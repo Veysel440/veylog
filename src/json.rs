@@ -18,7 +18,9 @@ use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere, YANLIS_PAYI,
 };
 use crate::parmak_izi::ParmakIzi;
-use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler};
+use crate::rapor::{
+    FiltreOzeti, IstisnaMetinleri, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler,
+};
 
 /// Bir JSON değeri. Nesnelerde alanlar eklendikleri sırayla yazılır.
 #[derive(Debug, Clone, PartialEq)]
@@ -495,6 +497,10 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
             if let Some(durum) = parmak_izi.http_durumu() {
                 alanlar.push(("http_status", Json::Sayi(usize::from(durum))));
             }
+            // Yalnızca kayıtların mesajlarının söylemediği bir metin varsa
+            if !satir.istisna_metinleri.bos() {
+                alanlar.push(("messages", istisna_metinleri_json(&satir.istisna_metinleri)));
+            }
             Json::Nesne(alanlar)
         }
         _ => Json::Yok,
@@ -536,6 +542,23 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
     alanlar
 }
 
+/// İstisnaların mesajlarda yazmayan metinleri: en sık görülenler adetleriyle, listelenmeyen farklı
+/// metin sayısı ve metni saklanmamış kayıtların sayısı.
+fn istisna_metinleri_json(metinler: &IstisnaMetinleri) -> Json {
+    Json::Nesne(vec![
+        ("values", degerler_json(&metinler.metinler)),
+        ("others", Json::Sayi(metinler.baska)),
+        ("unlisted_records", Json::Sayi(metinler.saklanmayan)),
+    ])
+}
+
+fn degerler_json(degerler: &[(String, usize)]) -> Json {
+    let deger = |(deger, adet): &(String, usize)| {
+        Json::Nesne(vec![("value", metin(deger)), ("count", Json::Sayi(*adet))])
+    };
+    Json::Dizi(degerler.iter().map(deger).collect())
+}
+
 /// Kalıptaki `<*>` konumlarının değerleri: her konum için sırası (1'den), en sık değerler
 /// adetleriyle ve listelenmeyen farklı değer sayısı. Kalıpta `<*>` yoksa boş dizi.
 fn degiskenler_json(satir: &KalipSatiri) -> Json {
@@ -544,16 +567,9 @@ fn degiskenler_json(satir: &KalipSatiri) -> Json {
             .degiskenler
             .iter()
             .map(|degisken| {
-                let degerler = degisken
-                    .degerler
-                    .iter()
-                    .map(|(deger, adet)| {
-                        Json::Nesne(vec![("value", metin(deger)), ("count", Json::Sayi(*adet))])
-                    })
-                    .collect();
                 Json::Nesne(vec![
                     ("position", Json::Sayi(degisken.konum)),
-                    ("values", Json::Dizi(degerler)),
+                    ("values", degerler_json(&degisken.degerler)),
                     ("others", Json::Sayi(degisken.baska)),
                 ])
             })

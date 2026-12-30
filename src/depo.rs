@@ -21,6 +21,10 @@
 //!   fonksiyonla belirleniyorsa yığın izlerinden hangi satırın hangi fonksiyonda olduğu da
 //!   öğrenilir (`MetotHaritasi`): çağrıları bilinmeyen kayıtların (JSON'un yığın izi)
 //!   konumları okuma bitince bununla tamamlanır.
+//! - **İstisnaların metinleri.** Kaydın mesajının söylemediği istisna metni (`Istisna::farkli_metin`)
+//!   alt grubun anahtarındadır: metni farklı olan kayıtlar ayrı alt gruplardadır, rapor satırı ise
+//!   birdir. Sayıları böylece zaman penceresinde ve ikinci turda da doğrudur. Bir mesajın bir
+//!   istisnasıyla en çok `METIN_SAYISI` metin saklanır.
 //! - **Sayılar.** Seviyeler, farklı ham mesajlar (`distinct` modülü), en eski ve en yeni
 //!   kayıt, kaç kaydın başka bir saat diliminden çevrildiği.
 //!
@@ -45,9 +49,11 @@
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead};
+use std::iter;
 use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -80,6 +86,31 @@ enum IstisnaNo {
     Taslak(u32),
 }
 
+/// Bir mesajın bir istisnasıyla saklanan en fazla metin (`MetinNo`). Her biri bir alt grup açar;
+/// raporda en çok görülen birkaçı yazılır.
+const METIN_SAYISI: usize = 32;
+/// Güvenli raporda istisnalar ayırt edilmez (`Depo::metin_sahibi`): mesaj başına daha çok.
+const GUVENLI_METIN_SAYISI: usize = 256;
+
+/// Bir mesajın bir istisnasıyla saklanan metinlerin numaraları. Çoğunda tek metin vardır, ilki için
+/// ayrıca yer ayrılmaz.
+#[derive(Debug)]
+struct SaklananMetinler {
+    ilk: u32,
+    kalan: Vec<u32>,
+}
+
+/// Kaydın istisnasının kendi metni.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MetinNo {
+    /// Yok ya da kaydın mesajında zaten yazıyor.
+    Yok,
+    /// Var ama saklanmadı: metinler çok ya da bellek sınırına gelindi.
+    Saklanmadi,
+    /// `Depo::istisna_metinleri` listesindeki sırası.
+    No(u32),
+}
+
 /// Alt grubu belirleyenler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AltGrupAnahtari {
@@ -92,6 +123,7 @@ struct AltGrupAnahtari {
     /// kaydınkini gösterir. Parmak izi okuma bitince çıkarılanlarda (taslaklar) None: taslağın
     /// bütün kayıtlarının satırları aynıdır.
     satir: Option<u32>,
+    metin: MetinNo,
     seviye: Seviye,
     /// Bellek sınırından sonra gelen, mesajları saklanmayan kayıtlar mı? `maskeli` o zaman aynı
     /// kümenin saklanan bir mesajıdır, kayıtların kendi mesajı değil.
@@ -115,11 +147,17 @@ impl Hash for AltGrupAnahtari {
             | u32::from(self.satir.is_some());
         ozetleyici.write_u64(cift(self.maskeli, self.kume));
         ozetleyici.write_u64(cift(istisna, turler));
-        ozetleyici.write_u64(u64::from(self.satir.unwrap_or(0)));
+        let metin = match self.metin {
+            MetinNo::Yok => 0,
+            MetinNo::Saklanmadi => 1,
+            // Listede iki milyardan çok metin olamaz: her biri yüzlerce bayttır
+            MetinNo::No(no) => no + 2,
+        };
+        ozetleyici.write_u64(cift(metin, self.satir.unwrap_or(0)));
     }
 }
 
-/// Maskeli mesajı, Drain kümesi, istisnası (gösterilen satırıyla) ve seviyesi aynı olan
+/// Maskeli mesajı, Drain kümesi, istisnası (gösterilen satırı ve metniyle) ve seviyesi aynı olan
 /// kayıtlar.
 #[derive(Debug, Clone)]
 pub struct AltGrup {
@@ -303,6 +341,11 @@ pub struct Depo {
     /// Yığın izlerinden öğrenilen: hangi satır hangi fonksiyonun içinde. Yalnızca konum
     /// fonksiyonla belirleniyorsa doldurulur.
     metot_haritasi: MetotHaritasi,
+    /// İstisnaların kaydın mesajında yazmayan metinleri, maskelenmiş ve kısaltılmış; ilk görülme
+    /// sırasıyla.
+    istisna_metinleri: Vec<Rc<str>>,
+    /// Hangi mesajın hangi istisnasıyla hangi metinler saklandı (`METIN_SAYISI`)?
+    metin_sahipleri: HashMap<(u32, IstisnaNo), SaklananMetinler>,
     taslaklar: Vec<IstisnaTaslagi>,
     taslak_sirasi: HashMap<IstisnaTaslagi, u32>,
     alt_gruplar: Vec<AltGrup>,
@@ -334,11 +377,15 @@ impl KayitAlici for Depo {
             self.ham_mesajlar.insert(kayit.mesaj());
         }
         let istisna = Istisna::kayittan(kayit);
+        let istisna_metni = (istisna.as_ref())
+            .and_then(|istisna| istisna.farkli_metin(kayit.mesaj(), &maskeli, &self.maskeleyici));
         let hazir = HazirKayit {
             seviye,
             maskeli: &maskeli,
             maskelendi: matches!(maskeli, Cow::Owned(_)),
             istisna: istisna.as_ref(),
+            istisna_yeri: None,
+            istisna_metni: istisna_metni.as_deref(),
             mesaj: &|| Cow::Borrowed(kayit.mesaj()),
         };
         let (no, _) = self.yaz(&hazir, sira, zaman);
@@ -357,9 +404,18 @@ struct HazirKayit<'k> {
     /// Maskeleme mesajı değiştirdi mi? Değiştirmediyse örnek mesajın kendisidir.
     maskelendi: bool,
     istisna: Option<&'k Istisna<'k>>,
+    /// İstisnanın yeri, aynı seviyedeki bir kayıtta bulunduysa.
+    istisna_yeri: Option<IstisnaYeri>,
+    /// İstisnanın, mesajın söylemediği metni (`Istisna::farkli_metin`).
+    istisna_metni: Option<&'k str>,
     /// Ham mesaj; yalnızca yeni bir alt grubun örneği için sorulur.
     mesaj: &'k dyn Fn() -> Cow<'k, str>,
 }
+
+/// Bir istisnanın numarası ve parmak izinde gösterilecek satırı (`Depo::istisna_no`). Bir seviyede bir
+/// kez bulunduysa o seviyede hep aynıdır: sığan bir istisnanın numarası okuma boyunca değişmez, bütçe
+/// yalnızca dolar. Bulunamayan bir istisna ise sonradan, daha önemli bir kayıtla saklanabilir.
+type IstisnaYeri = (IstisnaNo, Option<u32>);
 
 /// Bir kaydın yazıldığı yer: aynı mesajlı, aynı istisnalı bir sonraki kayıt bunları yeniden
 /// aramaz. Yalnızca mesajı saklananlar için vardır; bir mesajın ve bir istisnanın numarası
@@ -445,7 +501,8 @@ impl Depo {
         zaman: DateTime,
     ) -> (u32, Option<Yazilan>) {
         if let Some(kume) = kume {
-            let anahtar = AltGrupAnahtari { kume, ..onceki };
+            let mut anahtar = AltGrupAnahtari { kume, ..onceki };
+            anahtar.metin = self.metin_no(anahtar, kayit.istisna_metni);
             if let Some(no) = self.alt_grupta_say(anahtar, kayit, sira, zaman) {
                 return (no, Some(Yazilan { anahtar, no }));
             }
@@ -468,6 +525,10 @@ impl Depo {
     pub fn parcayi_kat(&mut self, parca: &Islenmis) {
         self.okunan_en_yeni = self.okunan_en_yeni.max(parca.elenen_en_yeni);
         let mut yazilanlar: Vec<Option<Yazilan>> = vec![None; parca.cesitler.len()];
+        let istisnalar: Vec<Istisna<'_>> =
+            (parca.istisnalar.iter().map(IstisnaTaslagi::istisna)).collect();
+        // Birçok çeşidin istisnası aynıdır; yeri, son bulunduğu seviyeyle
+        let mut istisna_yerleri: Vec<Option<(Seviye, IstisnaYeri)>> = vec![None; istisnalar.len()];
         // İşçinin elediği kayıtlar da logdaki yerlerinde aralığı genişletir
         let mut elenenler = parca.elenenler.iter().peekable();
         for (yer, kayit) in parca.kayitlar.iter().enumerate() {
@@ -480,13 +541,19 @@ impl Depo {
             };
             self.ham_mesajlar.insert_hash(kayit.ozet);
             let mesaj = || Cow::Owned(parca.mesaj(yer));
-            // İstisna yalnızca çeşidin ilk kaydında gerekir
-            let istisna = || cesit.istisna.as_ref().map(|taslak| taslak.istisna());
-            let hazir = |istisna| HazirKayit {
+            let istisna = cesit.istisna.map(|no| no as usize);
+            let istisna_yeri = || {
+                let (seviye, yeri) = istisna_yerleri[istisna?]?;
+                (seviye == cesit.seviye).then_some(yeri)
+            };
+            // Yalnızca çeşidin ilk kaydında gerekir
+            let hazir = || HazirKayit {
                 seviye: cesit.seviye,
                 maskeli: parca.maskeli(cesit),
                 maskelendi: cesit.maskelendi,
-                istisna,
+                istisna: istisna.map(|no| &istisnalar[no]),
+                istisna_yeri: istisna_yeri(),
+                istisna_metni: parca.istisna_metni(cesit),
                 mesaj: &mesaj,
             };
             let yazilan = &mut yazilanlar[kayit.cesit as usize];
@@ -496,16 +563,18 @@ impl Depo {
                     self.say(onceki.no, sira, zaman);
                     onceki.no
                 } else {
-                    let istisna = istisna();
-                    let kayit = &hazir(istisna.as_ref());
                     let (no, yeni) =
-                        self.baska_kumeye_yaz(onceki.anahtar, kume, kayit, sira, zaman);
+                        self.baska_kumeye_yaz(onceki.anahtar, kume, &hazir(), sira, zaman);
                     *yazilan = yeni;
                     no
                 }
             } else {
-                let (no, yeni) = self.yaz(&hazir(istisna().as_ref()), sira, zaman);
+                let (no, yeni) = self.yaz(&hazir(), sira, zaman);
                 *yazilan = yeni;
+                if let (Some(istisna), Some(Yazilan { anahtar, .. })) = (istisna, yeni) {
+                    let yeri = (anahtar.istisna, anahtar.satir);
+                    istisna_yerleri[istisna] = Some((cesit.seviye, yeri));
+                }
                 no
             };
             self.columns.push(zaman.epoch_seconds(), no);
@@ -830,6 +899,8 @@ impl Depo {
             izler: Vec::new(),
             iz_sirasi: HashMap::new(),
             metot_haritasi: MetotHaritasi::default(),
+            istisna_metinleri: Vec::new(),
+            metin_sahipleri: HashMap::new(),
             taslaklar: Vec::new(),
             taslak_sirasi: HashMap::new(),
             alt_gruplar: Vec::new(),
@@ -878,6 +949,7 @@ impl Depo {
         self.ara_durum(sonuc);
         // Yalnızca okunurken gerekir
         self.alt_grup_sirasi = HashMap::new();
+        self.metin_sahipleri = HashMap::new();
     }
 
     /// Okuma sürerken bir ara rapor için (canlı izleme): satır sayılarını ve geçersiz UTF-8
@@ -996,6 +1068,8 @@ impl Depo {
             izler: self.izler.clone(),
             iz_sirasi: HashMap::new(),
             metot_haritasi: self.metot_haritasi.clone(),
+            istisna_metinleri: self.istisna_metinleri.clone(),
+            metin_sahipleri: HashMap::new(),
             taslaklar: self.taslaklar.clone(),
             taslak_sirasi: HashMap::new(),
             alt_gruplar,
@@ -1381,6 +1455,16 @@ impl Depo {
         &self.maskeliler[no]
     }
 
+    /// Alt grubun kayıtlarının istisnasının kendi metni. None: yok ya da mesajda zaten yazıyor;
+    /// `Some(None)`: var ama saklanmadı.
+    pub fn istisna_metni(&self, alt: &AltGrup) -> Option<Option<&str>> {
+        match alt.anahtar.metin {
+            MetinNo::Yok => None,
+            MetinNo::Saklanmadi => Some(None),
+            MetinNo::No(no) => Some(Some(&self.istisna_metinleri[no as usize])),
+        }
+    }
+
     /// Farklı maskeli mesajlar, ilk görüldükleri sırayla.
     #[cfg(test)]
     pub fn maskeli_mesajlar(&self) -> Vec<&str> {
@@ -1540,16 +1624,21 @@ impl Depo {
         sira: usize,
         zaman: DateTime,
     ) -> Option<Yazilan> {
-        let (istisna, satir) = self.istisna_no(kayit.istisna, kayit.seviye)?;
+        let (istisna, satir) = match kayit.istisna_yeri {
+            Some(yeri) => yeri,
+            None => self.istisna_no(kayit.istisna, kayit.seviye)?,
+        };
         let (maskeli, kume, eksik) = self.yerlestir(kayit.maskeli, kayit.seviye)?;
-        let anahtar = AltGrupAnahtari {
+        let mut anahtar = AltGrupAnahtari {
             maskeli,
             kume,
             istisna,
             satir,
+            metin: MetinNo::Yok,
             seviye: kayit.seviye,
             eksik,
         };
+        anahtar.metin = self.metin_no(anahtar, kayit.istisna_metni);
         let no = self.alt_grupta_say(anahtar, kayit, sira, zaman)?;
         Some(Yazilan { anahtar, no })
     }
@@ -1622,6 +1711,7 @@ impl Depo {
             kume: self.kumeye_koy(maskeli, kayit.seviye),
             istisna: IstisnaNo::Yok,
             satir: None,
+            metin: MetinNo::Yok,
             seviye: kayit.seviye,
             eksik: true,
         };
@@ -1638,6 +1728,56 @@ impl Depo {
         };
         self.say(no, sira, zaman);
         no
+    }
+
+    /// Kaydın istisnasının metninin numarası. `anahtar`: alt grubunun anahtarı, metni dışında.
+    ///
+    /// Metin bir kaydın sayılmasını hiçbir zaman engellemez: bellek sınırına gelindikten sonra ne yeni
+    /// bir metin saklanır ne de metin yüzünden yeni bir alt grup açılır, yedek hatalara kalır. Çok
+    /// farklı metin varsa ilk `METIN_SAYISI` tanesi saklanır. Bu kararlar geri dönmez: aynı
+    /// anahtarın aynı metni sonradan başka bir sonuç vermez (`Yazilan`).
+    fn metin_no(&mut self, anahtar: AltGrupAnahtari, metin: Option<&str>) -> MetinNo {
+        let Some(metin) = metin else {
+            return MetinNo::Yok;
+        };
+        if anahtar.eksik {
+            return MetinNo::Saklanmadi;
+        }
+        // Hangi kayıtların istisnasının aynı olduğu, sınıfı ve yeri dışında, gizlenen değerlere
+        // bağlıdır (HTTP durumu, yığın izi): güvenli raporda sınır ona bağlı olamaz (`safe`)
+        let (sahip, en_cok) = match self.maskeleyici.safe {
+            true => (IstisnaNo::Yok, GUVENLI_METIN_SAYISI),
+            false => (anahtar.istisna, METIN_SAYISI),
+        };
+        let sahip = (anahtar.maskeli, sahip);
+        let saklananlar = self.metin_sahipleri.get(&sahip);
+        let dolu = self.butce.dolu();
+        let bilinen = saklananlar.and_then(|metinler| {
+            (iter::once(&metinler.ilk).chain(&metinler.kalan))
+                .find(|&&no| *self.istisna_metinleri[no as usize] == *metin)
+        });
+        if let Some(&no) = bilinen {
+            let metin = MetinNo::No(no);
+            let yeni = AltGrupAnahtari { metin, ..anahtar };
+            return match dolu && !self.alt_grup_sirasi.contains_key(&yeni) {
+                true => MetinNo::Saklanmadi,
+                false => metin,
+            };
+        }
+        if dolu || saklananlar.is_some_and(|metinler| metinler.kalan.len() + 1 >= en_cok) {
+            return MetinNo::Saklanmadi;
+        }
+        self.butce.harca(butce::istisna_metni_payi(metin));
+        let no = numara(self.istisna_metinleri.len());
+        self.istisna_metinleri.push(Rc::from(metin));
+        match self.metin_sahipleri.entry(sahip) {
+            Entry::Occupied(mut saklananlar) => saklananlar.get_mut().kalan.push(no),
+            Entry::Vacant(yer) => {
+                let kalan = Vec::new();
+                yer.insert(SaklananMetinler { ilk: no, kalan });
+            }
+        }
+        MetinNo::No(no)
     }
 
     /// Henüz kaydı olmayan bir alt grup açar.
@@ -3694,6 +3834,105 @@ mod testler {
             ikinci_turlu >= 8 && ozetlenen >= 6 && bolunen > 0 && eksik > 0,
             "{ikinci_turlu} {ozetlenen} {bolunen} {eksik}"
         );
+    }
+
+    /// Alt grupların istisna metinleri ve adetleri; metni olmayanlar yok.
+    fn istisna_metinleri(depo: &Depo) -> Vec<(Option<&str>, usize)> {
+        (depo.alt_gruplar().iter())
+            .filter_map(|alt| Some((depo.istisna_metni(alt)?, alt.adet())))
+            .collect()
+    }
+
+    fn istisnali(saniye: usize, mesaj: &str, istisna_metni: &str) -> String {
+        format!(
+            "[2026-10-24 10:{:02}:{:02}] production.ERROR: {mesaj} {{\"exception\":\"[object] (App\\\\Hata(code: 0): {istisna_metni} at /srv/app/A.php:12)\n[stacktrace]\n#0 {{main}}\n\"}} \n",
+            saniye / 60,
+            saniye % 60
+        )
+    }
+
+    /// Yalnızca harflerden bir ad: maskelenmez.
+    fn ad(sira: usize) -> String {
+        [sira / 676, sira / 26, sira]
+            .iter()
+            .map(|basamak| char::from(b'a' + (basamak % 26) as u8))
+            .collect()
+    }
+
+    #[test]
+    fn istisna_metni_mesajdan_farkliysa_saklanir() {
+        for (metin, beklenen) in [
+            ("Kart yetersiz", Some("Kart yetersiz")),
+            // Yerden önceki ` at ` metnindir
+            ("Kurye at noktasi kapali", Some("Kurye at noktasi kapali")),
+            (r#"Kart \"A\" yok"#, Some(r#"Kart "A" yok"#)),
+            ("Kart 17 yok", Some("Kart <NUM> yok")),
+            ("\n\nikinci satir\nucuncu", Some("ikinci satir")),
+            ("Olmadi", None),
+            ("", None),
+        ] {
+            let depo = metinden(&istisnali(0, "Olmadi", metin));
+            let beklenen: Vec<_> = beklenen.iter().map(|metin| (Some(*metin), 1)).collect();
+            assert_eq!(istisna_metinleri(&depo), beklenen, "{metin:?}");
+        }
+        // Satır sonları kaçışlı: yığın izi de aynı satırda
+        let tek_satir = "[2026-10-24 10:00:00] production.ERROR: Olmadi {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart yok at /srv/app/A.php:12)\\n[stacktrace]\\n#0 /srv/app/B.php(3): App\\\\B->b()\\n#1 {main}\\n\"} \n";
+        let depo = metinden(tek_satir);
+        assert_eq!(istisna_metinleri(&depo), [(Some("Kart yok"), 1)]);
+    }
+
+    /// Metin alt grubun anahtarındadır: pencerenin sayıları da kendi kayıtlarınındır.
+    #[test]
+    fn pencerede_istisna_metinleri_kendi_kayitlariyla_sayilir() {
+        let metin: String = (0..6)
+            .map(|sira| istisnali(sira * 600, "Olmadi", ["Kart yok", "Banka yok"][sira % 2]))
+            .collect();
+        let depo = metinden(&metin);
+        assert_eq!(
+            istisna_metinleri(&depo),
+            [(Some("Kart yok"), 3), (Some("Banka yok"), 3)]
+        );
+        let filtre = Filtre {
+            son: Some(1_200),
+            ..Filtre::default()
+        }
+        .coz(depo.en_yeni())
+        .unwrap();
+        let (pencere, _) = depo.pencere(filtre);
+        let mut bulunan = istisna_metinleri(&pencere);
+        bulunan.sort();
+        assert_eq!(bulunan, [(Some("Banka yok"), 2), (Some("Kart yok"), 1)]);
+    }
+
+    /// Bir mesajın her kaydının istisnası başka bir şey söylese de saklananlar sınırlıdır, bütçe
+    /// aşılmaz ve her kayıt sayılır.
+    #[test]
+    fn istisna_metinleri_sinirlidir_ve_kayitlari_disarida_birakmaz() {
+        let metin: String = (0..3_000)
+            .map(|sira| istisnali(sira, "Olmadi", &ad(sira)))
+            .collect();
+        let depo = metinden(&metin);
+        let metinler = istisna_metinleri(&depo);
+        assert_eq!(metinler.len(), METIN_SAYISI + 1);
+        let saklanmayan: Vec<_> = (metinler.iter())
+            .filter(|(metin, _)| metin.is_none())
+            .collect();
+        assert_eq!(saklanmayan, [&(None, 3_000 - METIN_SAYISI)]);
+
+        // Her mesajın başka bir metni var; sınır metinlerle de dolar
+        let metin: String = (0..3_000)
+            .map(|sira| istisnali(sira, &format!("Olmadi {}", ad(sira % 40)), &ad(sira)))
+            .collect();
+        for sinir in [0, 20_000, 60_000, 200_000] {
+            let depo = sinirli(&metin, sinir, false);
+            let toplam: usize = depo.alt_gruplar().iter().map(AltGrup::adet).sum();
+            assert_eq!(toplam, 3_000, "{sinir}");
+            assert!(
+                depo.butce.harcanan() <= sinir + sinir / 8 + 20_000,
+                "{sinir}: {}",
+                depo.butce.harcanan()
+            );
+        }
     }
 }
 

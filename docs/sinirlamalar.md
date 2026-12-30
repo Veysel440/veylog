@@ -109,6 +109,9 @@ bir iştir.
   alanı olmayan ve böyle bitmeyen bir sınıf (PHP'nin `SoapFault`'u) tanınmaz. Açıklamalı
   metinde açıklamanın kendisi böyle bir adla başlıyorsa (`Log::error('Error: ' . $e)`,
   `Log::error(static::class . ': ' . $e)`) sınıf o sayılır, asıl sınıf mesaja kalır.
+- Bağlamdaki istisnanın [kendi metninin](nasil-calisir.md#istisnanın-metni) yalnızca ilk satırı ve en çok 300
+  karakteri gösterilir. Bir mesajın bir istisnasıyla ilk 32 farklı metin saklanır; sonrakilerin kayıtları sayılır,
+  metinleri görünmez. Nedeni farklı ama sınıfı, yeri ve mesajı aynı olan hatalar tek satırda kalır.
 - Blade hatalarında şablondaki satır bilinmez: hata derlenmiş şablonda oluşur ve onun satırı
   Blade dosyasındaki satıra karşılık gelmez. Konum yalnızca şablon dosyasıdır.
 - Derlenmiş şablonlar Laravel'in varsayılan klasöründe (`storage/framework/views`) aranır;

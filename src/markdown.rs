@@ -19,9 +19,9 @@ use crate::lang::{self, Lang};
 use crate::rapor::{
     Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
     bellek_aciklamasi, degerler_metni, dilim_araligi, genel_artis_cumlesi, gorunur,
-    guvenli_aciklamasi, karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
-    karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu,
-    zaman_goster,
+    guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi, karisik_etiketi, karisik_notu,
+    karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa,
+    tanik_etiketi, tanik_notu, zaman_goster,
 };
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
@@ -344,7 +344,7 @@ fn satir_yaz(
         )),
         ornek(hucreler.ornek, &satir.kalip),
         degerler(satir),
-        konum(satir),
+        format!("{}{}", konum(satir), istisna_metinleri(satir)),
     ];
     // Her hücre aynı kuraldan geçer; sonradan eklenen bir sütun da unutulmaz
     let tum_hucreler: Vec<String> = sayilar
@@ -440,6 +440,19 @@ fn konum(satir: &KalipSatiri) -> String {
             )
         ),
     }
+}
+
+/// Konum hücresinin sonu: istisnaların mesajlarda yazmayan metinleri, her biri kod olarak:
+/// `` — *istisna:* `Kart limiti yetersiz` ×3, +2 başka ``. Yoksa boş.
+fn istisna_metinleri(satir: &KalipSatiri) -> String {
+    let parcalar = satir.istisna_metinleri.parcalar(satir.adet, |metin| {
+        let metin = lang::placeholders(&gorunur(metin)).into_owned();
+        kod(&kisalt(&metin, KALIP_GENISLIGI))
+    });
+    if parcalar.is_empty() {
+        return String::new();
+    }
+    format!(" — *{}:* {}", istisna_etiketi(), parcalar.join(", "))
 }
 
 /// Metni Markdown satır içi kodu olarak yazar: `metin`
@@ -783,7 +796,7 @@ mod testler {
             .collect();
         let kayit = |saniye: u32, mesaj: &str, sinif: &str| {
             format!(
-                r#"{{"message":"{mesaj}","context":{{"exception":{{"class":"{sinif}","message":"m","code":0,"file":"/var/www/magaza/app/{IZ}.php:7"}}}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:00:{saniye:02}+00:00","extra":{{}}}}"#
+                r#"{{"message":"{mesaj}","context":{{"exception":{{"class":"{sinif}","message":"Neden {IZ}","code":0,"file":"/var/www/magaza/app/{IZ}.php:7"}}}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:00:{saniye:02}+00:00","extra":{{}}}}"#
             )
         };
         let log = [
@@ -798,7 +811,7 @@ mod testler {
             ..RaporAyarlari::default()
         };
         let metin = markdown_ayarlarla(&log, &format!("{IZ}.log"), &ayarlar);
-        // İz gerçekten her alanda: başlık, kalıp, değer, yol ve sınıf
+        // İz gerçekten her alanda: başlık, kalıp, değer, yol, sınıf ve istisnanın metni
         assert!(
             metin.starts_with("## veylog: `` @octocat __k__ "),
             "{metin}"
@@ -809,7 +822,9 @@ mod testler {
         );
         assert!(metin.contains("`@octocat` ×1"), "{metin}");
         assert!(
-            metin.contains(r".php:7 `` `` @octocat __k__ [a](#x) <img> `t` c\|d `` |"),
+            metin.contains(
+                r".php:7 `` `` @octocat __k__ [a](#x) <img> `t` c\|d `` — *istisna:* `` Neden @octocat __k__ [a](#x) <img> `t` c\|d `` |"
+            ),
             "{metin}"
         );
         let kalan = kod_disi(&metin);

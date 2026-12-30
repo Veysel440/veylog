@@ -44,7 +44,7 @@ use crate::kayit::{
 };
 use crate::mask::Masker;
 use crate::okuyucu::{self, OkumaSonucu, SatirOkuyucu};
-use crate::parmak_izi::{Istisna, IstisnaTaslagi};
+use crate::parmak_izi::{Istisna, IstisnaTaslagi, gosterilecek_metin};
 use crate::satir_bicimi::{SatirBicimi, Tanima};
 
 /// Bir parçanın boyu, bayt olarak.
@@ -106,9 +106,13 @@ struct Is {
 /// Bir parçanın işlenmiş kayıtları.
 pub struct Islenmis {
     pub kayitlar: Vec<IslenmisKayit>,
-    /// Parçanın birbirinden farklı kayıtları: aynı seviye, maskeli mesaj ve istisna.
+    /// Parçanın birbirinden farklı kayıtları: aynı seviye, maskeli mesaj, istisna ve istisna
+    /// metni.
     pub cesitler: Vec<Cesit>,
-    /// Çeşitlerin maskeli mesajları art arda.
+    /// Çeşitlerin istisnaları, her biri bir kez: aynı istisna başka mesajlarla ve metinlerle de gelir,
+    /// yığın izi ise bir kaydın en uzun parçasıdır.
+    pub istisnalar: Vec<IstisnaTaslagi>,
+    /// Çeşitlerin maskeli mesajları ve istisna metinleri art arda.
     pub maskeliler: String,
     /// Filtreye uymadığı için burada elenen kayıtların en yenisi, raporun saat diliminde.
     pub elenen_en_yeni: Option<DateTime>,
@@ -141,12 +145,20 @@ pub struct Cesit {
     maskeli: Range<usize>,
     /// Maskeleme mesajı değiştirdi mi?
     pub maskelendi: bool,
-    pub istisna: Option<Box<IstisnaTaslagi>>,
+    /// `Islenmis::istisnalar`daki sırası.
+    pub istisna: Option<u32>,
+    /// İstisnanın mesajın söylemediği metninin `Islenmis::maskeliler`deki yeri; yoksa boş.
+    istisna_metni: Range<usize>,
 }
 
 impl Islenmis {
     pub fn maskeli(&self, cesit: &Cesit) -> &str {
         &self.maskeliler[cesit.maskeli.clone()]
+    }
+
+    pub fn istisna_metni(&self, cesit: &Cesit) -> Option<&str> {
+        let metin = &self.maskeliler[cesit.istisna_metni.clone()];
+        (!metin.is_empty()).then_some(metin)
     }
 
     /// Kaydın girdideki yeri ve bozuk bir JSON kaydıysa zamanı.
@@ -296,6 +308,8 @@ fn oku_ile<R: BufRead + Send>(
                 maskeleyici: maskeleyici.clone(),
                 filtre,
                 sozluk: HashMap::default(),
+                istisna_sirasi: HashMap::default(),
+                metinler: MetinHafizasi::default(),
             };
             let sonuc_ver = sonuc_ver.clone();
             alan.spawn(move || isci.calis(isler, &sonuc_ver));
@@ -552,9 +566,69 @@ struct Isci {
     filtre: Option<CozulmusFiltre>,
     /// Parçanın çeşitlerinin özetleri → sıraları.
     sozluk: Sozluk,
+    /// Parçanın istisnalarının özetleri → sıraları.
+    istisna_sirasi: Sozluk,
+    metinler: MetinHafizasi,
 }
 
 type Sozluk = HashMap<u64, u32, BuildHasherDefault<IdentityHasher>>;
+
+/// Son görülen istisna metinleri. Bir hatanın metni logda binlerce kez gelir, maskelemek ise kaydın
+/// okunmasının en uzun adımıdır. Metnin maskelenmiş hali yalnızca kendisine bağlıdır: hatırlamak
+/// sonucu değiştirmez.
+///
+/// Metnin yeri özetinden bellidir ve yeni gelen eskisinin yerine yazılır: hepsi başka olan metinler
+/// (sipariş numaraları) sürekli yinelenenlerin yerini tutamaz, saklamak için yer de ayrılmaz.
+#[derive(Default)]
+struct MetinHafizasi {
+    yerler: Vec<Hatirlanan>,
+    /// Hatırlanmayacak kadar uzun son metin.
+    uzun: Hatirlanan,
+}
+
+#[derive(Default)]
+struct Hatirlanan {
+    ham: String,
+    maskeli: String,
+    /// İşlenen parçada onu taşıyan son kaydın çeşidi.
+    cesit: Option<u32>,
+}
+
+/// Hatırlanan en fazla metin ve birinin en fazla boyu: bir işçide en çok birkaç yüz KB.
+const HAFIZA_YERI: usize = 256;
+const HAFIZA_METNI: usize = 512;
+
+impl MetinHafizasi {
+    /// Çeşitlerin sıraları parçanındır, maskelenmiş metinler sonrakinde de geçerlidir.
+    fn yeni_parca(&mut self) {
+        for yer in &mut self.yerler {
+            yer.cesit = None;
+        }
+    }
+
+    /// Metnin yeri, maskelenmiş haliyle.
+    fn hatirla(&mut self, metin: &str, maskeleyici: &Masker) -> &mut Hatirlanan {
+        let kisa = metin.len() <= HAFIZA_METNI;
+        let yer = if kisa {
+            self.yerler.resize_with(HAFIZA_YERI, Hatirlanan::default);
+            let mut ozetleyici = HizliOzet::default();
+            metin.hash(&mut ozetleyici);
+            &mut self.yerler[ozetleyici.finish() as usize % HAFIZA_YERI]
+        } else {
+            &mut self.uzun
+        };
+        if yer.ham != metin {
+            yer.ham.clear();
+            yer.maskeli.clear();
+            yer.cesit = None;
+            yer.maskeli.push_str(&maskeleyici.mask(metin));
+            if kisa {
+                yer.ham.push_str(metin);
+            }
+        }
+        yer
+    }
+}
 
 impl Isci {
     fn calis(mut self, isler: &Mutex<Receiver<Is>>, sonuc_ver: &Sender<thread::Result<Sonuc>>) {
@@ -571,6 +645,8 @@ impl Isci {
 
     fn isle(&mut self, is: Is) -> Sonuc {
         self.sozluk.clear();
+        self.istisna_sirasi.clear();
+        self.metinler.yeni_parca();
         let baglam = match is.bas {
             Bas::Tahmin(baglam) => baglam,
             Bas::Baslik | Bas::Belirsiz => Baglam::Yok,
@@ -580,6 +656,7 @@ impl Isci {
         let mut isleyen = Isleyen {
             kayitlar: Vec::new(),
             cesitler: Vec::new(),
+            istisnalar: Vec::new(),
             maskeliler: String::new(),
             elenen_en_yeni: None,
             elenen_uclar: None,
@@ -596,6 +673,7 @@ impl Isci {
         let Isleyen {
             kayitlar,
             cesitler,
+            istisnalar,
             maskeliler,
             elenen_en_yeni,
             elenen_uclar,
@@ -611,6 +689,7 @@ impl Isci {
             islenmis: Islenmis {
                 kayitlar,
                 cesitler,
+                istisnalar,
                 maskeliler,
                 elenen_en_yeni,
                 elenenler,
@@ -637,6 +716,7 @@ pub struct Elenen {
 struct Isleyen<'i> {
     kayitlar: Vec<IslenmisKayit>,
     cesitler: Vec<Cesit>,
+    istisnalar: Vec<IstisnaTaslagi>,
     maskeliler: String,
     elenen_en_yeni: Option<DateTime>,
     /// Yalnızca seviyesiyle elenenlerin en eskisi ve en yenisi: aynı andakilerin ilki ve sonuncusu.
@@ -681,6 +761,7 @@ impl KayitAlici for Isleyen<'_> {
         let istisna = Istisna::kayittan(kayit);
         let cesit = self.cesit(
             seviye,
+            kayit.mesaj(),
             &maskeli,
             matches!(maskeli, Cow::Owned(_)),
             istisna.as_ref(),
@@ -703,43 +784,100 @@ impl KayitAlici for Isleyen<'_> {
 
 impl Isleyen<'_> {
     /// Kaydın çeşidinin sırası. İki çeşit aynı olabilir (özetleri çakıştıysa): çeşitler yalnızca
-    /// ana iş parçacığının işini azaltır, sonucu değiştirmez.
+    /// ana iş parçacığının işini azaltır, sonucu değiştirmez. `mesaj`: kaydın ham mesajı.
+    ///
+    /// Mesajın olduğu gibi söylemediği bir istisna metninin raporda gösterilip gösterilmeyeceği yalnızca
+    /// maskeli mesajla metne bağlıdır (`gosterilecek_metin`): ikisi de bu parçadaki son kaydınkiyle
+    /// aynıysa çeşidi de aynıdır.
     fn cesit(
         &mut self,
         seviye: Seviye,
+        mesaj: &str,
         maskeli: &str,
         maskelendi: bool,
         istisna: Option<&Istisna<'_>>,
     ) -> u32 {
+        let istisna_no = istisna.map(|istisna| self.istisna_no(istisna));
         let mut ozetleyici = HizliOzet::default();
         maskeli.hash(&mut ozetleyici);
         ozetleyici.write_u8(seviye as u8);
-        istisna.hash(&mut ozetleyici);
-        let ozet = ozetleyici.finish();
-        if let Some(&no) = self.isci.sozluk.get(&ozet) {
-            let cesit = &self.cesitler[no as usize];
-            let ayni_istisna = match (&cesit.istisna, istisna) {
-                (None, None) => true,
-                (Some(taslak), Some(istisna)) => taslak.ayni(istisna),
-                _ => false,
-            };
-            if ayni_istisna
-                && (cesit.seviye, cesit.maskelendi) == (seviye, maskelendi)
-                && self.maskeliler[cesit.maskeli.clone()] == *maskeli
+        istisna_no.hash(&mut ozetleyici);
+        let ayni = |cesit: &Cesit, maskeliler: &str| {
+            (cesit.seviye, cesit.maskelendi, cesit.istisna) == (seviye, maskelendi, istisna_no)
+                && maskeliler[cesit.maskeli.clone()] == *maskeli
+        };
+
+        let Isci {
+            maskeleyici,
+            metinler,
+            sozluk,
+            ..
+        } = &mut *self.isci;
+        let mut hatirlanan = None;
+        let mut istisna_metni = None;
+        if let Some(istisna) = istisna
+            && let Some(satir) = istisna.soylenmeyen_satir(mesaj, maskeleyici.safe)
+        {
+            let yer = metinler.hatirla(&satir, maskeleyici);
+            if let Some(no) = yer.cesit
+                && ayni(&self.cesitler[no as usize], &self.maskeliler)
             {
                 return no;
             }
+            hatirlanan = Some(&mut yer.cesit);
+            istisna_metni = gosterilecek_metin(&yer.maskeli, maskeli, maskeleyici.safe);
         }
-        let no = kucuk(self.cesitler.len());
-        let bas = self.maskeliler.len();
-        self.maskeliler.push_str(maskeli);
-        self.cesitler.push(Cesit {
-            seviye,
-            maskeli: bas..self.maskeliler.len(),
-            maskelendi,
-            istisna: istisna.map(|istisna| Box::new(istisna.taslak())),
+
+        // Kayıtların çoğunda metin yoktur: boş metinleri özetlemek ve karşılaştırmak ölçülür bir
+        // süreydi
+        if let Some(metin) = &istisna_metni {
+            metin.hash(&mut ozetleyici);
+        }
+        let ozet = ozetleyici.finish();
+        let bulunan = sozluk.get(&ozet).copied().filter(|&no| {
+            let cesit = &self.cesitler[no as usize];
+            ayni(cesit, &self.maskeliler)
+                && match &istisna_metni {
+                    None => cesit.istisna_metni.is_empty(),
+                    Some(metin) => self.maskeliler[cesit.istisna_metni.clone()] == **metin,
+                }
         });
-        self.isci.sozluk.insert(ozet, no);
+        let no = bulunan.unwrap_or_else(|| {
+            let no = kucuk(self.cesitler.len());
+            let bas = self.maskeliler.len();
+            self.maskeliler.push_str(maskeli);
+            let son = self.maskeliler.len();
+            self.maskeliler
+                .push_str(istisna_metni.as_deref().unwrap_or_default());
+            self.cesitler.push(Cesit {
+                seviye,
+                maskeli: bas..son,
+                istisna_metni: son..self.maskeliler.len(),
+                maskelendi,
+                istisna: istisna_no,
+            });
+            sozluk.insert(ozet, no);
+            no
+        });
+        if let Some(hatirlanan) = hatirlanan {
+            *hatirlanan = Some(no);
+        }
+        no
+    }
+
+    /// İstisnanın parçadaki sırası. Çeşitler gibi, iki istisna aynı olabilir (özetleri çakıştıysa).
+    fn istisna_no(&mut self, istisna: &Istisna<'_>) -> u32 {
+        let mut ozetleyici = HizliOzet::default();
+        istisna.hash(&mut ozetleyici);
+        let ozet = ozetleyici.finish();
+        if let Some(&no) = self.isci.istisna_sirasi.get(&ozet)
+            && self.istisnalar[no as usize].ayni(istisna)
+        {
+            return no;
+        }
+        let no = kucuk(self.istisnalar.len());
+        self.istisnalar.push(istisna.taslak());
+        self.isci.istisna_sirasi.insert(ozet, no);
         no
     }
 }
@@ -751,7 +889,7 @@ fn kucuk(sayi: usize) -> u32 {
 
 /// Çeşitlerin özeti: sekiz baytı bir çarpmayla karıştırır (FxHash'inki gibi). Çakışma yalnızca bir
 /// çeşidi iki kez yazdırır; standart kütüphanenin saldırıya dayanıklı özeti burada gerekmez.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct HizliOzet(u64);
 
 impl Hasher for HizliOzet {
@@ -791,7 +929,7 @@ mod testler {
     /// Deponun rapora giren her şeyi.
     fn icerik(depo: &Depo, sonuc: OkumaSonucu) -> String {
         format!(
-            "{sonuc:?}\n{:#?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+            "{sonuc:?}\n{:#?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
             depo.alt_gruplar(),
             depo.kumeler(),
             depo.kayitlar().collect::<Vec<_>>(),
@@ -803,6 +941,9 @@ mod testler {
             (depo.zaman_araligi(), depo.okunan_en_yeni(), depo.aralik()),
             (depo.saat_dilimi(), depo.dilim_sayilari()),
             (depo.eksikler(), depo.taniklar()),
+            (depo.alt_gruplar().iter())
+                .map(|alt| depo.istisna_metni(alt))
+                .collect::<Vec<_>>(),
         )
     }
 
@@ -861,12 +1002,15 @@ mod testler {
         "[2026-10-24T10:$S+00:00] production.DEBUG: Önbellek $K",
         "[2026-10-24 10:$S] production.ERROR: Undefined index $N {\"exception\":\"[object] (ErrorException(code: 0): Undefined index at /var/www/magaza/app/Sepet.php:$N)\n[stacktrace]\n#0 /var/www/magaza/app/Http/Odeme.php($N): App\\\\Sepet->toplam()\n#1 /var/www/magaza/vendor/laravel/framework/src/Kernel.php(12): handle()\n#2 {main}\n\"} ",
         "[2026-10-24 10:$S] production.ERROR: RuntimeException: bitti $N in /srv/app/Is.php:$N\nStack trace:\n#0 {main}",
+        "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $K reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} ",
+        "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $N reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} ",
         "devam satırı $K",
         "",
     ];
     const JSON: &[&str] = &[
         r#"{"message":"Kullanıcı $N giriş yaptı","context":{},"level":200,"level_name":"INFO","channel":"local","datetime":"2026-10-24T10:$S.000000+03:00","extra":{}}"#,
         r#"{"message":"Ödeme $K reddedildi","context":{"exception":{"class":"PDOException","message":"x","code":0,"file":"/var/www/app/Db.php:$N"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
+        r#"{"message":"Ödeme alınamadı","context":{"exception":{"class":"PDOException","message":"bağlantı $K koptu","code":0,"file":"/var/www/app/Db.php:9"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
         r#"{"message":"yarım kalan $K","context":{},"level":400,"level_name":"ERR"#,
         r#"{"message":"bir{"message":"Yapışık $N","context":{},"level":300,"level_name":"WARNING","channel":"local","datetime":"2026-10-24T10:$S+03:00","extra":{}}"#,
     ];
@@ -895,6 +1039,69 @@ mod testler {
             ] {
                 ayni_mi(&log(sablonlar, 300, tohum), &varsayilan, ad);
             }
+        }
+    }
+
+    /// Hatırlanan bir metin sonucu değiştirmez: mesajı, istisnası ya da parçası başka olsa da, hafızada
+    /// yerine başkası yazılmış olsa da.
+    #[test]
+    fn hatirlanan_istisna_metni_kaydina_gore() {
+        let mut metin = String::new();
+        for no in 0..3_000 {
+            // Metin ikinci mesajda geçer: orada gösterilmez. Sınırdan uzun olan hatırlanmaz
+            let mesaj = ["Olmadı", "Olmadı: Kart yok", "Başka"][no % 3];
+            let uzun = "uzun ".repeat(150);
+            // Hafızadaki yerlerden çok, yinelenen metin
+            let baska = format!("Neden-{}", no * 7 % (HAFIZA_YERI + 44));
+            let neden = ["Kart yok", "Banka yok", "Kart 17 yok", &uzun, &baska][no / 3 % 5];
+            let sinif = ["Bir", "Iki"][no / 15 % 2];
+            metin += &format!(
+                "[2026-10-24 10:{:02}:{:02}] a.ERROR: {mesaj} {{\"exception\":\"[object] ({sinif}(code: 0): {neden} at /srv/app/A.php:7)\\n[stacktrace]\\n#0 {{main}}\\n\"}} \n",
+                no / 60,
+                no % 60
+            );
+        }
+        for guvenli in [false, true] {
+            let ayarlar = DepoAyarlari {
+                guvenli,
+                ..DepoAyarlari::default()
+            };
+            ayni_mi(metin.as_bytes(), &ayarlar, "hatırlanan metin");
+        }
+    }
+
+    /// Aynı istisna bir parçada çok mesajla, metinle ve her seviyeyle gelir; yeri bir kez aranır. Ama
+    /// bellek dolarken bir seviyeye sığmayan ötekine sığar: burada istisnalar bilinir, yeni bir sürümün
+    /// klasörü (kök) ise yalnızca önemli bir kayıttan öğrenilir. vendor'ı olmayan izler onu gösterir.
+    #[test]
+    fn istisnanin_yeri_her_seviyede_kendi_payiyla() {
+        let mut r = Rastgele(17);
+        for tur in 0..25 {
+            let mut metin = String::new();
+            for no in 0..300 {
+                let zaman = format!("2026-10-24 10:{:02}:{:02}", no / 60, no % 60);
+                // Belleği önemsiz kayıtlar doldurur
+                if r.altinda(3) == 0 {
+                    let kelime = "ab".repeat(no);
+                    metin += &format!("[{zaman}] a.DEBUG: {kelime}\n");
+                    continue;
+                }
+                let seviye = ["DEBUG", "CRITICAL"][r.altinda(2)];
+                let neden = ["bir", "iki", "üç"][r.altinda(3)];
+                let surum = no / 12;
+                let vendor = match r.altinda(4) {
+                    0 => String::new(),
+                    _ => format!("#0 /srv/{surum}/vendor/a/K.php(12): App\\\\Is->calis()\n"),
+                };
+                metin += &format!(
+                    "[{zaman}] a.{seviye}: Olmadı {{\"exception\":\"[object] (Hata(code: 0): {neden} at /srv/{surum}/app/A.php:7)\n[stacktrace]\n{vendor}#1 {{main}}\n\"}} \n"
+                );
+            }
+            let ayarlar = DepoAyarlari {
+                bellek_siniri: Some(10_000 + tur * 1_500),
+                ..DepoAyarlari::default()
+            };
+            ayni_mi(metin.as_bytes(), &ayarlar, &format!("sınır {tur}"));
         }
     }
 
