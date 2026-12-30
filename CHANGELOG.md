@@ -153,6 +153,10 @@ grows with the number of records.
 
 ### Fixed
 
+- The same error has one row, and is not new to `--memory`, after a deployment to a new `releases/<number>/`
+  folder when the log shows no `vendor` path.
+- An exception that follows another object in the context (`"user":"[object] (App\\User: ...)"`) is found.
+- `public/frankenphp-worker.php` (Octane) and `bin/console` (Symfony) are not shown as the place of an error.
 - `--since 15:00` in a log whose last record is at 00:10 matches no record, since a time alone means the log's last
   day. A note on standard error now says so and how to ask for the day before.
 - One record dated in the future no longer moves the window of `--last` and `--since 15:00` to itself: a record more

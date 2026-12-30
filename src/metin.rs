@@ -27,6 +27,25 @@ pub fn konumu(metin: &str, aranan: &str) -> Option<usize> {
     }
 }
 
+/// Yolda bir dağıtımın klasörü varsa onun sonuna kadarki kısım, ayraçla:
+/// `/srv/magaza/releases/20261024090000/app/x.php` → `/srv/magaza/releases/20261024090000/`.
+///
+/// Sıfır kesintili dağıtım araçları (Capistrano, Deployer, Envoyer) kodu her seferinde yeni bir klasöre
+/// koyar; adı bir zaman ya da sıra numarasıdır. `releases/v2/` ya da bir şablon klasörünün içindeki
+/// `releases/2026/` uygulamanın kendi klasörüdür.
+pub fn dagitim_koku(yol: &str) -> Option<&str> {
+    ["/releases/", "\\releases\\"].iter().find_map(|klasor| {
+        let konum = konumu(yol, klasor)?;
+        let ad = konum + klasor.len();
+        let son = ad + yol[ad..].find(['/', '\\'])?;
+        let sayi = son > ad && yol[ad..son].bytes().all(|bayt| bayt.is_ascii_digit());
+        let sablonda = yol[..konum]
+            .split(['/', '\\'])
+            .any(|parca| parca == "views");
+        (sayi && !sablonda).then(|| &yol[..=son])
+    })
+}
+
 /// `metin.rfind(aranan)` ile aynı. `aranan` boş olamaz ve bir ASCII karakteriyle başlar.
 pub fn son_konumu(metin: &str, aranan: &str) -> Option<usize> {
     let (baytlar, aranan) = (metin.as_bytes(), aranan.as_bytes());

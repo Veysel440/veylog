@@ -80,7 +80,7 @@
 //!   (`releases/20261024090000/`), `storage` ise bütün dağıtımların paylaştığı bir klasöre
 //!   bağlantıdır ve derlenmiş şablonun yolu bağlantı çözülerek yazılır. Kaydın kendi
 //!   yollarında ikisi de yoksa (yığın izi olmayan ölümcül hatalar, yığın izi kapalı JSON
-//!   kayıtları) logun başka kayıtlarında bulunan kökler denenir. Kayıtlar akış halinde
+//!   kayıtları) logun başka kayıtlarında bulunan kökler, sonra dağıtımın klasörü denenir. Kayıtlar akış halinde
 //!   okunduğu için böyle bir kaydın istisnası bir taslak olarak saklanır (`IstisnaTaslagi`);
 //!   parmak izi, logun bütün kökleri bilinince çıkarılır.
 //!
@@ -111,13 +111,20 @@ use crate::json_okuyucu::{Deger, metni_coz};
 use crate::kayit::{Kayit, MESAJ_SINIRI, bayt_siniri};
 use crate::lang;
 use crate::mask::{Masker, safe};
-use crate::metin::{bol, konumu, sagdan_konumlar, son_konumu};
+use crate::metin::{bol, dagitim_koku, konumu, sagdan_konumlar, son_konumu};
 use crate::yigin_izi::YabanciIstisna;
 
 /// Her isteğin ya da komutun geçtiği giriş dosyaları. Yığın izinin en dibinde hep bunlar
 /// bulunur; hatanın nerede oluştuğu hakkında bilgi vermezler. `server.php` Laravel 8 ve
-/// öncesinde `php artisan serve`'ün proje kökündeki giriş dosyasıdır.
-const GIRIS_NOKTALARI: [&str; 3] = ["artisan", "public/index.php", "server.php"];
+/// öncesinde `php artisan serve`'ün proje kökündeki giriş dosyasıdır, `frankenphp-worker.php`
+/// Octane'inki, `bin/console` Symfony'ninki. Kökteki bir `index.php` uygulamanın kendisi de olabilir.
+const GIRIS_NOKTALARI: [&str; 5] = [
+    "artisan",
+    "public/index.php",
+    "server.php",
+    "public/frankenphp-worker.php",
+    "bin/console",
+];
 
 /// Yoldaki vendor klasörlerinin yerleri, soldan sağa: `/vendor/` ya da `\vendor\` içindeki
 /// `vendor`'ın başı. Yolun bu yere kadarki kısmı proje kökü adayıdır, sonundaki ayraçla:
@@ -790,9 +797,16 @@ impl<'k> Istisna<'k> {
     }
 
     /// Kaydın proje kökü: kendi yollarında bulunan ya da yoksa `kokler`den biri (logun bütün
-    /// kayıtlarında bulunan kökler).
+    /// kayıtlarında bulunan kökler). O da yoksa dağıtımın klasörü (`dagitim_koku`): proje onun
+    /// altındaki bir klasörde de olabilir, bu yüzden en son ona bakılır.
     pub fn cozulmus_kok<'b>(&'b self, kokler: &'b BTreeSet<String>) -> Option<&'b str> {
-        self.kok().or_else(|| self.bilinen_kok(kokler))
+        let dagitim = || {
+            let mut dosyalar = self.adaylar.iter().map(|aday| &*aday.konum.dosya);
+            dosyalar.find_map(dagitim_koku)
+        };
+        self.kok()
+            .or_else(|| self.bilinen_kok(kokler))
+            .or_else(dagitim)
     }
 
     /// Testlerde parmak izi. `kokler`: logun bütün kayıtlarında bulunan kökler; kaydın kendi
@@ -1263,12 +1277,20 @@ fn metni_sinirla(metin: &str, guvenli: bool) -> Cow<'_, str> {
 /// metni alır: `{"exception":"[object] (ErrorException(code: 0): Olmadı at ...` → `ErrorException`,
 /// `0`, `Olmadı at ...`
 fn sinif_bul(satir: &str) -> Option<(Cow<'_, str>, &str, &str)> {
-    // İstisnası olmayan her kaydın her satırına bakılır
-    let (_, sonrasi) = bol(satir, "[object] (")?;
-    let (sinif, kalan) = bol(sonrasi, "(code: ")?;
-    let (kod, kalan) = kalan.split_once(')').unwrap_or_default();
-    let metin = kalan.strip_prefix(':').unwrap_or("");
-    Some((sinif_adi(sinif)?, kod, metin))
+    let mut aranan = satir;
+    loop {
+        // İstisnası olmayan her kaydın her satırına bakılır
+        let (_, sonrasi) = bol(aranan, "[object] (")?;
+        let (onu, kalan) = bol(sonrasi, "(code: ")?;
+        // İstisnadan önce başka nesneler yazılmış olabilir: `[object] (App\\User: {...})`
+        let ham = onu.rsplit_once("[object] (").map_or(onu, |(_, ham)| ham);
+        let Some(sinif) = sinif_adi(ham) else {
+            aranan = kalan;
+            continue;
+        };
+        let (kod, kalan) = kalan.split_once(')').unwrap_or_default();
+        return Some((sinif, kod, kalan.strip_prefix(':').unwrap_or("")));
+    }
 }
 
 /// Kod bir HTTP hatasının durumuysa (400–599) o: `404`. SQLSTATE (`23000`, `42S02`), MySQL'in
@@ -2499,6 +2521,64 @@ mod testler {
             izler(&kayitlar("/var/www/magaza/", "/var/www/magaza/storage/")),
             beklenen
         );
+    }
+
+    /// Vendor'ı görünmeyen kayıtlarda kök, dağıtımın klasörüdür: aynı hata her dağıtımda aynı yerdedir.
+    #[test]
+    fn dagitimin_klasoru_koktur() {
+        let kayit = |yol: &str| {
+            format!(
+                r#"[2026-10-24 10:00:00] a.ERROR: Durdu {{"exception":"[object] (RuntimeException(code: 0): Durdu at {yol}:5)"}}"#
+            )
+        };
+        let yeri = |yol: &str| iz(&kayit(yol)).map(|iz| iz.to_string());
+        let beklenen = Some("app/Odeme.php:5 (RuntimeException)".to_owned());
+        for kok in [
+            "/srv/releases/20261024090000/",
+            "/srv/releases/41/",
+            r"D:\\site\\releases\\41\\",
+        ] {
+            assert_eq!(yeri(&format!("{kok}app/Odeme.php")), beklenen, "{kok}");
+        }
+        // Logun başka bir kaydında bulunan kök daha kesindir
+        let vendorlu = r#"[2026-10-24 10:00:00] a.ERROR: x {"exception":"[object] (LogicException(code: 0): x at /srv/releases/41/web/vendor/a/b.php:1)"}"#;
+        let ikisi = [vendorlu, &kayit("/srv/releases/41/web/app/Odeme.php")].join("\n");
+        assert_eq!(
+            izler(&ikisi)[1].as_ref().map(ParmakIzi::to_string),
+            beklenen
+        );
+    }
+
+    #[test]
+    fn giris_dosyalari_yer_degildir() {
+        for giris in ["public/frankenphp-worker.php", "bin/console", "artisan"] {
+            let kayit = format!(
+                r#"[2026-10-24 10:00:00] a.ERROR: x {{"exception":"[object] (LogicException(code: 0): x at /srv/site/vendor/a/b.php:1)
+[stacktrace]
+#0 /srv/site/{giris}(20): handle()
+#1 {{main}}
+"}}"#
+            );
+            assert_eq!(ozet(&iz(&kayit)), Some(("LogicException", None)), "{giris}");
+        }
+    }
+
+    /// Monolog'un eski sürümleri bağlamdaki bütün nesneleri `[object] (` ile yazar.
+    #[test]
+    fn baglamda_once_yazilan_nesne_istisnayi_gizlemez() {
+        for once in [
+            r#"[object] (App\\User: {\"id\":5})"#,
+            "[object] (Closure: {})",
+            "[object] (yarim",
+        ] {
+            let satir = format!(
+                r#"{{"user":"{once}","exception":"[object] (RuntimeException(code: 7): Durdu at /a.php:5)"}}"#
+            );
+            let (sinif, kod, metin) = sinif_bul(&satir).unwrap();
+            assert_eq!((&*sinif, kod), ("RuntimeException", "7"), "{once}");
+            assert!(metin.starts_with(" Durdu at"), "{metin}");
+        }
+        assert!(sinif_bul(&"[object] (a b(code: ".repeat(1000)).is_none());
     }
 
     #[test]
