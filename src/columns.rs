@@ -1278,14 +1278,7 @@ mod proofs {
         assert_eq!(records.pos, chunk.bytes.len());
     }
 
-    #[kani::proof]
-    #[kani::unwind(11)]
-    fn record_in_the_same_second() {
-        let time = kani::any();
-        check_record(time, time, kani::any());
-    }
-
-    /// Every time after every other one. The subgroup is not any number, or the solver does not
+    /// Every time after every other one, the same second included. With any subgroup the proof did not
     /// finish: this one takes a byte, the next one all five.
     #[kani::proof]
     #[kani::unwind(11)]

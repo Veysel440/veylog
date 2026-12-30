@@ -35,4 +35,4 @@ jobs:
       # yalnızca kendisi kalır
       - run: |
           ulimit -v 14000000
-          cargo kani -Z unstable-options --harness-timeout 10m --output-format terse
+          cargo kani -Z unstable-options --harness-timeout 15m --output-format terse

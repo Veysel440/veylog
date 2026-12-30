@@ -9,7 +9,7 @@ kapsar; Kani'nin ve çözücüsünün doğru çalıştığını varsayar. Sını
 
 ## Neler doğrulandı?
 
-19 kanıt, Kani 0.69.0. Hiçbiri programda bir hata bulmadı.
+18 kanıt, Kani 0.69.0. Hiçbiri programda bir hata bulmadı.
 
 | Kural | Sınır |
 |---|---|
@@ -18,7 +18,7 @@ kapsar; Kani'nin ve çözücüsünün doğru çalıştığını varsayar. Sını
 | `add_later`, tek kayıtlık özetle `merge`in aynısıdır | Yeni kaydın numarası öncekilerden büyük, en erken zaman en geçten büyük değil: program da böyle çağırır |
 | Zigzag gidiş dönüşü, iki yönde | Yok: bütün 64 bitlik sayılar |
 | LEB128 gidiş dönüşü; bayt sayısı gerekenin en azı (1–10) | Yok: bütün 64 bitlik sayılar |
-| Bir kaydın yazılıp okunması; en çok 15 bayt | Aynı saniyede: her alt grup, her zaman. Zaman değişince: her iki zaman, ama yalnızca 3 ve `u32::MAX` numaralı alt gruplar (en kısa ve en uzun yazılış) |
+| Bir kaydın yazılıp okunması; en çok 15 bayt | Her iki zaman (aynı saniye de), ama yalnızca 3 ve `u32::MAX` numaralı alt gruplar: en kısa ve en uzun yazılış |
 | `burst_slice`, logu en çok 96 tam dilime bölen en kısa 900 · 2ᵏ | ± 10.000 yıl |
 | `Borders::of` iki zamanda ancak bütün parçalar eşitse eşit | Zamanlar 1970'in başından 1,5 gün öncesiyle sonrası arasında. Dilimler sabit: ani artış 5 ve 7 dakika, karşılaştırma 15 dakika. Karşılaştırma noktası: günün her saati ya da tek bir an |
 | **`src/butce.rs`** | |
@@ -38,8 +38,10 @@ harcar; o zaman sınırı yalnızca o tek harcama kadar aşabilir (`src/butce.rs
 
 - **`Borders::of`, uzak zamanlar.** 1901–2038 arası denendi, çözücü beş dakikada bitiremedi: 64 bitlik bölme
   ona ağır gelir. Öteki zamanları `the_sum_changes_at_every_border` testi rastgele dener.
-- **Bir kayıt, her zaman ve her alt grup birlikte.** Çözücü ilk denemede sonuç vermeden durdu (büyük
-  olasılıkla 14 GB bellek sınırı), sadeleştirilince dört dakikada bitmedi; kanıt yukarıdaki parçalara bölündü.
+- **Bir kaydın yazılıp okunması, her alt grup numarasıyla.** Üç denemenin ikisinde Kani hiçbir kuralı bozuk
+  bulmadan ama sonuç da vermeden durdu (nedeni günlükte yazmıyor; bellek sınırı olabilir), biri dört dakikada
+  bitmedi. Numaranın yazıldığı LEB128'in kendisi bütün sayılar için doğrulandı; `records_read_back_as_added`
+  testi binlerce başka numarayı dener.
 - **`karsilastirilabilen`, gerçek boylar** (`cift` 40 milyara kadar). Karekök ve çarpma yüzünden denenmedi: küçük
   sınırla bile iki dakika sürüyor. Testi 40 milyarı da dener.
 - **Bütün sütunlar ve `yer_dagit`.** Uzunluğu değişen listeler ve sıralama Kani için ağırdır; bunları
