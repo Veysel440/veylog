@@ -1466,7 +1466,8 @@ aynı yerde sınıra ulaşır, rapor aynı çıkar.
 
 Sınırdan sonra hiçbir kayıt atılmaz, yalnızca daha az şey saklanır:
 
-1. **Daha önce görülmüş bir mesaj** eskisi gibi sayılır.
+1. **Daha önce görülmüş bir mesaj** eskisi gibi sayılır. Daha önemli bir seviyeyle gelip kendi kalıbını
+   açması gerekiyorsa 3. madde geçerlidir.
 2. **Bilinen bir kalıba uyan yeni bir mesaj** o kalıpta sayılır, kendisi saklanmaz: değerleri
    listelenmez. Tek bir kalıbın milyonlarca hali böylece yer kaplamaz.
 3. **Hiçbir kalıba uymayan bir mesaj ya da yeni bir istisna** sınırın sekizde biri kadar (64 MB) bir
@@ -1522,10 +1523,11 @@ Sınırı aşan sentetik loglarda ölçülen en yüksek bellek (Windows, tek çe
 | Her kelimesi yeni | 1 000 000 | 77 MB | 841 MB | 610 MB |
 | Her kayıtta başka bir istisna sınıfı | 700 000 | 83 MB | 1 026 MB | 529 MB |
 
-Hesap yaklaşıktır: gerçek bellek yedekle birlikte bu log türlerinde en çok 612 MB oldu. En yükseği,
-her kaydı başka bir istisna olan ve kalıbı neredeyse bütünüyle jokerden oluşan bir logda ölçüldü:
-200 000 kayıtta 675 MB (Linux, `--format json --all`). O logda her istisna kendi satırını açar, satır
-da her joker için bir değer listesi tutar.
+Hesap hiçbir logda sınırı, yedeği ve tek bir kaydın payını (birlikte 576 MB ve o kayıt) aşmaz. Gerçek bellek
+ise hesaptan büyüktür: bu log türlerinde en çok 612 MB oldu. Her kaydı başka bir istisna olan ve kalıbı neredeyse
+bütünüyle jokerden oluşan 200 000 kayıtlık bir logda 675 MB (Linux, `--format json --all`): her istisna kendi
+satırını açar, satır da her joker için bir değer listesi tutar. Birkaç çekirdekle okurken bulutta ölçülen en
+yükseği, çok satırlı kayıtlardan bir selde 714 MB'tır.
 Kayıt sütunları sınıra dahil değildir: atılsalardı sayılar yanlış olurdu. Onların sınırı ayrıdır
 (yukarıda, "Özetlenen kayıtlar"): yaklaşık 100 MB.
 
