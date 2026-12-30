@@ -689,6 +689,12 @@ fn in_placeholder(text: &str, range: Range<usize>) -> bool {
     is_placeholder && range != (start..end + 1) && range.end <= end + 1
 }
 
+/// A message is read up to this many bytes (`kayit`)...
+pub const MESSAGE_LIMIT: usize = 64 << 10;
+
+/// ...and a damaged JSON line, which is its own message, up to this many.
+pub const DAMAGED_LIMIT: usize = 1 << 10;
+
 /// How the messages of a report are masked: the built-in rules, what the settings detect and
 /// the user's own rules.
 #[derive(Debug, Clone, Default)]
@@ -702,11 +708,11 @@ pub struct Masker {
 
 impl Masker {
     pub fn mask<'t>(&self, message: &'t str) -> Cow<'t, str> {
-        let masked = mask_all(message, self.detect, &self.custom);
         if self.safe {
+            let masked = mask_all(whole_words(message), self.detect, &self.custom);
             return Cow::Owned(safe::redact(&masked, |name| self.has_custom(name)));
         }
-        masked
+        mask_all(message, self.detect, &self.custom)
     }
 
     /// Has the user a rule with this name?
@@ -733,6 +739,19 @@ impl Masker {
             }
         }
         result
+    }
+}
+
+/// The message without its last word if that may be only the beginning of one: a message that was
+/// cut has as many bytes as the limit, or up to three fewer, so that no character is cut in two.
+fn whole_words(message: &str) -> &str {
+    let cut_at = |limit: usize| (limit - 3..=limit).contains(&message.len());
+    if !cut_at(MESSAGE_LIMIT) && !cut_at(DAMAGED_LIMIT) {
+        return message;
+    }
+    match message.rfind(char::is_whitespace) {
+        Some(end) => &message[..end],
+        None => safe::HIDDEN,
     }
 }
 
@@ -1490,6 +1509,30 @@ mod tests {
             }
         }
         found
+    }
+
+    #[test]
+    fn a_word_cut_in_two_is_not_in_a_safe_report() {
+        let masker = Masker {
+            safe: true,
+            ..Masker::default()
+        };
+        // `userhunter2`, of which the limit has left `user`
+        let cut = |length: usize| {
+            let text = "order ".repeat(length / 6) + &" ".repeat(length % 6);
+            format!("{} user", &text[..length - 5])
+        };
+        for limit in [DAMAGED_LIMIT, MESSAGE_LIMIT] {
+            for length in limit - 3..=limit {
+                let message = cut(length);
+                assert_eq!(message.len(), length);
+                let masked = masker.mask(&message);
+                assert!(masked.starts_with("order order "));
+                assert!(!masked.contains("user"), "{length}");
+            }
+            assert!(masker.mask(&cut(limit - 4)).ends_with(" user"));
+            assert_eq!(masker.mask(&"user.".repeat(limit)[..limit]), "<*>");
+        }
     }
 
     #[test]

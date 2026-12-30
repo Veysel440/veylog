@@ -494,7 +494,7 @@ okunur ve şunlar aranır:
   string` ve `Bearer token missing` birer cümledir. `şifre: kiraz` bu yüzden kalır.
 - Bilinen bir önekle başlayan anahtarlar (`sk_live_`, `ghp_`, `AKIA`…), harfi ve rakamı karışık uzun
   metinler, en az 32 onaltılık rakam.
-- Yalnızca örneklerde: IBAN ve kart numarası. Kalıpta rakamları zaten maskelenir.
+- Boşluksuz yazılmış IBAN. Kart numarası ise yalnızca örneklerde: kalıpta rakamları zaten maskelenir.
 
 Örnek mesaj ve değerler de bu taramadan geçer. Biçime bakan her tarama gibi eksik kalabilir:
 sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
@@ -511,13 +511,18 @@ dosyaların yerine numara yazılır (`<CLASS-1>`, `<FILE-1>`).
 Payment failed for Ayşe Yılmaz, card visa-4242   →  Payment failed for <*> card <*>
 ```
 
+Önad olarak da kullanılan kelimeler listede yoktur (`Metin`, `Çağrı`, `Mark`). Soyadları için bu yetmez,
+çünkü hemen her kelime birinin soyadıdır (`Yavaş`, `Kaynak`, `Field`). Bu yüzden büyük harfle başlayan bir
+kelime, büyük harfle başlayan gizli bir kelimenin hemen ardındaysa (`Mehmet Yavaş`, `Sally Field`) ya da bir
+virgülle önündeyse (`Field, Sally`) listede olsa da gizlenir. `Yavaş sorgu` olduğu gibi kalır.
+
 Bunun üç sonucu ispatlanır (ispatlar `src/safe.rs`'in başında, İngilizce):
 
 1. **Sözlük:** raporda logdan gelen her parça listedeki bir kelime, bir yer tutucu ya da
    noktalamadır.
 2. **Rapora kadar geçerlidir:** Drain metni yalnızca boşluktan ve noktalamadan böler; kalıp, değer ve
    örnekte de listede olmayan bir parça oluşamaz.
-3. **Bağımsızlık:** zamanları, seviyeleri, satır sayıları, bilinen kelimeleri ve hangi kayıtların
+3. **Bağımsızlık:** zamanları, seviyeleri, satır sayıları, gizlenmeyen kelimeleri ve hangi kayıtların
    aynı sınıf ile yeri paylaştığı aynı olan iki log bayt bayt aynı raporu verir. Rapora bakan biri
    gizlenen metnin ne olduğunu bu yüzden hesapla da bulamaz.
 
@@ -525,9 +530,12 @@ Bunun üç sonucu ispatlanır (ispatlar `src/safe.rs`'in başında, İngilizce):
 raporları sekiz biçimde karşılaştırılır.
 
 **Güvenceye almadıkları:** yalnızca listedeki kelimelerden oluşan bir parola (`user-test-error`),
-önünde `password=` gibi bir ad yoksa kalır. Zamanlar, seviyeler, adetler ve kaç farklı değer olduğu
-rapordadır. Logun dosya adı (klasörü değil) ve `--maskele` ile verilen adlar da yazılır; onları siz
-seçersiniz. İspat programın bu kuralı içindir; testler onu denetler ama her girdiyi deneyemez.
+önünde `password=` gibi bir ad yoksa kalır. Listedeki bir kelimeyle aynı olan bir soyadı da, yanında
+büyük harfle yazılmış gizli bir ad yoksa kalır (`Sayın Yavaş`, `mehmet yavaş`). Zamanlar, seviyeler,
+adetler ve kaç farklı değer olduğu rapordadır. Bir mesajın ilk 64 KB'ı okunur: daha uzun bir mesajda kaç
+kelimenin sığdığı gizlenen metnin uzunluğuna da bağlıdır. Logun dosya adı (klasörü değil) ve `--maskele`
+ile verilen adlar da yazılır; onları siz seçersiniz. İspat programın bu kuralı içindir; testler onu denetler
+ama her girdiyi deneyemez.
 
 ### Kendi kurallarınız
 
