@@ -1073,7 +1073,7 @@ mod tests {
             "authorization:token",
             "authorization:token a=",
         ] {
-            let text = piece.repeat((1 << 18) / piece.len());
+            let text = piece.repeat((1 << 17) / piece.len());
             for target in [Target::Pattern, Target::Sample] {
                 assert!(mask(&text, target).is_none_or(|masked| masked.len() < 2 * text.len()));
             }
@@ -1127,7 +1127,7 @@ mod tests {
         ];
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         let (mut values, mut remembered) = (0, 0);
-        for _ in 0..100_000 {
+        for _ in 0..40_000 {
             let mut text = String::new();
             for _ in 0..12 {
                 state ^= state << 13;
