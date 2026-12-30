@@ -428,7 +428,11 @@ fn cerceve_yeri(cerceve: &str) -> Option<YabanciYer<'_>> {
 }
 
 /// `com.magaza.Odeme$Ic.lambda$al$3`, `Odeme.java` → `com/magaza/Odeme.java`,
-/// `com.magaza.Odeme$Ic::lambda$al`
+/// `com.magaza.Odeme$Ic.lambda$al`
+///
+/// Sınıf metottan nokta ile ayrılır: kimliğe o da girer (`parmak_izi::metot_kimligi`). Bir dosyada birden çok
+/// sınıf olabilir (`Odeme$1.run`, `Odeme$2.run`) ve PHP'deki trait'lerin tersine, yazılan sınıf metodun
+/// tanımlandığı sınıftır.
 fn java_yeri<'a>(ad: &'a str, dosya: &'a str, satir: u32) -> Option<YabanciYer<'a>> {
     let (sinif, metot) = ad.rsplit_once('.')?;
     // Derleyicinin ürettiği vekil sınıfın satırları gerçek bir yer değildir
@@ -447,12 +451,12 @@ fn java_yeri<'a>(ad: &'a str, dosya: &'a str, satir: u32) -> Option<YabanciYer<'
     Some(YabanciYer {
         dosya,
         satir: Some(satir),
-        metot: Some(Cow::Owned([sinif, "::", metot].concat())),
+        metot: Some(Cow::Owned([sinif, ".", metot].concat())),
     })
 }
 
 /// `Magaza.Odeme.<AlAsync>d__5.MoveNext`, ` in /src/Odeme.cs:line 42` → `/src/Odeme.cs`, 42,
-/// `Magaza.Odeme::AlAsync`. Hata ayıklama dosyası yoksa kaynağın yolu da yazmaz: o zaman sınıfın adı.
+/// `Magaza.Odeme.AlAsync`. Hata ayıklama dosyası yoksa kaynağın yolu da yazmaz: o zaman sınıfın adı.
 fn dotnet_yeri<'a>(ad: &'a str, kalan: &'a str) -> Option<YabanciYer<'a>> {
     // `Al[T]`: tür parametreleri
     let ad = ad.split('[').next()?;
@@ -478,7 +482,7 @@ fn dotnet_yeri<'a>(ad: &'a str, kalan: &'a str) -> Option<YabanciYer<'a>> {
     Some(YabanciYer {
         dosya: Cow::Borrowed(kaynak.map_or(sinif, |(dosya, _)| dosya)),
         satir: kaynak.map(|(_, satir)| satir),
-        metot: Some(Cow::Owned([sinif, "::", metot].concat())),
+        metot: Some(Cow::Owned([sinif, ".", metot].concat())),
     })
 }
 
@@ -527,7 +531,7 @@ java.lang.IllegalStateException: baglanti: koptu
 \tat com.magaza.Uygulama.main(Uygulama.java:10)
 Caused by: java.net.ConnectException: refused
 \tat com.magaza.Baska.x(Baska.java:1)",
-                "java.lang.IllegalStateException | com/magaza/odeme/Odeme.java:42 | com.magaza.odeme.Odeme$Ic::lambda$al",
+                "java.lang.IllegalStateException | com/magaza/odeme/Odeme.java:42 | com.magaza.odeme.Odeme$Ic.lambda$al",
             ),
             // Mesajı çok satırlı; vekil sınıf ve satırı bilinmeyen yer atlanır
             (
@@ -538,12 +542,12 @@ ikinci: java.io.X
 \tat com.magaza.Odeme$$SpringCGLIB$$0.al(Odeme.java:1)
 \tat com.magaza.Odeme.x(Unknown Source)
 \tat app//com.magaza.OdemeKt.al(Odeme.kt:4)",
-                "com.magaza.OdemeHatasi | com/magaza/Odeme.kt:4 | com.magaza.OdemeKt::al",
+                "com.magaza.OdemeHatasi | com/magaza/Odeme.kt:4 | com.magaza.OdemeKt.al",
             ),
             // Sınıf mesajda
             (
                 "c.m.Odeme: java.lang.NullPointerException: x\n\tat Ana.main(Ana.java:3)",
-                "java.lang.NullPointerException | Ana.java:3 | Ana::main",
+                "java.lang.NullPointerException | Ana.java:3 | Ana.main",
             ),
             // Yalnızca kütüphane kodu; yığın izi yazılmamış
             (
@@ -627,22 +631,22 @@ System.InvalidOperationException: baglanti koptu
    at Magaza.Odeme.<AlAsync>d__5.MoveNext() in C:\\src\\Odeme.cs:line 42
 --- End of stack trace from previous location ---
    at Magaza.Ana.Main(String[] args) in C:\\src\\Ana.cs:line 3",
-                r"System.InvalidOperationException | C:\src\Odeme.cs:42 | Magaza.Odeme::AlAsync",
+                r"System.InvalidOperationException | C:\src\Odeme.cs:42 | Magaza.Odeme.AlAsync",
             ),
             (
                 "a
 Npgsql.PostgresException (0x80004005): 42P01: yok
    at Npgsql.X.Y()
    at Magaza.Odeme.Al[T](Int32 id, List`1 b)",
-                "Npgsql.PostgresException | Magaza.Odeme | Magaza.Odeme::Al",
+                "Npgsql.PostgresException | Magaza.Odeme | Magaza.Odeme.Al",
             ),
             (
                 "a\nSystem.X: a\n   at Magaza.Odeme.<>c__DisplayClass3_0.<Al>b__0() in /a.cs:line 1",
-                "System.X | /a.cs:1 | Magaza.Odeme::Al",
+                "System.X | /a.cs:1 | Magaza.Odeme.Al",
             ),
             (
                 "a\nSystem.X: a\n   at Magaza.Odeme..ctor(Int32 a) in /a.cs:line 1",
-                "System.X | /a.cs:1 | Magaza.Odeme::ctor",
+                "System.X | /a.cs:1 | Magaza.Odeme.ctor",
             ),
         ]);
     }

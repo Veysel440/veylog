@@ -168,6 +168,8 @@ grows with the number of records.
 
 ### Changed
 
+- An error in a view that was published from a package (`resources/views/vendor/...`) has that view as its place.
+  These files belong to the application; they were taken for Composer's, and errors of different views were one row.
 - Logs are read on several cores, eight at most: a log of 10 GB takes half the time on a machine with four, and
   100 GB took 6.5 minutes instead of 13.4. The lines are split, parsed and masked side by side in pieces of 1 MB;
   the patterns, the counts and the memory limit still follow the log record by record, so every report is the

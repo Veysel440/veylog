@@ -424,6 +424,8 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     `Microsoft.`). Listede olmayan bir kütüphane uygulama sanılırsa yer onunkidir, ama hep aynıdır.
   - Derleyicinin ürettiği adlar sadeleştirilir: `lambda$al$3` → `lambda$al`, `<AlAsync>d__5.MoveNext` →
     `AlAsync`, `main.al.func1` → `main.al`. Yoksa bir satır eklenince aynı hata başka görünürdü.
+  - Java ve .NET'te metodun sınıfı da yerin parçasıdır: bir dosyadaki `Odeme$1.run` ile `Odeme$2.run` iki yerdir.
+    Anonim sınıfın sırası (`$1`), dosyaya öncesine bir anonim sınıf eklenince kayar.
 - **PHP'nin hata logu** ve PHP-FPM'inki. Fatal error ve Parse error CRITICAL, Recoverable fatal error ERROR,
   Warning WARNING, Notice, Deprecated ve Strict Standards NOTICE'tir. Türü mesajda kalır. `error_log()` ile yazılan metin,
   başında bir seviye yoksa INFO'dur. Saat dilimi adla yazıldığı için (`Europe/Istanbul`) yalnızca `UTC`
