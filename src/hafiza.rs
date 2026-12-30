@@ -925,20 +925,25 @@ fn ortak_metni_var(a: &Belirtec<'_>, b: &Belirtec<'_>) -> bool {
 }
 
 /// Aynı uzunluktaki iki kalıp aynı mesajları anlatıyor olabilir mi? Her konumda aynı şeyi
-/// anlatabilirler (`ayni_konum`), konumların en az yarısında ortak bir metinleri vardır ve en az
-/// birinde aynı kelimeyi yazarlar. `istisna`: kimliği istisna da belirliyorsa yalnızca konumlara
-/// bakılır.
+/// anlatabilirler (`ayni_konum`), biri ötekini bütünüyle kapsar, konumların en az yarısında ortak
+/// bir metinleri vardır ve en az birinde aynı kelimeyi yazarlar. Kapsama olmadan
+/// `Kart <*> kullanıcı ayşe`, hiç görülmemiş `Kart bulunamadı kullanıcı <*>`yı bilinen yapardı.
+/// `istisna`: kimliği istisna da belirliyorsa yalnızca konumlara bakılır.
 fn ayni_kalip(a: &[Belirtec<'_>], b: &[Belirtec<'_>], istisna: bool) -> bool {
     let (mut ortak_kelime, mut ortak) = (false, 0);
+    let (mut a_genis, mut b_genis) = (true, true);
     for (a, b) in a.iter().zip(b) {
         if a == b {
             ortak_kelime |= has_word(a.metin);
         } else if !ayni_konum(a, b) {
             return false;
+        } else {
+            a_genis &= belirteci_kapsar(a, b);
+            b_genis &= belirteci_kapsar(b, a);
         }
         ortak += usize::from(ortak_metni_var(a, b));
     }
-    istisna || a == b || (ortak_kelime && 2 * ortak >= a.len())
+    istisna || a == b || ((a_genis || b_genis) && ortak_kelime && 2 * ortak >= a.len())
 }
 
 /// `genis`, aynı istisnanın `dar` kalıbının anlattığı her mesajı anlatıyor mu? Belirteç sayıları
@@ -1492,6 +1497,13 @@ mod testler {
         assert!(ayni("Giriş ad=<*> rol=<*>", "Giriş ad=ayşe rol=<*>,"));
         assert!(!ayni("Giriş ad=<*> <*>", "Giriş <*> <*>"));
         assert!(!ayni("Giriş ad=<*> rol", "Giriş <*>= <*>"));
+        // İkisi de ötekinde olmayan bir şey söylüyor: hiçbiri ötekinin genel hali değil
+        assert!(!ayni(
+            "Kart <*> kullanıcı ayşe no 5",
+            "Kart bulunamadı kullanıcı <*> no 5"
+        ));
+        assert!(!ayni("Giriş ad=<*> rol=yazar", "Giriş ad=ayşe rol=<*>"));
+        assert!(ayni("Giriş ad=<*> rol=yazar", "Giriş <*> rol=<*>"));
         // Aynı kalıp ne kadar genel olursa olsun kendisidir
         assert!(ayni("Aktarım <*> <*>", "Aktarım <*> <*>"));
     }
@@ -1525,6 +1537,24 @@ mod testler {
             let metin = doldur(&[&yeni, &sel]);
             assert!(metin.contains(mesaj) && metin.contains(genel), "{metin}");
         }
+    }
+
+    /// Dün bir kullanıcının birkaç hatası tek kalıp oldu, bugün birkaç kullanıcı yeni bir hata aldı.
+    #[test]
+    fn birbirini_kapsamayan_kaliplar_yeni_hatayi_gizlemez() {
+        let kart =
+            |ne: &str, kim: &str| satir(0, "ERROR", &format!("Kart {ne} kullanıcı {kim} son"));
+        let dun = ["reddedildi", "kilitlendi", "çakıştı"].map(|ne| kart(ne, "ayşe"));
+        let bugun = ["ali", "veli", "ece"].map(|kim| kart("bulunamadı", kim));
+        let (dun, bugun) = (dun.concat(), bugun.concat());
+        let kalip = |log: &str| ozet(log).analiz.satirlar[0].kalip.clone();
+        assert_eq!(kalip(&dun), "Kart <*> kullanıcı ayşe son");
+        let yeni = "Kart bulunamadı kullanıcı <*> son";
+        assert_eq!(kalip(&bugun), yeni);
+        assert_eq!(ilk_kez(&[&dun], &bugun).len(), 1);
+        // Bildirilince bilinir, ikisi de hafızada kalır
+        assert!(ilk_kez(&[&dun, &bugun], &bugun).is_empty());
+        assert!(ilk_kez(&[&dun, &bugun], &dun).is_empty());
     }
 
     #[test]
@@ -1729,8 +1759,18 @@ mod testler {
             })
         };
         let harf = |metin: &str| metin.contains(char::is_alphabetic);
+        // Jokerlerin yanındaki metin de kapsanmalıdır
+        let genis = |genis: &str, dar: &str| match (yanlar(genis), yanlar(dar)) {
+            (Some((bas, son)), Some((dar_bas, dar_son))) => {
+                dar_bas.starts_with(&bas) && dar_son.ends_with(&son)
+            }
+            _ => genis == dar || kapsar(genis, dar),
+        };
+        let belirtecler = || a.split_whitespace().zip(b.split_whitespace());
+        let kapsanan =
+            belirtecler().all(|(a, b)| genis(a, b)) || belirtecler().all(|(a, b)| genis(b, a));
         let (mut ortak_kelime, mut ortak, mut uzunluk) = (false, 0, 0);
-        for (a, b) in a.split_whitespace().zip(b.split_whitespace()) {
+        for (a, b) in belirtecler() {
             uzunluk += 1;
             ortak += i32::from(match (yanlar(a), yanlar(b)) {
                 (None, None) => true,
@@ -1752,7 +1792,7 @@ mod testler {
                 return false;
             }
         }
-        istisna || a == b || (ortak_kelime && 2 * ortak >= uzunluk)
+        istisna || a == b || (kapsanan && ortak_kelime && 2 * ortak >= uzunluk)
     }
 
     /// Tekrarlanabilir sayılar (xorshift).
@@ -1861,8 +1901,8 @@ mod testler {
     #[test]
     fn butce_bitince_yalnizca_birebir_ayni_grup_bilinir() {
         let kalip = |no: usize| match no % 2 {
-            0 => grup(&format!("Sepet dolu <*> k{no}")),
-            _ => grup(&format!("Sepet dolu k{no} <*>")),
+            0 => grup(&format!("Sepet dolu {}<*>", "k".repeat(no + 1))),
+            _ => grup(&format!("Sepet dolu <*>{}", "k".repeat(no + 1))),
         };
         let gruplar: Vec<Grup> = (0..400).map(kalip).collect();
         // Her satır yüzlerce gruba uyar; yarısı hafızada birebir de var

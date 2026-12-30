@@ -245,7 +245,8 @@ veylog --hafiza veylog-hafiza.json --hafiza-salt-okunur laravel.log
 - **Kimlik:** kalıp ve istisnanın parmak izi. Kalıp loga göre değişebilir (dün `Kuyruk durdu:
   emails`, bugün `Kuyruk durdu: <*>`); bu yüzden `<*>` karşısındaki kelimeyle aynı sayılır. İstisnası
   olmayan mesajlarda iki kalıbın kelimelerinin en az yarısı ortak olmalıdır: `Aktarım <*> <*> <*> <*>`
-  biliniyorken `Aktarım durdu çünkü disk doldu` yine ilk kez görülmüş sayılır.
+  biliniyorken `Aktarım durdu çünkü disk doldu` yine ilk kez görülmüş sayılır. Kalıplardan biri de ötekini bütünüyle
+  kapsamalıdır: `Kart <*> kullanıcı ayşe` biliniyorken `Kart bulunamadı kullanıcı <*>` yeni bir hatadır.
 - **Seviye:** bir hata ancak daha önce de hata olarak görüldüyse bilinir. ERROR'ın altında bilinen bir
   kalıp ERROR olarak, ERROR bilinen bir kalıp CRITICAL ya da üstü olarak gelirse yeniden listelenir;
   böylece bir grup en çok üç kez ilk kez görülmüş sayılabilir.
