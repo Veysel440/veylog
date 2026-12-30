@@ -1277,7 +1277,8 @@ mod proofs {
             records.next(),
             Some(Summary::of_record(first, time, subgroup))
         );
-        assert_eq!(records.next(), None);
+        // Read to the end: there is no other record
+        assert_eq!(records.pos, chunk.bytes.len());
     }
 
     /// The shortest of 900, 1,800, 3,600... that divides the log into at most `BURST_SLICES` whole
@@ -1296,14 +1297,16 @@ mod proofs {
         assert!(length == BURST_SLICE || seconds >= (BURST_SLICES + 1) * (length / 2));
     }
 
-    /// `of` is equal for two times only if every part of it is. Times of 32 bits: 1901 to 2038.
+    /// `of` is equal for two times only if every part of it is. Times of 18 bits: a day and a half
+    /// before and after 1970, so every kind of border is crossed. (Divisions of longer numbers take
+    /// the solver too long.)
     fn check_borders(every: Option<i64>, burst: Option<i64>, at: Option<TimePoint>) {
         let borders = Borders {
             slices: Slices { every, at },
             burst,
         };
-        let time = i64::from(kani::any::<i32>());
-        let later = i64::from(kani::any::<i32>());
+        let time = i64::from(kani::any::<i32>() >> 14);
+        let later = i64::from(kani::any::<i32>() >> 14);
         kani::assume(time <= later);
         let same = |length: Option<i64>| {
             length.is_none_or(|length| time.div_euclid(length) == later.div_euclid(length))
@@ -1336,7 +1339,7 @@ mod proofs {
 
     #[kani::proof]
     fn borders_of_a_moment() {
-        let point = DateTime::from_parts(2026, 10, 24, 15, 30, 7);
+        let point = DateTime::from_parts(1970, 1, 1, 15, 30, 7);
         check_borders(None, Some(BURST_SLICE), point.map(TimePoint::Full));
     }
 
@@ -1354,7 +1357,7 @@ mod proofs {
 
     #[kani::proof]
     fn borders_of_everything() {
-        let point = DateTime::from_parts(2026, 10, 24, 15, 30, 7);
+        let point = DateTime::from_parts(1970, 1, 1, 15, 30, 7);
         check_borders(Some(420), Some(BURST_SLICE), point.map(TimePoint::Full));
     }
 }
