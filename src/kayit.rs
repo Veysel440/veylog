@@ -40,6 +40,7 @@ use crate::genel_log::{self, GenelKayit};
 use crate::istisna_metni::{self, IstisnaMetni};
 use crate::json_blok::{self, Durum, JsonBlok};
 use crate::json_okuyucu::{self, Deger, Onek};
+use crate::mask::{DAMAGED_LIMIT, MESSAGE_LIMIT};
 use crate::metin::son_konumu;
 use crate::metin_logu::{self, IkiSatirinBasi};
 use crate::saatli::Gunler;
@@ -425,7 +426,7 @@ pub const BASLIK_SINIRI: usize = 1 << 20;
 /// Satırlar 256 MB'a kadar okunur, ama yüz megabaytlık bir mesajın maskelenmiş kopyaları ve
 /// Drain'in belirteçleri gigabaytlar tutardı. Gerçek mesajlar bunun çok altındadır; daha
 /// uzunları, ilk 64 KB'ları aynıysa aynı mesaj sayılır.
-pub const MESAJ_SINIRI: usize = 64 << 10;
+pub const MESAJ_SINIRI: usize = MESSAGE_LIMIT;
 
 /// Metnin en fazla `sinir` baytlık başı; bir karakter ortadan bölünmez.
 pub fn bayt_siniri(metin: &str, sinir: usize) -> &str {
@@ -1434,7 +1435,7 @@ fn bozuk_satirin_seviyesi(satir: &str) -> Option<Seviye> {
 
 /// Bozuk bir JSON kaydının mesajının en fazla baytı. Mesaj burada bir cümle değil ham JSON'dur;
 /// ötesi bağlamdır, her satırda başkadır ve kalıba bir şey katmaz.
-const BOZUK_MESAJ_SINIRI: usize = 1 << 10;
+const BOZUK_MESAJ_SINIRI: usize = DAMAGED_LIMIT;
 
 /// Bozuk bir JSON satırının kaydı: mesajı satırın kendisidir.
 fn bozuk_kayit<'a>(satir: &'a str, zaman: &'a str, seviye: Seviye) -> Kayit<'a> {

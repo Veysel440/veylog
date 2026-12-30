@@ -601,6 +601,11 @@ unlikely to be chance (p < 0.01). In the same window the "Ödeme sağlayıcısı
 as frequent, but the chance that its 3 records split like that at random is 15%, so it is not
 listed.
 
+If there is simply more traffic after that moment, every pattern is more frequent. veylog measures this from the
+patterns below WARNING, says so, and lists only what rose at least twice beyond it. Records that come in bursts count
+as few events, and with hundreds of patterns the limit gets stricter
+([how, and what it was tested on](docs/karsilastirma-ve-ani-artis.md), in Turkish).
+
 ### Spikes
 
 `--compare` requires knowing which moment to look at. `--spikes` instead splits the log into
@@ -710,6 +715,10 @@ classes and places, levels and times, no sample messages. A pattern can still ho
 did not recognize as variable, so treat the file like the report. After exit code 3 the file is
 updated too, so an error is reported once; with `--memory-read-only` it is reported until a run
 without that option accepts it.
+
+An error is only known if it was an error before: a message known as INFO is listed when it comes as
+ERROR, one known as ERROR when it comes as CRITICAL. Nor does a very general pattern
+(`Import <*> <*> <*>`) make every message that fits it known.
 
 ### A report to share
 

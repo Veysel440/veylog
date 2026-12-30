@@ -1339,6 +1339,46 @@ fn a_flood_does_not_take_the_place_of_a_more_severe_share() {
     assert_eq!(clusterer.clusters().len(), expected);
 }
 
+/// A row of `outliers` is one cluster, however little its messages resemble each other, and the
+/// marks follow its pattern.
+#[test]
+fn a_row_opens_one_cluster_that_covers_its_messages() {
+    let mut clusterer = Clusterer::new(Settings::default()).for_outliers();
+    let mut add = |id: usize, messages: &[&str]| -> usize {
+        let others = messages[1..].iter().copied();
+        clusterer.add_row(id, &Rc::from(messages[0]), others, Share::Error)
+    };
+    // More clusters in the leaf than are looked at without marks
+    let row = 3 * PROBE_FROM;
+    for i in 0..row {
+        let [a, b, c, d] = [0, 50, 90, 130].map(|more| name(i + more));
+        assert_eq!(add(i, &[&format!("worker {a} {b} {c} {d}")]), i);
+    }
+    let messages = [
+        "worker one stopped after timeout",
+        "worker two stopped before timeout",
+        "server three stopped after timeout",
+    ];
+    assert_eq!(add(row, &messages), row);
+    // A row of one message, in a leaf of its own
+    let alone = add(row + 1, &messages[2..]);
+    assert_eq!(alone, row + 1);
+    let found = |id: usize| {
+        let cluster = &clusterer.clusters()[id];
+        (cluster.text(), cluster.count)
+    };
+    assert_eq!(found(row), ("<*> <*> stopped <*> timeout".to_owned(), 3));
+    assert_eq!(found(alone), (messages[2].to_owned(), 1));
+    let mut seen = (0, 0);
+    check_marks(
+        &clusterer.drain,
+        &clusterer.drain.by_length[&5],
+        5,
+        &mut seen,
+    );
+    assert_eq!(seen, (1, 3));
+}
+
 #[test]
 fn the_cache_does_not_carry_an_overflow_to_another_share() {
     let settings = Settings {
@@ -1640,39 +1680,40 @@ fn early_rejection_never_drops_a_cluster_that_passes() {
 }
 
 /// In every leaf the marks are those of its patterns as they are now, wildcards included, and
-/// choosing with them gives the cluster that choosing without them gives.
+/// choosing with them gives the cluster that choosing without them gives. `seen`: the leaves with
+/// marks, and the wildcards in them.
+fn check_marks(drain: &Drain, node: &Node, len: usize, seen: &mut (usize, usize)) {
+    for child in node.children.values() {
+        check_marks(drain, child, len, seen);
+    }
+    if len < 2 || node.cluster_ids.len() <= PROBE_FROM {
+        assert!(node.marks.is_empty());
+        return;
+    }
+    let mut expected = Marks::default();
+    for &id in &node.cluster_ids {
+        expected.push(&drain.clusters[id]);
+    }
+    assert_eq!(node.marks, expected);
+    assert_eq!(expected.rows(), node.cluster_ids.len());
+    seen.0 += 1;
+    seen.1 += expected
+        .columns()
+        .iter()
+        .flatten()
+        .filter(|&&mark| mark == 0)
+        .count();
+    for &id in &node.cluster_ids {
+        let cluster = &drain.clusters[id];
+        let tokens: Vec<&str> = cluster.origin.split_whitespace().collect();
+        let choose = |marks: &Marks| {
+            drain.most_similar(&node.cluster_ids, marks, &tokens, &[], &node.positions)
+        };
+        assert_eq!(choose(&node.marks), choose(&Marks::default()), "{tokens:?}");
+    }
+}
 #[test]
 fn marks_follow_the_patterns_and_do_not_change_the_choice() {
-    fn check(drain: &Drain, node: &Node, len: usize, seen: &mut (usize, usize)) {
-        for child in node.children.values() {
-            check(drain, child, len, seen);
-        }
-        if len < 2 || node.cluster_ids.len() <= PROBE_FROM {
-            assert!(node.marks.is_empty());
-            return;
-        }
-        let mut expected = Marks::default();
-        for &id in &node.cluster_ids {
-            expected.push(&drain.clusters[id]);
-        }
-        assert_eq!(node.marks, expected);
-        assert_eq!(expected.rows(), node.cluster_ids.len());
-        seen.0 += 1;
-        seen.1 += expected
-            .columns()
-            .iter()
-            .flatten()
-            .filter(|&&mark| mark == 0)
-            .count();
-        for &id in &node.cluster_ids {
-            let cluster = &drain.clusters[id];
-            let tokens: Vec<&str> = cluster.origin.split_whitespace().collect();
-            let choose = |marks: &Marks| {
-                drain.most_similar(&node.cluster_ids, marks, &tokens, &[], &node.positions)
-            };
-            assert_eq!(choose(&node.marks), choose(&Marks::default()), "{tokens:?}");
-        }
-    }
     let words = [
         "alma", "ver", "oku", "yaz", "sil", "bul", "get", "koy", "tut", "at",
     ];
@@ -1698,7 +1739,7 @@ fn marks_follow_the_patterns_and_do_not_change_the_choice() {
     }
     let mut seen = (0, 0);
     for (&len, node) in &drain.by_length {
-        check(&drain, node, len, &mut seen);
+        check_marks(&drain, node, len, &mut seen);
     }
     assert!(seen.0 >= 10 && seen.1 > 100, "leaves, wildcards: {seen:?}");
 }

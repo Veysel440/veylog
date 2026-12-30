@@ -105,9 +105,12 @@ pub struct CozulmusFiltre {
 impl CozulmusFiltre {
     /// Kayıt filtreye uyuyor mu? `saniye`: kaydın zamanı, 1970'ten bu yana.
     pub fn gecer(&self, saniye: i64, seviye: Seviye) -> bool {
-        seviye >= self.seviye
-            && self.baslangic.is_none_or(|bas| saniye >= bas)
-            && self.bitis.is_none_or(|bit| saniye < bit)
+        seviye >= self.seviye && self.zamana_uyar(saniye)
+    }
+
+    /// Kayıt zaman sınırlarının içinde mi? Seviyesine bakılmaz.
+    pub fn zamana_uyar(&self, saniye: i64) -> bool {
+        self.baslangic.is_none_or(|bas| saniye >= bas) && self.bitis.is_none_or(|bit| saniye < bit)
     }
 
     pub fn baslangic(&self) -> Option<DateTime> {

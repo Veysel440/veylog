@@ -586,6 +586,11 @@ sonra yarısında en az 2 kaydı olmalı ve artış tesadüf olmamalı (p < 0,01
 "Ödeme sağlayıcısı yanıt vermedi" kalıbı da 1 kayıttan 2'ye çıkar ve sıklığı 6 kat artar;
 ama toplam 3 kaydın tesadüfen böyle dağılma ihtimali %15'tir, listeye girmez.
 
+O andan sonra yalnızca trafik arttıysa her kalıp daha sık görülür. veylog bunu WARNING'in altındaki
+kalıplardan ölçer, raporda söyler ve yalnızca trafiğin de en az iki katı artanları listeler. Kümeler
+halinde gelen kayıtlar az sayıda olay sayılır, yüzlerce kalıpta eşik sıkılaşır
+([nasıl ve neyle sınandı](docs/karsilastirma-ve-ani-artis.md#trafik-de-artmış-olabilir)).
+
 ### Ani artışlar
 
 Karşılaştırma için bakılacak anı bilmek gerekir. `--ani-artis` ise logu dilimlere böler ve her
@@ -692,6 +697,10 @@ sınıfları ve yerleri, seviyeler ve zamanlar; örnek mesaj yoktur. Bir kalıpt
 değişken olarak tanımadığı bir değer kalabilir; dosyaya rapor gibi davranın. Çıkış kodu 3 olduğunda da
 dosya güncellenir, yani bir hata bir kez bildirilir; `--hafiza-salt-okunur` ile, bu seçenek olmadan
 yapılan bir çalıştırma onu kabul edene kadar bildirilir.
+
+Bir hata ancak daha önce de hataysa bilinir: INFO bilinen bir mesaj ERROR olarak, ERROR bilinen bir mesaj
+CRITICAL olarak gelirse listelenir. Çok genel bir kalıp da (`Aktarım <*> <*> <*>`) ona uyan her mesajı
+bilinen yapmaz.
 
 ### Paylaşılacak rapor
 

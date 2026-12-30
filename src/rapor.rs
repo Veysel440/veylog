@@ -1169,6 +1169,9 @@ fn karsilastirma_yaz(
             )?,
         }
     }
+    if let Some(genel) = genel_artis_cumlesi(karsilastirma) {
+        writeln!(cikti, "  {genel}")?;
+    }
 
     for (baslik, degisimler) in karsilastirma_bolumleri(karsilastirma) {
         writeln!(cikti)?;
@@ -1221,13 +1224,56 @@ pub fn karsilastirma_basligi(karsilastirma: &Karsilastirma) -> String {
     }
 }
 
+/// Kalıpların genelindeki artış ve artanlara etkisi; yuvarlanınca 1 kat görünüyorsa None. Metin,
+/// Markdown ve HTML aynı cümleyi kullanır.
+pub fn genel_artis_cumlesi(karsilastirma: &Karsilastirma) -> Option<String> {
+    let genel = karsilastirma.genel;
+    let kat = kat_yaz(genel.kat);
+    if kat == kat_yaz(1.0) {
+        return None;
+    }
+    let esik = ondalik(ARTIS_KATI);
+    let katildi = genel.gereken_kat() > ARTIS_KATI;
+    Some(match lang::current() {
+        Lang::Tr => {
+            let neden = if genel.trafik {
+                ": trafik artmış"
+            } else {
+                ""
+            };
+            let etki = if katildi {
+                format!("Artanlar bunun da en az {esik} katı artanlardır.")
+            } else {
+                "Trafiği gösterecek INFO kaydı az, nedeni bir olay da olabilir.".to_owned()
+            };
+            format!("Kalıpların geneli sonra {kat} sık{neden}. {etki}")
+        }
+        Lang::En => {
+            let neden = if genel.trafik {
+                ": there is more traffic"
+            } else {
+                ""
+            };
+            let etki = if katildi {
+                format!("The increased ones rose at least {esik}× beyond that.")
+            } else {
+                "Too few INFO records show the traffic, the cause may be an incident.".to_owned()
+            };
+            format!("Patterns in general are {kat} as frequent after{neden}. {etki}")
+        }
+    })
+}
+
 /// Karşılaştırmanın üç bölümü, başlıklarıyla. Metin ve Markdown aynı başlıkları kullanır.
 pub fn karsilastirma_bolumleri(karsilastirma: &Karsilastirma) -> [(String, &[Degisim]); 3] {
-    // Eşikler sabitlerden okunur; metin onlarla çelişemez
-    let (kat, anlamlilik) = (
-        ondalik(ARTIS_KATI),
-        lang::percent(&ondalik(ANLAMLILIK * 100.0)),
-    );
+    // Eşikler hesaplananlardır; metin onlarla çelişemez
+    let gereken = karsilastirma.genel.gereken_kat();
+    let kat = if gereken > ARTIS_KATI {
+        ondalik_kisa(gereken)
+    } else {
+        ondalik(ARTIS_KATI)
+    };
+    let anlamlilik = lang::percent(&ondalik(ANLAMLILIK * 100.0));
     let ingilizce = lang::current() == Lang::En;
     [
         (
@@ -3922,6 +3968,31 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
             .map(|satir| satir.adet)
             .collect();
         assert_eq!(sayilan, adetler);
+    }
+
+    #[test]
+    fn mesajina_ad_yazan_hata_selden_tek_satirda_ayrilir() {
+        // Aynı hatanın her kaydında başka bir ad vardır: hiçbiri tekrar etmez, her biri bir kez
+        // görülür. Kelimelerinin yarısından çoğu ortaktır
+        for (ad, seviye) in [("ERROR", Seviye::Error), ("WARNING", Seviye::Warning)] {
+            let mut satirlar = ilgisiz_sel(6_000, ad);
+            for no in 0..12 {
+                let urun = ilgisiz_kelime(3_000_000 + no);
+                let satir = format!(
+                    "[2026-10-24 23:00:00] local.{ad}: stok servisi {urun} için yanıt vermedi\n"
+                );
+                satirlar.insert(2_000 + 300 * no, satir);
+            }
+            let ayarlar = RaporAyarlari::default();
+            let ozet = Ozet::metinden("ornek.log", &satirlar.concat(), &ayarlar).unwrap();
+            let bulunan = baslayanlar(&ozet, "stok");
+            assert_eq!(
+                bulunan,
+                [("stok servisi <*> için yanıt vermedi", 12, seviye)]
+            );
+            let toplam: usize = ozet.analiz.satirlar.iter().map(|satir| satir.adet).sum();
+            assert_eq!(toplam, 6_000 + 12);
+        }
     }
 
     #[test]

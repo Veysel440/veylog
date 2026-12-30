@@ -18,7 +18,7 @@ yarısı o andan son kayda kadar sürer; tam o andaki kayıt sonraya sayılır. 
 |---|---|
 | Yeni çıkanlar | Yalnızca sonra görülen kalıplar |
 | Kaybolanlar | Yalnızca önce görülen kalıplar |
-| Artanlar | İkisinde de görülen ve sonra en az 2 kat sık görülen kalıplar; sonra yarısında en az 2 kaydı olmalı ve artış tesadüf olmamalı |
+| Artanlar | İkisinde de görülen ve sonra en az 2 kat sık görülen kalıplar; sonra yarısında en az 2 kaydı olmalı ve artış tesadüf olmamalı. Trafik de arttıysa onun da en az 2 katı artmalı |
 
 Örnek logda 15:00'te bölünce dağıtımdan sonra başlayan `kargo_ucreti` hatası "yeni
 çıkanlar" arasındadır. Ödeme zaman aşımlarının hepsi 15:00'ten sonra olduğu için onlar da
@@ -57,6 +57,9 @@ Süreler saniye hassasiyetindedir; son kaydın saniyesi de sonra yarısına say�
 (Ts = son − nokta + 1 sn). Seyrek bir logda saatlik sıklık 0,05'in altına düşebilir; o zaman
 iki anlamlı basamakla yazılır (`saatte 0,048`).
 
+Yarılar logundur: `--seviye error` kayıtları eler ama süreyi kısaltmaz. İlk hatadan önceki sessiz saatler de önce
+yarısına dahildir. `--baslangic`, `--bitis` ve `--son` ise logun kendisini kısaltır.
+
 ### Tesadüf mü?
 
 16:11'de "Ödeme sağlayıcısı yanıt vermedi" kalıbı da 1 kayıttan 2'ye çıkar ve saatlik sıklığı
@@ -90,6 +93,71 @@ Python'da statsmodels'in
 fonksiyonu `method="exact-cond"` ile aynı testi yapar; logun ilk ya da son kaydını taşımayan
 kalıplarda aynı sonucu verir (taşıyanlarda o kayıt çıkarılarak verilen sayılarla).
 
+Test üç şeyi bilmez; veylog onları ayrıca hesaba katar: trafik değişmiş olabilir, kayıtlar birlikte gelmiş olabilir,
+sınanan kalıp yüzlerce olabilir.
+
+### Trafik de artmış olabilir
+
+Önce yarısı geceyse ya da log haftalar öncesinden kalan tek bir kayıtla başlıyorsa **her** kalıp sonra saatte daha sık
+görülür. Bunların hiçbiri dağıtımın sonucu değildir. veylog önce kalıpların genelinin kaç kat arttığını ölçer; artan
+bir kalıp onun da en az iki katı artandır. Gündüz trafiği gecenin on katı olan, 20 hatası öğleden sonra gerçekten dört
+kat sıklaşan sentetik bir logda:
+
+```text
+Karşılaştırma: 2026-09-01 10:00:00 öncesi ve sonrası
+  önce  : 00:00:00 → 10:00:00   10 sa 0 dk  8740 kayıt, saatte 874,0
+  sonra : 10:00:00 → 23:59:59   14 sa 0 dk 48570 kayıt, saatte 3469,3
+  Kalıpların geneli sonra 3,0 kat sık: trafik artmış. Artanlar bunun da en az 2 katı artanlardır.
+...
+Artanlar (sonra ≥ 6,1 kat sık, tesadüf ihtimali < %1): 15
+```
+
+Trafik hesaba katılmadan bu listede 197 satır vardı.
+
+1. Trafiği WARNING'in altındaki kalıplar gösterir: istekler, işler, girişler. Hatalar trafiği göstermez, bir kesintide
+   hepsi birden artar.
+2. Kalıplar çok görülenden aza sıralanır ve iki yarıda da en az 5 kaydı olan öbeklerde birlikte sayılır. Az görülen
+   bir kalıbın kendi payı bir şey söylemez: sonra yarısı beş dakikaysa çoğu kalıbın orada hiç kaydı yoktur, olanların
+   artışı ise büyük görünür.
+3. Genel artış, öbeklerin paylarının ortancasıdır; birkaç kalıp ne kadar artarsa artsın ortancayı değiştirmez. Alt
+   sınırı alınır: %97,5 güvenle gerçeğinden büyük değildir (işaret testinin tersi, dağılımla ilgili bir varsayımı yok).
+4. Yeni çıkmış ya da kaybolmuş olduğu belli kalıplar çıkarılıp bir kez daha ölçülür.
+
+WARNING'in altında ölçmeye yetecek kayıt yoksa (6 öbek) bütün kalıplara bakılır. O zaman genel bir artışın nedeni
+trafik de olabilir, bir kesinti de; ayırt edilemez. İki kata ulaşan bir artış bu yüzden **hiçbir şeyi gizlemez**: bütün
+artanlar listelenir ve rapor nedeninin bilinmediğini söyler:
+
+```text
+  Kalıpların geneli sonra 9,7 kat sık. Trafiği gösterecek INFO kaydı az, nedeni bir olay da olabilir.
+```
+
+Trafik azaldıysa hesaba katılmaz: aynı kalan bir hata artan sayılmaz.
+
+### Birlikte gelen kayıtlar
+
+Hatalar çoğu zaman birlikte gelir: bir kesinti aynı mesajı on kez yazdırır. Test ise her kaydı ayrı bir olay sayar ve
+üç kesintinin dokuza çıkmasını 30 → 90 kayıt olarak görür. veylog her kalıbın önce yarısında ne kadar oynadığını ölçer:
+
+1. Önce yarısı en çok 24 kutuya bölünür. Bir kalıbın kayıtlarının kutulara nasıl dağılması gerektiğini öteki kalıplar
+   söyler: gece herkes susar, bu bir küme değildir.
+2. Pearson'ın χ² istatistiğinin serbestlik derecesine oranı φ, bağımsız kayıtlarda 1 çevresindedir; onarlı kümelerle
+   gelen kayıtlarda 10 çevresindedir.
+3. Test kayıtlarla değil a / φ ve b / φ olayla yapılır (önceki yukarı, sonraki aşağı yuvarlanarak). Kaydı 20'den az
+   olan kalıplarda φ en az bütün kalıplarınkinin ortancasıdır.
+
+Yöntem quasi-Poisson modelindendir (Wedderburn, 1974; McCullagh ve Nelder, 1989). Önce yarısı bir saatten kısaysa dalga
+ölçülemez, kayıtlar bağımsız sayılır.
+
+### Yüzlerce kalıp
+
+%1'lik bir eşik, hiçbir şey değişmemiş yüz kalıptan ortalama birini artan sayar. Bu yüzden eşik kalıp sayısına göre
+sıkılaşır: p değerleri küçükten büyüğe sıralanır, k'inci için eşik 0,05 · k / (sınanan kalıp sayısı) olur (Benjamini ve
+Hochberg, 1995). Listelenenlerin ortalama en çok %5'i tesadüf olur. Güvence testler birbirinden bağımsızken ya da
+aynı yönde bağlıyken geçerlidir
+([Benjamini ve Yekutieli, 2001](https://projecteuclid.org/journals/annals-of-statistics/volume-29/issue-4/The-control-of-the-false-discovery-rate-in-multiple-testing/10.1214/aos/1013699998.full)).
+
+### Şartlar
+
 Üç şartın her biri bir hatayı önler:
 
 - **En az 2 kat:** yalnızca p değerine bakılsa, çok kayıtta küçük farklar da "tesadüf değil"
@@ -111,6 +179,33 @@ küçük olasılıklar (yaklaşık 10⁻³⁰⁸'in altı) `f64`'te sıfıra yuv
 logaritmaları tutulur. Sonuçlar [scipy](https://scipy.org)'nin `binom.sf` fonksiyonuyla
 karşılaştırılarak test edilir; yaklaşık 5 800 rastgele durumda (n bir milyona kadar) en büyük
 göreli fark 3,7 × 10⁻⁸'dir ve %1 eşiğinde hiçbir karar değişmez.
+
+### Nasıl sınandı?
+
+Doğru cevabı bilinen sentetik loglarla: bir gün, 300 kalıp, kalıp başına günde 3–900 kayıt, kayıtların %30'u INFO. Bazı
+senaryolarda 20 hata karşılaştırma noktasından sonra gerçekten 4 kat sıklaşır. "Yanlış", artan diye listelenen ama sıklığı değişmemiş
+satırlardır. Her sayı 10 logun ortalamasıdır; loglar yöntem seçilirken kullanılmadı.
+
+| Senaryo | Yanlış satır, önce → sonra | Bulunan gerçek artış, önce → sonra |
+|---|---:|---:|
+| Hiçbir şey değişmedi | 0,6 → 0,0 | |
+| 20 hata 4 kat | 0,3 → 0,1 | %85 → %79 |
+| Bir hafta öncesinden kalan tek kayıt | 251,6 → 0,0 | |
+| Gündüz trafiği gecenin 10 katı, nokta 10:00 | 186,1 → 0,0 | |
+| … ve 20 hata 4 kat | 177,1 → 0,3 | %91 → %72 |
+| Gece hiç kayıt yok | 94,4 → 0,0 | |
+| … ve 20 hata 4 kat | 87,1 → 0,6 | %95 → %77 |
+| Son 15 dakika, gündüz trafiği | 53,4 → 0,3 | |
+| … ve 20 hata 10 kat | 50,7 → 1,6 | %88 → %81 |
+| Kayıtlar beşerli kümelerle | 24,8 → 0,4 | |
+| … ve 20 hata 4 kat | 23,4 → 0,8 | %74 → %46 |
+| Kesinti: bütün hatalar 10 kat | 0,2 → 0,2 | %98 → %98 |
+| Yalnızca hata yazan log, gündüz trafiği | 186,1 → 183,8 | |
+| Yalnızca hata yazan log, kesinti | 0,0 → 0,0 | %99 → %99 |
+
+Bedeli gerçek artışların bir kısmıdır. Trafik üç kat arttığında bir hatanın "dört kat" artışı için saatte on iki kat
+sıklaşması gerekir ve elde o kadar kayıt olmayabilir. Beşerli kümelerle gelen hatalarda ise sayılacak olay beşte bire
+iner. Kaçan artışlar az kayıtlı kalıplardır; onların artışı tesadüften ayırt edilemez.
 
 ### Zaman
 
@@ -148,7 +243,12 @@ veylog --hafiza veylog-hafiza.json --hafiza-salt-okunur laravel.log
 - **İlk çalıştırma** dosyayı oluşturur ve hiçbir şeyi ilk kez saymaz: karşılaştıracak bir şey yoktur.
   `--hata-ver ilk-kez` verildiyse veylog bunu uyarıyla söyler.
 - **Kimlik:** kalıp ve istisnanın parmak izi. Kalıp loga göre değişebilir (dün `Kuyruk durdu:
-  emails`, bugün `Kuyruk durdu: <*>`); bu yüzden `<*>` karşısındaki kelimeyle aynı sayılır.
+  emails`, bugün `Kuyruk durdu: <*>`); bu yüzden `<*>` karşısındaki kelimeyle aynı sayılır. İstisnası
+  olmayan mesajlarda iki kalıbın kelimelerinin en az yarısı ortak olmalıdır: `Aktarım <*> <*> <*> <*>`
+  biliniyorken `Aktarım durdu çünkü disk doldu` yine ilk kez görülmüş sayılır.
+- **Seviye:** bir hata ancak daha önce de hata olarak görüldüyse bilinir. ERROR'ın altında bilinen bir
+  kalıp ERROR olarak, ERROR bilinen bir kalıp CRITICAL ya da üstü olarak gelirse yeniden listelenir;
+  böylece bir grup en çok üç kez ilk kez görülmüş sayılabilir.
 - **Dosya** düz bir JSON'dur: kalıplar, istisna sınıfları ve yerleri, seviyeler, zamanlar. Örnek
   mesaj ve sayı yoktur; aynı log iki kez özetlenirse dosya değişmez. Kalıplar maskelenir ama
   tamamen anonim değildir: dosya rapor kadar özenle saklanmalıdır.

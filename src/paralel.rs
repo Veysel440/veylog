@@ -110,6 +110,9 @@ pub struct Islenmis {
     pub maskeliler: String,
     /// Filtreye uymadığı için burada elenen kayıtların en yenisi, raporun saat diliminde.
     pub elenen_en_yeni: Option<DateTime>,
+    /// Onların zaman sınırlarına uyup yalnızca seviyesiyle elenenlerinden en eskisi ve en yenisi,
+    /// logdaki sırayla. Ötekiler raporun baktığı süreyi (`depo::Aralik`) değiştiremez.
+    pub elenenler: Vec<Elenen>,
     /// Bozuk JSON kayıtlarının zamanları: (`kayitlar`daki sırası, zaman).
     bozuk_zamanlari: Vec<(u32, String)>,
     metin: Vec<u8>,
@@ -574,6 +577,7 @@ impl Isci {
             cesitler: Vec::new(),
             maskeliler: String::new(),
             elenen_en_yeni: None,
+            elenen_uclar: None,
             bozuk_zamanlari: Vec::new(),
             konum: is.konum,
             cevirici: is.cevirici,
@@ -589,9 +593,12 @@ impl Isci {
             cesitler,
             maskeliler,
             elenen_en_yeni,
+            elenen_uclar,
             bozuk_zamanlari,
             ..
         } = isleyen;
+        let mut elenenler = elenen_uclar.map_or(Vec::new(), |(ilk, son)| vec![ilk, son]);
+        elenenler.sort_by_key(|elenen| elenen.yer);
         Sonuc {
             no: is.no,
             bas: is.bas,
@@ -600,6 +607,7 @@ impl Isci {
                 cesitler,
                 maskeliler,
                 elenen_en_yeni,
+                elenenler,
                 bozuk_zamanlari,
                 metin: is.metin,
                 konum: is.konum,
@@ -611,12 +619,22 @@ impl Isci {
     }
 }
 
+/// Seviyesi filtreye uymadığı için işçinin elediği bir kayıt.
+#[derive(Debug, Clone, Copy)]
+pub struct Elenen {
+    pub zaman: DateTime,
+    /// Ondan önce `kayitlar`a giren kayıtların sayısı.
+    pub yer: u32,
+}
+
 /// Bir parçanın kayıtlarını alan ve kaydın kendisine bağlı işi yapan alıcı.
 struct Isleyen<'i> {
     kayitlar: Vec<IslenmisKayit>,
     cesitler: Vec<Cesit>,
     maskeliler: String,
     elenen_en_yeni: Option<DateTime>,
+    /// Yalnızca seviyesiyle elenenlerin en eskisi ve en yenisi: aynı andakilerin ilki ve sonuncusu.
+    elenen_uclar: Option<(Elenen, Elenen)>,
     bozuk_zamanlari: Vec<(u32, String)>,
     konum: u64,
     cevirici: ZoneConverter,
@@ -634,6 +652,17 @@ impl KayitAlici for Isleyen<'_> {
             let (zaman, _) = self.cevirici.convert_parts(zaman, dilim);
             if !filtre.gecer(zaman.epoch_seconds(), seviye) {
                 self.elenen_en_yeni = self.elenen_en_yeni.max(Some(zaman));
+                if filtre.zamana_uyar(zaman.epoch_seconds()) {
+                    let yer = kucuk(self.kayitlar.len());
+                    let elenen = Elenen { zaman, yer };
+                    let (ilk, son) = self.elenen_uclar.get_or_insert((elenen, elenen));
+                    if zaman < ilk.zaman {
+                        *ilk = elenen;
+                    }
+                    if zaman >= son.zaman {
+                        *son = elenen;
+                    }
+                }
                 return;
             }
         }
@@ -749,6 +778,7 @@ impl Hasher for HizliOzet {
 #[cfg(test)]
 mod testler {
     use super::*;
+    use crate::datetime::TimePoint;
     use crate::depo::DepoAyarlari;
     use crate::filtre::Filtre;
 
@@ -764,7 +794,7 @@ mod testler {
             depo.dizin(),
             (depo.ham_mesajlar().count(), depo.maskeli_mesaj_sayisi()),
             depo.seviye_sayilari(),
-            (depo.zaman_araligi(), depo.okunan_en_yeni()),
+            (depo.zaman_araligi(), depo.okunan_en_yeni(), depo.aralik()),
             (depo.saat_dilimi(), depo.dilim_sayilari()),
             (depo.eksikler(), depo.taniklar()),
         )
@@ -927,6 +957,33 @@ mod testler {
                     ayni_mi(&log(sablonlar, 300, tohum), ayarlar, &format!("ayar {no}"));
                 }
             }
+        }
+    }
+
+    /// Seviyesiyle elenen kayıtlar da raporun baktığı süreyi belirler. Zamanlar az sayıda andan
+    /// seçilir: aynı andaki kayıtlardan hangisinin sayıldığı logdaki sıralarına bağlıdır.
+    #[test]
+    fn elenen_kayitlar_araligi_ayni_genisletir() {
+        let mut r = Rastgele(11);
+        for tohum in 0..60 {
+            let mut metin = String::new();
+            for _ in 0..80 {
+                let seviye = ["INFO", "ERROR", "DEBUG"][r.altinda(3)];
+                let saniye = r.altinda(4);
+                metin += &format!("[2026-10-24 10:00:0{saniye}] production.{seviye}: kayit\n");
+            }
+            let baslangic = (tohum % 2 == 0).then(|| TimePoint::parse("10:00:01").unwrap());
+            let filtre = Filtre {
+                seviye: Some(Seviye::Error),
+                baslangic,
+                ..Filtre::default()
+            };
+            let son = DateTime::from_record("2026-10-24 10:00:03");
+            let ayarlar = DepoAyarlari {
+                filtre: Some(filtre.coz(Some(son)).unwrap()),
+                ..DepoAyarlari::default()
+            };
+            ayni_mi(metin.as_bytes(), &ayarlar, &format!("elenen {tohum}"));
         }
     }
 

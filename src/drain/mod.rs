@@ -372,6 +372,32 @@ impl Clusterer {
         self.drain.join(cluster, &tokens);
     }
 
+    /// Adds messages known to be one event (a row of `outliers`) to one cluster, however little they
+    /// resemble each other: the first as `add_as` does, the others where it went. Returns the
+    /// cluster's index.
+    pub fn add_row<'a>(
+        &mut self,
+        id: usize,
+        first: &Rc<str>,
+        others: impl Iterator<Item = &'a str>,
+        share: Share,
+    ) -> usize {
+        let cluster = self.add_as(id, first, share);
+        let pattern = &mut self.drain.clusters[cluster];
+        let mut changed = false;
+        for message in others {
+            pattern.count += 1;
+            changed |= pattern.update(&message.split_whitespace().collect::<Vec<_>>());
+        }
+        if changed {
+            // In the tree, the cluster is where the first message leads
+            let tokens: Vec<&str> = first.split_whitespace().collect();
+            self.drain.changed(tokens.len());
+            self.drain.refresh_marks(cluster, &tokens);
+        }
+        cluster
+    }
+
     /// Counts more records of a message that was just added to `cluster`. Adding them again would
     /// change nothing else.
     pub fn add_repeats(&mut self, cluster: usize, count: usize) {

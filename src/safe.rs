@@ -17,10 +17,10 @@
 //! a longest run of characters that are neither in S nor whitespace. ρ is `redact`.
 //!
 //! **1. Vocabulary.** For every text m, every atom of ρ(m) is in D ∪ P. *Proof:* ρ writes, apart
-//! from single spaces, only `<*>` and tokens for which `is_known` is true. `is_known` reads the
-//! token from left to right and at each place accepts only a placeholder of P, a character of S,
-//! or the longest run of other characters if it is in D; that is the definition of an atom, so
-//! all its atoms are in D ∪ P. ∎
+//! from single spaces, only `<*>` and tokens for which `is_known` is true (it hides some of them
+//! as well, see `redact`). `is_known` reads the token from left to right and at each place accepts
+//! only a placeholder of P, a character of S, or the longest run of other characters if it is in D;
+//! that is the definition of an atom, so all its atoms are in D ∪ P. ∎
 //!
 //! **2. It reaches the report.** Drain gets ρ(m) instead of the message, splits it only at
 //! whitespace, and shows a token of it, `<*>`, or `<*>` between a start of a token that ends with
@@ -37,6 +37,11 @@
 //! much they know or compute. The property test `safe_report_does_not_depend_on_the_rest` replaces
 //! everything outside the list by something else and compares the reports.
 //!
+//! Here m is the message as it is read: only up to 64 KB, or 1 KB of a damaged JSON line. How many
+//! words of a longer one are in m also depends on the length of what is hidden. Its last word may be
+//! only the beginning of one, and the beginning of a secret can be a word of D; `Masker` leaves it
+//! out.
+//!
 //! # What is not
 //!
 //! A secret made of words of the list (`user-test-error`) stays if nothing shows that it is one;
@@ -48,7 +53,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 /// What a token that is not known becomes.
-const HIDDEN: &str = "<*>";
+pub const HIDDEN: &str = "<*>";
 
 /// The placeholders of masking; `<*>` is one as well.
 const PLACEHOLDERS: [&str; 10] = [
@@ -71,8 +76,9 @@ const LONGEST: usize = 15;
 /// all in capitals, but not in mixed case: which letters are capitals could say something.
 ///
 /// A word belongs here only if it says nothing about a person, a customer or a machine wherever it
-/// stands. So words that are also common names are left out, even useful ones (`will`, `mark`,
-/// `max`, `can`, `umut`); a test keeps them out.
+/// stands. So words that are also first names are left out, even useful ones (`will`, `mark`,
+/// `can`, `metin`); a test keeps them out. Almost any word is a surname somewhere (`Field`,
+/// `Long`, `Yavaş`): next to the rest of the name it is hidden (`redact`).
 const WORDS: &str = "
 a about above abort aborted accept accepted access account action active add added address admin
 after again against ago all allow allowed already also an and another any api app application apply
@@ -154,7 +160,7 @@ başlıyor bağlandı bağlanılamadı bağlantı bağlantısı bekleniyor bekle
 belirtilmedi bildirim bildirimi bilgi bilgisi bilinmeyen bir birden biten bitti boş boyut boyutu bozuk
 bu bulunamadı bulundu bölüm bütün büyük
 cevap ciddi
-çalışma çalışmıyor çalıştı çalıştırıldı çalıştırılamadı çağrı çağrıldı çekildi çerez çevrildi çıkarıldı
+çalışma çalışmıyor çalıştı çalıştırıldı çalıştırılamadı çağrıldı çekildi çerez çevrildi çıkarıldı
 çıktı çıkış çok çözüldü
 da daha dakika de değer değeri değil değişti değiştirildi dene denenecek deneme denendi denetim depo derlendi
 desteklenmiyor devam devre dışı dizin doğrulama doğrulandı doğrulanamadı dolu doldu durdu durduruldu
@@ -171,9 +177,9 @@ kabul kaldı kaldırıldı kalan kanal kapalı kapandı kapatıldı kargo karş�
 kaydedilemedi kayıt kaydı kaynak kendi kere kesildi kez kilit kilitlendi kimlik kimliği kod kodu
 komut kontrol konum kopyalandı kota kullanıcı kullanıcının kullanıldı kullanılan kullanım kullanımı
 kuruldu kurulamadı kuyruk kuyruğu kuyruğa kur kurları küçük
-mesaj mesajı metin mevcut müşteri modu moduna
+mesaj mesajı mevcut müşteri modu moduna
 ne neden nedeniyle nesne
-okunamadı okundu olarak oldu olmadı oluştu oluşturuldu oluşturulamadı onay onaylandı ortam oturum
+okunamadı okundu olarak oldu olmadı oluştu oluşturuldu oluşturulamadı onaylandı ortam oturum
 oturumu otomatik
 önbellek önbelleğe önbellekten önce ödeme ödemesi öğe ön özel
 paket parola parametre parça sağlayıcı sağlayıcısı
@@ -261,21 +267,43 @@ pub fn is_common_class(name: &str) -> bool {
 /// ρ: the masked message with every token that is not known replaced by `<*>`, neighbouring ones
 /// by a single one, and with single spaces in between. `custom` says whether a name is that of a
 /// placeholder of the user (`ORDER`, without the angle brackets).
+///
+/// A known word is hidden as well where it may be a surname: capitalized and right after a hidden
+/// capitalized word (`Sally Field`, `Mehmet KART`), or in front of one with a comma in between
+/// (`Field, Sally`).
 pub fn redact(masked: &str, custom: impl Fn(&str) -> bool) -> String {
     let mut redacted = String::with_capacity(masked.len());
+    let mut tokens = (masked.split_whitespace())
+        .map(|token| (token, is_known(token, &custom)))
+        .peekable();
     let mut hidden = false;
-    for token in masked.split_whitespace() {
-        let known = is_known(token, &custom);
-        if !known && hidden {
+    let mut after_name = false;
+    while let Some((token, known)) = tokens.next() {
+        let before_name = token.ends_with(',')
+            && (tokens.peek()).is_some_and(|&(next, known)| !known && is_capitalized(next));
+        let surname = (after_name || before_name)
+            && token.starts_with(char::is_uppercase)
+            && is_capitalized(token);
+        let stays = known && !surname;
+        after_name = !known && token.ends_with(char::is_alphabetic) && is_capitalized(token);
+        if !stays && hidden {
             continue;
         }
         if !redacted.is_empty() {
             redacted.push(' ');
         }
-        redacted.push_str(if known { token } else { HIDDEN });
-        hidden = !known;
+        redacted.push_str(if stays { token } else { HIDDEN });
+        hidden = !stays;
     }
     redacted
+}
+
+/// Is it one capitalized word, apart from the punctuation around it, like a part of a name:
+/// `Sally`, `'O'Neill'`, `KART,`?
+fn is_capitalized(token: &str) -> bool {
+    let word = token.trim_matches(|letter: char| letter.is_ascii_punctuation());
+    word.starts_with(char::is_uppercase)
+        && (word.chars()).all(|letter| letter.is_alphabetic() || matches!(letter, '-' | '\'' | '’'))
 }
 
 /// May the token stay as it is? Only if it is made of placeholders, words and a little
@@ -314,10 +342,14 @@ fn is_known(token: &str, custom: &impl Fn(&str) -> bool) -> bool {
 }
 
 /// The length of the placeholder the text begins with, brackets included.
+///
+/// There is no `<` in a name. Looking for the `>` beyond the next one would read a token like
+/// `a<a<a<` again from each of them, in quadratic time.
 fn placeholder(text: &str, custom: &impl Fn(&str) -> bool) -> Option<usize> {
     let inside = text.strip_prefix('<')?;
-    let name = &inside[..inside.find('>')?];
-    (PLACEHOLDERS.contains(&name) || custom(name)).then_some(name.len() + 2)
+    let (name, after) = inside.split_at(inside.find(['<', '>'])?);
+    (after.starts_with('>') && (PLACEHOLDERS.contains(&name) || custom(name)))
+        .then_some(name.len() + 2)
 }
 
 /// Is it a word of the list, in small letters, capitalized or in capitals?
@@ -328,7 +360,11 @@ fn is_word(word: &str) -> bool {
     let mut letters = word.chars();
     let first_is_capital = letters.next().is_some_and(char::is_uppercase);
     let rest = letters.as_str();
-    if !first_is_capital || rest.contains(char::is_uppercase) && rest.contains(char::is_lowercase) {
+    if !first_is_capital
+        || rest.contains(char::is_uppercase) && rest.contains(char::is_lowercase)
+        // The Kelvin sign is a capital `k` too, but not the one of the list
+        || word.contains('\u{212a}')
+    {
         return false;
     }
     // In Turkish the capitals of `i` and `ı` are `İ` and `I`
@@ -399,6 +435,22 @@ mod tests {
             ("<*> <*> done", "<*> done"),
             ("hunter2 user hunter2", "<*> user <*>"),
             ("user\u{200b} error", "<*> error"),
+            // Words that are surnames here
+            ("User Sally Field logged in", "User <*> logged in"),
+            ("Sayın Mansur Yavaş", "<*>"),
+            ("Yavaş sorgu", "Yavaş sorgu"),
+            ("Müşteri 'Mehmet KART' bulunamadı", "Müşteri <*> bulunamadı"),
+            ("user O'Neill Lock: denied", "user <*> denied"),
+            ("user Field, Sally not found", "user <*> not found"),
+            // and are not here
+            ("Acme: Field missing", "<*> Field missing"),
+            ("acme Field, field missing", "<*> Field, field missing"),
+            ("Acme field missing", "<*> field missing"),
+            ("Acme (Field missing)", "<*> (Field missing)"),
+            ("Stripe Webhook Error", "<*> Error"),
+            ("Field, sally", "Field, <*>"),
+            // The Kelvin sign
+            ("\u{212a}ey key Key", "<*> key Key"),
             ("", ""),
         ] {
             assert_eq!(redacted(text), expected, "{text}");
@@ -461,6 +513,63 @@ mod tests {
         assert!(kept > 500);
     }
 
+    /// The other half of a name, on every message of up to five tokens of nine kinds, against the
+    /// rule written down token by token.
+    #[test]
+    fn known_words_next_to_a_hidden_name_are_hidden() {
+        const TOKENS: [&str; 9] = [
+            "field", "Field", "LOCK'", "Field,", "x1", "sally", "Sally", "Sally:", "<IP>",
+        ];
+        for length in 0..=5_u32 {
+            for no in 0..TOKENS.len().pow(length) {
+                let tokens: Vec<&str> = (0..length)
+                    .map(|i| TOKENS[no / TOKENS.len().pow(i) % TOKENS.len()])
+                    .collect();
+                let mut expected = Vec::new();
+                for (i, token) in tokens.iter().enumerate() {
+                    let previous = i.checked_sub(1).map(|i| tokens[i]);
+                    let next = tokens.get(i + 1).copied();
+                    let stays = match *token {
+                        "field" | "<IP>" => true,
+                        "Field" | "LOCK'" => previous != Some("Sally"),
+                        "Field," => {
+                            previous != Some("Sally") && !matches!(next, Some("Sally" | "Sally:"))
+                        }
+                        _ => false,
+                    };
+                    let shown = if stays { token } else { HIDDEN };
+                    if shown != HIDDEN || expected.last() != Some(&HIDDEN) {
+                        expected.push(shown);
+                    }
+                }
+                let once = redacted(&tokens.join(" "));
+                assert_eq!(once, expected.join(" "), "{tokens:?}");
+                assert_eq!(redacted(&once), once, "{tokens:?}");
+            }
+        }
+    }
+
+    /// Every capital that a letter of the list has in Unicode, but only the ordinary one is
+    /// accepted: which one was written would be a value of the log.
+    #[test]
+    fn only_ordinary_capitals_are_accepted() {
+        let mut accepted = Vec::new();
+        for letter in ('\0'..=char::MAX).filter(|letter| letter.is_alphabetic()) {
+            for rest in ["ey", "ession", "ptal", "şlem"] {
+                if is_word(&format!("{letter}{rest}")) {
+                    accepted.push(format!("{letter}{rest}"));
+                }
+            }
+        }
+        accepted.sort_unstable();
+        let mut expected = [
+            "key", "Key", "session", "Session", "iptal", "Iptal", "İptal", "işlem", "Işlem",
+            "İşlem",
+        ];
+        expected.sort_unstable();
+        assert_eq!(accepted, expected);
+    }
+
     #[test]
     fn the_word_list_is_as_described() {
         let words: Vec<&str> = WORDS.split_whitespace().collect();
@@ -470,7 +579,7 @@ mod tests {
         }
         let longest = words.iter().map(|word| word.chars().count()).max();
         assert_eq!(longest, Some(LONGEST));
-        // First names and surnames that are, or look like, words of messages
+        // First names, and surnames that no message needs; many are, or look like, words of messages
         for name in "
             abel ada adem ahmet akın alan ali alp amber angel angela april arda art aslan asya aslı
             august austin aydın ayla ayşe barış basil bilge bill bora bulut burak can cem ceren
@@ -478,11 +587,21 @@ mod tests {
             derya destiny devrim dilek doğan doğu drew duman ece efe ege ekin elif emir emre engin
             erdem ersin esen eylül faith fatma fidan fırat frank gökçe gonca grace grant güneş gül
             güven hakan harmony hasan hikmet hope hunter hüseyin ışık ilker ivy jack jade jasmine
-            jay john joy june kadir kaya kemal kerem kılıç kurt lance lily mark marşal mason max may
-            mehmet melek merve mert mike mine murat mustafa nur olive onur ozan özgür öztürk pat
-            pearl penny pınar polat rich rob robin rose ruby savaş sedef serkan sevgi sinan stone
-            summer şahin şeker taylor tekin toprak tuna turan umut uğur ünal veli violet wade
-            will yağmur yaşar yıldız yılmaz yusuf zafer zeynep"
+            jay john joy june kadir kaya kemal kerem kılıç kurt lance lily mark marşal mason max
+            may mehmet melek merve mert mike mine murat mustafa nur olive onur ozan özgür öztürk
+            pat pearl penny pınar polat rich rob robin rose ruby savaş sedef serkan sevgi sinan
+            stone summer şahin şeker taylor tekin toprak tuna turan umut uğur ünal veli violet wade
+            will yağmur yaşar yıldız yılmaz yusuf zafer zeynep arzu burcu çağla çağrı defne eda
+            erkan fatih gamze hasret haydar imdat işıl metin nehir nisan onay özlem poyraz selim
+            sevinç simge sude şen tarık yeter acar akın aksoy aktaş arslan ateş avcı bozkurt çakır
+            çetin duman er erdoğan güler güngör güzel ince kaplan kara karaca keskin kısa koç
+            korkmaz köse özcan özdemir özer özkan sarı sezer sönmez şimşek taş turan tunç uçar
+            uysal yalçın yavuz yıldırım yüksel ali baker banks bell best black bond brooks brown
+            bush carter church clark cole cook cooper cross fisher ford foster fox good gray green
+            hall hardy hill holder house hughes king knight lane lee little love major marsh miles
+            miller moore moss noble parker parks pope porter powers price quick ray reed rice sharp
+            short small smith street strong turner walker ward waters weaver wells west white
+            winter wise wolf wood wright young"
             .split_whitespace()
         {
             assert!(!words.contains(&name), "{name}");

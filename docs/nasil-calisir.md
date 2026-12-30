@@ -494,7 +494,7 @@ okunur ve şunlar aranır:
   string` ve `Bearer token missing` birer cümledir. `şifre: kiraz` bu yüzden kalır.
 - Bilinen bir önekle başlayan anahtarlar (`sk_live_`, `ghp_`, `AKIA`…), harfi ve rakamı karışık uzun
   metinler, en az 32 onaltılık rakam.
-- Yalnızca örneklerde: IBAN ve kart numarası. Kalıpta rakamları zaten maskelenir.
+- Boşluksuz yazılmış IBAN. Kart numarası ise yalnızca örneklerde: kalıpta rakamları zaten maskelenir.
 
 Örnek mesaj ve değerler de bu taramadan geçer. Biçime bakan her tarama gibi eksik kalabilir:
 sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
@@ -511,13 +511,18 @@ dosyaların yerine numara yazılır (`<CLASS-1>`, `<FILE-1>`).
 Payment failed for Ayşe Yılmaz, card visa-4242   →  Payment failed for <*> card <*>
 ```
 
+Önad olarak da kullanılan kelimeler listede yoktur (`Metin`, `Çağrı`, `Mark`). Soyadları için bu yetmez,
+çünkü hemen her kelime birinin soyadıdır (`Yavaş`, `Kaynak`, `Field`). Bu yüzden büyük harfle başlayan bir
+kelime, büyük harfle başlayan gizli bir kelimenin hemen ardındaysa (`Mehmet Yavaş`, `Sally Field`) ya da bir
+virgülle önündeyse (`Field, Sally`) listede olsa da gizlenir. `Yavaş sorgu` olduğu gibi kalır.
+
 Bunun üç sonucu ispatlanır (ispatlar `src/safe.rs`'in başında, İngilizce):
 
 1. **Sözlük:** raporda logdan gelen her parça listedeki bir kelime, bir yer tutucu ya da
    noktalamadır.
 2. **Rapora kadar geçerlidir:** Drain metni yalnızca boşluktan ve noktalamadan böler; kalıp, değer ve
    örnekte de listede olmayan bir parça oluşamaz.
-3. **Bağımsızlık:** zamanları, seviyeleri, satır sayıları, bilinen kelimeleri ve hangi kayıtların
+3. **Bağımsızlık:** zamanları, seviyeleri, satır sayıları, gizlenmeyen kelimeleri ve hangi kayıtların
    aynı sınıf ile yeri paylaştığı aynı olan iki log bayt bayt aynı raporu verir. Rapora bakan biri
    gizlenen metnin ne olduğunu bu yüzden hesapla da bulamaz.
 
@@ -525,9 +530,12 @@ Bunun üç sonucu ispatlanır (ispatlar `src/safe.rs`'in başında, İngilizce):
 raporları sekiz biçimde karşılaştırılır.
 
 **Güvenceye almadıkları:** yalnızca listedeki kelimelerden oluşan bir parola (`user-test-error`),
-önünde `password=` gibi bir ad yoksa kalır. Zamanlar, seviyeler, adetler ve kaç farklı değer olduğu
-rapordadır. Logun dosya adı (klasörü değil) ve `--maskele` ile verilen adlar da yazılır; onları siz
-seçersiniz. İspat programın bu kuralı içindir; testler onu denetler ama her girdiyi deneyemez.
+önünde `password=` gibi bir ad yoksa kalır. Listedeki bir kelimeyle aynı olan bir soyadı da, yanında
+büyük harfle yazılmış gizli bir ad yoksa kalır (`Sayın Yavaş`, `mehmet yavaş`). Zamanlar, seviyeler,
+adetler ve kaç farklı değer olduğu rapordadır. Bir mesajın ilk 64 KB'ı okunur: daha uzun bir mesajda kaç
+kelimenin sığdığı gizlenen metnin uzunluğuna da bağlıdır. Logun dosya adı (klasörü değil) ve `--maskele`
+ile verilen adlar da yazılır; onları siz seçersiniz. İspat programın bu kuralı içindir; testler onu denetler
+ama her girdiyi deneyemez.
 
 ### Kendi kurallarınız
 
@@ -740,29 +748,45 @@ sayılmaz. Hangi mesajların toplandığı logda aranabilir; örnek ve en sık d
 #### Selden ayırma
 
 Selle aynı seviyedeki nadir bir hata da taşma kümesine düşer. Okuma bitince sel artık tarif edilebilir;
-ona benzemeyenler kendi satırlarına çıkarılır (`drain::outliers`). Bir mesaj şu iki durumda ayrılır:
+ona benzemeyenler kendi satırlarına çıkarılır (`drain::outliers`). Kümede en çok 50 mesaj varsa ortada sel
+yoktur, her biri kendi satırını alır. Daha çoksa üç şey ayrılır, bu sırayla:
 
-- **Tekrar ediyorsa:** kümedeki ortanca mesajın en az iki katı kadar görülmüştür.
-- **Yabancıysa:** kelimelerinin yarısından çoğu, kendi konumunda en çok 5 farklı mesajda geçer.
+- **Aile:** kelimelerinin yarısından çoğu ortak, ötekileri değişen mesajlar. Mesajına kullanıcı adı ya da
+  kupon kodu yazan bir hatanın kayıtları böyledir; hepsi tek satır olur.
+- **Tekrar eden:** kümedeki ortanca mesajın en az iki katı kadar görülmüş mesaj.
+- **Yabancı:** kelimelerinin yarısından çoğu, kendi konumunda en çok 5 farklı mesajda geçen mesaj.
 
-Bir ölçüt kümedeki mesajların yirmide birinden çoğunu seçiyorsa selin kendisini tarif ediyordur; o ölçüt
-kullanılmaz. Bir taşma kümesinden en çok 1 000 mesaj ayrılır: önce çok görülenler, eşitse önce gelenler.
+**Rastlantı.** Birkaç kelimeyi karıştırıp duran bir sel kendini de tekrarlar, kelimelerini de paylaşır. Bu yüzden
+sel her kelimenin kaç mesajda geçtiğiyle tarif edilir ve her ölçüt, kelimeler birbirinden bağımsız dağılsaydı ne
+bulunacağıyla karşılaştırılır: payları p₁, p₂, … olan kelimeler bir arada n·p₁·p₂·… mesajda beklenir. Bir satır,
+ancak rastlantı bütün selde o türden en çok 50 satır açabilecek kadar şaşırtıcıysa açılır
+([kanıtlar ve ölçümler](plans/AYNI-SEVIYE-SEL-TASARIMI.md#ölçütlerin-yenilenmesi)).
+
+**Satır sayısı.** Bir ölçüt mesajların yirmide birini ya da daha azını seçtiyse hepsi gösterilir, en çok 1 000 satır.
+Daha çoğunu seçtiyse selin kendisini tarif etmeye başlamıştır: satırlar orantılı azalır, onda birde 50'ye iner ve en
+belirginleri kalır. Seçilenler bir artınca satırlar en çok bir eksilir.
+
 Ayrılanlar kendi aralarında yeniden kümelenir, bu kez değişken konum aranmadan: birbiriyle ilgisiz yüz hata her
 konumu değişken gösterir ve hepsi yeniden tek kalıpta birleşirdi.
 
 **Boş yerin dağıtılması.** Yaprağın payları (CRITICAL'a 1 000, ERROR'a 500 küme) okurken dağıtılır ve ne
 geleceği bilinmediği için küçüktür. Okuma bitince raporda ve [bellek bütçesinde](#bellek-sınırı) ne kadar yer
-kaldığı bellidir; o yer, taşan CRITICAL ve ERROR mesajlarına kendi satırlarını açar (`depo::yer_dagit`):
+kaldığı bellidir (`depo::yer_dagit`). Önce yukarıda ayrılan satırlar açılır: ağır seviyeler önde, yer yetmezse
+taşma kümeleri arasında eşit bölünür. Kalan yer, taşan öteki CRITICAL ve ERROR mesajlarına kendi satırlarını açar:
 
 - Bir taşma kümesinin **birden çok kez görülen** mesajları bir gruptur, **bir kez görülenleri** ayrı bir grup.
-- Bir grup ya bütünüyle açılır ya hiç. Sığmayan grup selin kendisidir; bir kısmını seçmek gelişigüzel satırlar
-  açardı.
 - Yer: tekrar edenlere rapor başına 50 000, bir kez görülenlere 10 000 satır, ikisi de bellek bütçesinde kalan
-  yer kadar. Önce CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
-- Açılan mesajlar birbirleriyle karşılaştırılır. Bu iş raporda en çok 40 milyar kelime çiftidir (birkaç saniye):
-  50 000 mesaj 16 kelimeye, 10 000 mesaj 400 kelimeye kadar açılır; daha uzunları karışık satırda kalır.
-- Bir kez görülen ERROR'lar bir kümede 500'ü geçerse açılmaz: her satırı başka olan bir ERROR seli, her
-  çalıştırmada yeni satırlar açıp `--hafiza`nın "ilk kez" listesini doldururdu.
+  yer kadar. Açılan mesajlar birbirleriyle karşılaştırılır; bu iş raporda en çok 40 milyar kelime çiftidir
+  (birkaç saniye). 50 000 mesaj 16 kelimeye, 10 000 mesaj 400 kelimeye kadar açılır, daha uzunlarından sığan
+  kadarı.
+- Önce bütünüyle sığan gruplar açılır: CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
+- Sığmayanlar artan yeri aynı sırayla bölüşür. Aynı seviyedekilerin payı eşittir, az isteyenin artırdığı
+  ötekilere kalır. Bir gruptan önce en çok görülen mesajlar açılır, eşitlerde önce gelen. Daha önce sığmayan
+  bir grup hiç açılmazdı: 12 000 farklı CRITICAL'dan 1 000'inin satırı vardı, şimdi 10 000'inin.
+- Bir grup sınırını (bir kez görülen ERROR'larda küme başına 500, ötekilerde yukarıdaki satır sayıları) aştıkça
+  selin kendisi olmaya başlar: her fazla mesaj bir satır eksiltir, sınırın iki katında hiçbiri kalmaz. Böylece bir
+  mesaj daha gelince yüzlerce satır birden kapanmaz. Her satırı başka olan bir ERROR seli de her çalıştırmada yeni
+  satırlar açıp `--hafiza`nın "ilk kez" listesini doldurmaz.
 
 İstisnası olan kayıtlara bakılmaz; onları parmak izi zaten ayırır. Selin kelimeleriyle yazılmış ve bir kez
 görülmüş bir hatayı büyük bir selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
@@ -1389,7 +1413,10 @@ birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir
 - **Sayılar, ilk ve son zamanlar** tamdır: bu özetler birleştirilirken hiçbir şey kaybetmez.
 - **Karşılaştırma ve ani artışlar** da birebir aynıdır. Kaydın noktanın hangi yanında, hangi dakikada olduğunu
   sorarlar ve ikisi de okumadan önce bellidir: farklı yandaki kayıtlar tek özete girmez. Bu yüzden
-  `--ani-artis` ile özetler dolu dakika sayısıyla büyümeyi sürdürür.
+  `--ani-artis` ile özetler dolu dakika sayısıyla büyümeyi sürdürür. Karşılaştırma kayıtların kümelenip
+  kümelenmediğine de bakar; bunun için 15 dakikalık dilimler yeter. Bir günden uzun loglarda dilim, log uzadıkça
+  ikiye katlanır: alt grup başına en çok yüz kadar özet kalır. Uzun bir dilim kısalarının tam katıdır, hiçbir özet
+  bir sınırı aşmaz.
 - **İkinci tur** kayıtların sırasını ister, özet ise sırayı yalnızca ilk kaydına kadar bilir. Parçadaki
   kayıtlar kümeleri değiştirmiyorsa sonuç yine birebir aynıdır (bir mesajın tekrarı o zaman ilk kaydının
   kümesine düşer). Değiştiriyorsa sonuç, kayıtları o parçanın içinde yer değiştirmiş bir logun kesin
