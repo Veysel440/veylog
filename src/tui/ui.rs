@@ -608,6 +608,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         lang::pick("İstisna", "Exception"),
         lang::pick("Dosya", "File"),
         lang::pick("Fonksiyon", "Function"),
+        lang::pick("Neden", "Reason"),
         lang::pick("İlk", "First"),
         lang::pick("Son", "Last"),
         lang::pick("Kalıp", "Pattern"),
@@ -621,6 +622,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         exception,
         file,
         function,
+        reason,
         first,
         last,
         pattern,
@@ -688,6 +690,13 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
             }
             if let Some(name) = fingerprint.metot() {
                 field(function, &gorunur(name), Style::new());
+            }
+            // Masked, unlike the sample: shown without asking
+            let shown = |text: &str| lang::placeholders(&gorunur(text)).into_owned();
+            let texts = row.istisna_metinleri.parcalar(row.adet, shown);
+            for (index, text) in texts.iter().enumerate() {
+                let label = if index == 0 { reason } else { "" };
+                field(label, text, Style::new());
             }
         }
         None => field(

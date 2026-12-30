@@ -35,8 +35,14 @@ pub use ruby::{etiketsiz, rails_basligi};
 pub struct YabanciIstisna<'a> {
     /// Tam adı: `java.net.ConnectException`, `KeyError`; Go'da `panic` ya da `error`.
     pub sinif: &'a str,
+    /// Sınıfın yanında yazan mesajının ilk satırı. Sınıf kaydın mesajından okunduysa None: metni de
+    /// oradadır.
+    pub mesaj: Option<&'a str>,
     pub yer: Option<YabanciYer<'a>>,
 }
+
+/// Bir istisnanın başlığı: sınıfı ve mesajı.
+type Baslik<'a> = (&'a str, Option<&'a str>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YabanciYer<'a> {
@@ -136,7 +142,7 @@ struct Python<'a> {
     yer: Option<PythonYeri<'a>>,
     /// Sanal ortamı içeren klasör, sonundaki ayraçla.
     kok: Option<&'a str>,
-    bulunan: Option<(&'a str, Option<PythonYeri<'a>>)>,
+    bulunan: Option<(Baslik<'a>, Option<PythonYeri<'a>>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -171,20 +177,22 @@ impl<'a> Python<'a> {
             self.icinde = false;
             let sinif = satir.split([':', ' ']).next().unwrap_or(satir).trim_end();
             if sinif_adi_mi(sinif) {
-                self.bulunan = Some((sinif, self.yer));
+                let mesaj = satir[sinif.len()..].strip_prefix(": ");
+                self.bulunan = Some(((sinif, mesaj), self.yer));
             }
         }
         true
     }
 
     fn bitir(self) -> Option<YabanciIstisna<'a>> {
-        let (sinif, yer) = self.bulunan?;
+        let ((sinif, mesaj), yer) = self.bulunan?;
         let koke_gore = |dosya: &'a str| {
             let kisa = self.kok.and_then(|kok| dosya.strip_prefix(kok));
             Cow::Borrowed(kisa.unwrap_or(dosya))
         };
         Some(YabanciIstisna {
             sinif,
+            mesaj,
             yer: yer.map(|yer| YabanciYer {
                 dosya: koke_gore(yer.dosya),
                 satir: Some(yer.satir),
@@ -253,9 +261,9 @@ fn ortam_koku(dosya: &str) -> Option<&str> {
 /// Java, .NET ve Node: önce sınıf ve mesaj, sonra içten dışa `at` satırları.
 #[derive(Default)]
 struct Cerceveli<'a> {
-    sinif: Option<&'a str>,
+    sinif: Option<Baslik<'a>>,
     /// Paketi olmayan bir sınıfın adına benzeyen, ancak Node'un çerçeveleri gelirse sınıf olan ad.
-    node_sinifi: Option<&'a str>,
+    node_sinifi: Option<Baslik<'a>>,
     cerceve_var: bool,
     yer: Option<YabanciYer<'a>>,
     /// Projenin klasörü (Node).
@@ -270,7 +278,8 @@ impl<'a> Cerceveli<'a> {
             if let Some(cerceve) = node::cerceve(cerceve) {
                 if !self.cerceve_var {
                     self.cerceve_var = true;
-                    self.sinif = (self.node_sinifi).or_else(|| node::mesajdaki_sinif(mesaj));
+                    self.sinif = (self.node_sinifi)
+                        .or_else(|| node::mesajdaki_sinif(mesaj).map(|sinif| (sinif, None)));
                 }
                 self.kok = self.kok.or(cerceve.kok);
                 self.yer = self.yer.take().or(cerceve.yer);
@@ -279,7 +288,8 @@ impl<'a> Cerceveli<'a> {
             if !self.cerceve_var {
                 self.cerceve_var = true;
                 // Sınıf mesajın içinde de olabilir: `log.error(yigin_izi_metni)`
-                self.sinif = self.sinif.or_else(|| mesajdaki_sinif(mesaj));
+                let mesajdaki = || mesajdaki_sinif(mesaj).map(|sinif| (sinif, None));
+                self.sinif = self.sinif.or_else(mesajdaki);
             }
             if self.yer.is_none() {
                 self.yer = cerceve_yeri(cerceve);
@@ -297,13 +307,14 @@ impl<'a> Cerceveli<'a> {
                 || satir.starts_with("[cause]: ");
         }
         if self.sinif.is_none() {
-            self.sinif = basliktaki_sinif(satir);
+            let sinif = basliktaki_sinif(satir);
+            self.sinif = sinif.map(|sinif| (sinif, sinifin_mesaji(&satir[sinif.len()..])));
         }
-        if let Some(sinif) = node::baslik(satir)
-            && !self.node_sinifi.is_some_and(istisna_adi_mi)
+        if let Some((sinif, kalan)) = node::baslik(satir)
+            && !(self.node_sinifi).is_some_and(|(sinif, _)| istisna_adi_mi(sinif))
             && (self.node_sinifi.is_none() || istisna_adi_mi(sinif))
         {
-            self.node_sinifi = Some(sinif);
+            self.node_sinifi = Some((sinif, sinifin_mesaji(kalan)));
         }
         false
     }
@@ -311,7 +322,7 @@ impl<'a> Cerceveli<'a> {
     /// Yığın izi olmayan bir satır ancak adı bir istisnanınkine benziyorsa istisnadır:
     /// `java.lang.NullPointerException: null`.
     fn bitir(self) -> Option<YabanciIstisna<'a>> {
-        let sinif = self.sinif?;
+        let (sinif, mesaj) = self.sinif?;
         let yer = self.yer.map(|yer| match (self.kok, yer.dosya) {
             (Some(kok), Cow::Borrowed(dosya)) => YabanciYer {
                 dosya: Cow::Borrowed(dosya.strip_prefix(kok).unwrap_or(dosya)),
@@ -319,8 +330,18 @@ impl<'a> Cerceveli<'a> {
             },
             (_, dosya) => YabanciYer { dosya, ..yer },
         });
-        (self.cerceve_var || istisna_adi_mi(sinif)).then_some(YabanciIstisna { sinif, yer })
+        (self.cerceve_var || istisna_adi_mi(sinif)).then_some(YabanciIstisna { sinif, mesaj, yer })
     }
+}
+
+/// Başlıkta sınıftan sonrası: `: refused`, ` (0x80004005): ...` (.NET), ` [ERR_KOD]: ...` (Node) →
+/// mesaj. .NET aynı satıra ` ---> ` ile iç istisnayı da yazar; o mesajın parçası değildir.
+fn sinifin_mesaji(kalan: &str) -> Option<&str> {
+    let (kod, mesaj) = kalan.split_once(": ")?;
+    let kodlu = kod.starts_with(" (0x") && kod.ends_with(')')
+        || kod.starts_with(" [") && kod.ends_with(']');
+    let mesaj = mesaj.split_once(" ---> ").map_or(mesaj, |(dis, _)| dis);
+    (kod.is_empty() || kodlu).then_some(mesaj)
 }
 
 /// `java.net.ConnectException: refused` → sınıf. Ad en az bir paket içermelidir; .NET'te ardından

@@ -94,6 +94,10 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   `$next($request)` satırı atlanır; Blade hatalarında şablonun kendisi gösterilir. Kodun farklı
   yerlerinden gelen aynı mesaj, farklı durum kodlu HTTP hataları ve farklı kuyruk işlerinin
   başarısızlıkları ayrı satırlardadır.
+- **Hatanın nedeni.** `Log::error('Sipariş tamamlanamadı', ['exception' => $e])` yalnızca neyin
+  olmadığını söyler. İstisnanın kendi metni satırın altında, mesajlar gibi maskelenmiş olarak
+  yazılır; birden çoksa adetleriyle: `istisna: Kart limiti yetersiz ×3`. Mesajda zaten geçen bir
+  metin yinelenmez.
 - **Dağıtımlara dayanıklı.** Hata satırla değil fonksiyonla tanınır: bir dağıtım dosyanın
   üstüne satır eklese de aynı hata aynı kalır. Closure'lar tanımlandıkları fonksiyonla ayrılır
   (`{closure:olustur()}`). Proje kökü yollardan silinir: sıfır kesintili dağıtımlarda (Forge,
@@ -911,7 +915,7 @@ cargo test
 - Kısa mesajlarda sıradan bir kelime olan değişkenler (`Kuyruk durdu: emails`) ancak 100'den
   fazla farklı değer görülünce birleşir; kodsal biçimli değerler hemen birleşir.
 - Aynı fonksiyonda aynı istisna sınıfı ve aynı kalıpla oluşan iki hata tek satırdır;
-  `--konum satir` ayırır.
+  `--konum satir` ayırır. Yalnızca istisnalarının metni farklıysa satır en sık üç metni listeler.
 - Durum kodu yalnızca istisnadan okunur: düz mesaj olarak yazılmış `HTTP 404 for order 5` ile
   `HTTP 500 for order 5` tek satırdadır.
 - Her nadir hata selden sağ çıkmaz. Bir kez görülen ve selin kelimeleriyle yazılmış olan ya da bellek

@@ -95,6 +95,10 @@ in Turkish; the report around them is in English.
   the middleware `$next($request)` frame are skipped; Blade errors point at the template
   itself. The same message from different places in the code, HTTP errors with different status
   codes and failures of different queue jobs have rows of their own.
+- **Why it happened.** `Log::error('Order failed', ['exception' => $e])` only says what failed. The
+  text of the exception is listed below the row, masked like messages, with a count when there are
+  several: `exception: Card limit exceeded ×3`. A text that the message already contains is not
+  repeated.
 - **Stable across deploys.** Errors are identified by function, not by line number: when a
   deploy adds lines at the top of a file, the same error stays the same. Closures are told apart
   by the function that defines them (`{closure:store()}`), and the project root is stripped from
@@ -943,7 +947,8 @@ cargo test
 - In short messages, variables that are ordinary words (`Queue stopped: emails`) merge only
   after more than 100 different values have been seen; code-like values merge immediately.
 - Two errors with the same exception class and the same pattern in the same function share a
-  row; `--location line` separates them.
+  row; `--location line` separates them. If only the texts of the exceptions differ, the row lists the
+  three most frequent ones.
 - A status code is only read from an exception: `HTTP 404 for order 5` and `HTTP 500 for order 5`,
   logged as plain messages, share a row.
 - Not every rare error survives a flood. One that is seen once and written in the flood's own words, or

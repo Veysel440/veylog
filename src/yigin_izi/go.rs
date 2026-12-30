@@ -58,6 +58,8 @@ const STANDART: [&str; 36] = [
 pub struct Go<'a> {
     onceki: &'a str,
     panik: bool,
+    /// `panic: ` satırındaki mesaj; Go başka bir hatanınkini yığın izinin yanına yazmaz.
+    mesaj: Option<&'a str>,
     cerceve_var: bool,
     yer: Option<YabanciYer<'a>>,
 }
@@ -73,9 +75,13 @@ impl<'a> Go<'a> {
             if self.yer.is_none() {
                 self.yer = yer(fonksiyon, dosya, no);
             }
-        } else if satir.starts_with("panic: ")
-            || (satir.starts_with("goroutine ") && satir.trim_end().ends_with("]:"))
-        {
+        } else if let Some(mesaj) = satir.strip_prefix("panic: ") {
+            self.panik = true;
+            let mesaj = mesaj.trim_end();
+            // Yakalanıp yeniden atılan panik; Go önce ilkini yazar
+            let mesaj = mesaj.strip_suffix(" [recovered]").unwrap_or(mesaj);
+            self.mesaj = self.mesaj.or(Some(mesaj));
+        } else if satir.starts_with("goroutine ") && satir.trim_end().ends_with("]:") {
             self.panik = true;
         }
     }
@@ -83,6 +89,7 @@ impl<'a> Go<'a> {
     pub fn bitir(self) -> Option<YabanciIstisna<'a>> {
         self.cerceve_var.then_some(YabanciIstisna {
             sinif: if self.panik { "panic" } else { "error" },
+            mesaj: self.mesaj,
             yer: self.yer,
         })
     }

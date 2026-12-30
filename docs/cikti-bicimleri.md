@@ -120,6 +120,21 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   fonksiyonu bilinmeyen JSON kayıtları) `method` `null`'dır. İstisnanın uygulama kodunda yeri
   bulunamadıysa `file`, `line` ve `method` `null`'dır. View hatalarında `file` şablondur;
   `line` ve `method` `null`'dır.
+- `exception` içinde `messages` yalnızca istisnaların [kendi metni](nasil-calisir.md#istisnanın-metni) kaydın
+  mesajında yazmıyorsa vardır: `Log::error('Sipariş tamamlanamadı', ['exception' => $e])`. `values` en sık üç
+  metin (`value`, maskelenmiş) adetleriyle (`count`), `others` listelenmeyen farklı metin sayısı,
+  `unlisted_records` metni saklanmamış kayıtların sayısıdır:
+
+  ```json
+  "messages": {
+    "values": [
+      {"value": "Kart limiti yetersiz", "count": 3},
+      {"value": "Banka baglantisi koptu", "count": 3}
+    ],
+    "others": 0,
+    "unlisted_records": 0
+  }
+  ```
 - `response` yalnızca bir erişim logundaki hatalarda vardır: sunucunun yanıtı, `HTTP 500` (güvenli
   raporda `HTTP 5xx`). O satırlarda `exception` `null`'dır.
 - `location`: konumun neyle belirlendiği (`--konum`): `method` ya da `line`. `sort`:

@@ -30,7 +30,7 @@ use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi, ani_artis_basligi,
     artis_yaz, bellek_aciklamasi, genel_artis_cumlesi, guven_metni, guvenli_aciklamasi,
-    karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
+    istisna_etiketi, karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
     karsilastirma_bolumleri, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
@@ -957,6 +957,16 @@ fn write_cells(
             marked(&kind.kalip),
             text(tanik_notu(kind))
         )?;
+    }
+    let texts = &row.istisna_metinleri;
+    let marked_text = |text: &str| format!("<code class=\"find\">{}</code>", marked(text));
+    for (index, part) in texts.parcalar(row.adet, marked_text).iter().enumerate() {
+        let label = match index {
+            0 => format!("{}: ", istisna_etiketi()),
+            _ => String::new(),
+        };
+        // `marked` has escaped the log's text; the rest is the program's own
+        write!(cikti, "<p class=\"inside\">{}{part}</p>", text(&label))?;
     }
     match &file {
         Some(file) => write!(cikti, "<p class=\"place\">{}</p>", breakable(file))?,

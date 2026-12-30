@@ -31,7 +31,7 @@
 //! the longest word (`LONGEST`) or has a digit that no word of D has.
 //!
 //! **3. Nothing else depends on the log.** The rest of the report is computed from the times, the
-//! levels, the numbers of lines, ρ(m), and which records share an exception class and a place
+//! levels, the numbers of lines, ρ(m), ρ(e) of the exception's own text e, and which records share an exception class and a place
 //! (their numbers, not their names: `<CLASS-1>`, `<FILE-1>`). So two logs that agree in these give
 //! the same report, byte for byte: from the report nobody can tell which of the two it was, however
 //! much they know or compute. The property test `safe_report_does_not_depend_on_the_rest` replaces

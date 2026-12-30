@@ -46,6 +46,8 @@ pub const VARSAYILAN_ILK: usize = 10;
 pub const KALIP_GENISLIGI: usize = 80;
 /// Bir `<*>` konumu için gösterilecek en fazla değer sayısı; kalanı "+N başka" olur.
 pub const EN_COK_DEGER: usize = 5;
+/// Bir satırın istisnalarının gösterilecek en fazla farklı metni; kalanı "+N başka" olur.
+pub const EN_COK_ISTISNA_METNI: usize = 3;
 
 /// Tablonun sırası.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,6 +204,8 @@ pub struct KalipSatiri {
     pub ornek: String,
     /// Kayıtlar bir istisnadan geliyorsa: istisnanın sınıfı ve uygulama kodundaki yeri.
     pub parmak_izi: Option<ParmakIzi>,
+    /// İstisnaların kayıtların mesajlarında yazmayan metinleri; yoksa boş.
+    pub istisna_metinleri: IstisnaMetinleri,
     /// Kalıptaki her `<*>` konumunun satırdaki kayıtlarda aldığı değerler, kalıptaki sırayla.
     /// Kalıpta `<*>` yoksa boş.
     pub degiskenler: Vec<DegiskenKonum>,
@@ -211,6 +215,57 @@ pub struct KalipSatiri {
     /// Bellek sınırından sonra hiçbir yere sığmayan kayıtların satırıysa (`depo::DIGER`) içindeki
     /// mesaj türlerinden birkaçı, çok görülenden aza. Öteki satırlarda boş.
     pub taniklar: Vec<Tanik>,
+}
+
+/// Bir satırdaki istisnaların kendi metinleri: `Log::error('Siparis tamamlanamadi', ['exception' =>
+/// $e])` kaydında nedeni yalnızca onlar söyler. Mesajda zaten yazan bir metin burada yoktur
+/// (`Istisna::farkli_metin`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IstisnaMetinleri {
+    /// En çok görülenler, maskelenmiş: metin ve kayıt adedi, adede göre azalan.
+    pub metinler: Vec<(String, usize)>,
+    /// Listelenmeyen, saklanmış farklı metin sayısı.
+    pub baska: usize,
+    /// Metni saklanmamış kayıtlar: bir istisnanın metinleri çok fazlaydı ya da bellek sınırına
+    /// gelindi.
+    pub saklanmayan: usize,
+}
+
+impl IstisnaMetinleri {
+    pub fn bos(&self) -> bool {
+        self.metinler.is_empty() && self.saklanmayan == 0
+    }
+
+    /// Metinler, her biri adediyle yazılmış, sonra listelenmeyenler: `Kart limiti yetersiz ×3`,
+    /// `+2 başka`. Satırın bütün kayıtlarının metni aynıysa (`adet`: satırınki) adet yazılmaz.
+    /// `bicimle`: her metnin yazılışı.
+    pub fn parcalar(&self, adet: usize, bicimle: impl Fn(&str) -> String) -> Vec<String> {
+        let mut parcalar: Vec<String> = (self.metinler.iter())
+            .map(|(metin, kac)| match *kac == adet {
+                true => bicimle(metin),
+                false => format!("{} ×{kac}", bicimle(metin)),
+            })
+            .collect();
+        if self.baska > 0 {
+            parcalar.push(format!("+{} {}", self.baska, lang::pick("başka", "more")));
+        }
+        if self.saklanmayan > 0 {
+            let kayit = self.saklanmayan;
+            parcalar.push(match lang::current() {
+                Lang::Tr => format!("{kayit} kayıtta listelenmeyen metinler"),
+                Lang::En => format!(
+                    "texts not listed in {}",
+                    lang::counted(kayit, "", "record", "records")
+                ),
+            });
+        }
+        parcalar
+    }
+}
+
+/// İstisna metinlerinin etiketi.
+pub fn istisna_etiketi() -> &'static str {
+    lang::pick("istisna", "exception")
 }
 
 /// Karışık satırlar (`KalipSatiri::karisik`) ve kayıtları.
@@ -275,24 +330,31 @@ impl<'d> DegerSayaci<'d> {
 
     /// En çok görülen değerler. `konum`: konumun kalıptaki sırası, 1'den.
     fn ozetle(&self, konum: usize) -> DegiskenKonum {
-        // Birkaçı gösterilir: hepsini sıralamak yerine şimdiye kadarkilerin en çok görülenleri
-        // sıralı tutulur. Aynı adetteki değerler ilk görülme sırasını korur.
-        let mut en_cok: Vec<(&str, usize)> = Vec::with_capacity(EN_COK_DEGER + 1);
-        for &(deger, adet) in &self.adetler {
-            let yer = en_cok.partition_point(|&(_, onceki)| onceki >= adet);
-            if yer < EN_COK_DEGER {
-                en_cok.insert(yer, (deger, adet));
-                en_cok.truncate(EN_COK_DEGER);
-            }
-        }
+        let (degerler, baska) = self.en_cok(EN_COK_DEGER);
         DegiskenKonum {
             konum,
-            baska: self.adetler.len() - en_cok.len(),
-            degerler: en_cok
-                .into_iter()
-                .map(|(deger, adet)| (deger.to_owned(), adet))
-                .collect(),
+            degerler,
+            baska,
         }
+    }
+
+    /// En çok görülen `sinir` değer, adetleriyle, ve kaç farklı değerin daha görüldüğü.
+    fn en_cok(&self, sinir: usize) -> (Vec<(String, usize)>, usize) {
+        // Birkaçı gösterilir: hepsini sıralamak yerine şimdiye kadarkilerin en çok görülenleri
+        // sıralı tutulur. Aynı adetteki değerler ilk görülme sırasını korur.
+        let mut en_cok: Vec<(&str, usize)> = Vec::with_capacity(sinir + 1);
+        for &(deger, adet) in &self.adetler {
+            let yer = en_cok.partition_point(|&(_, onceki)| onceki >= adet);
+            if yer < sinir {
+                en_cok.insert(yer, (deger, adet));
+                en_cok.truncate(sinir);
+            }
+        }
+        let baska = self.adetler.len() - en_cok.len();
+        let en_cok = en_cok
+            .into_iter()
+            .map(|(deger, adet)| (deger.to_owned(), adet));
+        (en_cok.collect(), baska)
     }
 }
 
@@ -363,6 +425,9 @@ struct Grup<'d> {
     ornek: &'d str,
     /// Kalıptaki her `<*>` konumunun değerleri, `jokerler` ile aynı sırada.
     degerler: Vec<DegerSayaci<'d>>,
+    /// İstisnaların mesajlarda yazmayan metinleri ve metni saklanmamış kayıtlar.
+    istisna_metinleri: DegerSayaci<'d>,
+    metinsiz: usize,
     /// İlk alt grubun maskeli mesajının numarası.
     maskeli: usize,
     /// Grupta başka bir maskeli mesaj da var mı?
@@ -389,6 +454,8 @@ impl<'d> Grup<'d> {
             son_kayit: ilk_alt_grup.son_kayit(),
             ornek: ilk_alt_grup.ornek(),
             degerler: (0..joker_sayisi).map(|_| DegerSayaci::default()).collect(),
+            istisna_metinleri: DegerSayaci::default(),
+            metinsiz: 0,
             maskeli: ilk_alt_grup.maskeli(),
             cok_mesajli: false,
         }
@@ -473,6 +540,11 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
             depo.maskeli_mesaj(alt_grup.maskeli()),
             &jokerler[kume],
         );
+        match depo.istisna_metni(alt_grup) {
+            None => {}
+            Some(Some(metin)) => gruplar[sira].istisna_metinleri.say(metin, alt_grup.adet()),
+            Some(None) => gruplar[sira].metinsiz += alt_grup.adet(),
+        }
         if alt_grup.eksik() && depo.maskeli_mesaj(alt_grup.maskeli()) == DIGER {
             diger_grubu = Some(sira);
         }
@@ -485,6 +557,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
         .enumerate()
         .map(|(no, grup)| {
             let (kalip, joker_yerleri) = kumeler[grup.kume].shown_with_wildcards();
+            let (metinler, baska) = grup.istisna_metinleri.en_cok(EN_COK_ISTISNA_METNI);
             KalipSatiri {
                 kalip,
                 jokerler: joker_yerleri,
@@ -494,6 +567,11 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                 son: grup.son,
                 ornek: grup.ornek.to_owned(),
                 parmak_izi: grup.parmak_izi.cloned(),
+                istisna_metinleri: IstisnaMetinleri {
+                    metinler,
+                    baska,
+                    saklanmayan: grup.metinsiz,
+                },
                 degiskenler: grup
                     .degerler
                     .iter()
@@ -1653,6 +1731,19 @@ fn satir_yaz(
             "{girinti}{etiket}{}",
             gorunur(&parmak_izi.to_string())
         )?;
+    }
+    // Mesajın söylemediği neden, her biri kendi satırında
+    let etiket = format!("{}: ", istisna_etiketi());
+    let etiket_genisligi = etiket.chars().count();
+    let parcalar = satir.istisna_metinleri.parcalar(satir.adet, |metin| {
+        kisalt(
+            &lang::placeholders(&gorunur(metin)),
+            KALIP_GENISLIGI - etiket_genisligi,
+        )
+    });
+    for (sira, parca) in parcalar.iter().enumerate() {
+        let bas = if sira == 0 { &etiket } else { "" };
+        writeln!(cikti, "{girinti}{bas:etiket_genisligi$}{parca}")?;
     }
     Ok(())
 }

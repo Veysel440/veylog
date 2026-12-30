@@ -104,9 +104,10 @@ struct Is {
 /// Bir parçanın işlenmiş kayıtları.
 pub struct Islenmis {
     pub kayitlar: Vec<IslenmisKayit>,
-    /// Parçanın birbirinden farklı kayıtları: aynı seviye, maskeli mesaj ve istisna.
+    /// Parçanın birbirinden farklı kayıtları: aynı seviye, maskeli mesaj, istisna ve istisna
+    /// metni.
     pub cesitler: Vec<Cesit>,
-    /// Çeşitlerin maskeli mesajları art arda.
+    /// Çeşitlerin maskeli mesajları ve istisna metinleri art arda.
     pub maskeliler: String,
     /// Filtreye uymadığı için burada elenen kayıtların en yenisi, raporun saat diliminde.
     pub elenen_en_yeni: Option<DateTime>,
@@ -140,11 +141,18 @@ pub struct Cesit {
     /// Maskeleme mesajı değiştirdi mi?
     pub maskelendi: bool,
     pub istisna: Option<Box<IstisnaTaslagi>>,
+    /// İstisnanın mesajın söylemediği metninin `Islenmis::maskeliler`deki yeri; yoksa boş.
+    istisna_metni: Range<usize>,
 }
 
 impl Islenmis {
     pub fn maskeli(&self, cesit: &Cesit) -> &str {
         &self.maskeliler[cesit.maskeli.clone()]
+    }
+
+    pub fn istisna_metni(&self, cesit: &Cesit) -> Option<&str> {
+        let metin = &self.maskeliler[cesit.istisna_metni.clone()];
+        (!metin.is_empty()).then_some(metin)
     }
 
     /// Kaydın girdideki yeri ve bozuk bir JSON kaydıysa zamanı.
@@ -673,11 +681,15 @@ impl KayitAlici for Isleyen<'_> {
             kayit.mesaj()
         });
         let istisna = Istisna::kayittan(kayit);
+        let istisna_metni = istisna.as_ref().and_then(|istisna| {
+            istisna.farkli_metin(kayit.mesaj(), &maskeli, &self.isci.maskeleyici)
+        });
         let cesit = self.cesit(
             seviye,
             &maskeli,
             matches!(maskeli, Cow::Owned(_)),
             istisna.as_ref(),
+            istisna_metni.as_deref().unwrap_or(""),
         );
         if kayit.bozuk() {
             let sira = kucuk(self.kayitlar.len());
@@ -704,11 +716,13 @@ impl Isleyen<'_> {
         maskeli: &str,
         maskelendi: bool,
         istisna: Option<&Istisna<'_>>,
+        istisna_metni: &str,
     ) -> u32 {
         let mut ozetleyici = HizliOzet::default();
         maskeli.hash(&mut ozetleyici);
         ozetleyici.write_u8(seviye as u8);
         istisna.hash(&mut ozetleyici);
+        istisna_metni.hash(&mut ozetleyici);
         let ozet = ozetleyici.finish();
         if let Some(&no) = self.isci.sozluk.get(&ozet) {
             let cesit = &self.cesitler[no as usize];
@@ -720,6 +734,7 @@ impl Isleyen<'_> {
             if ayni_istisna
                 && (cesit.seviye, cesit.maskelendi) == (seviye, maskelendi)
                 && self.maskeliler[cesit.maskeli.clone()] == *maskeli
+                && self.maskeliler[cesit.istisna_metni.clone()] == *istisna_metni
             {
                 return no;
             }
@@ -727,9 +742,12 @@ impl Isleyen<'_> {
         let no = kucuk(self.cesitler.len());
         let bas = self.maskeliler.len();
         self.maskeliler.push_str(maskeli);
+        let son = self.maskeliler.len();
+        self.maskeliler.push_str(istisna_metni);
         self.cesitler.push(Cesit {
             seviye,
-            maskeli: bas..self.maskeliler.len(),
+            maskeli: bas..son,
+            istisna_metni: son..self.maskeliler.len(),
             maskelendi,
             istisna: istisna.map(|istisna| Box::new(istisna.taslak())),
         });
@@ -785,7 +803,7 @@ mod testler {
     /// Deponun rapora giren her şeyi.
     fn icerik(depo: &Depo, sonuc: OkumaSonucu) -> String {
         format!(
-            "{sonuc:?}\n{:#?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+            "{sonuc:?}\n{:#?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
             depo.alt_gruplar(),
             depo.kumeler(),
             depo.kayitlar().collect::<Vec<_>>(),
@@ -797,6 +815,9 @@ mod testler {
             (depo.zaman_araligi(), depo.okunan_en_yeni(), depo.aralik()),
             (depo.saat_dilimi(), depo.dilim_sayilari()),
             (depo.eksikler(), depo.taniklar()),
+            (depo.alt_gruplar().iter())
+                .map(|alt| depo.istisna_metni(alt))
+                .collect::<Vec<_>>(),
         )
     }
 
@@ -855,12 +876,15 @@ mod testler {
         "[2026-10-24T10:$S+00:00] production.DEBUG: Önbellek $K",
         "[2026-10-24 10:$S] production.ERROR: Undefined index $N {\"exception\":\"[object] (ErrorException(code: 0): Undefined index at /var/www/magaza/app/Sepet.php:$N)\n[stacktrace]\n#0 /var/www/magaza/app/Http/Odeme.php($N): App\\\\Sepet->toplam()\n#1 /var/www/magaza/vendor/laravel/framework/src/Kernel.php(12): handle()\n#2 {main}\n\"} ",
         "[2026-10-24 10:$S] production.ERROR: RuntimeException: bitti $N in /srv/app/Is.php:$N\nStack trace:\n#0 {main}",
+        "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $K reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} ",
+        "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $N reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} ",
         "devam satırı $K",
         "",
     ];
     const JSON: &[&str] = &[
         r#"{"message":"Kullanıcı $N giriş yaptı","context":{},"level":200,"level_name":"INFO","channel":"local","datetime":"2026-10-24T10:$S.000000+03:00","extra":{}}"#,
         r#"{"message":"Ödeme $K reddedildi","context":{"exception":{"class":"PDOException","message":"x","code":0,"file":"/var/www/app/Db.php:$N"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
+        r#"{"message":"Ödeme alınamadı","context":{"exception":{"class":"PDOException","message":"bağlantı $K koptu","code":0,"file":"/var/www/app/Db.php:9"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
         r#"{"message":"yarım kalan $K","context":{},"level":400,"level_name":"ERR"#,
         r#"{"message":"bir{"message":"Yapışık $N","context":{},"level":300,"level_name":"WARNING","channel":"local","datetime":"2026-10-24T10:$S+03:00","extra":{}}"#,
     ];
