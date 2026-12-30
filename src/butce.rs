@@ -51,12 +51,16 @@ pub fn mesaj_payi(metin: &str) -> usize {
 
 /// Bir Drain kümesi: belirteçlerinin yerleri, yapraktaki izleri, rapordaki kalıbı ve örneği.
 pub fn kume_payi(metin: &str) -> usize {
-    400 + 2 * metin.len() + 10 * metin.split_whitespace().count()
+    sayili_kume_payi(metin, metin.split_whitespace().count())
 }
 
-/// Taşma kümesinden ayrılan bir mesaj: kendi kümesi ve raporda kendi satırı.
-pub fn ayrilan_payi(metin: &str) -> usize {
-    400 + kume_payi(metin) + 2 * metin.len()
+fn sayili_kume_payi(metin: &str, kelime: usize) -> usize {
+    400 + 2 * metin.len() + 10 * kelime
+}
+
+/// Taşma kümesinden ayrılan bir mesaj: kendi kümesi ve raporda kendi satırı. Kelimeleri sayılmıştır.
+pub fn ayrilan_payi(metin: &str, kelime: usize) -> usize {
+    400 + sayili_kume_payi(metin, kelime) + 2 * metin.len()
 }
 
 /// Bir istisna ya da taslağı; `boy` metinlerinin boyu.

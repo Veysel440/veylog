@@ -69,7 +69,8 @@ bir iştir.
   CRITICAL hatayı yutmaz. Aynı seviyedeki bir selin içinde kalan ya da bir yaprakta seviyesinin
   payını (ERROR için 500, CRITICAL ve üstü için 1 000 küme) aşan nadir hatalar taşma kümesine düşer.
   Okuma bitince oradan [ayrılırlar](nasil-calisir.md#selden-ayırma): rapor başına birden çok kez görülen
-  50 000, bir kez görülen 10 000 mesaja kadar; yüzlerce kelimelik mesajlarda daha az. Her satırı başka olan büyük bir selin içinde bir kez görülmüş ve
+  50 000, bir kez görülen 10 000 mesaja kadar; yüzlerce kelimelik mesajlarda daha az. Daha çoğundan bir bölümü
+  ayrılır, sınırın iki katında hiçbiri. Her satırı başka olan büyük bir selin içinde bir kez görülmüş ve
   selin kelimeleriyle yazılmış bir hata ise sayılır, kendi satırı olmaz. Tersine, selin bazı mesajları da
   gereksiz yere kendi satırını alabilir. Rapor kalan satırları
   [karışık](nasil-calisir.md#karışık-satırlar) diye işaretler.

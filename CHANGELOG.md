@@ -159,9 +159,10 @@ grows with the number of records.
 - Up to 50,000 different ERROR and CRITICAL messages seen more than once, and 10,000 seen once, get
   their own rows even when their level has filled its share of the pattern tree. What a level gets is
   decided while reading, when nobody knows what will come; the room that is left at the end now goes
-  to them. Of 10,000 different CRITICAL messages 1,003 had a row, now all of them do. Reports without a
-  mixed row do not change. Tens of thousands of messages with hundreds of words each stay together:
-  comparing them would take minutes.
+  to them. Of 10,000 different CRITICAL messages 1,003 had a row, now all of them do. When there are more,
+  they share the rows, the most frequent ones first, and the rows end gradually instead of all at once. Reports
+  without a mixed row do not change. Of tens of thousands of messages with hundreds of words each only some get
+  a row: comparing them all would take minutes.
 - A severe error that fits a loose pattern gets its own row. One CRITICAL in 150,000 INFO records of
   `Job <*> <*> <*>` made the row look like 150,001 CRITICAL records and was itself not to be seen. Only for
   patterns with more wildcards than words, and when the more severe records are at most one in twenty.
