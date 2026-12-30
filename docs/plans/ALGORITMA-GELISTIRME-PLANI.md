@@ -1,8 +1,8 @@
 # Algoritma geliştirme planı
 
 28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. 30 Aralık'ta `main`
-`fda5193`'tedir (PR 49–57). Birleştirme bekleyen: PR 58 (PR 48'i de içerir), PR 59 (matematik raporu) ve
-PR 60 (bellek sınırı).
+`fda5193`'tedir (PR 49–57). Birleştirme bekleyen: PR 58 (PR 48'i de içerir), PR 59 (matematik raporu),
+PR 60 (bellek sınırı) ve PR 61 (iç içe zamanlarda sütunlar).
 
 ## Değişmeyen kurallar
 
@@ -44,6 +44,7 @@ Aşama 12'nin parçaları:
 | 57 | [Kani](../KANI-DOGRULAMA.md) | 18 sınırlı kanıt |
 | 58 | Süren artışlar | Saatlerce süren olayların %21–41'i yerine %81–89'u |
 | 60 | Bellek sınırı | Bilinen mesajlar da sınıra uyuyor |
+| 61 | İç içe zamanlarda kayıt sütunları | 6,4 milyon kayıtlık denemede 6.400.000 yerine 43.281 öğe |
 
 Birleştirmeden önce iki bağımsız kod incelemesi altı hata buldu (uzun mesajlarda süre, artış etiketi, sayının bir
 eksilmesi, ayrılan mesajların belleği, sınırdan sonra yanlış satır, hafıza başlığının sayısı). Her biri önce düşen
@@ -78,7 +79,7 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 |---|---|
 | Seviyesiz tek bir `[zaman] metin` satırı dosyayı Laravel logu yapar | Bir Java logunun ortasındaysa ondan sonraki kayıtlar sayılmaz, uyarı da çıkmaz. Başındaysa hiçbir kayıt okunmaz (uyarı çıkar); `docker logs -t` da başlangıç metniyle başlıyorsa böyledir |
 | Olağan raporda gizlenmeyen gizli veri biçimleri | `pass=`, `DB_PASS=`, `PHPSESSID=`, `_csrf=`, `password[]=`, `--password X`, `password%3D`, `Authorization: Token`, OAuth `code=`. `--guvenli` rapor hepsini gizler |
-| Zamanları iç içe geçen bir logda kayıt sütunları büyür | `--karsilastir` ya da `--ani-artis` ile, iki sunucu aynı dosyaya farklı saatlerle yazıyorsa: [ayrıntı](../ALGORITMA-MATEMATIK-RAPORU.md#bulunan-kusurlar) |
+| Zamanları iç içe geçen bir logda kayıt sütunları büyür (PR 61 düzeltir) | `--karsilastir` ya da `--ani-artis` ile, iki sunucu aynı dosyaya farklı saatlerle yazıyorsa: [ayrıntı](../ALGORITMA-MATEMATIK-RAPORU.md#bulunan-kusurlar) |
 | Bağlamda verilen istisnanın kendi metni raporda yazmaz | `Log::error('Sipariş tamamlanamadı', ['exception' => $e])`: "Kart limiti yetersiz" hiçbir çıktı biçiminde görünmez, iki ayrı nedenin kayıtları tek satırdadır |
 
 ## Bekleyen kararlar

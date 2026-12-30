@@ -17,7 +17,7 @@
 | A | Selden nadir hata ayırma | `main`'de (PR 50) | Ad taşıyan hata aileleri 0/20 → 20/20; bir hata fazla gelince ötekiler kaybolmuyor | Beş ayarın ikisinde gereksiz satır arttı |
 | B | Kalıp genişletme | `main`'de (PR 54) | O(w + k²) → O(w); 4.096 kelimede 1.147 → 82 µs | Bütün programda ölçülebilir kazanç yok |
 | C | Kalan yerin dağıtılması | `main`'de (PR 55) | 12.000 tekil CRITICAL'da 1.000 → 10.000 satır | Bellek bütçesi dolmuşsa çoğu yine sığmaz |
-| D | Kayıt sütunları | `main`'de | 100 GB'ta 1.372 → 80 MB; sayılar tam | Özetlenen parçada sıra kaybolur; [bir açık bulundu](#bulunan-kusurlar) |
+| D | Kayıt sütunları | `main`'de | 100 GB'ta 1.372 → 80 MB; sayılar tam | Özetlenen parçada sıra kaybolur; bulunan bellek açığını [PR 61](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-sürdürüyordu) kapatır |
 | E | Ani artışlar | PR 48 ve 58; birleşene kadar `main`'de değil | Yapay loglarda bulunan olay %75,4 → %97,2 (1 dk) | Zor dalgalarda yanlışlar da artar |
 | F | Çok çekirdekli okuma | `main`'de (PR 49) | 4 vCPU'da 2,0–2,6 kat hızlı, rapor aynı | Diskten okurken işlemci süresi %42–47 arttı |
 
@@ -74,12 +74,12 @@ Ayrıntı ve koşullar aşağıdaki bölümlerdedir. Farklar **[Ölçüm]**'dür
 | `drain/outliers.rs` (A) | PR 50 | O(m·w) → beklenen O(m·w + w²) | aynı, mesaj başına birkaç bayt | 500 MB: +%0,4; yalnızca sel: +%4–7 | bulunan hata %18–24 → %67–70 |
 | `drain/cluster.rs` (B) | PR 54 | O(w + k²) → O(w) | O(k), aynı | 4.096 kelimede 14 kat; bütün programda fark yok | 196 rapor aynı |
 | `depo.rs` (C) | PR 55 | O(m log m), aynı | O(m), aynı | 61 sel: ortanca +%0,3 | 12.000 tekil hatada 1.000 → 10.000 satır |
-| `columns.rs` (D) | programdan önce | O(n) → kanıtlanan O(n·log n) | O(n) → O(a): 1.372 → 80 MB | 100 GB: −%0,8 | sayılar tam; satır sayısı değişmedi |
+| `columns.rs` (D) | programdan önce; PR 61 | O(n) → kanıtlanan O(n·log n) | O(n) → O(a): 1.372 → 80 MB | 100 GB: −%0,8 | sayılar tam; satır sayısı değişmedi |
 | `ani_artis.rs`, `guven.rs` (E) | PR 48 ve 58 | O(d log d), aynı | O(d), aynı | seçenek yoksa fark yok; en kötü 0,88 → 1,11 sn | bulunan olay %75 → %97 |
 | `paralel.rs` (F) | PR 49 | O(n·w) → O(sıralı + paralel/C) | 8–31 MB eklenir | 2,0–2,6 kat hızlı | rapor aynı |
 | `karsilastirma.rs` | PR 56 | O(n' + s log s), aynı | O(s), aynı | 200 MB: +%0,6 | yanlış "artan" 186 → 0; bulunan %91 → %72 |
 | `butce.rs` | PR 60 | O(1), aynı | hesap ≤ 576 MB + bir kayıt | 61 sel: ortanca +%0,5 | 196 rapor ve 61 senaryo aynı |
-| `stats.rs` | PR 56 ve 58: yeni testler | terim sayısıyla doğrusal | O(1) | — | bağımsız hesapla fark ≤ 8·10⁻¹² |
+| `stats.rs` | PR 56 ve 58: yeni istatistik sınamaları | terim sayısıyla doğrusal | O(1) | — | son denetimde bağımsız hesapla fark ≤ 8·10⁻¹² |
 | `drain/tree.rs`, `drain/similarity.rs` | değişmedi | mesaj başına O(K·w) | yaprak başına en çok 2.750 küme | — | — |
 | `distinct.rs` | değişmedi | kayıt başına O(1) | 4–8 MB, sonra 64 KB | — | standart hata %0,41 |
 | `tanik.rs` | değişmedi | kayıt başına en çok 64 karşılaştırma | sabit | — | — |
@@ -260,12 +260,13 @@ O(n·log n)'dir. `--ani-artis` ile tek katlama yapılır: O(n). Koddaki "kayıtl
 | Rapor | Bellek, önce | Sonra | Koşul |
 |---|---|---|---|
 | Düz | O(n) | O(a) | yok |
-| `--karsilastir` | O(n) | O(a), alt grup başına en çok yüz kadar özet | **Zamanlar kabaca sıralıysa** |
-| `--ani-artis` | O(n) | O(dolu dakika × alt grup) | **Zamanlar kabaca sıralıysa** |
+| `--karsilastir` | O(n) | O(a), alt grup başına en çok yüz kadar özet; nokta yalnızca bir saatse her gün için bir tane daha | PR 61'den önce: zamanlar kabaca sıralıysa |
+| `--ani-artis` | O(n) | O(dolu dakika × alt grup) | PR 61'den önce: zamanlar kabaca sıralıysa |
 
 **[Ölçüm]** 100 GB: 1.372 → 80 MB, süre −%0,8 (2 tekrar, `hacim-100-202612290738-b3588d`). 10 GB: 144 → 79 MB.
 
-**Başarısız olduğu yer.** Zamanları sürekli bir sınırın iki yanına gidip gelen bir log: [aşağıda](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-sürdürüyor).
+**Başarısız olduğu yer.** `--ani-artis` ile bellek dolu dakika sayısıyla büyümeyi sürdürür. PR 61'den önce, zamanları bir sınırın iki yanına gidip gelen bir
+logda da büyürdü: [aşağıda](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-sürdürüyordu).
 
 ### E. Ani artışlar
 
@@ -427,7 +428,7 @@ yedek seviyeye göre dörtte bir adımlarla açılır. O(1).
   sığan pay yükseğe de sığar.
 - **[İspat] Hesap sınırı, yedeği ve tek bir kaydın payını aşmaz** ([PR 60](https://github.com/Veysel440/veylog/pull/60) ile). Kayıtlar üzerinde tümevarım: sınırın altındayken eklenen pay
   harcananı en çok sınır + bir kayda çıkarır; sınırdan sonra bir şey ancak yedeğe sığıyorsa saklanır. İstisna kökü ve yöntem haritası sorduğundan biraz çok
-  harcayabilir, ama bir kez: ondan sonra o seviyede hiçbir şey sığmaz. ∎
+  harcayabilir, ama bir kez: ondan sonra o seviyede hiçbir şey sığmaz. `<OTHER>` satırının kendi kümesi sorulmaz; birkaç yüz bayttır ve sınıra katılmamıştır. ∎
 - **Kanıtlanmayan:** Gerçek belleğin sınırı. Küçük kalıplarda modelin 66, 131 ve 262 MB dediği yerde 94, 180 ve 350 MB ölçüldü. Bulutta ölçülen en yüksek
   değer 714 MB'tır (çok satırlı istisnalar, `dogruluk-202612301122-dfe9d7`).
 
@@ -525,7 +526,7 @@ bir karşılaştırmada, yaklaşık 5.800 durumda 3,7·10⁻⁸. Hatanın kurams
 | Uzun ve çok satırlı mesajlar | Bulutta 10 sel | Uzun satırda 1.000'in hepsi; çok satırlı istisnada aynı uzunlukta 10.000 hatanın 1.003'ü |
 | Bellek sınırından önce ve sonra | `butce` ve `depo` testleri; bulutta 3 sel | Sayılar tam; 1.000 hatanın hepsi, 10.000'in 2.203'ü kendi satırında |
 | UTF-8, karışık ve bozuk biçimler | Birim testleri; bulutta 6 sel | Sayılar tam; bozuk satır selinde 10.000 hatanın en az 9.999'u |
-| Zaman sırası bozuk kayıtlar | `columns.rs` testleri, Kani | Sayılar ve özetlerin uçları tam; [bellek büyüyebilir](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-sürdürüyor) |
+| Zaman sırası bozuk kayıtlar | `columns.rs` testleri, Kani | Sayılar ve özetlerin uçları tam; [bellek](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-sürdürüyordu) PR 61 ile kayıt sayısıyla büyümez |
 | Paralel parça sınırları | 97 bayttan 5 KB'a parçalar, karışık biçimler, iki ve üç işçi | Sıralı okumayla aynı |
 | Yavaş gelişen ve periyodik olaylar | PR 58'in 19 durumu, ayrı tohumlar | Yavaş yükselen %2–23'ten %100'e; saatlik ve günlük işler olay sayılmaz; dalgalı kalıplar zayıf yan |
 
@@ -561,9 +562,13 @@ Görev: `hacim-10-202612301135-6ebc1e`.
 
 ## Bulunan kusurlar
 
-Bu rapor yazılırken iddialar kodla karşılaştırıldı. Birincisi açıktır; ikincisi düzeltildi.
+Bu rapor yazılırken iddialar kodla karşılaştırıldı. İlk ikisi kendi PR'larında düzeltildi; birleşene kadar `main`'de dururlar.
 
-### 1. İç içe zamanlarda sütunlar büyümeyi sürdürüyor
+### 1. İç içe zamanlarda sütunlar büyümeyi sürdürüyordu
+
+**Düzeltildi** ([PR 61](https://github.com/Veysel440/veylog/pull/61)): bir alt grup önceki bir dilime dönünce o dilimin özeti (alt grup, dilim) çiftiyle bulunur. Aynı 6.400.000 kayıtlık denemede
+en çok 43.281 öğe tutulur (sıralı zamanlarda 42.477), bir dakikalık `--ani-artis` dilimleriyle 143.789 (sıralı 90.141: iki kaynağın dolu dakikaları ayrıdır).
+Büyük bir logla bulutta denenmedi. Aşağısı `fda5193`'ün durumudur.
 
 `columns.rs`'nin başında karşılaştırmada alt grup başına en çok yüz kadar özet kalacağı yazar. Program bir alt grubun yalnızca **son** özetine bakar;
 zaman önceki dilime dönerse yeni özet açılır. İki sunucusu farklı saat diliminde aynı dosyaya yazan bir logda bu her kayıtta olabilir.
@@ -578,7 +583,7 @@ Tutulan öğe sayısı (`--karsilastir` sınırlarıyla):
 | 6.400.000 | 42.256 | 6.400.000 |
 
 Sayılar yine doğrudur; yalnızca bellek eski O(n) davranışına (kayıt başına 1–3 bayt) döner. Düz raporda sorun yoktur.
-Bir dakikalık `--ani-artis` dilimleriyle de aynı oldu: 6.400.000 kayıtta sıralı zamanlarda 79.478, iç içe zamanlarda 6.400.000 öğe. Olası çözüm: son özet yerine (alt grup, dilim) çiftiyle aramak.
+Bir dakikalık `--ani-artis` dilimleriyle de aynı oldu: 6.400.000 kayıtta sıralı zamanlarda 79.478, iç içe zamanlarda 6.400.000 öğe.
 
 ### 2. Bütçe sınırı yazıldığı kadar kesin değildi
 
@@ -605,7 +610,7 @@ olarak aranmadı**; hiçbiri için "ilk" ya da "yeni" iddiası yoktur.
 | Sınır aşmayan özetler | Dağılımlı işlevler | Sırası kısmen kayıp özetlerle ikinci kümeleme turu ve "yer değiştirmiş logun kesin sonucu" güvencesi | Etkinin üst sınırı |
 | Süren artışlar | Koşullu test, katlanan pencere, Gumbel | Olayın kendi yükselişini dalga ölçüsünden çıkarmak | Gerçek loglar, bağımlı kayıtlar için kanıt |
 
-Denenmeye değer sonraki adımlar: sütunlarda (alt grup, dilim) araması; ani artış eşikleri için bağımlı kayıtlarda blok yeniden örnekleme;
+Denenmeye değer sonraki adımlar: ani artış eşikleri için bağımlı kayıtlarda blok yeniden örnekleme;
 `yer_dagit` için küçük örneklerde en iyi çözümle karşılaştırma.
 
 ## Yinelemek için
