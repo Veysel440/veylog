@@ -1302,7 +1302,8 @@ mod proofs {
             slices: Slices { every, at },
             burst,
         };
-        let (time, later) = (kani::any::<i32>().into(), kani::any::<i32>().into());
+        let time = i64::from(kani::any::<i32>());
+        let later = i64::from(kani::any::<i32>());
         kani::assume(time <= later);
         let same = |length: Option<i64>| {
             length.is_none_or(|length| time.div_euclid(length) == later.div_euclid(length))
