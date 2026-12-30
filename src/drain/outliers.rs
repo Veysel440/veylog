@@ -24,8 +24,8 @@
 //! # How many
 //!
 //! A rule that picks one message in `SHARE` or fewer picks what is rare; one that picks more begins
-//! to describe the flood. There is no edge between the two: from there on, each message more takes
-//! one row away (`shown`), down to `FEW`, the ones that stand out most.
+//! to describe the flood. There is no edge between the two: from there on the rows get fewer in
+//! proportion (`shown`), down to `FEW`, the ones that stand out most, at twice that share.
 //!
 //! What cannot be found: a message seen once whose words are as rare, or as common, as the flood's.
 
@@ -90,13 +90,13 @@ pub fn outliers(members: &[Member<'_>]) -> Vec<Vec<usize>> {
     rows
 }
 
-/// How many rows are shown of the `found` ones a rule picks among this many messages: all of them
-/// as long as they are one in `SHARE`; from there on, one less for each one more. One more message
-/// in the log never hides more than one row.
+/// How many rows are shown of the `found` ones a rule picks among this many messages: `MOST` at
+/// most, as long as they are one in `SHARE`; from there on fewer in proportion, down to `FEW` at
+/// twice as many. One more message in the log never hides more than one row.
 fn shown(found: usize, members: usize) -> usize {
     let rare = most_rare(members);
-    let too_many = found.saturating_sub(rare);
-    found.min(rare.min(MOST).saturating_sub(too_many).max(FEW))
+    let left = (2 * rare).saturating_sub(found).min(rare);
+    found.min((rare.min(MOST) * left / rare).max(FEW))
 }
 
 /// How many of the messages can be what is rare among them.
@@ -737,6 +737,8 @@ mod tests {
                 assert!(found * SHARE > members || rows == found.min(MOST));
                 assert!(shown(found + 1, members + 1) + 1 >= rows);
                 assert!(shown(found, members + 1) >= rows);
+                // Only the share counts, not the size of the flood
+                assert!(members < 40_000 || shown(3 * members / 40, members) == MOST / 2);
             }
         }
     }
