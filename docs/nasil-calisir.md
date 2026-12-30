@@ -518,7 +518,9 @@ okunur ve şunlar aranır:
 - `code=` değeri, yalnızca rastgele görünüyorsa (en az 16 karakter, harf ve rakam sık sık yer değiştirir):
   OAuth dönüşündeki kod gizlenir, `code=404`, `code=E_CONN` ve `code=Oauth2TokenExpiredException` kalır.
 - Bilinen bir önekle başlayan anahtarlar (`sk_live_`, `ghp_`, `AKIA`…), harfi ve rakamı karışık uzun
-  metinler, en az 32 onaltılık rakam.
+  metinler, SendGrid'in anahtarı, Slack webhook adresinin yolu, Laravel'in `base64:` anahtarı.
+- En az 32 onaltılık rakam, daha uzun bir metnin içindeyse de. Yanındaki metin kalır, çünkü yalnızca anahtarın
+  kimin olduğunu söyler: `shpat_<GIZLI>`, `key-<GIZLI>`, `<GIZLI>-us12`.
 - Boşluksuz yazılmış IBAN. Kart numarası ise yalnızca örneklerde: kalıpta rakamları zaten maskelenir.
 
 Bir adın ardındaki her şey gizli değildir. Jetonu, oturumu ve anahtarı program üretir; `token=expired` ya da

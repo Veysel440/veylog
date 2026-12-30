@@ -117,15 +117,17 @@ const SCHEMES: [&str; 11] = [
 
 /// Beginnings by which keys of well-known services are recognized. The run they start must be at
 /// least `KEY_LENGTH` long.
-const PREFIXES: [&str; 18] = [
+const PREFIXES: [&str; 28] = [
     "eyJ",
     "sk_live_",
     "sk_test_",
     "rk_live_",
     "rk_test_",
     "pk_live_",
+    "pk_test_",
     "whsec_",
     "ghp_",
+    "ghr_",
     "gho_",
     "ghs_",
     "ghu_",
@@ -133,6 +135,14 @@ const PREFIXES: [&str; 18] = [
     "glpat-",
     "xoxb-",
     "xoxp-",
+    "xoxa-",
+    "xoxe-",
+    "xoxr-",
+    "xoxs-",
+    "xapp-",
+    "sq0atp-",
+    "sq0csp-",
+    "NRAK-",
     "AKIA",
     "ASIA",
     "AIza",
@@ -146,11 +156,16 @@ const MIXED_LENGTH: usize = 20;
 /// and digits has about eleven such places; a name such as `Sha256PasswordHasherV2` has three or
 /// fewer.
 const MIXED_CHANGES: usize = 4;
+/// From this length on a run is also a secret if it is a `random_name`: a random run of 40 has fewer
+/// than `MIXED_CHANGES` such places once in a hundred times.
+const RANDOM_LENGTH: usize = 32;
 /// The shortest hexadecimal secret: 128 bits, the length of an MD5.
 const HEX_LENGTH: usize = 32;
 /// The shortest run of digits hidden in a sample: a card number has 14 to 19. Shorter than each of
 /// the other runs that are secrets (`possible`).
 const CARD_LENGTH: usize = 14;
+/// The shortest key of a Laravel application, 16 bytes in Base64.
+const APP_KEY_LENGTH: usize = 22;
 /// How far back the name before a separator is looked for; longer than each of `NAMES`. As far a name
 /// is looked for after a comma.
 const NAME_LIMIT: usize = 32;
@@ -167,8 +182,10 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
     while i < bytes.len() {
         let found = match KINDS[usize::from(bytes[i])] {
             Kind::Other => None,
-            Kind::Separator if bytes[i..].starts_with(b"://") => user_info(bytes, i + 3),
-            Kind::Separator => value(text, i, &mut words, target),
+            Kind::Separator if bytes[i..].starts_with(b"://") => {
+                user_info(bytes, i + 3).or_else(|| webhook(bytes, i + 3))
+            }
+            Kind::Separator => value(text, i, &mut words, target).or_else(|| app_key(text, i)),
             Kind::Percent if encoded_equals(bytes, i) => value(text, i, &mut words, target),
             Kind::Percent => None,
             Kind::Run => {
@@ -304,6 +321,30 @@ fn user_info(bytes: &[u8], start: usize) -> Option<Range<usize>> {
     authority[..at].contains(&b':').then(|| start..start + at)
 }
 
+/// The path of a Slack webhook is its password: `https://hooks.slack.com/services/T.../B.../...`.
+/// `start`: after the `://`.
+fn webhook(bytes: &[u8], start: usize) -> Option<Range<usize>> {
+    const HOST: &[u8] = b"hooks.slack.com/";
+    bytes[start..].starts_with(HOST).then(|| {
+        let start = start + HOST.len();
+        start..run_end(bytes, start, |byte| is_run_byte(byte) || byte == b'/')
+    })
+}
+
+/// The key of a Laravel application, `base64:` and 16 or 32 bytes. Its `+` and `/` can cut it into runs
+/// that are too short to be recognized.
+fn app_key(text: &str, separator: usize) -> Option<Range<usize>> {
+    let bytes = text.as_bytes();
+    if bytes[separator] != b':' || !bytes[..separator].ends_with(b"base64") {
+        return None;
+    }
+    let start = separator + 1;
+    let end = run_end(bytes, start, |byte| {
+        is_run_byte(byte) || matches!(byte, b'+' | b'/' | b'=')
+    });
+    (end - start >= APP_KEY_LENGTH && opaque(&text[start..end])).then_some(start..end)
+}
+
 /// A run of letters, digits, `_` and `-` that is a key by itself, or the credentials after
 /// `Bearer` and `Basic`.
 fn run(text: &str, run: Range<usize>, target: Target) -> Option<Range<usize>> {
@@ -322,7 +363,13 @@ fn run(text: &str, run: Range<usize>, target: Target) -> Option<Range<usize>> {
         let card = target == Target::Sample && word.len() >= CARD_LENGTH;
         return (card && word.bytes().all(|byte| byte.is_ascii_digit())).then_some(run);
     }
-    if PREFIXES.iter().any(|prefix| word.starts_with(prefix)) && word.len() >= KEY_LENGTH {
+    // `SG.` and two parts, the key of SendGrid
+    let sendgrid = matches!(&bytes[..run.start], [before @ .., b'S', b'G', b'.']
+        if before.last().is_none_or(|&byte| !is_run_byte(byte)))
+        && opaque(word);
+    let known =
+        sendgrid || PREFIXES.iter().any(|prefix| word.starts_with(prefix)) || hugging_face(word);
+    if known && word.len() >= KEY_LENGTH {
         // The three parts of a JWT are joined with dots
         let end = run_end(bytes, run.end, |byte| is_run_byte(byte) || byte == b'.');
         let end = run.start + text[run.start..end].trim_end_matches('.').len();
@@ -332,8 +379,47 @@ fn run(text: &str, run: Range<usize>, target: Target) -> Option<Range<usize>> {
     if digits == word.len() {
         return (target == Target::Sample).then_some(run);
     }
-    let hex = word.len() >= HEX_LENGTH && word.bytes().all(|byte| byte.is_ascii_hexdigit());
-    (digits > 0 && (hex || mixed(word) || iban(word))).then_some(run)
+    if digits == 0 {
+        return None;
+    }
+    if mixed(word) || iban(word) || word.len() >= RANDOM_LENGTH && random_name(word) {
+        return Some(run);
+    }
+    hex_part(word).map(|part| run.start + part.start..run.start + part.end)
+}
+
+/// `hf_` and 34 letters: nothing but the beginning says that it is a key, and names such as
+/// `hf_hub_download` begin like it.
+fn hugging_face(word: &str) -> bool {
+    let key = word.strip_prefix("hf_").unwrap_or_default();
+    key.len() == 34 && key.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+/// The first hexadecimal part of a run that is long enough to be a secret. What stands around it says
+/// whose it is and stays: `key-<SECRET>`, `shpat_<SECRET>`, `<SECRET>-us12`.
+fn hex_part(word: &str) -> Option<Range<usize>> {
+    let bytes = word.as_bytes();
+    let mut start = 0;
+    while start + HEX_LENGTH <= bytes.len() {
+        let end = run_end(bytes, start, |byte| byte.is_ascii_hexdigit());
+        let part = &bytes[start..end];
+        if part.len() >= HEX_LENGTH
+            && part.iter().any(u8::is_ascii_digit)
+            && part.iter().any(u8::is_ascii_alphabetic)
+        {
+            return Some(start..end);
+        }
+        start = end + 1;
+    }
+    None
+}
+
+/// Is a long run random letters of both cases and digits? A name such as
+/// `D3DKMTOpenKeyedMutexFromNtHandle` changes in up to half of its pairs.
+fn random_name(word: &str) -> bool {
+    word.bytes().any(|byte| byte.is_ascii_uppercase())
+        && word.bytes().any(|byte| byte.is_ascii_lowercase())
+        && changes_often(word, 55, 55)
 }
 
 /// The credentials after the name of a scheme, if they look like some. `header`: they are those of an
@@ -402,6 +488,13 @@ fn last_sign(bytes: &[u8]) -> Option<usize> {
 /// Random letters and digits: they go back and forth between capital letters, small letters and
 /// digits much more often than words, also those of `Oauth2TokenExpiredException`, do.
 fn random(value: &str) -> bool {
+    // Of 100 pairs of random letters and digits 62 change, of those with letters of one case 40
+    changes_often(value, 40, 25)
+}
+
+/// Do at least so many of 100 pairs of letters and digits change between capital letters, small letters
+/// and digits? `both`: in a value with letters of both cases, `one`: in others.
+fn changes_often(value: &str, both: usize, one: usize) -> bool {
     let bytes = &value.as_bytes()[..value.len().min(JUDGED_LENGTH)];
     let class = |byte: u8| match byte {
         b'0'..=b'9' => 1,
@@ -418,12 +511,11 @@ fn random(value: &str) -> bool {
     }
     let (mut pairs, mut changes) = (0, 0);
     for pair in bytes.windows(2) {
-        let (one, next) = (class(pair[0]), class(pair[1]));
-        pairs += usize::from(one != 0 && next != 0);
-        changes += usize::from(one != 0 && next != 0 && one != next);
+        let (first, next) = (class(pair[0]), class(pair[1]));
+        pairs += usize::from(first != 0 && next != 0);
+        changes += usize::from(first != 0 && next != 0 && first != next);
     }
-    // Of 100 pairs of random letters and digits 62 change, of those with letters of one case 40
-    let expected = if has(2) && has(3) { 40 } else { 25 };
+    let expected = if has(2) && has(3) { both } else { one };
     pairs >= 12 && changes >= 4 && 100 * changes >= expected * pairs
 }
 
@@ -861,6 +953,63 @@ mod tests {
         ] {
             assert_eq!(pattern(&text), expected);
             assert!(possible(&text), "{text}");
+        }
+    }
+
+    /// The keys are put together here: none of them is one, and none is written out in the source.
+    #[test]
+    fn keys_with_something_around_them_are_hidden() {
+        const HEX: &str = "9f86d081884c7d659a2feaa0c55ad015";
+        const SHORT: &str = "a8Kq2LmZ09xPw3Rt7Yb1Nc";
+        for (text, expected) in [
+            // What a hexadecimal key begins or ends with says whose it is
+            (format!("bad key-{HEX} given"), "bad key-<SECRET> given"),
+            (format!("shpat_{HEX}"), "shpat_<SECRET>"),
+            (format!("dop_v1_{HEX}{HEX}"), "dop_v1_<SECRET>"),
+            (format!("dapi{HEX}"), "dapi<SECRET>"),
+            (format!("{HEX}-us12"), "<SECRET>-us12"),
+            (format!("0x{HEX}"), "0x<SECRET>"),
+            // Letters and digits that seldom stand next to each other
+            (
+                format!("7|{}", "qWeRtYuIoPaSdFgHjKlZx12CvBnMqWeRtYuIoPaS"),
+                "7|<SECRET>",
+            ),
+            (
+                format!("SG.{SHORT}.{SHORT}{SHORT} used"),
+                "SG.<SECRET> used",
+            ),
+            (
+                format!("hf_{} used", "aBcDeFgHiJkLmNoPq".repeat(2)),
+                "<SECRET> used",
+            ),
+            (format!("NRAK-{}", "ABC4DEF".repeat(4)), "<SECRET>"),
+            (
+                "at https://hooks.slack.com/services/T0AB/B0CD/abcdefgh: 404".to_owned(),
+                "at https://hooks.slack.com/<SECRET>: 404",
+            ),
+            (
+                "key base64:ab+cd/ef1gh+ijkl/mnop+qrst/uvw= bad".to_owned(),
+                "key base64:<SECRET> bad",
+            ),
+        ] {
+            assert_eq!(sample(&text), expected);
+            assert_eq!(pattern(&text), expected);
+            assert!(possible(&text), "{text}");
+        }
+    }
+
+    #[test]
+    fn long_names_are_not_keys() {
+        for text in [
+            "D3DKMTOpenKeyedMutexFromNtHandle",
+            "FwpmCalloutGetSecurityInfoByKey0 failed",
+            "hf_hub_download_failed_after_3_retries",
+            "MSG.order_number_is_missing_2",
+            "https://hooks.example.com/services/T0AB/B0CD",
+            "data:image/png;base64: not allowed",
+            "order-00000000000000000000000000000012",
+        ] {
+            assert_eq!(mask(text, Target::Pattern), None, "{text}");
         }
     }
 
