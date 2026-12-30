@@ -106,13 +106,14 @@ const NAME_LIMIT: usize = 32;
 pub fn mask(text: &str, target: Target) -> Option<String> {
     let bytes = text.as_bytes();
     let mut replaced = String::new();
-    // `last`: up to where the text was copied; `i`: where the pass is
-    let (mut last, mut i) = (0, 0);
+    // `last`: up to where the text was copied; `i`: where the pass is; `sentence`: up to where a
+    // value was read that is only the rest of a sentence (`value`)
+    let (mut last, mut i, mut sentence) = (0, 0, 0);
     while i < bytes.len() {
         let found = match KINDS[usize::from(bytes[i])] {
             Kind::Other => None,
             Kind::Separator if bytes[i..].starts_with(b"://") => user_info(bytes, i + 3),
-            Kind::Separator => value(text, i, target),
+            Kind::Separator => value(text, i, &mut sentence, target),
             Kind::Run => {
                 let end = run_end(bytes, i, is_run_byte);
                 // Nearly every run is a word: neither long enough nor `Bearer` or `Basic`
@@ -243,12 +244,16 @@ fn run(text: &str, run: Range<usize>, target: Target) -> Option<Range<usize>> {
     let word = &text[run.clone()];
     if word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic") {
         let start = run_end(bytes, run.end, |byte| byte == b' ');
+        // Without a space `basic/basic/basic` would be read again from each of its words
+        if start == run.end {
+            return None;
+        }
         // `+`, `/` and `=` are in Base64, `.` in a JWT, `|` in a Sanctum token, `~` in RFC 6750
         let end = run_end(bytes, start, |byte| {
             is_run_byte(byte) || matches!(byte, b'+' | b'/' | b'=' | b'.' | b'|' | b'~')
         });
         let credentials = text[start..end].trim_end_matches('.');
-        let secret = start > run.end && credentials.len() >= 8 && opaque(credentials);
+        let secret = credentials.len() >= 8 && opaque(credentials);
         return secret.then(|| start..start + credentials.len());
     }
     if word.len() < KEY_LENGTH - 1 {
@@ -313,7 +318,17 @@ fn opaque(value: &str) -> bool {
 /// The value after the separator (`=`, `=>`, `:`) at `separator`, if the name before it is one of
 /// `NAMES`. Quoted names and values are read as JSON, PHP and SQL write them, also when the quotes
 /// are escaped: `"password":"..."`, `'password' => '...'`, `\"token\":\"...\"`, `[token] => ...`.
-fn value(text: &str, separator: usize, target: Target) -> Option<Range<usize>> {
+///
+/// `sentence` is the end of the last value after a colon that is not opaque, so only the rest of a
+/// sentence. A value that begins inside it ends at the same place and is not opaque either: `opaque`
+/// asks whether something is in the text, and it is not in a part if it is not in the whole. So it
+/// is not read again, and every value is read once however many names are in it (`cvv:cvv:cvv:`).
+fn value(
+    text: &str,
+    separator: usize,
+    sentence: &mut usize,
+    target: Target,
+) -> Option<Range<usize>> {
     let bytes = text.as_bytes();
     // `Token::find`, `$token == $other`, `$token->id`
     let twin = |i: usize| matches!(bytes.get(i), Some(b':' | b'='));
@@ -335,6 +350,10 @@ fn value(text: &str, separator: usize, target: Target) -> Option<Range<usize>> {
         let end = closing_quote(bytes, start, mark, escaped);
         return is_value(&text[start..end], target).then_some(start..end);
     }
+    let colon = bytes[separator] == b':';
+    if colon && start < *sentence {
+        return None;
+    }
     let end = run_end(bytes, start, |byte| {
         !byte.is_ascii_whitespace()
             && !matches!(
@@ -344,8 +363,11 @@ fn value(text: &str, separator: usize, target: Target) -> Option<Range<usize>> {
     });
     let found = &text[start..end];
     // After a colon there is often just the rest of a sentence: `Invalid token: expected string`
-    let sentence = bytes[separator] == b':' && !(found.len() >= 4 && opaque(found));
-    (!sentence && is_value(found, target)).then_some(start..end)
+    if colon && !(found.len() >= 4 && opaque(found)) {
+        *sentence = end;
+        return None;
+    }
+    is_value(found, target).then_some(start..end)
 }
 
 /// Is the name that ends right before `separator` the name of a secret? The name is compared from its
@@ -590,5 +612,63 @@ mod tests {
             assert_eq!(mask(text, Target::Sample), None);
             assert!(!possible(text), "{text}");
         }
+    }
+
+    /// If the rest of the text were read again from every word, a text of this length would take many
+    /// minutes.
+    #[test]
+    fn long_texts_without_a_space_are_read_once() {
+        for piece in [
+            "cvv:",
+            "basic/",
+            "cvv:'",
+            "cvv:\\\"",
+            "x://cvv:",
+            "a_-:",
+            "Bearer a/",
+        ] {
+            let text = piece.repeat((1 << 18) / piece.len());
+            for target in [Target::Pattern, Target::Sample] {
+                assert!(mask(&text, target).is_none_or(|masked| masked.len() < 2 * text.len()));
+            }
+        }
+    }
+
+    /// What `value` remembers changes no result: from left to right it finds the same values as when
+    /// each separator is looked at alone.
+    #[test]
+    fn a_value_is_the_same_with_and_without_the_memory() {
+        const PIECES: [&str; 16] = [
+            "cvv", "token", ":", ":", ":", "=", "=>", " ", "\"", "'", "\\", ",", "a", "bC", "7",
+            "<X>",
+        ];
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let (mut values, mut remembered) = (0, 0);
+        for _ in 0..60_000 {
+            let mut text = String::new();
+            for _ in 0..12 {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                text.push_str(PIECES[(state >> 60) as usize]);
+            }
+            for target in [Target::Pattern, Target::Sample] {
+                let mut sentence = 0;
+                for (separator, _) in text.match_indices([':', '=']) {
+                    let alone = value(&text, separator, &mut 0, target);
+                    assert_eq!(
+                        value(&text, separator, &mut sentence, target),
+                        alone,
+                        "{text:?} at {separator}"
+                    );
+                    values += usize::from(alone.is_some());
+                    remembered += usize::from(separator + 1 < sentence);
+                }
+            }
+        }
+        assert!(
+            values > 10_000 && remembered > 10_000,
+            "{values}, {remembered}"
+        );
     }
 }
