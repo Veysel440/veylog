@@ -364,18 +364,24 @@ impl Baglam {
 
     /// Satırın başlığına bakıldıktan sonraki bağlam. Seviyesi tanınmayan ya da yarım kalmış bir
     /// başlık kayıt sayılmaz ama metin biçimindedir: ardındaki satırlar onun devamıdır.
+    ///
+    /// Laravel'in hiçbir kaydı okunmadıysa `[zaman] uygulama başladı` da öyle bir satırdır ama
+    /// logun Laravel'in olduğunu göstermez: bağlam değişmez, yoksa başka bir programın kayıtları
+    /// kaybolurdu. Onu ancak logun başındaki, Laravel'in biçiminde bir başlık gösterir.
     fn baslikla(self, bicim: &SatirBicimi, tanima: &Tanima<'_>, baslik_satiri: &str) -> Baglam {
         match tanima {
             Tanima::Baslik(_) | Tanima::TaninmayanSeviye => Baglam::Metin,
-            // `[2026-12-29 10:00:01] [ERROR] ...` başka bir kütüphanenin kaydı olabilir
-            Tanima::Degil
-                if zamanla_baslar(baslik_satiri)
-                    && (!self.genel_olabilir()
-                        || bicim.desenli()
-                        || metin_logu::ayristir(baslik_satiri).is_none()) =>
-            {
-                Baglam::Metin
-            }
+            Tanima::Degil if zamanla_baslar(baslik_satiri) => match self {
+                Baglam::Genel if !bicim.desenli() => self,
+                Baglam::Yok
+                    if !bicim.desenli()
+                        && (!laravel_bicimli(baslik_satiri)
+                            || metin_logu::ayristir(baslik_satiri).is_some()) =>
+                {
+                    self
+                }
+                _ => Baglam::Metin,
+            },
             Tanima::Degil => self,
         }
     }
@@ -403,6 +409,10 @@ pub struct SatirSayilari {
     /// Ayrı bir yer değildir: bu satırlar da yukarıdakiler gibi bir kaydın devamı ya da yetim
     /// sayılır. Kullanıcı uyarılsın diye ayrıca sayılır.
     pub taninmayan_seviye: usize,
+    /// Başka bir programın kaydına benzeyen ama Laravel'in bir satırının ardından geldiği için
+    /// kayıt sayılmayan satırlar. Yalnızca log karışıksa (`KayitToplayici::karisik`) sayılır; bu
+    /// da ayrı bir yer değildir, kullanıcı uyarılsın diye ayrıca sayılır.
+    pub baska_bicim: usize,
 }
 
 /// Bir kaydın saklanan devam satırlarının toplam boyu en fazla bu kadar bayt (256 MB) olabilir.
@@ -474,6 +484,9 @@ pub struct KayitToplayici {
     baglam: Baglam,
     /// İşlenen satırın geldiği bağlam.
     satir_baglami: Baglam,
+    /// Laravel'in ilk kaydından önce başka bir programın bir kaydı ya da seviyesi tanınmayan bir
+    /// Laravel başlığı okundu: benzer bir satırın kimin olduğu artık kesin değildir.
+    karisik: bool,
     /// Son JSON kaydının zamanı ve toplanmakta olanın çözülmüş mesajının tamamı.
     json_zaman: String,
     json_govde: String,
@@ -550,6 +563,17 @@ impl KayitToplayici {
     /// bağlanmaz.
     pub fn yeni_girdi(&mut self) {
         self.baglam = Baglam::Yok;
+        self.karisik = false;
+    }
+
+    /// Log karışık mı (`karisik`)?
+    pub fn karisik(&self) -> bool {
+        self.karisik
+    }
+
+    /// Ortadan başlayan bir okuma için: önceki satırlarda log karışık mıydı?
+    pub fn karisik_say(&mut self, karisik: bool) {
+        self.karisik = karisik;
     }
 
     /// Girdi canlı izleniyor ve şimdi başlıyor. `gunler`: yalnızca saat yazıyorsa, şimdiye kadar
@@ -650,7 +674,8 @@ impl KayitToplayici {
         }
         let baslik_satiri = bayt_siniri(satir, BASLIK_SINIRI);
         let tanima = self.bicim.tani(baslik_satiri);
-        self.baglam = self.baglam.baslikla(&self.bicim, &tanima, baslik_satiri);
+        let onceki = self.baglam;
+        self.baglam = onceki.baslikla(&self.bicim, &tanima, baslik_satiri);
         self.satir_baglami = self.baglam;
         match tanima {
             Tanima::Baslik(baslik) => {
@@ -668,12 +693,22 @@ impl KayitToplayici {
                     return;
                 }
             }
-            Tanima::Degil => {}
+            Tanima::Degil if self.karisik => self.baska_bicime_bak(satir, konum),
+            Tanima::Degil => self.karisik = onceki == Baglam::Yok && !self.bicim.desenli(),
         }
         satirin_parcalari(satir, self.baglam, |no, parca| match parca {
             Parca::Kayit(kayit) => self.json_kaydi(&kayit, konum, no, alici),
             Parca::Diger(metin) => self.diger_parca(metin, konum, no, alici),
         });
+    }
+
+    /// Karışık bir logda Laravel'in satırlarının ardından gelen satır: onun devamıdır, ama başka
+    /// bir programın kaydına benziyorsa sessizce geçilmez.
+    #[inline(never)]
+    fn baska_bicime_bak(&mut self, satir: &str, konum: u64) {
+        if genel_kayit(&self.bicim, satir, konum, monolog_gibi(satir)).is_some() {
+            self.sayilar.baska_bicim += 1;
+        }
     }
 
     /// Laravel'in yazmadığı bir logun satırı (`genel_kayit`); değilse false. Laravel'in
@@ -707,6 +742,7 @@ impl KayitToplayici {
                 self.satir_baglami = yer.baglam;
                 let bilgi = self.yeni_kayit(yer.konum, yer.parca);
                 self.baglam = Baglam::Genel;
+                self.karisik = true;
                 self.sayilar.taninmayan_seviye += usize::from(kayit.taninmayan_seviye);
                 self.sayilar.devam += devam;
                 if kayit.devamli {
@@ -1008,8 +1044,7 @@ impl Bloklar {
         baglam: Baglam,
         mut al: impl FnMut(GenelOlay<'_>),
     ) -> bool {
-        // Monolog'un satırında da bir zaman ve bir mesaj vardır; o Laravel'in kaydıdır
-        let monolog_gibi = satir.trim_start().starts_with('{') && kayit_alanlari_var(satir);
+        let monolog_gibi = monolog_gibi(satir);
         let mut yeri = BlokYeri {
             konum,
             parca: 0,
@@ -1099,6 +1134,11 @@ fn kayip_satir(blok: &JsonBlok, yer: BlokYeri) -> usize {
     blok.devam + usize::from(!yer.sayildi)
 }
 
+/// Monolog'un satırında da bir zaman ve bir mesaj vardır; o Laravel'in kaydıdır.
+fn monolog_gibi(satir: &str) -> bool {
+    satir.trim_start().starts_with('{') && kayit_alanlari_var(satir)
+}
+
 /// Satırın tamamı Laravel'in yazmadığı bir logun kaydıysa kayıt.
 #[inline(never)]
 fn genel_kayit<'a>(
@@ -1121,6 +1161,24 @@ fn zamanla_baslar(satir: &str) -> bool {
         .strip_prefix('[')
         .and_then(|geri| geri.split_once(']'))
         .is_some_and(|(zaman, _)| datetime::is_record_time(zaman))
+}
+
+/// Zamanla başlayan satır, seviyesi ne olursa olsun Laravel'in biçiminde mi:
+/// `[2026-10-24 14:03:11] production.TRACE: ...`
+fn laravel_bicimli(satir: &str) -> bool {
+    let Some((baslik, mesaj)) = satir
+        .split_once("] ")
+        .and_then(|(_, kalan)| kalan.split_once(':'))
+    else {
+        return false;
+    };
+    (mesaj.is_empty() || mesaj.starts_with(' '))
+        && baslik.rsplit_once('.').is_some_and(|(kanal, seviye)| {
+            !kanal.is_empty()
+                && !kanal.contains(char::is_whitespace)
+                && !seviye.is_empty()
+                && seviye.bytes().all(|bayt| bayt.is_ascii_uppercase())
+        })
 }
 
 /// Satırın başındaki BOM ve NUL baytları atılmış hali.
@@ -1688,6 +1746,125 @@ mod testler {
         }
     }
 
+    /// Başka bir programın seviyesi yazmayan satırı: Laravel'in biçimine de benzemez.
+    const SEVIYESIZ: &str = "[2026-10-24 10:00:00] uygulama basladi";
+
+    /// Satırların kaydı, devamı ve yetimi. Ön taramanın aynı kayıtları gördüğü de denetlenir.
+    fn sayilari(metin: &str) -> (usize, usize, usize) {
+        let (kayitlar, sayilar) = topla(metin);
+        let bicim = SatirBicimi::default();
+        let mut tarayici = BaslangicTarayici::new(&bicim);
+        let (mut zamanlar, mut konum) = (Vec::new(), 0);
+        for satir in metin.split_inclusive('\n') {
+            let yazilan = satir.trim_end_matches(['\r', '\n']);
+            tarayici.satir(yazilan, konum, |kayit| {
+                zamanlar.push(kayit.zaman().to_owned())
+            });
+            konum += satir.len() as u64;
+        }
+        let beklenen: Vec<_> = kayitlar.iter().map(|kayit| kayit.zaman.clone()).collect();
+        assert_eq!(zamanlar, beklenen, "{metin}");
+        assert_eq!(
+            sayilar.satir,
+            sayilar.kayit + sayilar.devam + sayilar.yetim,
+            "{metin}"
+        );
+        (sayilar.kayit, sayilar.devam, sayilar.yetim)
+    }
+
+    /// Seviyesiz bir satır logu Laravel'in yapmaz: başta, ortada, sonda, art arda, BOM'la.
+    #[test]
+    fn seviyesiz_satir_genel_kayitlari_susturmaz() {
+        for genel in GENEL {
+            let uc = [genel; 3].join("\n");
+            for (metin, beklenen) in [
+                (format!("{SEVIYESIZ}\n{uc}\n{uc}"), (6, 0, 1)),
+                (format!("{uc}\n{SEVIYESIZ}\n{uc}\n{genel}"), (7, 1, 0)),
+                (format!("{uc}\n{SEVIYESIZ}"), (3, 1, 0)),
+                (
+                    format!("{SEVIYESIZ}\n{uc}\n{SEVIYESIZ}\n{SEVIYESIZ}\n{uc}\n{SEVIYESIZ}"),
+                    (6, 3, 1),
+                ),
+                (
+                    format!("\u{feff}{SEVIYESIZ}\r\n{genel}\r\n\u{feff}{SEVIYESIZ}\r\n{genel}\r\n"),
+                    (2, 1, 1),
+                ),
+            ] {
+                assert_eq!(sayilari(&metin), beklenen, "{metin}");
+            }
+        }
+        // Biçimler karışık
+        let karisik: String = GENEL
+            .iter()
+            .map(|genel| format!("{genel}\n{SEVIYESIZ}\n"))
+            .collect();
+        assert_eq!(sayilari(&karisik), (9, 9, 0));
+    }
+
+    /// Laravel'in logunda seviyesiz satır bir şeyi değiştirmez: benzer satırlar devamdır.
+    #[test]
+    fn seviyesiz_satir_laravel_logunu_degistirmez() {
+        let laravel = "[2026-10-24 10:00:01] local.ERROR: a";
+        for genel in GENEL {
+            for (metin, beklenen) in [
+                (format!("{laravel}\n{SEVIYESIZ}\n{genel}"), (1, 2, 0)),
+                (
+                    format!("{SEVIYESIZ}\n{laravel}\n{genel}\n{SEVIYESIZ}\n{genel}\n{laravel}"),
+                    (2, 3, 1),
+                ),
+                // Seviyesi tanınmayan Laravel başlığının ardındakiler onun devamıdır
+                (
+                    format!("[2026-10-24 10:00:01] local.TRACE: a\n{genel}\n{laravel}\n{genel}"),
+                    (1, 1, 2),
+                ),
+                (
+                    format!("{laravel}\n[2026-10-24 10:00:01] local.TRACE: a\n{genel}"),
+                    (1, 2, 0),
+                ),
+                // Başka bir programın kayıtlarının arasındaysa onları susturmaz
+                (
+                    format!("{genel}\n[2026-10-24 10:00:01] local.TRACE: a\n{genel}"),
+                    (2, 1, 0),
+                ),
+            ] {
+                assert_eq!(sayilari(&metin), beklenen, "{metin}");
+            }
+        }
+    }
+
+    /// Karışık bir logda devam sayılan genel satırlar bildirilmek üzere sayılır; yalnızca
+    /// Laravel'in olan bir logda sayılmaz.
+    #[test]
+    fn karisik_logda_benzer_satirlar_sayilir() {
+        let laravel = "[2026-10-24 10:00:01] local.ERROR: a";
+        let json = r#"{"message":"a","level_name":"ERROR","datetime":"2026-10-24T10:00:01+00:00"}"#;
+        let taninmayan = "[2026-10-24 10:00:01] local.TRACE: a";
+        for genel in GENEL {
+            for (satirlar, beklenen) in [
+                (vec![laravel, genel, json, genel], 0),
+                (vec![SEVIYESIZ, laravel, genel], 0),
+                (vec![laravel, taninmayan, genel], 0),
+                (vec![genel, SEVIYESIZ, genel], 0),
+                (
+                    vec![genel, laravel, genel, "#0 a", SEVIYESIZ, json, genel],
+                    2,
+                ),
+                (vec![taninmayan, genel, "düz", genel, laravel, genel], 3),
+            ] {
+                let metin = satirlar.join("\n");
+                assert_eq!(topla(&metin).1.baska_bicim, beklenen, "{metin}");
+            }
+        }
+        // Döndürülen dosyada yeniden başlanır
+        let mut toplayici = KayitToplayici::default();
+        let mut kayitlar = Vec::new();
+        toplayici.satir(GENEL[0], 0, &mut kayitlar);
+        toplayici.yeni_girdi();
+        toplayici.satir(laravel, 0, &mut kayitlar);
+        toplayici.satir(GENEL[0], 1, &mut kayitlar);
+        assert_eq!(toplayici.sayilar().baska_bicim, 0);
+    }
+
     /// Monolog'un JSON'unda da bir zaman ve bir mesaj vardır: istisnasıyla birlikte Laravel'in
     /// kaydı olarak okunmalıdır.
     #[test]
@@ -1794,6 +1971,7 @@ mod testler {
                 devam: 3,
                 yetim: 0,
                 taninmayan_seviye: 0,
+                baska_bicim: 0,
             }
         );
         // Sıra numaraları logdaki sıradır; konumlar başlık satırlarının baytı
@@ -2538,6 +2716,7 @@ Stack trace:
                 devam: 2,
                 yetim: 0,
                 taninmayan_seviye: 2,
+                baska_bicim: 0,
             }
         );
     }

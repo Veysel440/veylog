@@ -293,12 +293,14 @@ impl OkumaSonucu {
             devam,
             yetim,
             taninmayan_seviye,
+            baska_bicim,
         } = oteki.sayilar;
         self.sayilar.satir += satir;
         self.sayilar.kayit += kayit;
         self.sayilar.devam += devam;
         self.sayilar.yetim += yetim;
         self.sayilar.taninmayan_seviye += taninmayan_seviye;
+        self.sayilar.baska_bicim += baska_bicim;
         self.gecersiz_utf8 |= oteki.gecersiz_utf8;
     }
 }
@@ -804,6 +806,7 @@ mod testler {
                 devam: 1,
                 yetim: 1,
                 taninmayan_seviye: 0,
+                baska_bicim: 0,
             }
         );
         assert!(!sonuc.gecersiz_utf8);

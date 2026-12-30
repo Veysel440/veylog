@@ -31,6 +31,7 @@ use std::io::{self, BufRead, Read, Seek, SeekFrom};
 
 use crate::acici::{Okunan, bas_oku};
 use crate::datetime;
+use crate::genel_log;
 use crate::json_okuyucu::metni_coz;
 use crate::metin_logu;
 use crate::okuyucu::SATIR_SINIRI;
@@ -53,10 +54,18 @@ pub enum Zarf {
     Cri,
     /// `docker compose logs`, `kubectl logs --prefix`: yazanın adı.
     Onek,
-    /// `docker logs -t`, `kubectl logs --timestamps`: zaman, ardında kendi zamanı olan bir satır.
+    /// `docker logs -t`, `kubectl logs --timestamps`: kapsayıcınınki gibi yazılmış bir zaman ya da
+    /// ardında kendi zamanı olan bir satır.
     Zaman,
     /// Terminal için renklendirilmiş bir log.
     Renk,
+}
+
+impl Zarf {
+    /// Kapsayıcının zamanını taşıyor mu?
+    fn zamani_var(self) -> bool {
+        matches!(self, Zarf::Docker | Zarf::Cri | Zarf::Zaman)
+    }
 }
 
 /// `bul`un sonucu.
@@ -69,8 +78,9 @@ enum Karar {
 }
 
 /// Girdinin başı bir zarfın başı mı? `desenli`: `--desen` verildi. Desen satırın diskteki haline
-/// göre yazılmıştır, yalnızca UTF-16 çözülür.
-fn bul(bas: &[u8], desenli: bool) -> Karar {
+/// göre yazılmıştır, yalnızca UTF-16 çözülür. `zamani_soyuldu`: dıştaki bir zarfın zamanı vardı
+/// (`Zarf::zamani_var`); satırlarda duran zamanı o eklemiş ya da bırakmış olabilir.
+fn bul(bas: &[u8], desenli: bool, zamani_soyuldu: bool) -> Karar {
     let bas = match bas {
         [] | [0xff] | [0xfe] => return Karar::Bekle,
         [0xff, 0xfe, ..] => return Karar::Var(Zarf::Utf16 { buyuk: false }),
@@ -91,7 +101,7 @@ fn bul(bas: &[u8], desenli: bool) -> Karar {
             (_, true) => Karar::Bekle,
             _ => Karar::Yok,
         },
-        [b'0'..=b'9', ..] => zamanla_baslayan(bas),
+        [b'0'..=b'9', ..] => zamanla_baslayan(bas, zamani_soyuldu),
         [0x1b, ..] if bas.len() < 16 && !renkli_mi(bas) => Karar::Bekle,
         _ => compose(bas),
     };
@@ -104,9 +114,11 @@ fn bul(bas: &[u8], desenli: bool) -> Karar {
 }
 
 /// `2026-12-29T10:00:01.123456789Z stderr F ...` ya da ardında ikinci bir zaman ya da JSON.
-fn zamanla_baslayan(bas: &[u8]) -> Karar {
-    let bosluk = bas.iter().position(|bayt| *bayt == b' ');
-    let Some(bosluk) = bosluk.filter(|yer| *yer <= 40) else {
+/// Zaman kapsayıcınınki gibi yazılmışsa ardında ne olduğuna bakılmaz: programın kendi logu bir
+/// başlangıç metninden sonra başlayabilir.
+fn zamanla_baslayan(bas: &[u8], zamani_soyuldu: bool) -> Karar {
+    let son = |bayt: &u8| matches!(bayt, b' ' | b'\n' | b'\r');
+    let Some(bosluk) = bas.iter().position(son).filter(|yer| *yer <= 40) else {
         let olabilir = bas.len() < 40
             && !bas.contains(&b'\n')
             && (bas.len() < 5 || yil_mi(bas))
@@ -115,6 +127,14 @@ fn zamanla_baslayan(bas: &[u8]) -> Karar {
     };
     if !zaman_mi(&bas[..bosluk]) {
         return Karar::Yok;
+    }
+    let diger = match !zamani_soyuldu && dokuz_haneli(&bas[..bosluk]) {
+        true => Karar::Var(Zarf::Zaman),
+        false => Karar::Yok,
+    };
+    // Boş bir satır; sonundaki boşluk atılmış
+    if bas[bosluk] != b' ' {
+        return diger;
     }
     let kalan = &bas[bosluk + 1..];
     for akis in [&b"stdout "[..], b"stderr "] {
@@ -125,9 +145,12 @@ fn zamanla_baslayan(bas: &[u8]) -> Karar {
             return match etiket {
                 [] | [b'P' | b'F'] => Karar::Bekle,
                 [b'P' | b'F', b' ' | b':' | b'\n' | b'\r', ..] => Karar::Var(Zarf::Cri),
-                _ => Karar::Yok,
+                _ => diger,
             };
         }
+    }
+    if diger != Karar::Yok {
+        return diger;
     }
     let ic = kalan.strip_prefix(b"[").unwrap_or(kalan);
     match ic {
@@ -151,6 +174,23 @@ fn zaman_mi(metin: &[u8]) -> bool {
         && metin.len() > 19
         && (metin.ends_with(b"Z") || metin[19..].iter().any(|b| matches!(b, b'+' | b'-')))
         && str::from_utf8(metin).is_ok_and(datetime::is_record_time)
+}
+
+/// Docker, Kubernetes ve Podman saniyenin kesrini hep dokuz haneyle yazar, sondaki sıfırlarla
+/// birlikte. `metin` bir zamandır (`zaman_mi`).
+fn dokuz_haneli(metin: &[u8]) -> bool {
+    metin[19] == b'.'
+        && metin[20..]
+            .iter()
+            .take_while(|bayt| bayt.is_ascii_digit())
+            .count()
+            == 9
+}
+
+/// Metin bir tarih ve saatle mi başlıyor: `2026-12-29 10:`
+fn anla_baslar(metin: &str) -> bool {
+    let metin = metin.as_bytes();
+    yil_mi(metin) && matches!(metin.get(10), Some(b' ' | b'T')) && metin.get(13) == Some(&b':')
 }
 
 /// `app-1  | ...`
@@ -366,6 +406,9 @@ impl Soyucu {
         if self.zamanli {
             return false;
         }
+        if self.zarf == Zarf::Zaman {
+            return self.zamanla_mi_okunur(metin, zaman);
+        }
         let harfle = match metin {
             [b'[', ilk, ..] | [ilk, ..] => ilk.is_ascii_alphabetic(),
             [] => return false,
@@ -387,6 +430,18 @@ impl Soyucu {
             return false;
         }
         metin_logu::ayristir(&[zaman, " ", metin].concat()).is_some()
+    }
+
+    /// `Zarf::Zaman`da satır bir kapsayıcının değil programın kendisinin olabilir (`2026-...Z
+    /// ERROR ...`): zamanıyla okunan her satır onu korur.
+    fn zamanla_mi_okunur(&mut self, metin: &[u8], zaman: &str) -> bool {
+        let Ok(metin) = str::from_utf8(metin) else {
+            return false;
+        };
+        self.zamanli = anla_baslar(metin.strip_prefix('[').unwrap_or(metin))
+            || metin.trim_end() == "{"
+            || genel_log::ayristir(metin, None).is_some();
+        !self.zamanli && genel_log::ayristir(&[zaman, " ", metin].concat(), None).is_some()
     }
 
     fn utf16(&mut self, ham: &[u8], buyuk: bool, cikti: &mut Vec<u8>) {
@@ -483,7 +538,10 @@ fn onekli(satir: &[u8]) -> Option<Ic<'_>> {
 fn zaman_onekli(satir: &[u8]) -> Option<Ic<'_>> {
     let bosluk = satir.iter().take(41).position(|bayt| *bayt == b' ');
     let (zaman, metin) = satir.split_at(bosluk.unwrap_or(satir.len().min(41)));
-    zaman_mi(zaman).then(|| Ic::tam(metin.strip_prefix(b" ").unwrap_or(metin)))
+    zaman_mi(zaman).then(|| Ic {
+        zaman: str::from_utf8(zaman).ok(),
+        ..Ic::tam(metin.strip_prefix(b" ").unwrap_or(metin))
+    })
 }
 
 /// Soyulmuş bir konumun ham karşılığı.
@@ -631,10 +689,18 @@ pub fn basina_bak(
     akis: &mut (impl Read + Seek + ?Sized),
     desenli: bool,
 ) -> io::Result<Option<Zarf>> {
+    siradaki_zarf(akis, desenli, false)
+}
+
+fn siradaki_zarf(
+    akis: &mut (impl Read + Seek + ?Sized),
+    desenli: bool,
+    zamani_soyuldu: bool,
+) -> io::Result<Option<Zarf>> {
     let mut bas = [0; BAS];
     let okunan = bas_oku(akis, &mut bas)?;
     akis.seek(SeekFrom::Start(0))?;
-    Ok(match bul(&bas[..okunan], desenli) {
+    Ok(match bul(&bas[..okunan], desenli, zamani_soyuldu) {
         Karar::Var(zarf) => Some(zarf),
         Karar::Bekle | Karar::Yok => None,
     })
@@ -647,9 +713,13 @@ pub fn soy<'a>(
     desenli: bool,
 ) -> io::Result<Box<dyn Okunan + 'a>> {
     let mut soyulan: Box<dyn Okunan + 'a> = Box::new(Soyulan::new(akis, zarf));
+    let mut zamani_soyuldu = zarf.zamani_var();
     for _ in 1..EN_COK_KAT {
-        match basina_bak(&mut *soyulan, desenli)? {
-            Some(zarf) => soyulan = Box::new(Soyulan::new(soyulan, zarf)),
+        match siradaki_zarf(&mut *soyulan, desenli, zamani_soyuldu)? {
+            Some(zarf) => {
+                zamani_soyuldu |= zarf.zamani_var();
+                soyulan = Box::new(Soyulan::new(soyulan, zarf));
+            }
             None => break,
         }
     }
@@ -661,12 +731,16 @@ pub fn borudan<'a>(
     mut akis: Box<dyn BufRead + Send + 'a>,
     desenli: bool,
 ) -> io::Result<Box<dyn BufRead + Send + 'a>> {
+    let mut zamani_soyuldu = false;
     for _ in 0..EN_COK_KAT {
         let mut bas = [0; BAS];
         let okunan = bas_oku(&mut akis, &mut bas)?;
         let tamami = io::Cursor::new(bas).take(okunan as u64).chain(akis);
-        akis = match bul(&bas[..okunan], desenli) {
-            Karar::Var(zarf) => Box::new(Soyulan::new(tamami, zarf)),
+        akis = match bul(&bas[..okunan], desenli, zamani_soyuldu) {
+            Karar::Var(zarf) => {
+                zamani_soyuldu |= zarf.zamani_var();
+                Box::new(Soyulan::new(tamami, zarf))
+            }
             _ => return Ok(Box::new(tamami)),
         };
     }
@@ -703,7 +777,7 @@ impl CanliSoyucu {
     pub fn ekle<'a>(&mut self, parca: &'a [u8]) -> Cow<'a, [u8]> {
         self.ham += parca.len() as u64;
         if !self.karar {
-            if self.bas.is_empty() && bul(parca, self.desenli) == Karar::Yok {
+            if self.bas.is_empty() && bul(parca, self.desenli, false) == Karar::Yok {
                 self.karar = true;
                 return Cow::Borrowed(parca);
             }
@@ -728,10 +802,11 @@ impl CanliSoyucu {
 
     /// Gelenlere bakıp karar verir. `son`: beklenmez, belli değilse zarf yoktur.
     fn karar_ver(&mut self, son: bool) -> Vec<u8> {
-        let mut katlar = Vec::new();
+        let mut katlar: Vec<Soyucu> = Vec::new();
         let mut veri = self.bas.clone();
         while katlar.len() < EN_COK_KAT {
-            match bul(&veri, self.desenli) {
+            let zamani_soyuldu = katlar.iter().any(|kat| kat.zarf.zamani_var());
+            match bul(&veri, self.desenli, zamani_soyuldu) {
                 Karar::Bekle if !son && self.bas.len() < SATIR_SINIRI => return Vec::new(),
                 Karar::Bekle | Karar::Yok => break,
                 Karar::Var(zarf) => {
@@ -979,12 +1054,69 @@ mod testler {
         }
     }
 
+    /// `docker logs -t`: programın kendi başlangıç metni zarfı gizlemez.
+    #[test]
+    fn baslangic_metnine_ragmen_zaman_soyulur() {
+        let zaman = "2026-12-29T07:00:01.000000000Z";
+        let son = format!("{LARAVEL}\n#0 /srv/a.php(12): x()\nError: a\n");
+        for bas in [
+            "  ____  uygulama 1.2\n sunucu dinliyor\n",
+            "\n\nuygulama\n",
+            "stdout a\n",
+            "[12] basladi\n",
+            "1.2.3\n",
+            &" /\\_/\\ uzun bir baslangic metni\n".repeat(40),
+        ] {
+            let beklenen = format!("{bas}{son}");
+            let ham: String = beklenen.lines().map(|s| format!("{zaman} {s}\n")).collect();
+            assert_eq!(soyulmus(ham.as_bytes()), beklenen, "{bas}");
+            // Boş satırların sonundaki boşluk atılmış olabilir
+            let ham = ham.replace("Z \n", "Z\n");
+            assert_eq!(soyulmus(ham.as_bytes()), beklenen, "{bas}");
+        }
+    }
+
+    /// Yalnızca zarfın zamanıyla okunan satırlar onu yitirmez; program kendi zamanını yazıyorsa
+    /// ondan sonrakiler devam satırıdır.
+    #[test]
+    fn zarfin_zamaniyla_okunan_satir_zamanini_korur() {
+        let zaman = "2026-12-29T07:00:01.123456789Z";
+        let zamanla = |satir: &str| format!("{zaman} {satir}\n");
+        let satirlar = [
+            "INFO:     Started server process",
+            "  INFO magaza: a",
+            "[12] ERROR a",
+            "ERROR [magaza] 2026 a",
+            "web1 app[7]: error: a",
+        ];
+        let kendi: String = satirlar.iter().map(|s| zamanla(s)).collect();
+        assert_eq!(soyulmus(kendi.as_bytes()), kendi);
+        // Satırda kalan ya da eklenen zaman ikinci bir zarf değildir
+        for ham in [&kendi, &docker_satiri("ERROR:root:a\n", "stderr")] {
+            let mut canli = CanliSoyucu::new(false);
+            canli.ekle(ham.as_bytes());
+            assert_eq!(canli.katlar.len(), 1, "{ham}");
+        }
+        // Yalnızca bir tarihle başlayan mesaj programın zamanı değildir
+        let ham = zamanla("2026-12-29 raporu") + &kendi;
+        assert_eq!(
+            soyulmus(ham.as_bytes()),
+            format!("2026-12-29 raporu\n{kendi}")
+        );
+        let ham = kendi.clone() + &zamanla(LARAVEL) + &kendi;
+        let devam: String = satirlar.iter().map(|s| format!("{s}\n")).collect();
+        assert_eq!(
+            soyulmus(ham.as_bytes()),
+            format!("{kendi}{LARAVEL}\n{devam}")
+        );
+    }
+
     #[test]
     fn desenle_yalnizca_utf16_cozulur() {
         let docker = docker_satiri("a\n", "stdout");
-        assert_eq!(bul(docker.as_bytes(), true), Karar::Yok);
+        assert_eq!(bul(docker.as_bytes(), true, false), Karar::Yok);
         assert_eq!(
-            bul(b"\xff\xfea\0", true),
+            bul(b"\xff\xfea\0", true, false),
             Karar::Var(Zarf::Utf16 { buyuk: false })
         );
     }

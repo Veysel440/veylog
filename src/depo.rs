@@ -1977,6 +1977,7 @@ mod testler {
                 devam: 143,
                 yetim: 3,
                 taninmayan_seviye: 0,
+                baska_bicim: 0,
             }
         );
         let seviyeler = depo.seviye_sayilari();

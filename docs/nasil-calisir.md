@@ -77,13 +77,17 @@ gider: başlık, devam ya da yetim.
   |---|---|
   | Docker'ın `json-file`'ı | `{"log":"...\n","stream":"stderr","time":"..."}` |
   | Kubernetes'in düğümdeki logları, Podman (CRI) | `2026-12-29T10:00:01.123456789Z stderr F ...` |
-  | `docker logs -t`, `kubectl logs --timestamps` | `2026-12-29T10:00:01.123456789Z ...`, ardında kendi zamanı ya da JSON |
+  | `docker logs -t`, `kubectl logs --timestamps` | `2026-12-29T10:00:01.123456789Z ...` |
   | `docker compose logs`, `kubectl logs --prefix` | `app-1  \| ...`, `[pod/web-5d/app] ...` |
   | UTF-16 (PowerShell'in `>`'ı) | ilk iki baytı `ff fe` ya da `fe ff` |
   | Terminal renkleri | `ESC[31mERROR ESC[0m` |
 
   - Zarf olup olmadığına bir kez, ilk 512 bayta bakılarak karar verilir. Zarfsız bir log buradan geçmez,
     hızı değişmez. Zarflar iç içe olabilir (üç kat).
+  - `docker logs -t` zamanından tanınır: kapsayıcılar saniyenin kesrini hep dokuz haneyle yazar. İlk satır
+    programın başlangıç metni olsa da olur. Başka türlü yazılmış bir zaman ancak ardında ikinci bir zaman ya
+    da JSON varsa zarftır. Bir program da dokuz hane yazabilir: orada satır yalnızca o zamanla okunuyorsa
+    zaman satırda kalır.
   - Docker ve Kubernetes uzun satırları böler (16 KB). Parçalar birleştirilir; `stdout` ile `stderr`in
     parçaları karışmaz.
   - Python, .NET ve Node varsayılan olarak zaman yazmaz (`ERROR:root:...`, `fail: Magaza[0]`, `Error: ...`).
@@ -430,6 +434,15 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
 isteğin gövdesi. Bu yüzden yalnızca Laravel'in hiçbir kaydı okunmamışken denenirler; ilk Laravel
 kaydından sonra dosyada bir daha bakılmaz ve böyle bir satır o kaydın metnidir. `--desen`
 verildiyse de bakılmaz: kullanıcı biçimi söylemiştir.
+
+Seviyesi yazmayan bir satır (`[2026-12-29 10:00:00] uygulama başladı`) logun Laravel'in olduğunu
+göstermez; başka bir programın logunda önceki kaydın devamıdır, sonraki kayıtlar okunur. Logun başındaki
+`[zaman] kanal.SEVİYE:` ise seviyesi tanınmasa da (`local.TRACE`) Laravel'indir: ardındaki satırlar onun
+devamıdır.
+
+Kimin olduğu kesin olmayan satırlar sessizce geçilmez. Laravel'in ilk kaydından önce başka bir programın
+kaydı ya da seviyesi tanınmayan bir Laravel başlığı okunduysa, sonradan devam sayılan ama başka bir
+programın kaydına benzeyen satırların sayısı standart hataya yazılır.
 
 ## Maskeleme
 
