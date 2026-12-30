@@ -547,7 +547,7 @@ fn value(text: &str, separator: usize, words: &mut Words, target: Target) -> Opt
     if name == Name::Authorization {
         let end = run_end(bytes, start, is_run_byte);
         let scheme = |name: &&str| name.eq_ignore_ascii_case(&text[start..end]);
-        if bytes.get(end) == Some(&b' ') && SCHEMES.iter().any(|name| scheme(&name)) {
+        if bytes.get(end) == Some(&b' ') && SCHEMES.iter().any(scheme) {
             return credentials(text, run_end(bytes, end, |byte| byte == b' '), true);
         }
     }
