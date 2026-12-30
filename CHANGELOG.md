@@ -109,6 +109,10 @@ grows with the number of records.
   `Bearer` and `Basic`, keys with a known prefix (`sk_live_`, `ghp_`, `AKIA`...), long random texts; in
   samples also IBANs and card numbers. A list of shapes misses the secret that looks like nothing:
   for a report that leaves your company use `--safe`.
+- `--safe` no longer stops with an error or shows a word of the log when an exception class is written with
+  JSON escapes (`HTTP\u0020`...). It also hides surnames that are ordinary words, next to the rest of the
+  name (`Sally Field`, `Mehmet Yavaş`, `Field, Sally`), no longer knows first names such as `metin`, and
+  leaves out the last word of a message that was cut, which may be the beginning of a secret.
 - Samples have what `--mask` hides as a placeholder too, and neither JSON nor the memory file has the
   regular expressions of `--mask` anymore, only their names (the file also a hash of the rule).
 - A list as context (`Log::info('Login', ['ali'])`) no longer gets into the pattern where the

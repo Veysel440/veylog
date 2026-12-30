@@ -397,7 +397,7 @@ impl ParmakIzi {
     /// Kayıt bir erişim logundan bir hataysa sunucunun yanıtı: `HTTP 500`. Kaydın bir istisnası
     /// ve kodda bir yeri yoktur.
     pub fn yanit(&self) -> Option<&str> {
-        yanit_mi(&self.sinif).then_some(&self.sinif)
+        yanitin_basamagi(&self.sinif).map(|_| self.sinif.as_str())
     }
 
     /// İstisnanın kodu bir HTTP hatasıysa o.
@@ -464,11 +464,10 @@ impl Adsizlastirici {
     /// Parmak izinin numaralı hali. Bir ad ilk kez görülüyorsa sıradaki numarayı alır. Fonksiyon
     /// ve satır yazılmaz: numara zaten ikisini de belirtir.
     pub fn uygula(&mut self, iz: &ParmakIzi) -> ParmakIzi {
-        let sinif = if yanit_mi(&iz.sinif) {
+        let sinif = if let Some(basamak) = yanitin_basamagi(&iz.sinif) {
             // Durum, istisnalarınki gibi, logun bir değeridir. İlk basamağı ise kaydın seviyesinden
             // bellidir (5xx ERROR, 4xx WARNING): onu yazmak rapora yeni bir şey katmaz
-            let basamaklar = HTTP_SINIFI.len() + 2;
-            format!("{}xx", &iz.sinif[..basamaklar])
+            format!("{HTTP_SINIFI}{basamak}xx")
         } else if safe::is_common_class(&iz.sinif) {
             iz.sinif.clone()
         } else {
@@ -534,13 +533,16 @@ pub struct Istisna<'k> {
 }
 
 /// Erişim logundaki bir hatanın sınıfı durumuyla birliktedir: `HTTP 500`. Durum böylece hafızada
-/// da kimliğin parçasıdır. Bir PHP sınıfının adında boşluk olamaz, karışmazlar.
-const HTTP_SINIFI: &str = "HTTP";
+/// da kimliğin parçasıdır. Logdaki bir ad böyleyse sınıf sayılmaz (`sinif_adi`), karışmazlar.
+const HTTP_SINIFI: &str = "HTTP ";
 
-fn yanit_mi(sinif: &str) -> bool {
-    sinif
-        .strip_prefix(HTTP_SINIFI)
-        .is_some_and(|kalan| kalan.starts_with(' '))
+/// Sınıf bir sunucu yanıtıysa durumunun ilk basamağı: `HTTP 503` ve adsız hali `HTTP 5xx` → `5`.
+fn yanitin_basamagi(sinif: &str) -> Option<&str> {
+    let durum = sinif.strip_prefix(HTTP_SINIFI)?;
+    let (basamak, kalan) = durum.split_at_checked(1)?;
+    let rakam = |metin: &str| metin.bytes().all(|bayt| bayt.is_ascii_digit());
+    let yanit = kalan.len() == 2 && rakam(basamak) && (rakam(kalan) || kalan == "xx");
+    yanit.then_some(basamak)
 }
 
 impl<'k> Istisna<'k> {
@@ -553,7 +555,7 @@ impl<'k> Istisna<'k> {
     pub fn kayittan(kayit: &'k Kayit<'_>) -> Option<Istisna<'k>> {
         if let Some(durum) = kayit.hata_durumu() {
             return Some(Istisna {
-                sinif: Cow::Owned(format!("{HTTP_SINIFI} {durum}")),
+                sinif: Cow::Owned(format!("{HTTP_SINIFI}{durum}")),
                 adaylar: Vec::new(),
                 sablon: None,
                 http_durumu: None,
@@ -623,7 +625,6 @@ impl<'k> Istisna<'k> {
 
         // 3. Adaylar içten dışa sıralı: önce istisnanın fırlatıldığı yer, sonra sırayla
         //    oraya giden çağrılar
-        let sinif = metni_coz(sinif);
         // View hatasında şablon, mesajın son satırındadır; o da başlığın son satırıdır
         let sablon = sablon_yolu(baslik_sonu)
             .filter(|_| view_hatasi_mi(&sinif))
@@ -642,10 +643,7 @@ impl<'k> Istisna<'k> {
     /// (`/yol/X.php:26`), çağrılar varsa `trace` dizisinden okunur. Önceki istisna
     /// (`previous`) metin biçimindeki gibi okunmaz.
     fn json_istisnasindan(istisna: &'k Deger<'_>) -> Option<Istisna<'k>> {
-        let sinif = istisna
-            .alan("class")?
-            .ham_metin()
-            .filter(|sinif| sinif_gecerli(sinif))?;
+        let sinif = istisna.alan("class")?.ham_metin().and_then(sinif_adi)?;
         let yer = istisna.alan("file").and_then(Deger::ham_metin);
         let cagrilar = istisna
             .alan("trace")
@@ -664,7 +662,6 @@ impl<'k> Istisna<'k> {
                 metot: None,
             })
             .collect();
-        let sinif = metni_coz(sinif);
         let sablon = istisna
             .alan("message")
             .and_then(Deger::ham_metin)
@@ -1087,14 +1084,14 @@ fn sablon_yolu(metin: &str) -> Option<&str> {
     (!yol.contains("(View: ")).then_some(yol)
 }
 
-/// İstisna başlığından sınıf adını ve kodunu alır, logda yazıldığı gibi (kaçışlı):
+/// İstisna başlığından sınıf adını (kaçışları çözülmüş) ve kodunu alır:
 /// `{"exception":"[object] (ErrorException(code: 0): ...` → `ErrorException`, `0`
-fn sinif_bul(satir: &str) -> Option<(&str, &str)> {
+fn sinif_bul(satir: &str) -> Option<(Cow<'_, str>, &str)> {
     // İstisnası olmayan her kaydın her satırına bakılır
     let (_, sonrasi) = bol(satir, "[object] (")?;
     let (sinif, kalan) = bol(sonrasi, "(code: ")?;
     let kod = kalan.split_once(')').map_or("", |(kod, _)| kod);
-    sinif_gecerli(sinif).then_some((sinif, kod))
+    Some((sinif_adi(sinif)?, kod))
 }
 
 /// Kod bir HTTP hatasının durumuysa (400–599) o: `404`. SQLSTATE (`23000`, `42S02`), MySQL'in
@@ -1117,6 +1114,13 @@ fn ad_alanli_sinif(mesaj: &str) -> Option<&str> {
             && (ad.split('\\'))
                 .all(|parca| parca.starts_with(|harf: char| harf.is_alphabetic() || harf == '_'))
     })
+}
+
+/// JSON'da yazıldığı gibi verilen sınıf adı, çözülmüş; bir sınıf adı değilse None. Kaçışların
+/// arkasında bir sunucu yanıtı da olabilir (`HTTP\u0020500`): o bir sınıf değildir.
+fn sinif_adi(ham: &str) -> Option<Cow<'_, str>> {
+    let sinif = sinif_gecerli(ham).then(|| metni_coz(ham))?;
+    yanitin_basamagi(&sinif).is_none().then_some(sinif)
 }
 
 /// PHP sınıf adı harf, rakam, _ ve ad alanı ayracı \ içerir; anonim sınıflar
@@ -1906,9 +1910,29 @@ mod testler {
     #[test]
     fn istisna_olmayan_object_ifadesi_sinif_sayilmaz() {
         assert_eq!(sinif_bul("[object] (Monolog bir şey yazdı(code: 1)"), None);
+        // Kaçışlar çözülür; sunucu yanıtı gibi görünen bir ad sınıf değildir
+        for (yazilan, sinif) in [
+            (
+                r"App\\Exceptions\\\u00d6demeHatasi",
+                Some(r"App\Exceptions\ÖdemeHatasi"),
+            ),
+            (r"HTTP\u0020500", None),
+            (r"\u0048TTP\u00205xx", None),
+            (r"HTTP\u0020", Some("HTTP ")),
+            (r"HTTP\u00205000", Some("HTTP 5000")),
+            (r"HTTP\u0020\u015e00", Some("HTTP Ş00")),
+        ] {
+            let baslik = format!("[object] ({yazilan}(code: 0): x");
+            let bulunan = sinif_bul(&baslik);
+            assert_eq!(
+                bulunan.as_ref().map(|(sinif, _)| &**sinif),
+                sinif,
+                "{yazilan}"
+            );
+        }
         assert_eq!(
             sinif_bul(r#"{"exception":"[object] (class@anonymous(code: 0): x"#),
-            Some(("class@anonymous", "0"))
+            Some((Cow::Borrowed("class@anonymous"), "0"))
         );
     }
 
