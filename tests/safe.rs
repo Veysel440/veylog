@@ -276,6 +276,17 @@ fn secrets_are_in_no_report() {
         "key sk_live_gizliZQ7gizliZQ7 refused",
         "laravel_session=gizliZQ7 expired",
         "customer gizliZQ7 is unknown",
+        "env DB_PASS=gizliZQ7 loaded",
+        "login user=root pass=gizliZQ7 refused",
+        "PHPSESSID=gizliZQ7gizli not found",
+        "_csrf=gizliZQ7gizli refused",
+        "form password[]=gizliZQ7 refused",
+        "mysqldump --password gizliZQ7 shop failed",
+        "next=%2Flogin%3Fpassword%3DgizliZQ7%26page%3D2 opened",
+        "Authorization: Token gizliZQ7gizliZQ7 refused",
+        "Authorization: ApiKey gizliZQ7gizliZQ7 refused",
+        "callback?code=g1Zl8iZQ7gI2zLiZQ7Gx&state=x failed",
+        "env password=gizli,ZQ7 loaded",
     ];
     let mut log = String::new();
     // Each three times with different numbers: samples, wildcards and spikes have them as well

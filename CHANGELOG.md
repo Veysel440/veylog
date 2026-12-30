@@ -116,6 +116,11 @@ grows with the number of records.
   `Bearer` and `Basic`, keys with a known prefix (`sk_live_`, `ghp_`, `AKIA`...), long random texts; in
   samples also IBANs and card numbers. A list of shapes misses the secret that looks like nothing:
   for a report that leaves your company use `--safe`.
+- More of these shapes are found: `pass=` and `DB_PASS=`, `PHPSESSID=`, `_csrf=`, `password[]=`,
+  `--password hunter2`, `password%3Dhunter2`, `Authorization: Token ...` and `ApiKey ...`, the random
+  `code=` of an OAuth login, and the part of a password after a comma. Test results (`pass=3 fail=0`) and error
+  codes (`code=404`, `code=E_CONN`) stay. A word that says how a token or a session is stays as well:
+  `token=expired` and `token=revoked` were one row and are now two.
 - `--safe` no longer stops with an error or shows a word of the log when an exception class is written with
   JSON escapes (`HTTP\u0020`...). It also hides surnames that are ordinary words, next to the rest of the
   name (`Sally Field`, `Mehmet Yavaş`, `Field, Sally`), no longer knows first names such as `metin`, and

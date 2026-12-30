@@ -488,13 +488,25 @@ Parola, jeton ve anahtarlar `<GIZLI>` olur; bunun için seçenek gerekmez. Metin
 okunur ve şunlar aranır:
 
 - URL'deki kullanıcı bilgisi: `mysql://app:parola@db/shop` (tamamı zaten `<URL>` değilse).
-- Gizli bir adın değeri: `password=`, `"api_key":"…"`, `'token' => '…'`, `DB_PASSWORD=`,
-  `laravel_session=`; adın sonuna bakılır. İki noktadan, `Bearer` ve `Basic`ten sonra tırnaksız
+- Gizli bir adın değeri: `password=`, `"api_key":"…"`, `'token' => '…'`, `DB_PASSWORD=`, `DB_PASS=`,
+  `laravel_session=`, `PHPSESSID=`, `_csrf=`; adın sonuna bakılır. `password[]=`, URL'de kodlanmış
+  `password%3D` ve komut satırındaki `--password …` da bulunur. İki noktadan, `Bearer` ve `Basic`ten sonra tırnaksız
   bir metin ancak anahtara benziyorsa (rakam, karışık harf) gizlenir: `Invalid token: expected
   string` ve `Bearer token missing` birer cümledir. `şifre: kiraz` bu yüzden kalır.
+  `--password`ten sonraki kelime de böyledir; tırnaktaysa ya da ardından başka bir seçenek geliyorsa her
+  kelime gizlenir.
+- `Authorization:` satırında şemadan (`Token`, `ApiKey`, `Bearer`…) sonraki anahtar.
+- `code=` değeri, yalnızca rastgele görünüyorsa (en az 16 karakter, harf ve rakam sık sık yer değiştirir):
+  OAuth dönüşündeki kod gizlenir, `code=404`, `code=E_CONN` ve `code=Oauth2TokenExpiredException` kalır.
 - Bilinen bir önekle başlayan anahtarlar (`sk_live_`, `ghp_`, `AKIA`…), harfi ve rakamı karışık uzun
   metinler, en az 32 onaltılık rakam.
 - Boşluksuz yazılmış IBAN. Kart numarası ise yalnızca örneklerde: kalıpta rakamları zaten maskelenir.
+
+Bir adın ardındaki her şey gizli değildir. Jetonu, oturumu ve anahtarı program üretir; `token=expired` ya da
+`session=closed` bir durum bildirir ve kalır, böylece `token=revoked` ile aynı satırda birleşmez. Parolayı ise
+insan seçer: `password=expired` yine gizlenir. `pass=` test sonucu da olabilir: `pass=3 fail=0`,
+`pass=120ms` ve `pass=ok` kalır. Paroladaki virgül parolanın parçasıdır (`password=abc,def`); ardından yeni bir
+ad geliyorsa değer orada biter (`password=abc,user=x`).
 
 Örnek mesaj ve değerler de bu taramadan geçer. Biçime bakan her tarama gibi eksik kalabilir:
 sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
