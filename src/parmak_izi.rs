@@ -124,6 +124,9 @@ const GIRIS_NOKTALARI: [&str; 3] = ["artisan", "public/index.php", "server.php"]
 /// `/var/www/magaza/vendor/laravel/...` → `/var/www/magaza/`. Ayraç Linux ve macOS'ta `/`,
 /// Windows'ta `\`; iki yanındaki aynı olmalıdır.
 ///
+/// `resources/views/vendor` Composer'ın klasörü değildir: Laravel, paketlerin uygulamaya kopyalanıp
+/// değiştirilebilen şablonlarını oraya koyar (`php artisan vendor:publish`).
+///
 /// Yol bayt bayt taranır: bu kadar kısa metinlerde bir alt dizgi ya da harf aramasının
 /// hazırlığı taramanın kendisinden uzundur. Her istisnalı kayıtta her çerçevenin yoluna bakıldığı
 /// için fark ölçülür.
@@ -133,11 +136,13 @@ fn vendor_yerleri(yol: &str) -> impl Iterator<Item = usize> + '_ {
     baytlar
         .windows(8)
         .enumerate()
-        .filter(|(_, pencere)| {
+        .filter(|(konum, pencere)| {
             pencere[1] == b'v'
                 && matches!(pencere[0], b'/' | b'\\')
                 && pencere[7] == pencere[0]
                 && &pencere[1..7] == b"vendor"
+                && !baytlar[..*konum].ends_with(b"resources/views")
+                && !baytlar[..*konum].ends_with(b"resources\\views")
         })
         .map(|(konum, _)| konum + 1)
 }
@@ -1663,7 +1668,8 @@ fn parantez_disinda(metin: &str, kosul: impl Fn(&str) -> bool) -> Option<usize> 
 /// Fonksiyonun kimlikteki adı: sınıfı atılmış. `App\X->toplam` → `toplam`, `App\X::bul` →
 /// `bul`, `App\X->{closure:olustur()}` → `{closure:olustur()}`. Sınıfsız bir fonksiyonda adın
 /// tamamı: `App\yardimci`. Dosya parmak izinde zaten vardır; sınıf, trait'teki bir metodu
-/// onu kullanan her sınıf için ayrı bir yer yapardı.
+/// onu kullanan her sınıf için ayrı bir yer yapardı. Java ve .NET'te trait yoktur ama bir dosyada
+/// birden çok sınıf olabilir: orada ad sınıfıyladır (`com.magaza.Odeme$1.run`).
 fn metot_kimligi(metot: &str) -> &str {
     match closure_konumu(metot) {
         Some(konum) => &metot[konum..],
@@ -2528,6 +2534,58 @@ mod testler {
         // View hatası olmayan bir istisnanın mesajındaki `(View: ...)` şablon sayılmaz
         let baska = VIEW_HATASI.replace(r"Illuminate\\View\\ViewException", "RuntimeException");
         assert_eq!(ozet(&iz(&baska)), Some(("RuntimeException", None)));
+    }
+
+    #[test]
+    fn uygulamaya_kopyalanan_paket_sablonu_uygulamanindir() {
+        let kayit = |ad: &str, izi: &str| {
+            let yol = format!("/srv/magaza/resources/views/vendor/mail/{ad}.blade.php");
+            format!(
+                "[2026-10-26 13:44:16] local.ERROR: Undefined variable $x (View: {yol}) {{\"exception\":\"[object] (Illuminate\\\\View\\\\ViewException(code: 0): Undefined variable $x (View: {yol}) at {yol}:3)\n[stacktrace]\n{izi}#1 {{main}}\n\"}} \n"
+            )
+        };
+        // Kök hem yığın izindeki vendor'dan hem de o olmadan bulunur
+        let vendor =
+            "#0 /srv/magaza/vendor/laravel/framework/src/Illuminate/View/View.php(3): x()\n";
+        for izi in ["", vendor] {
+            for ad in ["bir", "iki"] {
+                assert_eq!(
+                    ozet(&iz(&kayit(ad, izi))),
+                    Some((
+                        "ViewException",
+                        Some(format!("resources/views/vendor/mail/{ad}.blade.php"))
+                    ))
+                );
+            }
+        }
+        // Bir paketin kendi içindeki şablonlar paketindir
+        assert!(vendor_yolu_mu(
+            r"C:\a\vendor\b\resources\views\vendor\c.blade.php"
+        ));
+        assert!(!vendor_yolu_mu(r"C:\a\resources\views\vendor\c.blade.php"));
+    }
+
+    /// Bir dosyadaki iki sınıfın aynı adlı metotları iki yerdir.
+    #[test]
+    fn java_ve_dotnet_yerinde_sinif_da_vardir() {
+        let iz_al = |cerceve: &str| {
+            iz(&format!(
+                "2026-10-26 13:44:16 ERROR [main] c.m.Odeme - Durdu\njava.lang.IllegalStateException: x\n\tat {cerceve}"
+            ))
+            .unwrap()
+        };
+        let bir = iz_al("com.magaza.Odeme$1.run(Odeme.java:50)");
+        assert_eq!(
+            bir.to_string(),
+            "com/magaza/Odeme.java:50, run() (IllegalStateException)"
+        );
+        // Aynı metodun başka satırı aynı yerdir
+        assert_eq!(bir, iz_al("com.magaza.Odeme$1.run(Odeme.java:51)"));
+        assert_ne!(bir, iz_al("com.magaza.Odeme$2.run(Odeme.java:100)"));
+        assert_ne!(bir, iz_al("com.magaza.Odeme.run(Odeme.java:20)"));
+        let al = "Magaza.Odeme.Al() in /src/Odeme.cs:line 4";
+        let iade = "Magaza.Iade.Al() in /src/Odeme.cs:line 40";
+        assert_ne!(iz_al(al), iz_al(iade));
     }
 
     #[test]
