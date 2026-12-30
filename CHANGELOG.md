@@ -127,8 +127,9 @@ grows with the number of records.
 - Logs are read on several cores, eight at most: a log of 10 GB takes half the time on a machine with four, and
   100 GB took 6.5 minutes instead of 13.4. The lines are split, parsed and masked side by side in pieces of 1 MB;
   the patterns, the counts and the memory limit still follow the log record by record, so every report is the
-  same as with one core. Up to 40 MB more memory and 3 to 17% more processor time in all. `--watch` and logs of
-  less than 256 KB are read on one core; `taskset` and the limits of a container are respected.
+  same as with one core. On four cores it takes up to 31 MB more memory, and more processor time in all: 3 to 17%
+  from a pipe, 42 to 47% from a disk. `--watch` and logs of less than 256 KB are read on one core; `taskset` and
+  the limits of a container are respected.
 - HTTP errors with different status codes, and failures of different queue jobs, have rows of their own.
   `HTTP request returned status code 404` and `500` from the same place used to share one, and so did
   every job's `has been attempted too many times`. The status is written next to the class:

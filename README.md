@@ -843,10 +843,12 @@ in [How it works](docs/nasil-calisir.md) and
 
 Measured on GitHub Actions runners (4 cores, 16 GB, Ubuntu 24.04) with synthetic logs and `--release`
 builds of 29 December 2026. veylog reads on up to eight cores, and the report does not depend on how many
-there are. Times are medians of 3 runs unless noted; memory is the peak resident set size.
+there are. Times are medians of 3 to 9 runs unless noted; memory is the peak resident set size.
 
 | Log | Size | Records | Time | Memory |
 |---|---:|---:|---:|---:|
+| Ordinary, from disk | 500 MB | 4.4 million | 1.0 s | 38 MB |
+| Flood of different messages, from disk | 500 MB | 4.4 million | 1.5 s | 247 MB |
 | Ordinary, from a pipe | 10 GB | 87 million | 48 s | 105 MB |
 | Flood of different messages, from a pipe | 10 GB | 88 million | 46 s | 496 MB |
 | Ordinary, from a pipe (2 runs) | 100 GB | 870 million | 390 s | 110 MB |

@@ -9,13 +9,16 @@ Yapay loglar, 4 çekirdek; süre ortancadır. Karşılaştırılan önceki sür�
 
 | Log | Süre | Tepe bellek | Önceki sürüme göre |
 |---|---:|---:|---|
+| Olağan 500 MB, disk | 0,98 sn | 38 MB | süre −%61,7, bellek 13,5 → 38,2 MB |
+| Sel 500 MB, disk | 1,50 sn | 247 MB | süre −%55,4, bellek 239 → 247 MB |
 | Olağan 10 GB, akış | 47,9 sn | 105 MB | süre −%50,8, bellek 79 → 105 MB |
 | Sel 10 GB, akış | 46,4 sn | 496 MB | süre −%57,4, bellek 470 → 496 MB |
 | Olağan 100 GB, akış | 390 sn | 110 MB | süre −%51,5, bellek 79 → 110 MB |
 
 Satırlar farklı işlemcilerde ölçüldü: süreleri birbiriyle değil, yalnızca önceki sürümle karşılaştırılır.
 
-Toplam işlemci süresi önceki sürümden %3–17 fazladır. Ondan önce de olağan log 17 Aralık'taki sürüme göre %5,2 daha
+Toplam işlemci süresi önceki sürümden borudan okurken %3–17, diskten okurken %42–47 fazladır
+([neden](#birden-çok-çekirdek)). Ondan önce de olağan log 17 Aralık'taki sürüme göre %5,2 daha
 çok işlemci süresi istiyordu; en büyük kalem gizli verilerin aranmasıdır ([kalan yavaşlama](#kalan-yavaşlamanın-nedeni)).
 
 ## Nadir hata koruması: ilk ölçümler
@@ -264,11 +267,17 @@ ortanca [en az–en çok].
 
 | Log | Tekrar | Süre (sn) | İşlemci süresi (sn) | Tepe bellek (MB) | İşlemci |
 |---|---:|---|---|---|---|
+| Olağan 500 MB, disk | 9 | 2,56 [2,51–2,77] → **0,98** [0,96–1,09] (−%61,7) | 2,56 → 3,76 (+%47,1) | 13,5 → 38,2 | Xeon 6973P-C |
+| Olağan 500 MB, akış | 9 | 3,88 [3,79–4,11] → **1,94** [1,55–2,10] (−%50,1) | 3,12 → 3,22 (+%3,4) | 13,6 → 38,1 | aynı |
+| Sel 500 MB, disk | 5 | 3,37 [3,34–3,50] → **1,50** [1,44–1,52] (−%55,4) | 3,36 → 4,78 (+%42,0) | 239 → 247 | aynı |
 | Olağan 10 GB, akış | 3 | 97,4 [96,3–99,4] → **47,9** [47,8–48,9] (−%50,8) | 77,9 → 84,5 (+%8,4) | 79 → 105 | EPYC 9V74 |
 | Sel 10 GB, akış | 3 | 108,9 [108,5–109,9] → **46,4** [45,1–47,6] (−%57,4) | 90,7 → 106,5 (+%17,4) | 470 → 496 | aynı |
 | Olağan 100 GB, akış | 2 | 805 [802–809] → **390** [390–390] (−%51,5) | 647 → 669 (+%3,3) | 79 → 110 | Xeon 6973P-C |
 
 - 100 GB 870 milyon kayıttır: saniyede 2,2 milyon kayıt, 256 MB. Tek çekirdekte 1,1 milyondu.
+- **İşlemci süresi neden artıyor?** Yapılan iş artmadı: aynı 20 MB'lık log %4,6 (sel %2,1) daha az talimatla okunuyor.
+  Diskten okurken dört sanal çekirdeğin dördü de doludur; ikisi bir gerçek çekirdeği paylaştığında her biri yavaşlar.
+  Artışın bundan geldiği büyük olasılıktır, ayrıca ölçülmedi.
 - **Ara sürüm.** İlk paralel sürüm (`4185c09`) 100 GB'ı EPYC 7763'te 1.129 saniyeden 566 saniyeye indirdi
   (−%49,9, 2 tekrar), 10 GB'ta dört çekirdeğin ortalama 1,75'ini kullanabildi: boruyu okuyan iş parçacığı
   ötekileri bekletiyordu. Girdiyi önden okuyan ayrı bir iş parçacığı eklendi.
@@ -279,7 +288,7 @@ ortanca [en az–en çok].
 - **Doğruluk.** 196 rapor (7 log × 7 seçenek × 4 biçim) ve sıkıştırılmış, borudan ya da birden çok dosyayla okunan
   50'den çok rapor daha önceki sürümle bayt bayt aynı. Testler rastgele, karışık biçimli logları 97 bayttan 5 KB'a
   parçalarla, iki ve üç işçiyle okur; sonuç tek iş parçacığındakiyle aynı olmalıdır.
-- Görevler: `hacim-10-202612291923-2529a5`, `hacim-100-202612291948-44743f`, `hacim-100-202612291914-1835e3` (ara
+- Görevler: `hiz-202612292052-e985f6`, `hacim-10-202612291923-2529a5`, `hacim-100-202612291948-44743f`, `hacim-100-202612291914-1835e3` (ara
   sürüm), `hacim-10-202612291852-aeb9c1` (ara sürüm).
 
 ### Başka araçların yanında

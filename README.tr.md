@@ -819,10 +819,12 @@ Her adımın ayrıntısı, gerekçesi ve gerçek loglarda nasıl sınandığı
 
 GitHub Actions makinelerinde (4 çekirdek, 16 GB, Ubuntu 24.04), yapay loglarla ve 29 Aralık 2026'nın
 `--release` derlemeleriyle ölçüldü. veylog en çok sekiz çekirdekte okur; rapor çekirdek sayısına bağlı değildir.
-Süre, ayrıca yazmıyorsa 3 koşunun ortancasıdır; bellek en yüksek yerleşik bellektir.
+Süre, ayrıca yazmıyorsa 3–9 koşunun ortancasıdır; bellek en yüksek yerleşik bellektir.
 
 | Log | Boyut | Kayıt | Süre | Bellek |
 |---|---:|---:|---:|---:|
+| Olağan, diskten | 500 MB | 4,4 milyon | 1,0 sn | 38 MB |
+| Farklı mesajlar seli, diskten | 500 MB | 4,4 milyon | 1,5 sn | 247 MB |
 | Olağan, borudan | 10 GB | 87 milyon | 48 sn | 105 MB |
 | Farklı mesajlar seli, borudan | 10 GB | 88 milyon | 46 sn | 496 MB |
 | Olağan, borudan (2 koşu) | 100 GB | 870 milyon | 390 sn | 110 MB |
