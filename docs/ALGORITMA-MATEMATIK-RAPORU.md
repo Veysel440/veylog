@@ -1,7 +1,8 @@
 # Algoritmaların matematiği
 
-30 Aralık 2026, `main` `fda5193`. Veylog'un algoritmaları ne yapar, haklarında ne kanıtlanabilir, ne yalnızca
-ölçülmüştür? Programı kullanmak için bu belge gerekmez; hesapların ayrıntısı [Nasıl çalışır](nasil-calisir.md) ile
+30 Aralık 2026. İncelenen sürüm `main` `fda5193`'tür; anlatılan değişikliklerin hepsi artık `main`'dedir.
+Veylog'un algoritmaları ne yapar, haklarında ne kanıtlanabilir, ne yalnızca ölçülmüştür? Programı kullanmak için
+bu belge gerekmez; hesapların ayrıntısı [Nasıl çalışır](nasil-calisir.md) ile
 [Karşılaştırma ve ani artışlar](karsilastirma-ve-ani-artis.md) belgelerindedir.
 
 **İçindekiler:** [Özet](#özet) · [Kanıt türleri](#kanıt-türleri) · [İstenen özellikler](#istenen-özellikler) ·
@@ -18,7 +19,7 @@
 | B | Kalıp genişletme | `main`'de (PR 54) | O(w + k²) → O(w); 4.096 kelimede 1.147 → 82 µs | Bütün programda ölçülebilir kazanç yok |
 | C | Kalan yerin dağıtılması | `main`'de (PR 55) | 12.000 tekil CRITICAL'da 1.000 → 10.000 satır | Bellek bütçesi dolmuşsa çoğu yine sığmaz |
 | D | Kayıt sütunları | `main`'de | 100 GB'ta 1.372 → 80 MB; sayılar tam | Özetlenen parçada sıra kaybolur; bulunan bellek açığını [PR 61](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-sürdürüyordu) kapatır |
-| E | Ani artışlar | PR 48 ve 58; birleşene kadar `main`'de değil | Yapay loglarda bulunan olay %75,4 → %97,2 (1 dk) | Zor dalgalarda yanlışlar da artar |
+| E | Ani artışlar | `main`'de (PR 48 ve 58) | Yapay loglarda bulunan olay %75,4 → %97,2 (1 dk) | Zor dalgalarda yanlışlar da artar |
 | F | Çok çekirdekli okuma | `main`'de (PR 49) | 4 vCPU'da 1,9–2,7 kat hızlı, rapor aynı | Diskten okurken işlemci süresi %42–47 arttı |
 
 ## Kanıt türleri
@@ -272,8 +273,7 @@ logda da büyürdü: [aşağıda](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-s�
 
 [`src/ani_artis.rs`](../src/ani_artis.rs), [`src/guven.rs`](../src/guven.rs), [`src/stats.rs`](../src/stats.rs).
 
-> **Bu bölümün yeni yöntemleri birleştirme bekliyor.** Gumbel tepeleri [PR 48](https://github.com/Veysel440/veylog/pull/48),
-> süren artışlar onu da içeren [PR 58](https://github.com/Veysel440/veylog/pull/58) dalındadır; birleşene kadar `main` önceki yöntemle çalışır.
+Yeni yöntem iki adımda geldi: dalganın tepeleri [PR 48](https://github.com/Veysel440/veylog/pull/48), süren artışlar [PR 58](https://github.com/Veysel440/veylog/pull/58) ile.
 
 **Önceki yöntem.** Dilimdeki sayı 0,6745·(x − medyan)/max(MAD, 1) > 3,5 ise sıçramadır (NIST'in de önerdiği dayanıklı z puanı). Sonra her sıçrama son
 bir saatle karşılaştırılır: en az iki kat ve Poisson kuyruğu %1/(dilim sayısı)'nın altında olmalı. Trafik ve dalga (varyans/ortalama, quasi-Poisson
@@ -565,7 +565,7 @@ Görevler ve eski ölçümler: [benchmark raporu](BENCHMARK-RAPORU.md#1-10-ve-10
 
 ## Bulunan kusurlar
 
-Bu rapor yazılırken iddialar kodla karşılaştırıldı. İlk ikisi kendi PR'larında düzeltildi; birleşene kadar `main`'de dururlar.
+Bu rapor yazılırken iddialar kodla karşılaştırıldı. İlk ikisi düzeltildi, düzeltmeleri `main`'dedir.
 
 ### 1. İç içe zamanlarda sütunlar büyümeyi sürdürüyordu
 

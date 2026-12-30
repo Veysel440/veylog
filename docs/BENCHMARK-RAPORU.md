@@ -341,8 +341,9 @@ hepsi. 4 çekirdek; üreteç ile program aynı makinede çalışır. Ortanca [en
 - **Diskten okuma borudan hızlıdır,** çünkü boruda üreteç de aynı dört çekirdekte çalışır. Diskten 1 GB: saniyede 4,4 milyon kayıt.
 - Taban bütün değişikliklerden öncedir, bu yüzden hangisinin ne kattığı bu tablodan okunamaz. Süreyi kısaltan çok çekirdekli okumadır;
   ötekilerin etkisi tek tek ölçüldü ([özet](ALGORITMA-MATEMATIK-RAPORU.md#bütün-algoritmalar-tek-bakışta)).
-- Sonraki iki değişiklik 500 MB'lık loglarda ayrı ölçüldü (taban `fda5193`): süre PR 60'ta (bellek sınırı) en çok %1,9, PR 62'de (gizli değerler)
-  en çok %1,7 uzadı (`hiz-202612301210-35c5d1`, `hiz-202612301211-d97aa8`).
+- Sonraki üç değişiklik 500 MB'lık loglarda ayrı ölçüldü (taban `fda5193`): süre PR 60'ta (bellek sınırı) en çok %1,9, PR 62'de (gizli değerler)
+  en çok %1,7, PR 63'te (log biçiminin tanınması) en çok %0,9 uzadı (`hiz-202612301210-35c5d1`, `hiz-202612301211-d97aa8`,
+  `hiz-202612301257-36b1ff`).
 
 Görevler: `hacim-kucuk-202612301220-bd56c2`, `hacim-10-202612301135-6ebc1e`, `hacim-100-202612301129-3dc83b`.
 
