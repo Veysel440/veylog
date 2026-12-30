@@ -21,7 +21,9 @@ bu belgedeki öteki sayılar tek çekirdekte okuyan sürümündür.
 
 Bu, farklı mesaj sayısı az olan olağan log içindir. 512 MB'lık iç bütçe yalnızca programın saydığı metin ve
 kümeleri sınırlar; işletim sisteminin gördüğü bellek ondan büyük olabilir. Bütçeyi dolduran sellerde tepe
-444 MB (10 GB sel) ile 685 MB (çok satırlı kayıtlar, 512 MB sınırında; `dogruluk-202612281438-3b26b8`, eski sütunlarla) arasında ölçüldü.
+444 MB (10 GB sel) ile 685 MB (çok satırlı kayıtlar, 512 MB sınırında; `dogruluk-202612281438-3b26b8`, eski sütunlarla) arasında ölçüldü;
+birkaç çekirdekte okuyan sürümde en yükseği 714 MB'tır (`dogruluk-202612301122-dfe9d7`). Hesaplanan belleğin sınırı
+[ispatlıdır](ALGORITMA-MATEMATIK-RAPORU.md#bellek-bütçesi-butcers), gerçek belleğinki değildir.
 
 ## Ne büyüyordu?
 

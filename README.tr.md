@@ -844,7 +844,7 @@ Eskisi gibi tek çekirdekte okunsaydı aynı makinede 100 GB 805 saniye sürerdi
 
 - **Bellek dosyanın boyuyla değil, farklı mesajların sayısıyla büyür.** Onlardan saklanan 512 MB'la
   sınırlıdır; sınırdan sonra da kayıt, seviye ve zaman sayıları kesin kalır, rapor sınıra ulaşıldığını
-  yazar. Programın bütünü daha çok tutabilir: ölçülen en kötü logda 685 MB.
+  yazar. Programın bütünü daha çok tutabilir: ölçülen en kötü logda 714 MB.
 - **`--izle` bunun dışındadır.** Her kaydın zamanını saklar, yaklaşık 1,2 bayt. İki saatlik bir koşuda
   14,4 milyon kaydın hepsini saydı, 120 yeni hatanın her birini iki saniye içinde gösterdi
   ([kararlılık](docs/KARARLILIK-RAPORU.md)).
@@ -1025,6 +1025,7 @@ tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te; Windows'ta tu
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu
 tests/accuracy_lab.rs Accuracy Lab: daha büyük etiketli set, raporlar ve kalite kapısı
 tests/semantic_equivalence.rs anlamsal kodların eski bir commit'le aynı sonucu verdiği
+tests/reading_model.rs okuyan iş parçacıklarının küçük bir modelinde bütün zamanlamalar
 benches/             criterion ölçümleri: üretilen iş yüklerinde maskeleme ve Drain, program uçtan uca
 examples/            workload_dump: ölçüm iş yüklerini dosyaya yazar
 scripts/             measure_memory.sh: programın süresi ve en yüksek belleği (Linux);

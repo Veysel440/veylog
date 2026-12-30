@@ -1,9 +1,8 @@
 # Algoritma geliştirme planı
 
-28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. `main`
-`eb8fe50`'dedir. Birleştirme bekleyen: PR 48 (ani artış güveni) ve `perf/cok-cekirdekli-okuma` (aşama 11).
-Süren: `feat/aykiri-secimi` (selden ayrılacak nadir mesajların seçimi) ve `perf/dogrusal-genisletme`
-(kalıp genişletmenin doğrusal zamanlı hali).
+28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. 30 Aralık'ta `main`
+`fda5193`'tedir (PR 49–57). Birleştirme bekleyen: PR 58 (PR 48'i de içerir), PR 59 (matematik raporu) ve
+PR 60 (bellek sınırı).
 
 ## Değişmeyen kurallar
 
@@ -29,7 +28,22 @@ Süren: `feat/aykiri-secimi` (selden ayrılacak nadir mesajların seçimi) ve `p
 | 8 | Laravel doğruluk laboratuvarı | 33 | Bitti: 23 aile, 85 hata, ayar ve değerlendirme seti ayrı: [doğruluk](../DOGRULUK-RAPORU.md) |
 | 9 | Ölçüm matrisi, 100 MB – 100 GB | 28, 35 | Bitti; [100 GB'ta süre](#100-gbta-süre) düzeltildi |
 | 10 | Kararlılık | 35 | Bitti; 30 ve 120 dakika temiz: [kararlılık](../KARARLILIK-RAPORU.md) |
-| 11 | Birden çok çekirdek | açık | 4 çekirdekte süre %45–62 kısalır, 100 GB 390 sn; raporlar aynı: [ölçümler](../BENCHMARK-RAPORU.md#birden-çok-çekirdek) |
+| 11 | Birden çok çekirdek | 49 | 4 çekirdekte süre %45–62 kısalır, 100 GB 390 sn; raporlar aynı: [ölçümler](../BENCHMARK-RAPORU.md#birden-çok-çekirdek) |
+| 12 | Algoritmaların matematiği | 50–60 | İspatlar, sınırlar ve ölçümler: [rapor](../ALGORITMA-MATEMATIK-RAPORU.md) |
+
+Aşama 12'nin parçaları:
+
+| PR | Konu | Sonuç |
+|---|---|---|
+| 50 | Selden nadir hata seçimi | %5 uçurumu kalktı; seçimin bulduğu nadir hata %18–24'ten %67–70'e |
+| 51, 52 | Gizli veri taraması, güvenli rapor | Karesel süre ve bir çökme düzeltildi |
+| 53 | `--hafiza` | Ekilen 84 yeni hatadan bulunan 56 → 82 |
+| 54 | Kalıp birleştirme | Doğrusal zaman; uzun mesajlarda 14 kata kadar |
+| 55 | Satırların paylaşılması | Yeri aşan 52.000 hatanın 499'u yerine 49.003'ü |
+| 56 | `--karsilastir` | Trafik ve küme etkisi ayrılıyor; değişmeyen logda yanlış satır 0 |
+| 57 | [Kani](../KANI-DOGRULAMA.md) | 18 sınırlı kanıt |
+| 58 | Süren artışlar | Saatlerce süren olayların %21–41'i yerine %81–89'u |
+| 60 | Bellek sınırı | Bilinen mesajlar da sınıra uyuyor |
 
 Birleştirmeden önce iki bağımsız kod incelemesi altı hata buldu (uzun mesajlarda süre, artış etiketi, sayının bir
 eksilmesi, ayrılan mesajların belleği, sınırdan sonra yanlış satır, hafıza başlığının sayısı). Her biri önce düşen
@@ -58,6 +72,15 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 | Çok satırlı yığın izleri ve bellek sınırı dolmuş selde 10.000 nadir hata | Mesajlara bütçede yer kalmıyor (1.003 ve 2.203'ü korunuyor) |
 | `--safe` raporda gizlenen durum kodları okurken bellek harcar | Yalnızca sınıra ulaşan logda `<OTHER>` sayısını etkileyebilir |
 
+30 Aralık'taki kod incelemesinin doğrulanan dört bulgusu ayrı dallarda düzeltiliyor; birleşene kadar açıktırlar:
+
+| Bulgu | Örnek |
+|---|---|
+| Seviyesiz tek bir `[zaman] metin` satırı dosyayı Laravel logu yapar | Bir Java logunun ortasındaysa ondan sonraki kayıtlar sayılmaz, uyarı da çıkmaz. Başındaysa hiçbir kayıt okunmaz (uyarı çıkar); `docker logs -t` da başlangıç metniyle başlıyorsa böyledir |
+| Olağan raporda gizlenmeyen gizli veri biçimleri | `pass=`, `DB_PASS=`, `PHPSESSID=`, `_csrf=`, `password[]=`, `--password X`, `password%3D`, `Authorization: Token`, OAuth `code=`. `--guvenli` rapor hepsini gizler |
+| Zamanları iç içe geçen bir logda kayıt sütunları büyür | `--karsilastir` ya da `--ani-artis` ile, iki sunucu aynı dosyaya farklı saatlerle yazıyorsa: [ayrıntı](../ALGORITMA-MATEMATIK-RAPORU.md#bulunan-kusurlar) |
+| Bağlamda verilen istisnanın kendi metni raporda yazmaz | `Log::error('Sipariş tamamlanamadı', ['exception' => $e])`: "Kart limiti yetersiz" hiçbir çıktı biçiminde görünmez, iki ayrı nedenin kayıtları tek satırdadır |
+
 ## Bekleyen kararlar
 
 | Karar | Öneri |
@@ -69,14 +92,14 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 
 | Koşul | Durum |
 |---|---|
-| Testler | 1.134 test geçti; Clippy ve biçim temiz |
-| CI | Linux, macOS, Windows, biçim ve en düşük Rust sürümü geçti (`a548d33`) |
+| Testler | 1.340'tan çok test geçti; Clippy ve biçim temiz |
+| CI | Linux, macOS, Windows, biçim ve en düşük Rust sürümü geçti (PR 58) |
 | Doğruluk | 61 senaryoda gerileme yok |
-| Bellek ve kararlılık | 100 GB'ta 80 MB; iki saatlik izleme temiz |
-| Hız | Önceki `main`'e göre 10 GB'a kadar fark %2'nin altında, [100 GB'ta](#100-gbta-süre) −%0,8 |
+| Bellek ve kararlılık | 100 GB'ta 110 MB (tek çekirdekte 80); iki saatlik izleme temiz |
+| Hız | 4 çekirdekte 10 ve 100 GB yarı sürede: [ölçümler](../ALGORITMA-MATEMATIK-RAPORU.md#1-10-ve-100-gb) |
 | Belgeler | README, kullanım belgeleri ve raporlar güncel |
 | Sürüm numarası | `Cargo.toml` 0.4.0; yayımlanan son sürüm 0.3.0 |
 
-Kod sürüme hazır görünüyor; bilinen açık bir teknik engel yok. Sürüm
+Yukarıdaki dört bulgu bir sürümden önce düzeltilmelidir. Sürüm
 çıkarılırsa önce CHANGELOG'daki `[Unreleased]` ile hiç yayımlanmamış `[0.4.0]` tek başlıkta birleştirilmelidir.
 Etiket ve yayın kullanıcının kararıdır.

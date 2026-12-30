@@ -868,7 +868,7 @@ On one core, as before, the 100 GB took 805 s on the same machine.
 
 - **Memory follows the number of different messages, not the size of the file.** What is kept of them is
   limited to 512 MB; past it the counts of records, levels and times stay exact and the report says
-  that the limit was reached. The process as a whole can take more: 685 MB in the worst log measured.
+  that the limit was reached. The process as a whole can take more: 714 MB in the worst log measured.
 - **`--watch` is the exception.** It keeps the time of every record, about 1.2 bytes each. In a
   two-hour run it counted all 14.4 million records and showed each of 120 new errors within two seconds
   ([stability](docs/KARARLILIK-RAPORU.md), in Turkish).
@@ -1057,6 +1057,7 @@ tests/tui.rs         the interface in a real (pseudo) terminal, on Unix; tui_win
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt
 tests/accuracy_lab.rs the Accuracy Lab: a larger labeled dataset, reports and the quality gate
 tests/semantic_equivalence.rs the same results for semantic codes as an older commit
+tests/reading_model.rs every interleaving of a small model of the reading threads
 benches/             criterion benchmarks: masking and Drain on generated workloads, the binary end to end
 examples/            workload_dump: writes the benchmark workloads to files
 scripts/             measure_memory.sh: wall time and peak memory of the binary (Linux);

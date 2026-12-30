@@ -6,8 +6,9 @@
 
 **İçindekiler:** [Özet](#özet) · [Kanıt türleri](#kanıt-türleri) · [İstenen özellikler](#istenen-özellikler) ·
 [Altı geliştirme](#altı-geliştirme) (A–F) · [Öteki algoritmalar](#öteki-algoritmalar) ·
-[Kanıtlanamayanlar](#kanıtlanamayanlar) · [Bulunan kusurlar](#bulunan-kusurlar) ·
-[Özgün geliştirme alanları](#özgün-geliştirme-alanları) · [Süren ölçümler](#süren-ölçümler) · [Kaynaklar](#kaynaklar)
+[Senaryolar](#senaryolar) · [1, 10 ve 100 GB](#1-10-ve-100-gb) · [Kanıtlanamayanlar](#kanıtlanamayanlar) ·
+[Bulunan kusurlar](#bulunan-kusurlar) · [Özgün geliştirme alanları](#özgün-geliştirme-alanları) ·
+[Yinelemek için](#yinelemek-için) · [Kaynaklar](#kaynaklar)
 
 ## Özet
 
@@ -17,7 +18,7 @@
 | B | Kalıp genişletme | `main`'de (PR 54) | O(w + k²) → O(w); 4.096 kelimede 1.147 → 82 µs | Bütün programda ölçülebilir kazanç yok |
 | C | Kalan yerin dağıtılması | `main`'de (PR 55) | 12.000 tekil CRITICAL'da 1.000 → 10.000 satır | Bellek bütçesi dolmuşsa çoğu yine sığmaz |
 | D | Kayıt sütunları | `main`'de | 100 GB'ta 1.372 → 80 MB; sayılar tam | Özetlenen parçada sıra kaybolur; [bir açık bulundu](#bulunan-kusurlar) |
-| E | Ani artışlar | **`main`'de değil** (PR 48 ve 58 açık) | Yapay loglarda bulunan olay %75,4 → %97,2 (1 dk) | Zor dalgalarda yanlışlar da artar |
+| E | Ani artışlar | PR 48 ve 58; birleşene kadar `main`'de değil | Yapay loglarda bulunan olay %75,4 → %97,2 (1 dk) | Zor dalgalarda yanlışlar da artar |
 | F | Çok çekirdekli okuma | `main`'de (PR 49) | 4 vCPU'da 2,0–2,6 kat hızlı, rapor aynı | Diskten okurken işlemci süresi %42–47 arttı |
 
 ## Kanıt türleri
@@ -28,6 +29,7 @@ Her iddianın başında dayanağı yazar. Bunlar birbirinin yerine geçmez.
 |---|---|---|
 | **[İspat]** | Yazılı varsayımlarla her girdi için doğru; kanıtı burada ya da kodun yanında | Kodun kanıta uyduğu makineyle denetlenmedi |
 | **[Kani]** | Bir araç, verilen sınırlar içindeki bütün girdileri denedi ([ayrıntı](KANI-DOGRULAMA.md)) | Sınırların dışı ve bütün program |
+| **[Model]** | Elle yazılmış küçük bir modelin bütün zamanlamaları gezildi | Kodun kendisi |
 | **[İstatistik]** | Bir olasılık modeli altında geçerli güvence | Gerçek logun o modele uyduğu |
 | **[Ölçüm]** | Şu logda, şu makinede böyle çıktı. Loglar yapaydır | Başka loglarda da böyle olacağı |
 | **[Test]** | Rastgele ya da seçilmiş girdilerde kural bozulmadı | Bozan bir girdinin olmadığı |
@@ -43,10 +45,46 @@ kümesi, istisnası ve seviyesi aynı kayıtlar); m: bir taşma kümesindeki far
 | Kalıp genişletme kapsamı daraltır mı? | Hayır | [İspat](#b-kalıp-genişletme) |
 | Özet birleştirme kayıt sayısını korur mu? | Evet | [İspat ve Kani](#d-kayıt-sütunları) |
 | Birleştirme değişmeli ve birleşmeli mi? | Evet | [İspat ve Kani](#d-kayıt-sütunları) |
-| Bellek için kuramsal bir sınır var mı? | Hesaplanan bütçe için yaklaşık; gerçek bellek için yok | [Bütçe](#bellek-bütçesi-butcers), [kusurlar](#bulunan-kusurlar) |
-| Paralel sonuç sıralı sonuçla aynı mı? | Evet, bölme yerlerinin doğru seçilmesi koşuluyla | [İspat, koşulu testli](#f-çok-çekirdekli-okuma) |
-| Yaklaşık sayaç ne kadar yanılır? | 262.144'e kadar tam; sonra standart hata %0,41 | [İstatistik ve ölçüm](#farklı-mesaj-sayacı-distinctrs) |
+| Bellek için kuramsal bir sınır var mı? | Hesaplanan bütçe için evet: 576 MB ve bir kayıt ([PR 60](https://github.com/Veysel440/veylog/pull/60) ile). Gerçek bellek için yok | [Bütçe](#bellek-bütçesi-butcers) |
+| Paralel sonuç sıralı sonuçla aynı mı? | Evet, bölme yerlerinin doğru seçilmesi koşuluyla | [İspat, koşulu testli; zamanlamalar modelde](#f-çok-çekirdekli-okuma) |
+| Yaklaşık sayaç ne kadar yanılır? | 262.144'e kadar tam; sonra standart hata %0,41, 4.300 denemede en çok %1,4 | [İstatistik ve ölçüm](#farklı-mesaj-sayacı-distinctrs) |
 | Nadir hatanın seçileceği güvence altında mı? | Yalnızca belirli koşullarda; genel bir güvence **olanaksızdır** | [Nadir hata güvenceleri](#nadir-hata-için-ne-söylenebilir) |
+
+### Hangi yöntem nerede işe yaradı?
+
+| Yöntem | Nerede | Ne verdi |
+|---|---|---|
+| Tümevarım | F, bütçe, D | Paralel rapor sıralıyla aynı; hesap sınırı bir kayıttan fazla aşılmaz |
+| Değişmezler | B, benzerlik, ağaç, C | Kapsam daralmaz, aday kaybolmaz, bir seviye ötekinin payını yemez |
+| Yayılmış maliyet | D | Birleştirmeler O(n) (`--ani-artis`), ötekilerde O(n·log n) |
+| Birleşimsel en iyileme | C | Kalan yer çok boyutlu bir sırt çantasıdır; tek kaynak bağlıyorsa çözüm max-min adildir |
+| Bilgi kuramı | A, D, sayaç | Aile ölçütünün anlamı; sırayı ve farklı mesajları **kesin** tutmanın bellek alt sınırları |
+| Olasılık | A, sayaç, E | Poisson-binom, Chernoff sınırı, sayacın hata dağılımı |
+| Hipotez sınamaları | E, karşılaştırma | Koşullu kesin test, Bonferroni, Benjamini–Hochberg |
+| Uç değer kuramı | E | Dalganın tepeleri için Gumbel; yanlış "güçlü" uyarıları azaltan parça budur |
+| Akış algoritmaları | sayaç, tanıklar, D | Sabit bellekle sayım ve özet |
+| Biçimsel doğrulama | D, C, bütçe, F | Kani ile sınırlı kanıtlar, okumanın zamanlamaları için bir model |
+
+### Bütün algoritmalar, tek bakışta
+
+Ayrıntı ve koşullar aşağıdaki bölümlerdedir. Farklar **[Ölçüm]**'dür; "—" ölçülecek bir değişiklik olmadığını gösterir.
+
+| Dosya | Değişen | Zaman: önce → sonra | Bellek: önce → sonra | Hız farkı | Doğruluk farkı |
+|---|---|---|---|---|---|
+| `drain/outliers.rs` (A) | PR 50 | O(m·w) → beklenen O(m·w + w²) | aynı, mesaj başına birkaç bayt | 500 MB: +%0,4; yalnızca sel: +%4–7 | bulunan hata %18–24 → %67–70 |
+| `drain/cluster.rs` (B) | PR 54 | O(w + k²) → O(w) | O(k), aynı | 4.096 kelimede 14 kat; bütün programda fark yok | 196 rapor aynı |
+| `depo.rs` (C) | PR 55 | O(m log m), aynı | O(m), aynı | 61 sel: ortanca +%0,3 | 12.000 tekil hatada 1.000 → 10.000 satır |
+| `columns.rs` (D) | programdan önce | O(n) → kanıtlanan O(n·log n) | O(n) → O(a): 1.372 → 80 MB | 100 GB: −%0,8 | sayılar tam; satır sayısı değişmedi |
+| `ani_artis.rs`, `guven.rs` (E) | PR 48 ve 58 | O(d log d), aynı | O(d), aynı | seçenek yoksa fark yok; en kötü 0,88 → 1,11 sn | bulunan olay %75 → %97 |
+| `paralel.rs` (F) | PR 49 | O(n·w) → O(sıralı + paralel/C) | 8–31 MB eklenir | 2,0–2,6 kat hızlı | rapor aynı |
+| `karsilastirma.rs` | PR 56 | O(n' + s log s), aynı | O(s), aynı | 200 MB: +%0,6 | yanlış "artan" 186 → 0; bulunan %91 → %72 |
+| `butce.rs` | PR 60 | O(1), aynı | hesap ≤ 576 MB + bir kayıt | 61 sel: ortanca +%0,5 | 196 rapor ve 61 senaryo aynı |
+| `stats.rs` | PR 56 ve 58: yeni testler | terim sayısıyla doğrusal | O(1) | — | bağımsız hesapla fark ≤ 8·10⁻¹² |
+| `drain/tree.rs`, `drain/similarity.rs` | değişmedi | mesaj başına O(K·w) | yaprak başına en çok 2.750 küme | — | — |
+| `distinct.rs` | değişmedi | kayıt başına O(1) | 4–8 MB, sonra 64 KB | — | standart hata %0,41 |
+| `tanik.rs` | değişmedi | kayıt başına en çok 64 karşılaştırma | sabit | — | — |
+| `parmak_izi.rs` | değişmedi | yığın izinin satırlarıyla doğrusal | farklı istisna sayısıyla | — | — |
+| `semantic.rs` | değişmedi, kapalı | O(b + k²): b bayt, k bulunan kod | — | — | — |
 
 ## Altı geliştirme
 
@@ -74,6 +112,8 @@ uçurumunun yerini kademeli bir azalma aldı.
 - **[İstatistik] Rastlantı, model altında ortalama 28'den az aile açar.** Bir mesajın bir kümesinin en az k başka mesajda da
   bulunma ihtimali en çok (e·μ/k)ᵏ/e'dir. Küme ancak (e·μ/k)ᵏ ≤ 50/m ise açılır; mesaj başına en çok üç küme denenir,
   bir aileyi en az iki mesaj bulur: 3m · 50/(e·m) / 2 = 75/e < 28 ([tam kanıt](plans/AYNI-SEVIYE-SEL-TASARIMI.md#ölçütlerin-yenilenmesi)).
+- **Ölçütün anlamı.** Bir kelimenin *sürprizi* −ln(cᵢ/m)'dir (öz bilgi); kelimeler bağımsızsa sürprizler toplanır. Ölçüt k·ln(k/μ) − k ≥ ln(m/50) demektir.
+  Sol yan, ortalaması k ve μ olan iki Poisson dağılımının Kullback–Leibler uzaklığının μ eksiğidir: aile, log onu rastlantıdan yeterince uzakta gösterdiğinde açılır.
 - **[İspat] Özet çakışması nadirliği abartmaz.** Aynı göze düşen kelimelerin sayıları toplanır; kelime olduğundan
   yalnızca daha sık görünür.
 - **Yaklaşık:** Yabancılarda yanlışların payını %5'te tutmayı amaçlayan eşik Benjamini–Hochberg kuralına benzer. Mesajlar bağımsız
@@ -195,6 +235,14 @@ başına bir özet: (sayı, ilk numara, en erken (zaman, numara), en geç (zaman
 - **[İspat] Hiçbir özet bir sınırı aşmaz.** Sınır değeri, zamana göre azalmayan terimlerin toplamıdır. İki zamanda toplam eşitse her terim
   eşittir. Karşılaştırma ve ani artış yalnızca bu terimleri sorar; yanıtları kayıtlardan alınmış gibidir. ∎
 
+**Sıra kaybedilmeden olur muydu?** Hayır.
+
+- **[İspat]** nⱼ, j. alt grubun kayıt sayısı, H bu payların entropisi olsun ([[Shannon]](#kaynaklar)). Aynı sayılarla n!/∏nⱼ! farklı sıra vardır ve iki farklı
+  sıra aynı bellek içeriğine düşemez. Öyleyse sırayı bütünüyle saklayan her yöntem bunların en az birinde, rastgele sıralıların da neredeyse hepsinde,
+  log₂(n!/∏nⱼ!) ≈ n·H bit kullanır. ∎ Sabit bellek ancak sıradan vazgeçilerek olur.
+- **[Ölçüm]** Olağan yapay logda H = 6,27 bit (119 satır): 100 GB'taki 870 milyon kayıtta yaklaşık 680 MB, zamanlar sayılmadan. Sırayı saklayan sütunlarla
+  program 1.372 MB kullanıyordu, özetlerle 80 MB.
+
 **Kayıt sırasının kaybı ikinci turu nasıl etkiler?** Özet, ilk kaydının yerinde durur.
 
 - **[İspat]** Parçadaki tekrarlar kümeleri değiştirmiyorsa sonuç aynıdır: ilk değişikliğe kadar bir mesajın her tekrarı ilk
@@ -223,17 +271,17 @@ O(n·log n)'dir. `--ani-artis` ile tek katlama yapılır: O(n). Koddaki "kayıtl
 
 [`src/ani_artis.rs`](../src/ani_artis.rs), [`src/guven.rs`](../src/guven.rs), [`src/stats.rs`](../src/stats.rs).
 
-> **Bu bölümün yeni yöntemleri `main`'de değildir.** Gumbel tepeleri [PR 48](https://github.com/Veysel440/veylog/pull/48),
-> süren artışlar onu da içeren [PR 58](https://github.com/Veysel440/veylog/pull/58) dalındadır; ikisi de açıktır.
+> **Bu bölümün yeni yöntemleri birleştirme bekliyor.** Gumbel tepeleri [PR 48](https://github.com/Veysel440/veylog/pull/48),
+> süren artışlar onu da içeren [PR 58](https://github.com/Veysel440/veylog/pull/58) dalındadır; birleşene kadar `main` önceki yöntemle çalışır.
 
-**`main`'deki yöntem.** Dilimdeki sayı 0,6745·(x − medyan)/max(MAD, 1) > 3,5 ise sıçramadır (NIST'in de önerdiği dayanıklı z puanı). Sonra her sıçrama son
+**Önceki yöntem.** Dilimdeki sayı 0,6745·(x − medyan)/max(MAD, 1) > 3,5 ise sıçramadır (NIST'in de önerdiği dayanıklı z puanı). Sonra her sıçrama son
 bir saatle karşılaştırılır: en az iki kat ve Poisson kuyruğu %1/(dilim sayısı)'nın altında olmalı. Trafik ve dalga (varyans/ortalama, quasi-Poisson
 [[Wedderburn]](#kaynaklar)) hesaba katılır; alışkanlık olan artış zayıf sayılır.
 
 **Model neden değişti?** Medyan, logun yarısından çoğunu kaplayan bir sorunu olağan sayar; yavaş yükselen bir hatanın hiçbir
 dilimi sıçramaz. Kayıtları kümeler hâlinde gelen kalıplarda ise Poisson kuyruğu fazla incedir ve yanlış alarm verir.
 
-**Yeni yöntem (dallarda)**
+**Yeni yöntem**
 
 1. *Dalganın tepeleri (PR 48).* Log 24 parçaya bölünür, parçaların en yüksek dilimlerine Gumbel dağılımı uydurulur. Artış,
    tepelerin seyrek ulaşacağı yükseklikte olmalıdır.
@@ -262,7 +310,7 @@ dilimi sıçramaz. Kayıtları kümeler hâlinde gelen kalıplarda ise Poisson k
 | Yerel Poisson, Benjamini–Hochberg | 11/88/20 | 18/99/31 | 34/94/50 | Düzeltmeyi gevşetmek kazandırmadı |
 | Yerel negatif binom, Bonferroni | 40/70/51 | 54/90/67 | 70/91/79 | Dalgayı tek saatten ölçer |
 | Yerel negatif binom, Benjamini–Hochberg | 32/69/44 | 47/91/62 | 67/91/77 | Aynı |
-| Trafik, quasi-Poisson, alışkanlık (`main`) | 90/76/82 | 88/91/90 | 92/87/90 | Dalganın tepeleri |
+| Trafik, quasi-Poisson, alışkanlık (önceki yöntem) | 90/76/82 | 88/91/90 | 92/87/90 | Dalganın tepeleri |
 | + Gumbel (PR 48) | 97/75/85 | 98/88/93 | 98/85/91 | Süren olaylar |
 | **+ süren artışlar (PR 58)** | **97/97/97** | **98/96/97** | **98/92/95** | Zor dalgalar |
 
@@ -278,8 +326,11 @@ sayının, Gumbel en büyük sayının dağılımıdır. Gumbel yalnızca dalgal
 | Bir haftalık | %3,6 → %96,4 | %75,0 → %96,5 | 0,003 → 0,010 |
 | Dört zor dalga türü | %47,5 → %55,8 | %83,8 → %77,1 | 0,051 → 0,095 |
 
-**Karmaşıklık.** d dolu dilimli bir kalıpta: `main` O(d log d), sıçrayan her dilim için ayrıca en çok 60 dilimlik bir taban. PR 58 aday aramada en çok altı uzunluk ekler; boş dilimleri gezmez. Bellek
-O(d). Bilerek kurulan en kötü durumda (43.200 dilim) rapor 0,88 → 1,11 sn. Bulut ölçümü: **ölçülüyor**.
+**Karmaşıklık.** d dolu dilimli bir kalıpta önceki yöntem O(d log d), sıçrayan her dilim için ayrıca en çok 60 dilimlik bir taban. PR 58 aday aramada en çok altı uzunluk ekler; boş dilimleri gezmez. Bellek
+O(d). Bilerek kurulan en kötü durumda (43.200 dilim) rapor 0,88 → 1,11 sn.
+
+**[Ölçüm]** Bulutta PR 58: 61 senaryoda korunan hata aynı, süre ortanca +%0,1 (`dogruluk-202612301122-dfe9d7`). `--ani-artis` verilmeyen 500 MB'lık
+loglarda süre 1,51 → 1,49, 2,50 → 2,47 ve 2,13 → 2,12 sn (`hiz-202612301121-6a3720`).
 
 **Başarısız olduğu yerler.** Zaten dalgalı bir kalıptaki gerçek olay: PR 48 ile bulunan %95 → %68. INFO'su olmayan logda trafik artışı
 hatadan ayrılamaz. Bir haftadan uzun mevsimsellik hesaba katılmaz. Gerçek bir Laravel logunda ölçülmedi.
@@ -296,7 +347,11 @@ olsun. (j+1). parçanın başlangıç bağlamı doğruysa f aynı kayıtları ve
 öyleyse j+1'de de aynıdır. ∎
 
 Sonuç işçilerin bitiş sırasına bağlı değildir, çünkü parçalar numaralarıyla sıraya konur. **[Test]** 1. ve 2. varsayım kanıtlanmadı; değişik parça ve iş
-parçacığı sayılarıyla sınanıyor. Eşzamanlılığın kendisi bir model denetleyicisiyle denenmedi.
+parçacığı sayılarıyla sınanıyor.
+
+**[Model] Hiçbir zamanlama kilitlenmez.** [`tests/reading_model.rs`](../tests/reading_model.rs), okuyanın, işçilerin ve ana iş parçacığının
+elle yazılmış bir modelinde bütün zamanlamaları gezer: üç boyda toplam 134.711 durum. Hiçbirinde kilitlenme ya da bitmeyen bir döngü yoktur; parçalar
+sırayla ve birer kez katılır, yolda en çok 2C parça bulunur. Okuma hatası ve çöken işçi de modeldedir. Bilerek bozulmuş altı modelin altısı da yakalanır.
 
 **Karmaşıklık.** Toplam iş O(n·w), süre O(sıralı iş + paralel iş/C). Ek bellek O(C) parça: aynı anda en çok 2C parça ve önden okunan 16 blok.
 
@@ -323,7 +378,26 @@ e'leri de aynı değildir. Koddaki "sıralı iş onda bir" notu yalnızca yerel 
 | Eşitleme | Parça başına birkaç kanal işlemi; kayıt başına kilit yok |
 | Birleştirme | Log sırasıyla; işçi sayısından bağımsız |
 
-Bedel: diskten okurken toplam işlemci süresi %42–47, borudan %3–17 arttı. Çekirdek sayısına göre ölçeklenme (1, 2, 4, 8): **ölçülüyor**.
+Bedel: diskten okurken toplam işlemci süresi %42–47, borudan %3–17 arttı.
+
+**Ölçeklenme.** Amdahl yasası sıralı ve paralel işin art arda yapıldığını varsayar; burada üst üste binerler. Uygun model bir boru hattıdır. İşçilerin
+toplam işi W, katmanınki M, okumanınki R, çekirdek sayısı p ise süre en az max(W/C, M, R, (W + M + R)/p)'dir.
+
+**[Ölçüm]** Yerel i5-12450H, dört hızlı çekirdeğe sabitlenmiş, diskten, 5 tekrarın ortancası, yalnızca okuma döngüsü, milisaniye. İki işçili koşuda olağan
+logda W = 1.479, M = 222, R = 75; selde W = 820, M = 305, R = 50.
+
+| İşçi | Olağan 200 MB: alt sınır | ölçülen | Sel 100 MB: alt sınır | ölçülen |
+|---|---:|---:|---:|---:|
+| Sıralı okuma | | 2.108 | | 1.295 |
+| 2 | 740 | 752 | 410 | 424 |
+| 3 | 493 | 529 | 305 | 313 |
+| 4 | 444 | 506 | 305 | 325 |
+| 8 | 444 | 488 | 305 | 319 |
+
+- Ölçülen süre alt sınırın %2–14 üstündedir: işin dağıtılmasında ve beklemede kazanılacak pek bir şey kalmadı.
+- İşçi sayısı W/M'yi geçince yeni işçi yardım etmez: olağan logda 6,7, selde 2,7. En çok 8 işçi buna uyar. Selde darboğaz tek iş parçacığındaki kümelemedir.
+- Parça boyu: 256 KB ile 4 MB arasında süre ölçüm gürültüsü kadar oynar; 64 KB %13–15, 16 MB %16–17 daha yavaştır. 1 MB kaldı. Parçalar eşit değilse
+  kaybedilen süre en çok bir parçanın işidir ([[Graham]](#kaynaklar)).
 
 **Başarısız olduğu yerler.** Megabaytlarca süren tek bir kayıt ve sık biçim değiştiren loglar sıralı okunur. Sıkıştırılmış dosyanın açılması,
 `--izle` ve `--son`'un ilk okuması tek çekirdektedir.
@@ -351,8 +425,11 @@ yedek seviyeye göre dörtte bir adımlarla açılır. O(1).
 
 - **[İspat, Kani]** `sigar` denen pay harcanırsa sınır + yedek aşılmaz; düşük seviye, yükseğin ayrılmış kısmına dokunamaz; düşük seviyeye
   sığan pay yükseğe de sığar.
-- **Kanıtlanmayan:** Bütün deponun bu sınırda kaldığı. Bazı harcamalar sorulmadan yapılır ([kusurlar](#2-bütçe-sınırı-yazıldığı-kadar-kesin-değil)). Gerçek bellek
-  modelin üstündedir: küçük kalıplarda modelin 66, 131 ve 262 MB dediği yerde 94, 180 ve 350 MB ölçüldü.
+- **[İspat] Hesap sınırı, yedeği ve tek bir kaydın payını aşmaz** ([PR 60](https://github.com/Veysel440/veylog/pull/60) ile). Kayıtlar üzerinde tümevarım: sınırın altındayken eklenen pay
+  harcananı en çok sınır + bir kayda çıkarır; sınırdan sonra bir şey ancak yedeğe sığıyorsa saklanır. İstisna kökü ve yöntem haritası sorduğundan biraz çok
+  harcayabilir, ama bir kez: ondan sonra o seviyede hiçbir şey sığmaz. ∎
+- **Kanıtlanmayan:** Gerçek belleğin sınırı. Küçük kalıplarda modelin 66, 131 ve 262 MB dediği yerde 94, 180 ve 350 MB ölçüldü. Bulutta ölçülen en yüksek
+  değer 714 MB'tır (çok satırlı istisnalar, `dogruluk-202612301122-dfe9d7`).
 
 ### Ağaç (`drain/tree.rs`)
 
@@ -385,8 +462,20 @@ Değişmedi. 2¹⁸ farklı değere kadar 64 bitlik özetler tutulur; sonra 65.5
 - **[İstatistik]** Tam kısımda hata ancak özet çakışmasıyla olur: iyi bir özette en çok 2³⁶/2⁶⁵ = 2⁻²⁹. Sonrasında bağıl standart hata 1,04/√65.536 ≈ %0,41;
   yaklaşık normal dağılımda %95'i ±%0,8 içindedir. Bunlar ortalama davranıştır, her log için üst sınır değildir.
 - **[İspat]** Tahmin geliş sırasına bağlı değildir: kovadaki en büyük değer sıradan bağımsızdır.
-- **[Ölçüm]** 1–18 milyon arasında en büyük hata %0,6. Bellek O(1): 4–8 MB, sonra 64 KB.
-- **Başarısız:** Özetin anahtarı sabittir; bilerek çakışan mesajlar üreten biri sayıyı yanıltabilir. Yalnızca "farklı mesaj" sayısı etkilenir.
+- **[Ölçüm]** Programın kendi sayacı, her denemede yeni rastgele özetler:
+
+  | Farklı mesaj | Deneme | Ortalama hata | Standart sapma | En büyük hata | ±%0,41, 0,81, 1,22 içinde |
+  |---:|---:|---:|---:|---:|---|
+  | 300 bin | 2.000 | −%0,01 | %0,37 | %1,24 | %73,7 · 96,9 · 100,0 |
+  | 1 milyon | 2.000 | +%0,00 | %0,40 | %1,37 | %68,5 · 96,1 · 99,9 |
+  | 10 milyon | 300 | −%0,04 | %0,40 | %1,31 | %69,3 · 96,0 · 99,7 |
+
+  Normal dağılımda beklenen paylar %68,3, 95,4 ve 99,7'dir: dağılım kurama uyuyor. Gerçek mesajlarla 1–18 milyon arasında en büyük hata %0,6 çıktı.
+- Bellek O(1): 4–8 MB, sonra 64 KB.
+- **Alt sınır.** Farklı mesajı kesin sayan her yöntem, rastgelelik kullansa da, en kötü durumda farklı mesaj sayısıyla orantılı bellek ister; rastgelelik
+  kullanmayan bir yöntem %10 yanılma payıyla bile öyle ([[Alon–Matias–Szegedy]](#kaynaklar), önerme 3.8 ve 3.7). Yaklaşık olmak bir eksik değil, sabit belleğin bedelidir.
+- **Başarısız:** Özetin anahtarı sabittir, yani sayaç rastgelelik kullanmaz: önerme 3.7'ye göre onu %10'dan çok yanıltan büyük bir log **mutlaka vardır**. Bilerek
+  çakışan mesajlar üreten biri bunu yapabilir. Yalnızca "farklı mesaj" sayısı etkilenir.
 
 ### Tanıklar (`tanik.rs`)
 
@@ -405,7 +494,11 @@ birleşmez. Kod tanıma düzenli ifadelere dayanır; hangi kelimenin gerçekten 
 
 Değişmedi: (sınıf, yer, HTTP durumu, konu) eşitliği. İşi yığın izinin satırlarıyla orantılıdır. **[İspat]** Eşitlik bir denklik
 bağıntısıdır, satırlar bu yüzden kayıtları tam olarak böler. Sonuç bütün logdan öğrenilen proje köklerine bağlıdır: aynı kayıt
-başka bir logda başka görünebilir. İnceleme sırasında `resources/views/vendor/…` altındaki şablonların uygulama dışı sayıldığı bildirildi; **doğrulanmadı**.
+başka bir logda başka görünebilir.
+
+**Başarısız olduğu yer (denendi).** Yayımlanmış şablonlar (`resources/views/vendor/…`), yığın izlerinde framework yolu geçen bir logda doğru gösterilir. Logda
+hiç `vendor/laravel` yolu yoksa kök yanlış bulunur ve iki ayrı şablonun hatası "uygulama kodunda bulunamadı" diye tek satıra düşer. Laravel framework yollarını
+her yığın izine yazdığı için bu durum olağan değildir.
 
 ### İstatistik işlevleri (`stats.rs`)
 
@@ -421,6 +514,39 @@ bir karşılaştırmada, yaklaşık 5.800 durumda 3,7·10⁻⁸. Hatanın kurams
 | Güvenli rapor (`safe.rs`, PR 52) | Rapora yalnızca bilinen kelimeler girer | [İspat] dosyanın başında; 66.430 mesaj tek tek karşılaştırıldı |
 | Hafıza (`hafiza.rs`, PR 53) | Değişen kalıpları eskileriyle eşleştirir | [Test] 600 rastgele tur; bulunan yeni hata 56 → 82 (84'te), günlük yanlış aynı (7,68) |
 
+## Senaryolar
+
+| Senaryo | Nerede denendi | Sonuç |
+|---|---|---|
+| Tek seferlik kritik hata | [Doğruluk raporu](DOGRULUK-RAPORU.md#2-tek-kritik-hata) | INFO selinde görünür; ERROR selinde 2'de 1; kendi seviyesindeki benzersiz selde ayırt edilemez |
+| 1–50.000 farklı nadir hata | [Doğruluk raporu](DOGRULUK-RAPORU.md#yeri-aşan-sayıda-hatada) | Bir kez görülen 10.000'in 9.997'si, tekrar eden 50.000'in 49.995'i kendi satırında |
+| Aynı seviyedeki sel | A'nın tabloları; bulutta 12 sel | Bulutta iki kez görülen 10.000 hatanın hepsi |
+| Sürekli değişen kalıplar | Bulutta 6 sel | 10.000 hatanın en az 9.997'si |
+| Uzun ve çok satırlı mesajlar | Bulutta 10 sel | Uzun satırda 1.000'in hepsi; çok satırlı istisnada aynı uzunlukta 10.000 hatanın 1.003'ü |
+| Bellek sınırından önce ve sonra | `butce` ve `depo` testleri; bulutta 3 sel | Sayılar tam; 1.000 hatanın hepsi, 10.000'in 2.203'ü kendi satırında |
+| UTF-8, karışık ve bozuk biçimler | Birim testleri; bulutta 6 sel | Sayılar tam; bozuk satır selinde 10.000 hatanın en az 9.999'u |
+| Zaman sırası bozuk kayıtlar | `columns.rs` testleri, Kani | Sayılar ve özetlerin uçları tam; [bellek büyüyebilir](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-sürdürüyor) |
+| Paralel parça sınırları | 97 bayttan 5 KB'a parçalar, karışık biçimler, iki ve üç işçi | Sıralı okumayla aynı |
+| Yavaş gelişen ve periyodik olaylar | PR 58'in 19 durumu, ayrı tohumlar | Yavaş yükselen %2–23'ten %100'e; saatlik ve günlük işler olay sayılmaz; dalgalı kalıplar zayıf yan |
+
+## 1, 10 ve 100 GB
+
+**[Ölçüm]** Bütün değişiklikler birlikte: taban `eb8fe50` (programdan önce), ölçülen `84631a3` (PR 49–58). GitHub Actions, 4 vCPU, yapay loglar; aynı makine, aynı
+tohum, aynı derleme ayarları; üreteç ile program aynı makinede çalışır. Ortanca [en az–en çok]:
+
+| Log | Tekrar | Süre (sn) | İşlemci süresi (sn) | Tepe bellek (MB) | İşlemci |
+|---|---:|---|---|---|---|
+| Olağan 1 GB, disk ve akış; sel 1 GB, akış | 3 | **ölçülüyor** | | | |
+| Olağan 10 GB, akış | 3 | 109,5 [109,0–109,7] → **51,6** [51,5–51,7] (−%52,9) | 88,1 → 94,1 (+%6,8) | 79,2 → 106 | EPYC 9V74 |
+| Sel 10 GB, akış | 3 | 121,9 [121,1–122,1] → **48,4** [48,3–48,4] (−%60,3) | 101,8 → 125,7 (+%23,5) | 470 → 495 | EPYC 9V74 |
+| Olağan 100 GB, akış | 2 | **ölçülüyor** | | | |
+
+- Çok çekirdekli okumanın ilk sürümü (`b0f488b`) 29 Aralık'ta 100 GB'ı 805 yerine 390 saniyede okudu, tepe bellek 79 → 110 MB (2 tekrar).
+- 29 Aralık'taki 10 GB koşusunda aynı sürümün aynı tür işlemcideki süreleri 97,4 ve 108,9 saniyeydi, burada 109,5 ve 121,9: aynı tür iki makine %12 ayrışabiliyor.
+  Süreler yalnızca kendi satırının tabanıyla karşılaştırılır.
+
+Görev: `hacim-10-202612301135-6ebc1e`.
+
 ## Kanıtlanamayanlar
 
 1. Kümelemenin doğru ya da en iyi olduğu. "Aynı hata" insan yargısıdır; [etiketli loglarda](accuracy-lab.md) ölçülür.
@@ -429,13 +555,13 @@ bir karşılaştırmada, yaklaşık 5.800 durumda 3,7·10⁻⁸. Hatanın kurams
 4. Kayıtları bağımsız gelmeyen kalıplarda ani artış ve karşılaştırma için yanlış alarm oranı.
 5. Karşılaştırmada, dalga ve trafik düzeltmesinden sonra %5 yanlış payı.
 6. İkinci turun sonucunun, özetlenmiş bir parçada, özgün sıradakiyle aynı olduğu (yeterli koşul yukarıda).
-7. Paralel okumada kilitlenme ve yarış olmadığı. Rust veri yarışını derlerken önler; kilitlenmeyi önlemez.
+7. Paralel okumanın **kodunda** kilitlenme olmadığı. [Modelinde](#f-çok-çekirdekli-okuma) yoktur; veri yarışını Rust derlerken önler.
 8. `yer_dagit`in en çok önemli hatayı gösterdiği: çok boyutlu sırt çantasında açgözlü seçim en iyi olmayabilir.
 9. Eşiklerin (2 kat, %5, 3,5, 0,7…) gerçek loglar için doğru olduğu. Yapay loglarla seçildiler.
 
 ## Bulunan kusurlar
 
-Bu rapor yazılırken iddialar kodla karşılaştırıldı. Kod değiştirilmedi.
+Bu rapor yazılırken iddialar kodla karşılaştırıldı. Birincisi açıktır; ikincisi düzeltildi.
 
 ### 1. İç içe zamanlarda sütunlar büyümeyi sürdürüyor
 
@@ -454,12 +580,14 @@ Tutulan öğe sayısı (`--karsilastir` sınırlarıyla):
 Sayılar yine doğrudur; yalnızca bellek eski O(n) davranışına (kayıt başına 1–3 bayt) döner. Düz raporda sorun yoktur.
 Bir dakikalık `--ani-artis` dilimleriyle de aynı oldu: 6.400.000 kayıtta sıralı zamanlarda 79.478, iç içe zamanlarda 6.400.000 öğe. Olası çözüm: son özet yerine (alt grup, dilim) çiftiyle aramak.
 
-### 2. Bütçe sınırı yazıldığı kadar kesin değil
+### 2. Bütçe sınırı yazıldığı kadar kesin değildi
+
+**Düzeltildi** ([PR 60](https://github.com/Veysel440/veylog/pull/60)): bilinen bir mesajın açacağı yeni kümenin payı da sorulur. Aşağısı `fda5193`'ün durumudur.
 
 `butce.rs`, `sigar` denmeden bir şey saklanmadığını söyler. Kodda üç yer buna uymaz: saklanmış bir mesaj yeniden kümelenip yeni bir küme açınca
 (`Depo::kumele`) payı sorulmadan harcanır; istisna kökü sorulandan 100 bayt çok harcar; yöntem haritasının büyümesi önceden bilinmez. Kani belgesindeki
 "yalnızca o tek harcama kadar aşabilir" cümlesi de ilk durumda birikebileceği için fazla kesindir. Önceki bir incelemede, bütçesi dolu
-bir depoda 40.000 tekrar 39.842 yeni satır açtı ve hesabı 9 MB büyüttü.
+bir depoda 40.000 tekrar 39.842 yeni satır açtı ve hesabı 9 MB büyüttü. 500.000 baytlık bir sınırda 562.500 yerine 620.360 bayt harcandı.
 
 ### 3. Küçük uyuşmazlık
 
@@ -480,28 +608,32 @@ olarak aranmadı**; hiçbiri için "ilk" ya da "yeni" iddiası yoktur.
 Denenmeye değer sonraki adımlar: sütunlarda (alt grup, dilim) araması; ani artış eşikleri için bağımlı kayıtlarda blok yeniden örnekleme;
 `yer_dagit` için küçük örneklerde en iyi çözümle karşılaştırma.
 
-## Süren ölçümler
+## Yinelemek için
 
-| Ölçüm | Durum |
-|---|---|
-| 1, 10 ve 100 GB, yeni sürümlerin karşılaştırması | **ölçülüyor** |
-| F: çekirdek sayısına göre ölçeklenme | **ölçülüyor** |
-| E: PR 58'in bulut doğruluk ve hız ölçümü | **ölçülüyor** |
+```sh
+cargo test                                             # birim, özellik ve karşılaştırma testleri
+cargo test --test reading_model                        # okumanın bütün zamanlamaları
+gh workflow run kani.yml                               # Kani, GitHub Actions'ta
+node scripts/bulut/bulut.mjs yeni dogruluk HEAD main   # 61 sel senaryosu, GitHub Actions'ta
+node scripts/bulut/bulut.mjs yeni hacim-10 HEAD main   # 10 GB, GitHub Actions'ta
+```
 
-Sonuçlar gelince bu tabloya ve ilgili bölümlere yazılacak. Yukarıdaki 10 ve 100 GB değerleri daha önce tamamlanmış ölçümlerdir
-([benchmark raporu](BENCHMARK-RAPORU.md), [bellek analizi](BELLEK-ANALIZI.md)).
+Bulut komutları ilk sürümü ikincisiyle karşılaştırır; ikisi de GitHub'a gönderilmiş olmalıdır ([ayrıntı](CLOUD-TEST-MIMARISI.md)). Ani artış ve karşılaştırma
+benzetimleri ile ölçeklenme ölçümünün betikleri depoda değildir.
 
 ## Kaynaklar
 
 Varlıkları ve künyeleri 30 Aralık 2026'da internette denetlendi; çoğunun yalnızca özeti okundu.
 
 - **Agarwal** ve ark. (2012), [Mergeable summaries](https://cse.hkust.edu.hk/~yike/pods12-mergeable.pdf), PODS.
+- **Alon–Matias–Szegedy** (1999), [The space complexity of approximating the frequency moments](https://web.math.princeton.edu/~nalon/PDFS/amsz4.pdf), JCSS 58, 137–147. Önermeler metinden okundu.
 - **Benjamini–Hochberg** (1995), Controlling the false discovery rate, JRSS-B 57, 289–300.
 - **Benjamini–Yekutieli** (2001), [The control of the false discovery rate in multiple testing under dependency](https://projecteuclid.org/journals/annals-of-statistics/volume-29/issue-4/The-control-of-the-false-discovery-rate-in-multiple-testing/10.1214/aos/1013699998.pdf), Annals of Statistics 29(4).
 - **Drain**: He, Zhu, Zheng, Lyu (2017), [Drain: An online log parsing approach with fixed depth tree](https://pinjiahe.github.io/files/pdf/research/ICWS17.pdf), ICWS.
 - **Ertl** (2017), [New cardinality estimation algorithms for HyperLogLog sketches](https://arxiv.org/abs/1702.01284).
 - **Flajolet** ve ark. (2007), [HyperLogLog](https://dmtcs.episciences.org/3545/pdf), DMTCS.
 - **Gray** ve ark., [Data Cube](https://arxiv.org/abs/cs/0701155).
+- **Graham** (1966), [Bounds for certain multiprocessing anomalies](https://ia801900.us.archive.org/27/items/bstj45-9-1563/bstj45-9-1563_text.pdf), Bell System Technical Journal 45(9).
 - **Hong** (2013), [On computing the distribution function for the Poisson binomial distribution](https://ideas.repec.org/a/eee/csdana/v59y2013icp41-51.html), CSDA 59.
 - **Kani** (2026), [Kani: A model checker for Rust](https://arxiv.org/abs/2607.01504).
 - **Karp–Flatt** (1990), [Measuring parallel processor performance](https://doi.org/10.1145/78607.78614), CACM 33(5). Temeli: **Amdahl** (1967), [Validity of the single processor approach](https://doi.org/10.1145/1465482.1465560), AFIPS.
@@ -509,6 +641,7 @@ Varlıkları ve künyeleri 30 Aralık 2026'da internette denetlendi; çoğunun y
 - **Krishnamoorthy–Thomson** (2004), [A more powerful test for comparing two Poisson means](https://userweb.ucs.louisiana.edu/~kxk4695/JSPI-04.pdf), JSPI 119. Buradaki koşullu testi (Przyborowski ve Wilenski, 1940) da anlatır; kendi önerdikleri test daha güçlüdür ama kesin değildir.
 - **NIST**, [Detection of outliers](https://itl.nist.gov/div898/handbook/eda/section3/eda35h.htm): 0,6745 ve 3,5 (Iglewicz ve Hoaglin, 1993).
 - **Radunović–Le Boudec** (2007), [A unified framework for max-min and min-max fairness](https://infoscience.epfl.ch/record/90817/files/mmf-ton.pdf?version=1), IEEE/ACM ToN 15(5).
+- **Shannon** (1948), [A mathematical theory of communication](https://ia803209.us.archive.org/27/items/bstj27-3-379/bstj27-3-379_text.pdf), Bell System Technical Journal 27, 379–423 ve 623–656.
 - **Siffer** ve ark. (2017), [Anomaly detection in streams with extreme value theory](https://doi.org/10.1145/3097983.3098144), KDD.
 - **Wang–Ramdas** (2023), [The extended Ville's inequality](https://arxiv.org/abs/2304.01163).
 - **Wedderburn** (1974), [Quasi-likelihood functions, generalized linear models, and the Gauss–Newton method](https://doi.org/10.1093/biomet/61.3.439), Biometrika 61(3).
