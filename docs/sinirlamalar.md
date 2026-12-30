@@ -126,9 +126,12 @@ bir iştir.
   filtreye uyan bir JSON kaydının fonksiyonunu bildiremez.
 - `JsonFormatter` yığın izini varsayılan olarak yazmaz. O zaman vendor'da fırlatılan
   istisnaların konumu bulunamaz. Uygulamada fırlatılanların kökü de ancak logun başka bir
-  kaydında vendor yolu geçiyorsa bulunur; geçmiyorsa yol tam yazılır
+  kaydında vendor yolu ya da yolunda bir dağıtım klasörü (`releases/41/`) geçiyorsa bulunur; geçmiyorsa yol tam yazılır
   (`C:/Users/.../app/Models/Urun.php:12`) ve aynı hatanın metin biçimindeki kayıtlarıyla
   birleşmez. `formatter_with` ile `includeStacktraces` açılmalıdır.
+- Süre ya da bellek sınırında kesilen bir istek (`Maximum execution time of 30 seconds exceeded`) yığın izi yazmaz:
+  yeri, sınırın dolduğu satırdır. Aynı döngü başka başka satırlarda kesilirse her satır ayrı bir hata gibi görünür.
+- `vendor` klasörü projenin dışındaysa projenin dosyaları kökün altında sayılmaz ve hatanın yeri bulunamaz.
 - JSON satırlarında bağlamın yalnızca `exception` alanına bakılır. Uygulamanın kendi yazdığı
   istisna bilgisi (ör. bağlamdaki `class`, `file`, `line`) parmak izine katılmaz. Mesajı bir
   olay adı olan kayıtlar (`odeme.basarisiz`) olay adına göre gruplanır; ayrıntı bağlamdadır

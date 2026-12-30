@@ -424,6 +424,7 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     `Microsoft.`). Listede olmayan bir kütüphane uygulama sanılırsa yer onunkidir, ama hep aynıdır.
   - Derleyicinin ürettiği adlar sadeleştirilir: `lambda$al$3` → `lambda$al`, `<AlAsync>d__5.MoveNext` →
     `AlAsync`, `main.al.func1` → `main.al`. Yoksa bir satır eklenince aynı hata başka görünürdü.
+  - Dağıtımın klasörü (`/srv/magaza/releases/20261024/`) yerden atılır: her dağıtımda değişir, hata aynıdır.
   - Java ve .NET'te metodun sınıfı da yerin parçasıdır: bir dosyadaki `Odeme$1.run` ile `Odeme$2.run` iki yerdir.
     Anonim sınıfın sırası (`$1`), dosyaya öncesine bir anonim sınıf eklenince kayar.
 - **PHP'nin hata logu** ve PHP-FPM'inki. Fatal error ve Parse error CRITICAL, Recoverable fatal error ERROR,
@@ -940,10 +941,12 @@ Parmak izi şöyle çıkarılır:
    dağıtımların paylaştığı bir klasördür ve derlenmiş şablonun yolu dağıtımın klasörünün
    dışındadır; yığın izinde vendor'dan önce gelse de kök vendor'dan bulunur. Kaydın kendi
    yollarında ikisi de yoksa, örneğin yığın izi olmayan ölümcül bir hatada, logun başka
-   kayıtlarında bulunan kökler denenir.
+   kayıtlarında bulunan kökler denenir. Onlar da yoksa kök, dağıtımın klasörüdür
+   (`releases/` altında adı yalnızca rakam olan klasör).
 5. Adaylar içten dışa taranır: önce fırlatıldığı yer, sonra onu çağıranlar. `vendor/` ve
    `storage/framework/views/` altında olmayan, giriş noktası da (`artisan`,
-   `public/index.php`, eski Laravel'lerde `server.php`) olmayan ilk dosya seçilir.
+   `public/index.php`, Octane'de `public/frankenphp-worker.php`, Symfony'de `bin/console`, eski
+   Laravel'lerde `server.php`) olmayan ilk dosya seçilir.
    Middleware'in isteği bir sonraki adıma ilettiği satır atlanır.
 6. Seçilen satırın içinde bulunduğu fonksiyon, yığın izinde bir sonraki satırda çağrılan
    fonksiyondur ([satır değil fonksiyon](#satır-değil-fonksiyon)).

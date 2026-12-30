@@ -27,6 +27,7 @@ mod ruby;
 
 use std::borrow::Cow;
 
+use crate::metin::dagitim_koku;
 use go::Go;
 use ruby::Ruby;
 pub use ruby::{etiketsiz, rails_basligi};
@@ -125,11 +126,21 @@ pub fn ayristir<'a>(
             break;
         }
     }
-    python
+    let mut istisna = python
         .bitir()
         .or_else(|| go.bitir())
         .or_else(|| ruby.bitir(mesaj))
-        .or_else(|| cerceveli.bitir())
+        .or_else(|| cerceveli.bitir())?;
+    if let Some(yer) = &mut istisna.yer
+        && let Some(kok) = dagitim_koku(&yer.dosya)
+    {
+        let bas = kok.len();
+        yer.dosya = match std::mem::take(&mut yer.dosya) {
+            Cow::Borrowed(dosya) => Cow::Borrowed(&dosya[bas..]),
+            Cow::Owned(dosya) => Cow::Owned(dosya[bas..].to_owned()),
+        };
+    }
+    Some(istisna)
 }
 
 /// Python: `Traceback` satırı, dıştan içe çerçeveler, sınıf ve mesaj. Zincirleme istisnalarda
@@ -557,6 +568,29 @@ ikinci: java.io.X
             (
                 "a\njava.lang.NullPointerException: null",
                 "java.lang.NullPointerException",
+            ),
+        ]);
+    }
+
+    /// Kod her dağıtımda yeni bir klasördedir; hatanın yeri aynıdır.
+    #[test]
+    fn dagitimin_klasoru_yerde_yazmaz() {
+        denetle(&[
+            (
+                "a\nTraceback (most recent call last):\n  File \"/srv/releases/20261024/odeme.py\", line 4, in al\nValueError: a",
+                "ValueError | odeme.py:4 | al",
+            ),
+            (
+                "a\nSystem.X: a\n   at Magaza.Odeme.Al() in D:\\releases\\41\\src\\Odeme.cs:line 4",
+                r"System.X | src\Odeme.cs:4 | Magaza.Odeme.Al",
+            ),
+            (
+                "panic: a\n\ngoroutine 1 [running]:\nmagaza/odeme.Al(...)\n\t/srv/releases/41/odeme/odeme.go:42 +0x1d",
+                "panic | odeme/odeme.go:42 | odeme.Al",
+            ),
+            (
+                "a (RuntimeError)\n/srv/releases/41/app/odeme.rb:42:in 'Odeme#al'",
+                "RuntimeError | app/odeme.rb:42 | Odeme#al",
             ),
         ]);
     }
