@@ -365,7 +365,9 @@ bir iştir.
   yeni bir hata bu yüzden bilinen sayılmaz.
 - Hafıza bir hatayı gizlemektense iki kez bildirir. Kelimelerinin çoğu değişken olan bir kalıp
   (`Aktarım <*> <*> <*>`) yalnızca kendisini tanır: böyle bir hata selinin ertesi gün birkaç kez
-  görülen mesajları yeniden ilk kez görülmüş sayılabilir. INFO bilinen bir kalıbın WARNING olması ise
+  görülen mesajları yeniden ilk kez görülmüş sayılabilir. İki kelimesi değişen bir kalıp da
+  (`<*> dosyası <*> için silinemedi`), bir gün yalnızca biri, ertesi gün yalnızca öteki değişirse, bir kez daha bildirilir.
+  INFO bilinen bir kalıbın WARNING olması ise
   bildirilmez; yalnızca ERROR'a ve CRITICAL'a yükselmesi bildirilir.
 - Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
   tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
