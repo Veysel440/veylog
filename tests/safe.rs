@@ -213,6 +213,53 @@ fn safe_report_numbers_places_and_classes() {
     );
 }
 
+/// The class of an exception is a value of the log like any other, and in JSON it can be written
+/// with escapes. Whatever they hide, it does not stop the program and is in no safe report; nor
+/// does it pass for the response of a web server (`HTTP 500`).
+#[test]
+fn safe_report_of_escaped_class_names() {
+    let folder = Folder::new("classes");
+    let classes = [
+        r"HTTP\u0020",
+        r"HTTP\u0020ZQ7",
+        r"HTTP\u0020\u015eZQ7",
+        r"HTTP\u00205",
+        r"HTTP\u0020500",
+        r"HTTP\nZQ7",
+        r"\u0048TTP\u0020ZQ7",
+        r"\u00c7ZQ7\\Hata",
+        r"ZQ7\u",
+        r"ZQ7\",
+    ];
+    let mut log = String::new();
+    for (minute, class) in (0..).step_by(4).zip(&classes) {
+        log.push_str(&format!(
+            "[2026-10-24 10:{minute:02}:00] local.ERROR: failed {{\"exception\":\"[object] ({class}(code: 0): x at /srv/a.php:3)\"}}\n"
+        ));
+    }
+    let text_log = folder.write("laravel.log", &log);
+    log.clear();
+    for (minute, class) in (0..).step_by(4).zip(&classes) {
+        log.push_str(&format!(
+            "{{\"message\":\"failed\",\"context\":{{\"exception\":{{\"class\":\"{class}\",\"message\":\"x\",\"code\":0,\"file\":\"/srv/a.php:3\"}}}},\"level\":400,\"level_name\":\"ERROR\",\"channel\":\"local\",\"datetime\":\"2026-10-24T10:{minute:02}:00+00:00\",\"extra\":{{}}}}\n"
+        ));
+    }
+    let json_log = folder.write("json.log", &log);
+    for path in [&text_log, &json_log] {
+        for format in FORMATS {
+            let output = veylog(&[&["--safe"], format].concat(), path);
+            for written in [output.stdout, output.stderr] {
+                let written = text(&written);
+                assert!(!written.contains("ZQ7"), "{format:?}\n{written}");
+                assert!(!written.contains("HTTP"), "{format:?}\n{written}");
+            }
+            // The ordinary report shows the names, but not as a response
+            let report = text(&veylog(format, path).stdout);
+            assert!(!report.contains("HTTP 500"), "{format:?}\n{report}");
+        }
+    }
+}
+
 /// Secrets of known shapes are in no output, without any option; nor in the memory file.
 #[test]
 fn secrets_are_in_no_report() {
