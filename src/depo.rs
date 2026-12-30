@@ -216,6 +216,36 @@ pub struct DilimSayilari {
     pub yazilmamis: usize,
 }
 
+/// Raporun baktığı süre: zaman sınırlarına uyan kayıtların en eskisi ve en yenisi, seviye filtresine
+/// uymasalar da. Aynı andaki kayıtların logda ilk geleni en eski, son geleni en yenidir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Aralik {
+    pub ilk: DateTime,
+    pub son: DateTime,
+    /// Bu iki kaydın depodaki sıra numaraları; seviye filtresine uymayan bir kayıt depoda yoktur.
+    pub ilk_sira: Option<usize>,
+    pub son_sira: Option<usize>,
+}
+
+impl Aralik {
+    /// Aralığın logda sıradaki kayıtla genişlemiş hali.
+    fn genislet(aralik: Option<Aralik>, zaman: DateTime, sira: Option<usize>) -> Aralik {
+        let mut aralik = aralik.unwrap_or(Aralik {
+            ilk: zaman,
+            son: zaman,
+            ilk_sira: sira,
+            son_sira: sira,
+        });
+        if zaman < aralik.ilk {
+            (aralik.ilk, aralik.ilk_sira) = (zaman, sira);
+        }
+        if zaman >= aralik.son {
+            (aralik.son, aralik.son_sira) = (zaman, sira);
+        }
+        aralik
+    }
+}
+
 /// Bellek sınırından sonra eksik saklanan kayıtlar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EksikKayitlar {
@@ -253,6 +283,7 @@ pub struct Depo {
     /// Logun en eski ve en yeni kaydının zamanı.
     en_eski: Option<DateTime>,
     en_yeni: Option<DateTime>,
+    aralik: Option<Aralik>,
     /// Okunan en yeni kaydın zamanı, filtreye uymasa da. Canlı izlemede kayan pencere ona göre
     /// çözülür: seviye filtresine uymayan kayıtlar da logun sonunu ilerletir.
     okunan_en_yeni: Option<DateTime>,
@@ -296,13 +327,23 @@ impl KayitAlici for Depo {
             self.okunan_en_yeni
                 .map_or(zaman, |en_yeni| en_yeni.max(zaman)),
         );
-        if let Some(filtre) = &self.filtre
-            && !filtre.gecer(zaman.epoch_seconds(), seviye)
-        {
-            return;
-        }
         // Kaydın depodaki sıra numarası: filtreye uyan kayıtlar arasında kaçıncı olduğu
         let sira = self.columns.len();
+        let gecer = match &self.filtre {
+            None => true,
+            Some(filtre) => {
+                let saniye = zaman.epoch_seconds();
+                if !filtre.zamana_uyar(saniye) {
+                    return;
+                }
+                filtre.gecer(saniye, seviye)
+            }
+        };
+        let sirasi = gecer.then_some(sira);
+        self.aralik = Some(Aralik::genislet(self.aralik, zaman, sirasi));
+        if !gecer {
+            return;
+        }
         self.seviye_sayilari[seviye as usize] += 1;
         match dilim {
             RecordZone::Missing => self.dilimler.yazilmamis += 1,
@@ -646,6 +687,7 @@ impl Depo {
             seviye_sayilari: [0; 8],
             en_eski: None,
             en_yeni: None,
+            aralik: None,
             okunan_en_yeni: None,
             dilim_kapsami: None,
             ham_mesajlar: DistinctCounter::default(),
@@ -741,16 +783,21 @@ impl Depo {
         let mut alt_gruplar: Vec<AltGrup> = Vec::new();
         let mut yeni_no: Vec<Option<u32>> = vec![None; self.alt_gruplar.len()];
         let mut seviye_sayilari = [0; 8];
-        let (mut en_eski, mut en_yeni) = (None, None);
+        let (mut en_eski, mut en_yeni, mut aralik) = (None, None, None);
         for (sira, (saniye, eski_no)) in self.columns.records().enumerate() {
             let eski = &self.alt_gruplar[eski_no as usize];
             let seviye = eski.anahtar.seviye;
-            if !filtre.gecer(saniye, seviye) {
+            if !filtre.zamana_uyar(saniye) {
                 continue;
             }
-            let yeni_sira = tam_sira.len();
-            tam_sira.push(sira);
             let zaman = DateTime::from_epoch_seconds(saniye);
+            let yeni_sira = tam_sira.len();
+            let gecer = filtre.gecer(saniye, seviye);
+            aralik = Some(Aralik::genislet(aralik, zaman, gecer.then_some(yeni_sira)));
+            if !gecer {
+                continue;
+            }
+            tam_sira.push(sira);
             seviye_sayilari[seviye as usize] += 1;
             en_eski = Some(en_eski.map_or(zaman, |en_eski: DateTime| en_eski.min(zaman)));
             en_yeni = Some(en_yeni.map_or(zaman, |en_yeni: DateTime| en_yeni.max(zaman)));
@@ -801,6 +848,7 @@ impl Depo {
             seviye_sayilari,
             en_eski,
             en_yeni,
+            aralik,
             okunan_en_yeni: self.okunan_en_yeni,
             dilim_kapsami: Some(self.dilim_kapsami()),
             ham_mesajlar: self.ham_mesajlar.clone(),
@@ -1293,6 +1341,11 @@ impl Depo {
     /// En yeni kaydın zamanı.
     pub fn en_yeni(&self) -> Option<DateTime> {
         self.en_yeni
+    }
+
+    /// Raporun baktığı süre. Hiç kayıt yoksa None.
+    pub fn aralik(&self) -> Option<Aralik> {
+        self.aralik
     }
 
     /// Okunan en yeni kaydın zamanı, filtreye uymasa da.
@@ -2301,6 +2354,49 @@ mod testler {
         assert!(kaynak.degisti());
     }
 
+    /// Aralık zaman sınırlarına uyan her kaydındır; seviye filtresinin elediği bir kaydın depoda
+    /// numarası yoktur. Aynı andaki kayıtların ilki ve sonuncusu sayılır.
+    #[test]
+    fn aralik_seviye_filtresinden_etkilenmez() {
+        let metin = "[2026-10-24 09:00:00] production.ERROR: Pencereden önce\n\
+                     [2026-10-24 10:00:00] production.INFO: Bir\n\
+                     [2026-10-24 10:00:00] production.ERROR: İki\n\
+                     [2026-10-24 11:00:00] production.ERROR: Üç\n\
+                     [2026-10-24 12:00:00] production.INFO: Dört\n\
+                     [2026-10-24 12:00:00] production.ERROR: Beş\n";
+        let filtre = |seviye| {
+            let filtre = Filtre {
+                seviye,
+                baslangic: Some(crate::datetime::TimePoint::parse("10:00").unwrap()),
+                ..Filtre::default()
+            };
+            filtre.coz(Some(zaman("2026-10-24 12:00:00"))).unwrap()
+        };
+        let beklenen = |ilk_sira, son_sira| Aralik {
+            ilk: zaman("2026-10-24 10:00:00"),
+            son: zaman("2026-10-24 12:00:00"),
+            ilk_sira,
+            son_sira,
+        };
+        let tam = metinden(metin);
+        for (seviye, sonuc) in [
+            (None, beklenen(Some(0), Some(4))),
+            (Some(Seviye::Error), beklenen(None, Some(2))),
+            (Some(Seviye::Critical), beklenen(None, None)),
+        ] {
+            let filtre = filtre(seviye);
+            let ayarlar = DepoAyarlari {
+                filtre: Some(filtre),
+                ..DepoAyarlari::default()
+            };
+            let depo = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
+            assert_eq!(depo.aralik(), Some(sonuc), "{seviye:?}");
+            // Bütün kayıtları tutan bir depodan alınan pencerede de öyle
+            assert_eq!(tam.pencere(filtre).0.aralik(), Some(sonuc), "{seviye:?}");
+        }
+        assert_eq!(metinden("").aralik(), None);
+    }
+
     #[test]
     fn pencere_yalnizca_filtreye_uyan_kayitlari_toplar() {
         let depo = metinden(
@@ -3256,6 +3352,63 @@ mod testler {
             }
         }
         assert!(artis_sayisi > 0);
+    }
+
+    /// Kayıtların zamana nasıl dağıldığı da özetlemeden etkilenmez: karşılaştırmanın dilimleri log
+    /// uzadıkça uzar ve özetler onları aşmaz.
+    #[test]
+    fn ozetlenen_kayitlarin_karsilastirmasi_aynidir() {
+        use crate::datetime::TimePoint;
+        use crate::karsilastirma::Karsilastirma;
+        use crate::rapor::{RaporAyarlari, kaliplari_cikar};
+        use crate::stats::binomial_upper_tail;
+
+        let mut durum: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut sayi = |ust: i64| {
+            durum ^= durum << 13;
+            durum ^= durum >> 7;
+            durum ^= durum << 17;
+            (durum >> 16) as i64 % ust
+        };
+        let mut duzeltilen = 0;
+        // Kayıtlar arasında ortalama saniye: günlük, aylık ve bir yıllık log
+        for adim in [30, 600, 7_000] {
+            let mut metin = String::new();
+            let mut an = 1_792_800_000;
+            for sira in 0..8_000 {
+                an += sayi(2 * adim);
+                let zaman = DateTime::from_epoch_seconds(an);
+                // Son üçte birde bazı kalıplar sıklaşır; tek numaralılar altışarlı kümelerle gelir
+                let kalip = match sayi(if sira > 5_400 { 24 } else { 12 }) {
+                    no @ 0..12 => no,
+                    no => no % 4,
+                };
+                let ad = (0..=kalip).map(|i| format!("ad{} ", (b'a' + i as u8) as char));
+                let ad = ad.collect::<String>();
+                for _ in 0..[1, 6][kalip as usize % 2] {
+                    metin.push_str(&format!("[{zaman}] production.ERROR: Olay {ad}\n"));
+                }
+            }
+            let nokta = DateTime::from_epoch_seconds(1_792_800_000 + 5_400 * adim);
+            let at = TimePoint::Full(nokta);
+            let sonucu = |ayarlar| {
+                let depo = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
+                let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
+                let sonuc = Karsilastirma::hesapla(&depo, &analiz, at).unwrap();
+                (depo.kayit_ozetleri().count(), sonuc)
+            };
+            let (kayit, tam) = sonucu(DepoAyarlari::default());
+            let (parca, ozet) = sonucu(ozetli(None, Some(at)));
+            assert!(parca < kayit / 2, "{adim}: {parca} / {kayit}");
+            assert_eq!(format!("{ozet:?}"), format!("{tam:?}"), "{adim}");
+            let pay = tam.sonra.saniye as f64 / (tam.once.saniye + tam.sonra.saniye) as f64;
+            for artan in &tam.artan {
+                let duz = binomial_upper_tail(artan.once + artan.sonra, artan.sonra, pay);
+                duzeltilen += usize::from(artan.p_degeri > 100.0 * duz);
+            }
+        }
+        // Kümeli gelenlerin ihtimali düzeltildi: karşılaştırılan yalnızca düz test değildir
+        assert!(duzeltilen >= 3, "{duzeltilen}");
     }
 
     /// İkinci tur özetlenen kayıtlarda, kayıtları parçaların içinde yer değiştirmiş bir logun ikinci

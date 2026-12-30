@@ -1404,7 +1404,10 @@ birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir
 - **Sayılar, ilk ve son zamanlar** tamdır: bu özetler birleştirilirken hiçbir şey kaybetmez.
 - **Karşılaştırma ve ani artışlar** da birebir aynıdır. Kaydın noktanın hangi yanında, hangi dakikada olduğunu
   sorarlar ve ikisi de okumadan önce bellidir: farklı yandaki kayıtlar tek özete girmez. Bu yüzden
-  `--ani-artis` ile özetler dolu dakika sayısıyla büyümeyi sürdürür.
+  `--ani-artis` ile özetler dolu dakika sayısıyla büyümeyi sürdürür. Karşılaştırma kayıtların kümelenip
+  kümelenmediğine de bakar; bunun için 15 dakikalık dilimler yeter. Bir günden uzun loglarda dilim, log uzadıkça
+  ikiye katlanır: alt grup başına en çok yüz kadar özet kalır. Uzun bir dilim kısalarının tam katıdır, hiçbir özet
+  bir sınırı aşmaz.
 - **İkinci tur** kayıtların sırasını ister, özet ise sırayı yalnızca ilk kaydına kadar bilir. Parçadaki
   kayıtlar kümeleri değiştirmiyorsa sonuç yine birebir aynıdır (bir mesajın tekrarı o zaman ilk kaydının
   kümesine düşer). Değiştiriyorsa sonuç, kayıtları o parçanın içinde yer değiştirmiş bir logun kesin

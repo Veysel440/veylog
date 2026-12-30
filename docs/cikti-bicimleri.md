@@ -283,7 +283,11 @@ veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.i
 - `point`, `before` ve `after`: bölme anı ile iki yarının başlangıcı (`start`), bitişi
   (`end`), süresi (`seconds`) ve kayıt sayısı (`records`). Zamanlar logdaki biçimden
   bağımsız olarak `2026-10-24 16:11:00` biçimindedir.
-- `min_factor`, `significance`, `min_records`: "artan" şartları.
+- `min_factor`, `significance`, `min_records`, `false_discovery_rate`: "artan" şartları.
+- `overall_factor`: kalıpların geneli sonra kaç kat sık; genel bir artış ölçülmediyse 1. `overall_is_traffic`, bunun
+  WARNING'in altındaki kalıplardan ölçülüp ölçülmediğini söyler. `required_factor`: artan sayılmak için gereken en
+  küçük kat, trafik arttıysa `min_factor`'dan büyüktür
+  ([trafik de artmış olabilir](karsilastirma-ve-ani-artis.md#trafik-de-artmış-olabilir)).
 - `new`, `gone`, `increased`: her biri `count`, `omitted` ve `rows` içerir. Satırlar tablo
   satırının alanlarına ek olarak `before`, `after`, `factor` ve `p_value` taşır. Yenilerde
   kat sonsuzdur; JSON'da sonsuz olmadığı için `null` yazılır.

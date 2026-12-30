@@ -14,7 +14,9 @@ use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_AZ_MAD, EN_DUSUK_S
 use crate::datetime::DateTime;
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
-use crate::karsilastirma::{ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere};
+use crate::karsilastirma::{
+    ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere, YANLIS_PAYI,
+};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{FiltreOzeti, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler};
 
@@ -341,6 +343,16 @@ fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
         ("min_factor", Json::Ondalik(ARTIS_KATI)),
         ("significance", Json::Ondalik(ANLAMLILIK)),
         ("min_records", Json::Sayi(EN_AZ_KAYIT)),
+        ("false_discovery_rate", Json::Ondalik(YANLIS_PAYI)),
+        ("overall_factor", Json::Ondalik(karsilastirma.genel.kat)),
+        (
+            "overall_is_traffic",
+            Json::Mantiksal(karsilastirma.genel.trafik),
+        ),
+        (
+            "required_factor",
+            Json::Ondalik(karsilastirma.genel.gereken_kat()),
+        ),
         ("new", liste(&karsilastirma.yeni)),
         ("gone", liste(&karsilastirma.kaybolan)),
         ("increased", liste(&karsilastirma.artan)),
