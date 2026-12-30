@@ -451,8 +451,8 @@ Tutulan öğe sayısı (`--karsilastir` sınırlarıyla):
 | 1.600.000 | 34.696 | 1.600.000 |
 | 6.400.000 | 42.256 | 6.400.000 |
 
-Sayılar yine doğrudur; yalnızca bellek eski O(n) davranışına (kayıt başına 1–3 bayt) döner. Düz raporda sorun yoktur. `--ani-artis`
-aynı yolu daha kısa dilimlerle kullandığından orada da beklenir, denenmedi. Olası çözüm: son özet yerine (alt grup, dilim) çiftiyle aramak.
+Sayılar yine doğrudur; yalnızca bellek eski O(n) davranışına (kayıt başına 1–3 bayt) döner. Düz raporda sorun yoktur.
+Bir dakikalık `--ani-artis` dilimleriyle de aynı oldu: 6.400.000 kayıtta sıralı zamanlarda 79.478, iç içe zamanlarda 6.400.000 öğe. Olası çözüm: son özet yerine (alt grup, dilim) çiftiyle aramak.
 
 ### 2. Bütçe sınırı yazıldığı kadar kesin değil
 
