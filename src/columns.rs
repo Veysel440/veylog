@@ -24,9 +24,9 @@
 //! goes much lower: which of a hundred patterns comes next takes seven bits. But nobody needs the
 //! records one by one that far into a log (`Detail::Summaries`; live watching does, its window can
 //! start at any second). The first 64 chunks are kept as they are, the tens of millions of records
-//! of a log of several gigabytes. Each chunk after them has one `Summary` per subgroup: how many
-//! records, the first and the last in the log, the earliest and the latest. All of these merge
-//! without loss, so counts and times stay exact.
+//! of a log of several gigabytes. Each chunk after them has one `Summary` per subgroup, or one per
+//! subgroup and slice of time (below): how many records, the first and the last in the log, the
+//! earliest and the latest. All of these merge without loss, so counts and times stay exact.
 //!
 //! The records are added to the summaries as they come (`Open`). Where that saves nothing, because
 //! hardly any subgroup comes twice in a chunk, the next chunk is written record by record again and
@@ -43,13 +43,18 @@
 //!   first record gave, so the change can only come from a first record, and those are in order.
 //!
 //! **The bound.** The summaries are kept under 32 MiB: past that, neighbouring chunks are merged, two
-//! by two, then four by four... In the end every subgroup has one summary, with a comparison at most
-//! about a hundred, and the memory budget of the store (`butce`) bounds the number of subgroups.
+//! by two, then four by four... In the end every subgroup has one summary, with a comparison one for
+//! each slice: at most about a hundred, and one more for every day if the point is a time of day. The
+//! memory budget of the store (`butce`) bounds the number of subgroups. When a log goes back to an
+//! earlier slice (two servers an hour apart write one file), its records join the summary that slice
+//! already has, so going back and forth does not add summaries.
 //! Without spikes the columns thus do not grow with the number of records any more. With spikes they
 //! can grow with the number of minutes that have records, as spike detection itself does.
 //!
 //! The columns can only be read from start to end; everything that needs them goes through them
 //! once, from start to end, anyway.
+
+use std::collections::HashMap;
 
 use crate::datetime::TimePoint;
 
@@ -581,9 +586,13 @@ struct Parts {
     summaries: Vec<Summary>,
     /// The slice of each.
     slices: Vec<i64>,
-    /// Subgroup → one more than the place of its last summary. A subgroup can have several: one for
-    /// each slice, and one more when the log goes back to an earlier slice.
+    /// Subgroup → one more than the place of the summary its last record is in. A subgroup can have
+    /// several, one for each slice.
     places: Vec<u32>,
+    /// Subgroup and slice → place. Only from when a subgroup first goes back to an earlier slice:
+    /// until then its last summary is that of its latest slice, and a later slice is a new one. A log
+    /// in order thus pays nothing for it.
+    by_slice: Option<HashMap<(u32, i64), u32>>,
 }
 
 impl Parts {
@@ -593,14 +602,16 @@ impl Parts {
             summaries: Vec::new(),
             slices: Vec::new(),
             places: Vec::new(),
+            by_slice: None,
         }
     }
 
-    /// Keeps the memory.
+    /// Keeps the memory, but not that of `by_slice`: the next records may be in order again.
     fn clear(&mut self) {
         self.summaries.clear();
         self.slices.clear();
         self.places.fill(0);
+        self.by_slice = None;
     }
 
     /// `first`, `time`: as in `Chunk`.
@@ -619,16 +630,35 @@ impl Parts {
         }
     }
 
-    /// The last summary of the subgroup, if it is of this slice.
+    /// The summary of the subgroup in this slice.
     fn of(&mut self, subgroup: u32, slice: i64) -> Option<&mut Summary> {
-        let place = self.places.get(subgroup as usize)?.checked_sub(1)? as usize;
+        let mut place = self.places.get(subgroup as usize)?.checked_sub(1)? as usize;
         if self.slices[place] != slice {
-            return None;
+            if self.by_slice.is_none() && slice > self.slices[place] {
+                return None;
+            }
+            place = self.go_back(subgroup, slice)?;
         }
         Some(&mut self.summaries[place])
     }
 
-    /// Begins a summary; None if there would be too many.
+    /// The place of the summary of the subgroup in this slice, which is not its last one. It becomes
+    /// the last one.
+    #[cold]
+    fn go_back(&mut self, subgroup: u32, slice: i64) -> Option<usize> {
+        let (summaries, slices) = (&self.summaries, &self.slices);
+        let by_slice = self.by_slice.get_or_insert_with(|| {
+            let keys = summaries.iter().zip(slices);
+            keys.map(|(summary, &slice)| (summary.subgroup, slice))
+                .zip(0..)
+                .collect()
+        });
+        let place = *by_slice.get(&(subgroup, slice))?;
+        self.places[subgroup as usize] = place + 1;
+        Some(place as usize)
+    }
+
+    /// Begins a summary where `of` found none; None if there would be too many.
     fn add(&mut self, records: Summary, slice: i64) -> Option<()> {
         if self.summaries.len() + 1 >= self.most {
             return None;
@@ -639,7 +669,11 @@ impl Parts {
         }
         self.summaries.push(records);
         self.slices.push(slice);
-        self.places[subgroup] = u32::try_from(self.summaries.len()).ok()?;
+        let end = u32::try_from(self.summaries.len()).ok()?;
+        self.places[subgroup] = end;
+        if let Some(by_slice) = &mut self.by_slice {
+            by_slice.insert((records.subgroup, slice), end - 1);
+        }
         Some(())
     }
 }
@@ -1132,6 +1166,43 @@ mod tests {
             // 20 subgroups in at most 98 slices, at most 12 bytes each: twice that is merged again
             assert!(most < 2 * 20 * 98 * 12, "{pace}: {most}");
             check_summaries(&columns, &records, &slices);
+        }
+    }
+
+    /// Two servers an hour apart write one log in turn: every block of records goes back over a
+    /// border or forward again. There are still summaries for the slices only, not for every block.
+    #[test]
+    fn times_that_go_back_and_forth_do_not_take_more() {
+        let sizes = Sizes {
+            chunk: 1_000,
+            exact: 4,
+            summaries: 8_000,
+        };
+        let point = TimePoint::Full(DateTime::from_epoch_seconds(1_761_305_000));
+        for (every, at) in [(None, Some(point)), (Some(60), None)] {
+            let slices = Slices { every, at };
+            let most = |back: i64| {
+                let records: Vec<(i64, u32)> = (0..200_000)
+                    .map(|i| {
+                        let block = i / 20;
+                        let time = 1_761_300_000 + block - block % 2 * back;
+                        (time, (i % 20) as u32)
+                    })
+                    .collect();
+                let mut columns = RecordColumns::new(Detail::Summaries(slices, sizes));
+                let mut most = 0;
+                for (number, &(time, subgroup)) in records.iter().enumerate() {
+                    columns.push(time, subgroup);
+                    if number % 512 == 0 {
+                        most = most.max(columns.iter().count());
+                    }
+                }
+                check_summaries(&columns, &records, &slices);
+                most
+            };
+            let (in_order, in_turn) = (most(0), most(3_600));
+            // Each server has slices of its own
+            assert!(in_turn < 3 * in_order, "{every:?}: {in_order}, {in_turn}");
         }
     }
 
