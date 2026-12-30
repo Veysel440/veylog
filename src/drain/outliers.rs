@@ -92,7 +92,7 @@ pub fn outliers(members: &[Member<'_>]) -> Vec<Vec<usize>> {
 
 /// How many rows are shown of the `found` ones a rule picks among this many messages: `MOST` at
 /// most, as long as they are one in `SHARE`; from there on fewer in proportion, down to `FEW` at
-/// twice as many. One more message in the log never hides more than one row.
+/// twice as many. Finding one more never hides more than one row.
 fn shown(found: usize, members: usize) -> usize {
     let rare = most_rare(members);
     let left = (2 * rare).saturating_sub(found).min(rare);
