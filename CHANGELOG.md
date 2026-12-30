@@ -145,6 +145,13 @@ grows with the number of records.
   again and again (`cvv:cvv:cvv:`) 2.2 s, comparing with a memory file of 50,000 groups 11 minutes. Now the
   first three take 0.2 s or less, the memory file about one.
 
+### Fixed
+
+- A line with a time but no level, such as `[2026-12-30 10:00:00] application started`, no longer hides the
+  records of other programs after it. At the start of a log all of them were lost, in the middle those after it,
+  without a warning. `docker logs -t` is also recognized when the program first prints a banner. Lines that look
+  like records of another program but follow a Laravel line in a mixed log are now reported on standard error.
+
 ### Changed
 
 - Logs are read on several cores, eight at most: a log of 10 GB takes half the time on a machine with four, and

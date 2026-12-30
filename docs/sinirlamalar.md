@@ -177,7 +177,9 @@ bir iştir.
   mesajın alan adları tanınanlardan başkaysa satır kayıt sayılmaz; `--desen` yalnızca metin
   satırları içindir. Yarım kalmış bir satır bir önceki kaydın devamı sayılır.
 - Laravel'in kaydıyla başlayan bir dosyada sonradan gelen başka türden satırlar o kayıtların devam
-  satırı sayılır (`cat laravel.log access.log | veylog -`): dosyaları ayrı ayrı verin.
+  satırı sayılır (`cat laravel.log access.log | veylog -`): dosyaları ayrı ayrı verin. Sıra tersse
+  (`cat access.log laravel.log access.log`) Laravel'den önceki kayıtlar okunur, sonrakiler devam sayılır ve
+  sayıları bir uyarıyla bildirilir.
 - Yarım yazılmış bir JSON satırının mesajı satırın kendisidir (en fazla 1 KB); bağlamının
   okunabilen kısmı da kalıpta ve raporda görünür, HTML raporda da. Zamanı satırın sonunda olduğu
   için önceki kaydınki yazılır. Seviyesi kesilen yerden sonraysa, bağlamında bir istisna
@@ -242,6 +244,8 @@ bir iştir.
   seviyesi yazan satırlara eklenir; seviyesi de zamanı da olmayan bir satır kayıt sayılmaz.
 - `docker logs -t` 16 KB'tan uzun bir satırın ortasına zamanı yeniden yazar; mesajda kalır. Docker'ın kendi
   dosyasında (`*-json.log`) bu yoktur.
+- `docker logs -t` çıktısındaki zamanların kesri sonradan kısaltılmışsa (`...01.123Z`) ve ilk satırın ardında
+  ikinci bir zaman ya da JSON yoksa zarf tanınmaz.
 - Docker 16 KB'tan uzun bir satırı bayt sayarak böler. Sınıra denk gelen Türkçe bir harf Docker'ın dosyasına
   bozuk (`\ufffd`) yazılır; satır birleştirilse de o harf geri gelmez. Podman'ın dosyasında bu yoktur.
 - Renk kodları yalnızca logun ilk 512 baytında varsa atılır.

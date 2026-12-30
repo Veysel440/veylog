@@ -739,6 +739,7 @@ struct Uyarilar {
     gecersiz_utf8: bool,
     kayit_yok: bool,
     taninmayan_seviye: bool,
+    baska_bicim: bool,
     kopya: bool,
 }
 
@@ -1086,6 +1087,13 @@ impl<'a> Izleyici<'a> {
                 self.gosterilen_yol,
                 sayilar.taninmayan_seviye,
                 self.depo.satir_bicimi().desenli(),
+            ));
+        }
+        if sayilar.baska_bicim > 0 && !self.uyarildi.baska_bicim {
+            self.uyarildi.baska_bicim = true;
+            self.uyari(crate::baska_bicim_uyarisi(
+                self.gosterilen_yol,
+                sayilar.baska_bicim,
             ));
         }
     }

@@ -1730,6 +1730,73 @@ fn kapsayici_logu_icindeki_log_gibi_okunur() {
     fs::remove_file(son).unwrap();
 }
 
+/// Kayıt sayısı ve stderr: dosyadan ve borudan aynı olmalı.
+fn kayit_sayisi(ad: &str, log: &str) -> (u64, String) {
+    let dosya = gecici_dosya(ad, log.as_bytes());
+    let dosyadan = veylog(&["--bicim", "json", dosya.to_str().unwrap()]);
+    let borudan = veylog_girdiyle(&["--bicim", "json", "-"], log.as_bytes());
+    fs::remove_file(dosya).unwrap();
+    let sayi = |cikti: &Output| {
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        json["records"].as_u64().unwrap()
+    };
+    assert_eq!(sayi(&dosyadan), sayi(&borudan), "{ad}");
+    (sayi(&dosyadan), metin(&dosyadan.stderr))
+}
+
+fn java_kayitlari(aralik: std::ops::RangeInclusive<u32>) -> String {
+    aralik
+        .map(|no| {
+            format!(
+                "2026-12-30 10:00:0{no},123 ERROR [main] com.magaza.Odeme - Odeme reddedildi {no}\n"
+            )
+        })
+        .collect()
+}
+
+const SEVIYESIZ: &str = "[2026-12-30 10:00:00] uygulama basladi\n";
+
+#[test]
+fn bastaki_seviyesiz_satir_logu_susturmaz() {
+    let log = format!("{SEVIYESIZ}{}", java_kayitlari(1..=6));
+    assert_eq!(kayit_sayisi("basta.log", &log), (6, String::new()));
+}
+
+#[test]
+fn ortadaki_seviyesiz_satir_sonrakileri_yutmaz() {
+    let log = [&java_kayitlari(1..=3), SEVIYESIZ, &java_kayitlari(4..=7)].concat();
+    assert_eq!(kayit_sayisi("ortada.log", &log), (7, String::new()));
+}
+
+/// Kimin olduğu kesin olmayan satırlar devam sayılır ama bildirilir; Laravel'in logunda
+/// alıntılanan satırlar için uyarı yazılmaz.
+#[test]
+fn karisik_logda_devam_sayilan_kayitlar_bildirilir() {
+    let laravel = "[2026-12-30 10:00:04] production.ERROR: Odeme reddedildi\n";
+    let log = [&java_kayitlari(1..=3), laravel, &java_kayitlari(5..=6)].concat();
+    let (sayi, uyari) = kayit_sayisi("karisik-programlar.log", &log);
+    assert_eq!(sayi, 4);
+    assert!(
+        uyari.contains("içinde 2 satır başka bir programın kaydına benziyor"),
+        "{uyari}"
+    );
+    let log = [laravel, SEVIYESIZ, &java_kayitlari(5..=6)].concat();
+    assert_eq!(kayit_sayisi("laravel-alinti.log", &log), (1, String::new()));
+}
+
+#[test]
+fn docker_logs_t_baslangic_metniyle_de_okunur() {
+    let mut log = "2026-12-30T10:00:00.000000000Z   ____  uygulama 1.2\n\
+                   2026-12-30T10:00:00.000000000Z  sunucu dinliyor\n"
+        .to_owned();
+    for no in 1..=4 {
+        log += &format!(
+            "2026-12-30T10:00:0{no}.000000000Z [2026-12-30 10:00:0{no}] production.ERROR: Odeme reddedildi {no}\n"
+        );
+    }
+    assert_eq!(kayit_sayisi("docker-t.log", &log), (4, String::new()));
+}
+
 /// Sıkıştırılmadan paketlenmiş (stored) bir gzip dosyası.
 fn gzip(veri: &[u8]) -> Vec<u8> {
     let mut gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03".to_vec();

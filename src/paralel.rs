@@ -98,6 +98,8 @@ struct Is {
     metin: Vec<u8>,
     konum: u64,
     bas: Bas,
+    /// Tahmin: önceki satırlarda log karışık mı (`KayitToplayici::karisik`)?
+    karisik: bool,
     cevirici: ZoneConverter,
 }
 
@@ -202,6 +204,7 @@ impl Islenmis {
 struct Sonuc {
     no: usize,
     bas: Bas,
+    karisik: bool,
     islenmis: Islenmis,
     /// Parçanın sonundaki durum. Son kayıt burada bekler: devamı sonraki parçada olabilir.
     toplayici: KayitToplayici,
@@ -233,7 +236,7 @@ impl Katan<'_> {
             Bas::Tahmin(baglam) => self.toplayici.baglam() == baglam && !self.toplayici.blok_acik(),
             Bas::Belirsiz => false,
         };
-        if !gecerli {
+        if !gecerli || sonuc.karisik != self.toplayici.karisik() {
             self.satir_satir(&sonuc.islenmis.metin, sonuc.islenmis.konum)?;
             return Ok(sonuc.islenmis.metin);
         }
@@ -346,6 +349,7 @@ fn oku_ile<R: BufRead + Send>(
                         metin,
                         konum,
                         bas,
+                        karisik: katan.toplayici.karisik(),
                         cevirici,
                     };
                     is_ver.send(parca).expect("işçiler iş bekler");
@@ -572,6 +576,7 @@ impl Isci {
             Bas::Baslik | Bas::Belirsiz => Baglam::Yok,
         };
         let mut toplayici = KayitToplayici::ortadan(self.bicim.clone(), baglam, "");
+        toplayici.karisik_say(is.karisik);
         let mut isleyen = Isleyen {
             kayitlar: Vec::new(),
             cesitler: Vec::new(),
@@ -602,6 +607,7 @@ impl Isci {
         Sonuc {
             no: is.no,
             bas: is.bas,
+            karisik: is.karisik,
             islenmis: Islenmis {
                 kayitlar,
                 cesitler,
@@ -899,6 +905,38 @@ mod testler {
             metin.extend(log(sablonlar, 120, tohum));
         }
         ayni_mi(&metin, &DepoAyarlari::default(), "değişen");
+    }
+
+    /// Seviyesiz ve seviyesi tanınmayan satırlar bağlamı değiştirebilir ya da değiştirmez: parça
+    /// sınırı nereye düşerse düşsün karar aynıdır.
+    #[test]
+    fn seviyesiz_satirlar_parcalarda_da_ayni() {
+        let seviyesiz: &[&str] = &[
+            "[2026-10-24 10:$S] uygulama $K basladi",
+            "\u{feff}[2026-10-24 10:$S] sunucu $N",
+        ];
+        let taninmayan: &[&str] = &["[2026-10-24 10:$S] production.TRACE: $K"];
+        for tohum in 0..5 {
+            for (ad, sablonlar) in [
+                ("genel", [GENEL, seviyesiz].concat()),
+                (
+                    "genel ve tanınmayan",
+                    [GENEL, seviyesiz, taninmayan].concat(),
+                ),
+                ("metin", [METIN, seviyesiz, taninmayan].concat()),
+                ("json", [JSON, seviyesiz, taninmayan].concat()),
+            ] {
+                let govde = log(&sablonlar, 200, tohum);
+                ayni_mi(&govde, &DepoAyarlari::default(), ad);
+                for bas in [seviyesiz, taninmayan] {
+                    let mut metin = log(bas, 30, tohum);
+                    metin.extend_from_slice(&govde);
+                    metin.extend(log(METIN, 60, tohum));
+                    metin.extend(log(GENEL, 60, tohum));
+                    ayni_mi(&metin, &DepoAyarlari::default(), ad);
+                }
+            }
+        }
     }
 
     /// Birbirine benzeyen cümlelerde kalıplar okundukça genişler: aynı mesaj bir parçanın içinde

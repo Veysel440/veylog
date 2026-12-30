@@ -687,6 +687,12 @@ fn okuma_uyarilari(
             taninmayan_seviye_uyarisi(gosterilen_yol, sayilar.taninmayan_seviye, bicim.desenli())
         );
     }
+    if sayilar.baska_bicim > 0 {
+        eprintln!(
+            "{}",
+            baska_bicim_uyarisi(gosterilen_yol, sayilar.baska_bicim)
+        );
+    }
 }
 
 /// Örnekler yeniden okunurken girdinin değiştiği anlaşıldı.
@@ -860,6 +866,20 @@ pub(crate) fn taninmayan_seviye_uyarisi(
         ),
         Lang::En => format!(
             "Warning: the level of {} in {gosterilen_yol} matching --pattern was not recognized; they were not counted as records. The level group should capture DEBUG, INFO, NOTICE, WARNING, ERROR, CRITICAL, ALERT, EMERGENCY or a known abbreviation of them (WARN, ERR, FATAL...).",
+            lang::counted(sayi, "satır", "line", "lines")
+        ),
+    }
+}
+
+/// Karışık bir logda başka bir programın kaydına benzeyen satırlar bir Laravel satırının devamı
+/// sayıldı.
+pub(crate) fn baska_bicim_uyarisi(gosterilen_yol: &str, sayi: usize) -> String {
+    match lang::current() {
+        Lang::Tr => format!(
+            "Uyarı: {gosterilen_yol} içinde {sayi} satır başka bir programın kaydına benziyor ama Laravel'in bir satırının ardından geldiği için onun devamı sayıldı; o programın logunu ayrı bir dosya olarak verin."
+        ),
+        Lang::En => format!(
+            "Warning: {} in {gosterilen_yol} may be from another program but came after a Laravel line and counted as its continuation; pass that program's log as a separate file.",
             lang::counted(sayi, "satır", "line", "lines")
         ),
     }
