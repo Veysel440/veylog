@@ -1137,6 +1137,38 @@ fn ani_artis_dilimi_denetlenir() {
     );
 }
 
+/// Yarım kalmış bir yazmanın bozuk baytlarının ardındaki kayıt önceki kaydın devamı sayılmaz.
+#[test]
+fn bozuk_baytlarla_baslayan_satirdaki_kayit_okunur() {
+    for (ad, bir, iki) in [
+        (
+            "laravel",
+            "[2026-10-20 10:00:00] a.ERROR: Bir",
+            "[2026-10-20 10:00:01] a.CRITICAL: İki",
+        ),
+        (
+            "json",
+            r#"{"message":"Bir","level_name":"ERROR","datetime":"2026-10-20T10:00:00+00:00"}"#,
+            r#"{"message":"İki","level_name":"CRITICAL","datetime":"2026-10-20T10:00:01+00:00"}"#,
+        ),
+        (
+            "java",
+            "2026-10-20 10:00:00 ERROR a.B - Bir",
+            "2026-10-20 10:00:01 FATAL a.B - İki",
+        ),
+    ] {
+        let log = [bir.as_bytes(), b"\n\xff\xc3\0", iki.as_bytes(), b"\n"].concat();
+        let yol = gecici_dosya(&format!("bozuk-bas-{ad}.log"), &log);
+        let cikti = veylog(&[yol.to_str().unwrap()]);
+        let (stdout, stderr) = (metin(&cikti.stdout), metin(&cikti.stderr));
+        assert!(
+            stdout.contains("CRITICAL     1\n") && stdout.contains("ERROR        1\n"),
+            "{stdout}"
+        );
+        assert!(stderr.contains("UTF-8"), "{stderr}");
+    }
+}
+
 #[test]
 fn json_satirlari_ve_windows_yollari() {
     // ornekler/karisik.log: Windows'ta (Herd) çalışan bir uygulamanın logu. 10:00'a kadar

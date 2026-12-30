@@ -183,6 +183,9 @@ bir iştir.
   satırı sayılır (`cat laravel.log access.log | veylog -`): dosyaları ayrı ayrı verin. Sıra tersse
   (`cat access.log laravel.log access.log`) Laravel'den önceki kayıtlar okunur, sonrakiler devam sayılır ve
   sayıları bir uyarıyla bildirilir.
+- Laravel'in yazmadığı bir logda bir kaydın altına yazılmış, zamanı ve mesajı olan bir JSON nesnesi (`Yanıt:`
+  satırının altındaki gövde) ayrı bir kayıt sayılır: aynı dosyaya JSON yazan ikinci bir programın kaydından ayırt
+  edilemez, onu atlamak gerçek bir hatayı gizleyebilirdi.
 - Yarım yazılmış bir JSON satırının mesajı satırın kendisidir (en fazla 1 KB); bağlamının
   okunabilen kısmı da kalıpta ve raporda görünür, HTML raporda da. Zamanı satırın sonunda olduğu
   için önceki kaydınki yazılır. Seviyesi kesilen yerden sonraysa, bağlamında bir istisna
