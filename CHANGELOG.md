@@ -116,6 +116,10 @@ grows with the number of records.
   `Bearer` and `Basic`, keys with a known prefix (`sk_live_`, `ghp_`, `AKIA`...), long random texts; in
   samples also IBANs and card numbers. A list of shapes misses the secret that looks like nothing:
   for a report that leaves your company use `--safe`.
+- `--safe` no longer stops with an error or shows a word of the log when an exception class is written with
+  JSON escapes (`HTTP\u0020`...). It also hides surnames that are ordinary words, next to the rest of the
+  name (`Sally Field`, `Mehmet Yavaş`, `Field, Sally`), no longer knows first names such as `metin`, and
+  leaves out the last word of a message that was cut, which may be the beginning of a secret.
 - Samples have what `--mask` hides as a placeholder too, and neither JSON nor the memory file has the
   regular expressions of `--mask` anymore, only their names (the file also a hash of the rule).
 - A list as context (`Log::info('Login', ['ali'])`) no longer gets into the pattern where the
@@ -125,12 +129,25 @@ grows with the number of records.
   name such as `@someone` no longer notifies anybody on GitHub.
 - A `<*>` written in a message is only text for `--memory`: nobody can make later errors count as
   known by logging one.
+- `--memory` no longer takes a new error for a known one. A very general pattern such as
+  `Import <*> <*> <*> <*>` made every message that fits it known, also a CRITICAL one after a day of INFO
+  records: it was not listed and `--fail-on first-seen` exited with 0. Now at least half of the words must
+  be the same, and an error is known only if it was seen as an error, a critical one only as a critical
+  one. Memory files stay valid. And a temporary file left by a run that was killed no longer keeps later
+  runs with the same process number, as in a container, from updating the memory.
 - Logs written to slow veylog down no longer do: very long closure names took 946 MB and more for a
-  log of 0.26 MB, thousands of parentheses in a token 3.3 s, comparing with a memory file of 50,000
-  groups 11 minutes. Now the first two take 0.2 s or less, the memory file about one.
+  log of 0.26 MB, thousands of parentheses in a token 3.3 s, a line of 64 KB with the name of a secret
+  again and again (`cvv:cvv:cvv:`) 2.2 s, comparing with a memory file of 50,000 groups 11 minutes. Now the
+  first three take 0.2 s or less, the memory file about one.
 
 ### Changed
 
+- Logs are read on several cores, eight at most: a log of 10 GB takes half the time on a machine with four, and
+  100 GB took 6.5 minutes instead of 13.4. The lines are split, parsed and masked side by side in pieces of 1 MB;
+  the patterns, the counts and the memory limit still follow the log record by record, so every report is the
+  same as with one core. On four cores it takes up to 31 MB more memory, and more processor time in all: 3 to 17%
+  from a pipe, 42 to 47% from a disk. `--watch` and logs of less than 256 KB are read on one core; `taskset` and
+  the limits of a container are respected.
 - HTTP errors with different status codes, and failures of different queue jobs, have rows of their own.
   `HTTP request returned status code 404` and `500` from the same place used to share one, and so did
   every job's `has been attempted too many times`. The status is written next to the class:
@@ -157,20 +174,25 @@ grows with the number of records.
   rare CRITICAL patterns in the report. Logs that fill no leaf and do not reach the memory limit give
   the same report as before.
 - A rare error in a flood of its own level gets its own row. It used to be counted in the mixed row,
-  because nothing told it from the flood. After reading, the messages of a mixed row that are
-  repeated more than the flood or are written in other words are taken out of it. In a flood of
-  200,000 errors, 200 of 200 rare errors seen twice now have a row; it was 1. A message seen once in
-  the flood's own words still cannot be told apart. Reports without a mixed row do not change.
+  because nothing told it from the flood. After reading, three kinds of messages are taken out of a mixed
+  row: those that share most of their words and differ in the others, all in one row (an error that writes a
+  name into its message); those that are repeated more than the flood; and those written in other words. None is
+  taken out where chance alone explains it. In a flood of 200,000 errors, 200 of 200 rare errors seen twice
+  now have a row; it was 1. A message seen once in the flood's own words still cannot be told apart. Reports
+  without a mixed row do not change.
 - Up to 50,000 different ERROR and CRITICAL messages seen more than once, and 10,000 seen once, get
   their own rows even when their level has filled its share of the pattern tree. What a level gets is
   decided while reading, when nobody knows what will come; the room that is left at the end now goes
-  to them. Of 10,000 different CRITICAL messages 1,003 had a row, now all of them do. Reports without a
-  mixed row do not change. Tens of thousands of messages with hundreds of words each stay together:
-  comparing them would take minutes.
+  to them. Of 10,000 different CRITICAL messages 1,003 had a row, now all of them do. When there are more,
+  they share the rows, the most frequent ones first, and the rows end gradually instead of all at once. Reports
+  without a mixed row do not change. Of tens of thousands of messages with hundreds of words each only some get
+  a row: comparing them all would take minutes.
 - A severe error that fits a loose pattern gets its own row. One CRITICAL in 150,000 INFO records of
   `Job <*> <*> <*>` made the row look like 150,001 CRITICAL records and was itself not to be seen. Only for
   patterns with more wildcards than words, and when the more severe records are at most one in twenty.
 - 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5.
+- Bringing two patterns together takes time in proportion to their words. For messages of 4,096 words it is
+  14 times faster, for ordinary ones about 10%; the reports are the same.
 - All changes together, an ordinary log takes about 5% more processor time than in the middle of December,
   mostly for the search for secrets (`docs/BENCHMARK-RAPORU.md`).
 - A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of
@@ -203,6 +225,16 @@ grows with the number of records.
   `Ctrl K` for the search and `↑` `↓` from group to group.
 - Sorting the page of a report with 20,000 groups takes about 0.01 seconds instead of 0.4: only the
   listed rows stay in the document.
+- `--compare` no longer lists every pattern as increased when only the traffic did. A night in the first half, or one
+  record left from weeks ago, made all of them "more frequent". The general increase is measured from the patterns below
+  WARNING and written in the report; an increased pattern rose at least twice beyond it. A log without such records
+  lists them all as before, because then it could be an outage. Records that come in bursts count as few events, and
+  the limit gets stricter with the number of patterns, so that at most 5% of the listed ones are chance on average. On
+  synthetic logs of 300 patterns with ten times more traffic by day 186 wrong rows became 0, with bursts of five 25
+  became 0.4; of the real fourfold increases 79% are found instead of 85%, with bursts 46% instead of 74%. JSON has
+  `overall_factor`, `overall_is_traffic`, `required_factor` and `false_discovery_rate` in `comparison`.
+- With `--level`, `--compare` splits the time of the whole log, not only that of the records shown. A quiet morning before
+  the first error counts, and a moment after the last error is not "outside the log" any more.
 
 ## [0.4.0] - 2026-12-25
 

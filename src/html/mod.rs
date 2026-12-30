@@ -29,9 +29,9 @@ use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi, ani_artis_basligi,
-    artis_yaz, bellek_aciklamasi, guven_metni, guvenli_aciklamasi, karisik_aciklamasi,
-    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, ondalik,
-    ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
+    artis_yaz, bellek_aciklamasi, genel_artis_cumlesi, guven_metni, guvenli_aciklamasi,
+    karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
+    karsilastirma_bolumleri, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -670,6 +670,9 @@ fn write_comparison(
         )?;
     }
     writeln!(cikti, "</dl>")?;
+    if let Some(overall) = genel_artis_cumlesi(comparison) {
+        writeln!(cikti, "<p>{}</p>", text(&*overall))?;
+    }
     for (title, changes) in karsilastirma_bolumleri(comparison) {
         let count = match changes.len() {
             0 => pick("yok", "none").to_owned(),

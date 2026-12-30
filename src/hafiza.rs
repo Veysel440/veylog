@@ -15,11 +15,22 @@
 //! bugün yüzlercesi geçtiyse `Kuyruk durdu: <*>` olur. Bu yüzden iki kalıp, belirteç sayıları
 //! aynıysa ve her konumda ya aynıysalar ya da birinin `<*>`ı ötekini de anlatıyorsa aynı
 //! sayılır (`kullanıcı=<*>`, `kullanıcı=ayşe`yi anlatır, `kuyruk=ayşe`yi anlatmaz). İstisnası
-//! olmayan gruplarda ayrıca en az bir ortak kelime aranır, yoksa `<*> <*>` her iki kelimelik
-//! mesajı bilinen sayardı. Joker, Drain'in koyduğu `<*>`dır: mesajda yazılı bir `<*>` düz
-//! metindir ve yalnızca kendisini anlatır, yoksa loga `Ödeme <*> <*>` yazabilen biri sonraki
-//! ödeme hatalarını bilinen saydırırdı. Parmak izinin fonksiyonu yalnızca bir tarafta
-//! biliniyorsa (JSON satırlarının yığın izinde çağrılar yazmaz) dosyanın aynı olması yeter.
+//! olmayan gruplarda ayrıca konumların en az yarısında aynı metin, birinde de bir kelime aranır:
+//! `Aktarım <*> <*> <*>` birçok farklı olayın kalıbı olabilir (`Cluster::is_loose`), her dört
+//! kelimelik aktarım hatasını bilinen saymamalıdır. Joker, Drain'in koyduğu `<*>`dır: mesajda
+//! yazılı bir `<*>` düz metindir ve yalnızca kendisini anlatır, yoksa loga `Ödeme <*> <*>`
+//! yazabilen biri sonraki ödeme hatalarını bilinen saydırırdı. Parmak izinin fonksiyonu yalnızca
+//! bir tarafta biliniyorsa (JSON satırlarının yığın izinde çağrılar yazmaz) dosyanın aynı olması
+//! yeter.
+//!
+//! **Seviye.** Bir hatayı ancak hata olarak da görülmüş bir grup bilinen yapar (`onem`): dün INFO
+//! olan `Aktarım bitti: <*>`, bugünkü CRITICAL `Aktarım bitti: hatayla`yı gizlemez. Bir grubun
+//! seviyesi yalnızca yükselir, o yüzden aynı grup bütün ömründe en çok üç kez ilk kez görülür.
+//!
+//! **İki güvence** (`katistir`, rastgele gruplarla sınanır). Bilinen sayılan her şey bir raporda
+//! görülmüştür: dosyada yalnızca bir rapordan gelmiş bir kalıp, yalnızca onunla gelmiş bir önemle
+//! durur. Ve hiçbir şey unutulmaz: raporun her satırı ve dosyadaki her grup, yazılan dosyada
+//! bilinir (`EN_COK_GRUP` aşılmadıkça).
 //!
 //! **Dosya.** Düz bir JSON'dur; grupları kimliklerine göre dizilidir, böylece depoya konursa
 //! farkları okunur. İçinde ham örnek mesaj ve kayıt sayısı yoktur. Sayı tutulmadığı için aynı
@@ -177,7 +188,8 @@ pub struct HafizaOzeti {
     pub dosya: String,
     /// Dosya yoktu: karşılaştırılacak bir şey yok, `ilk_kez` boştur.
     pub yeni_dosya: bool,
-    /// Hafızada olmayan satırlar: `KalipAnalizi::satirlar` içindeki sıraları, tablonun sırasıyla.
+    /// Hafızanın bilmediği satırlar: `KalipAnalizi::satirlar` içindeki sıraları, tablonun
+    /// sırasıyla.
     pub ilk_kez: Vec<usize>,
     /// Hafızadaki grupların bu raporda da görülenleri ve görülmeyenleri.
     pub gorulen: usize,
@@ -388,7 +400,10 @@ impl Hafiza {
                 continue;
             }
             let eslesen = dizin.bul(&satir);
-            if eslesen.is_empty() {
+            if !eslesen
+                .iter()
+                .any(|&grup| yeterince_onemli(&self.gruplar[grup], &satir))
+            {
                 ilk_kez.push(sira);
             }
             gorulen.extend(eslesen);
@@ -404,7 +419,7 @@ impl Hafiza {
             gorulen: gorulen.len(),
             gorulmeyen: self.gruplar.len() - gorulen.len(),
             kaydedilen: match yeni_dosya {
-                true => katistir(&[], analiz).len().min(EN_COK_GRUP),
+                true => katistir(&[], hatirlanan(analiz)).len().min(EN_COK_GRUP),
                 false => 0,
             },
         }
@@ -425,7 +440,8 @@ impl Hafiza {
             // En geniş kapsam: bir kez bütün seviyelerle doldurulduysa öyle kalır
             ayarlar.seviye = eski.seviye.min(ayarlar.seviye);
         }
-        let (gruplar, atilan) = sinirla(katistir(&self.gruplar, analiz), EN_COK_GRUP);
+        let gruplar = katistir(&self.gruplar, hatirlanan(analiz));
+        let (gruplar, atilan) = sinirla(gruplar, EN_COK_GRUP);
         let yeni = yaz(&ayarlar, &gruplar);
         // Değişmeyen dosyaya dokunulmaz
         if self.metin.as_deref() != Some(yeni.as_str()) {
@@ -453,19 +469,35 @@ fn sigmayan(analiz: &KalipAnalizi, satir: &Grup) -> bool {
     satir.kalip == DIGER && analiz.eksikler.is_some_and(|eksikler| eksikler.diger > 0)
 }
 
+/// Raporun hafızaya katılacak satırları.
+fn hatirlanan(analiz: &KalipAnalizi) -> impl Iterator<Item = Grup> {
+    satirlar(analiz).filter(|satir| !sigmayan(analiz, satir))
+}
+
+/// Bir seviyenin önemi: ERROR'ın altı, ERROR, CRITICAL ve üstü.
+fn onem(seviye: Seviye) -> u8 {
+    u8::from(seviye >= Seviye::Error) + u8::from(seviye >= Seviye::Critical)
+}
+
+/// `bilinen` grubu, aynı kalıptaki `satir`ı bilinen yapacak kadar önemli görüldü mü?
+fn yeterince_onemli(bilinen: &Grup, satir: &Grup) -> bool {
+    onem(bilinen.seviye) >= onem(satir.seviye)
+}
+
 /// Raporun satırlarını eski gruplara katar.
 ///
 /// Yeni bir kalıp hiçbir zaman uydurulmaz: hafızada yalnızca bir raporda görülmüş kalıplar
-/// durur. Satır hafızadaki bir grubun kapsamındaysa o grup güncellenir. Satırın kalıbı daha
-/// genelse kendi grubu olur; ilk görülme zamanını eşleştiği eski gruplardan alır ve onun
-/// kapsadıkları silinir.
-fn katistir(eski: &[Grup], analiz: &KalipAnalizi) -> Vec<Grup> {
+/// durur. Satır hafızadaki bir grubun kapsamındaysa ve grup onun kadar önemli görüldüyse o grup
+/// güncellenir. Yoksa satır kendi grubu olur; ilk görülme zamanını eşleştiği eski gruplardan alır
+/// ve onun kapsadıkları silinir. Satırdan önemli görülmüş eski bir grup ise kendi kalır: silinse
+/// önemi satırın daha genel kalıbına geçer ve hiç görülmemiş hataları bilinen yapardı.
+fn katistir(eski: &[Grup], satirlar: impl Iterator<Item = Grup>) -> Vec<Grup> {
     let mut dizin = Dizin::new(eski);
     let mut gruplar: Vec<Grup> = eski.to_vec();
     let mut guncellenen = HashSet::new();
     let mut kapsanan = HashSet::new();
     let mut eklenen: HashMap<(Option<Istisna>, String, Vec<usize>), Grup> = HashMap::new();
-    for mut satir in satirlar(analiz).filter(|satir| !sigmayan(analiz, satir)) {
+    for mut satir in satirlar {
         // Birebir aynı grup varsa ötekilere bakılmaz
         let ayni = dizin.ayni(&satir);
         let eslesen = match ayni {
@@ -474,16 +506,25 @@ fn katistir(eski: &[Grup], analiz: &KalipAnalizi) -> Vec<Grup> {
         };
         let hedef = ayni.or_else(|| {
             let mut adaylar = eslesen.iter().copied();
-            adaylar.find(|&sira| kapsar(&eski[sira], &satir))
+            adaylar
+                .find(|&sira| yeterince_onemli(&eski[sira], &satir) && kapsar(&eski[sira], &satir))
         });
         if let Some(hedef) = hedef {
             gruplar[hedef].kat(&satir);
             guncellenen.insert(hedef);
             continue;
         }
-        for &sira in &eslesen {
-            satir.kat(&eski[sira]);
-            if kapsar(&satir, &eski[sira]) {
+        for sira in eslesen {
+            let grup = &eski[sira];
+            if !yeterince_onemli(&satir, grup) {
+                continue;
+            }
+            let kapsar = kapsar(&satir, grup);
+            // Daha önemsiz görülmüş bir grup satırın hatasını ilk kez görmedi
+            if kapsar || yeterince_onemli(grup, &satir) {
+                satir.kat(grup);
+            }
+            if kapsar {
                 kapsanan.insert(sira);
             }
         }
@@ -871,19 +912,33 @@ fn belirteci_kapsar(genis: &Belirtec<'_>, dar: &Belirtec<'_>) -> bool {
     }
 }
 
+/// Aynı konumun iki hali olan iki belirtecin (`ayni_konum`) ortak metni bir şey söylüyor mu?
+/// `kullanıcı=<*>` ile `kullanıcı=ayşe`ninki `kullanıcı=`dir; iki `<*>`ınki yoktur.
+fn ortak_metni_var(a: &Belirtec<'_>, b: &Belirtec<'_>) -> bool {
+    // İkisinde de yazan, kısa olanıdır
+    let kisa = |a: &'_ str, b: &'_ str| has_word(if a.len() < b.len() { a } else { b });
+    match (a.joker_yanlari(), b.joker_yanlari()) {
+        (None, None) => true,
+        (Some((bas, son)), None) | (None, Some((bas, son))) => has_word(bas) || has_word(son),
+        (Some(a), Some(b)) => kisa(a.0, b.0) || kisa(a.1, b.1),
+    }
+}
+
 /// Aynı uzunluktaki iki kalıp aynı mesajları anlatıyor olabilir mi? Her konumda aynı şeyi
-/// anlatabilirler (`ayni_konum`). `istisna`: kimliği istisna da belirliyorsa ortak kelime
-/// aranmaz.
+/// anlatabilirler (`ayni_konum`), konumların en az yarısında ortak bir metinleri vardır ve en az
+/// birinde aynı kelimeyi yazarlar. `istisna`: kimliği istisna da belirliyorsa yalnızca konumlara
+/// bakılır.
 fn ayni_kalip(a: &[Belirtec<'_>], b: &[Belirtec<'_>], istisna: bool) -> bool {
-    let mut ortak_kelime = false;
+    let (mut ortak_kelime, mut ortak) = (false, 0);
     for (a, b) in a.iter().zip(b) {
         if a == b {
             ortak_kelime |= has_word(a.metin);
         } else if !ayni_konum(a, b) {
             return false;
         }
+        ortak += usize::from(ortak_metni_var(a, b));
     }
-    ortak_kelime || istisna || a == b
+    istisna || a == b || (ortak_kelime && 2 * ortak >= a.len())
 }
 
 /// `genis`, aynı istisnanın `dar` kalıbının anlattığı her mesajı anlatıyor mu? Belirteç sayıları
@@ -1101,14 +1156,23 @@ fn dosyayi_yaz(yol: &Path, icerik: &[u8]) -> io::Result<()> {
         Err(hata) => return Err(hata),
     };
     let ad = hedef.file_name().unwrap_or_default().to_string_lossy();
-    let gecici = hedef.with_file_name(format!(".{ad}.{}.tmp", process::id()));
     let mut secenekler = OpenOptions::new();
     secenekler.write(true).create_new(true);
     // Kalıplar kişisel bilgi içerebilir: yeni dosyayı yalnızca sahibi okur. Var olan dosyanın
     // izinleri korunur.
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut secenekler, 0o600);
-    let mut dosya = secenekler.open(&gecici)?;
+    // Yarıda kesilen bir çalıştırmanın geçici dosyası kalmış, numarası da bizimkiyle aynı olabilir:
+    // kapsayıcılarda her çalıştırmanın numarası aynıdır. Ona dokunulmaz, başka bir ad denenir
+    let mut deneme = 0;
+    let (gecici, mut dosya) = loop {
+        let gecici = hedef.with_file_name(format!(".{ad}.{}-{deneme}.tmp", process::id()));
+        match secenekler.open(&gecici) {
+            Ok(dosya) => break (gecici, dosya),
+            Err(hata) if hata.kind() == io::ErrorKind::AlreadyExists && deneme < 99 => deneme += 1,
+            Err(hata) => return Err(hata),
+        }
+    };
     let sonuc = dosya
         .write_all(icerik)
         .and_then(|()| match fs::metadata(&hedef) {
@@ -1161,7 +1225,10 @@ mod testler {
         for log in loglar {
             let ozet = ozet(log);
             let eski = hafiza(metin.as_deref());
-            let (gruplar, _) = sinirla(katistir(&eski.gruplar, &ozet.analiz), EN_COK_GRUP);
+            let (gruplar, _) = sinirla(
+                katistir(&eski.gruplar, hatirlanan(&ozet.analiz)),
+                EN_COK_GRUP,
+            );
             metin = Some(yaz(&Ayarlar::rapordan(&ozet.ayarlar), &gruplar));
         }
         metin.unwrap()
@@ -1216,12 +1283,12 @@ mod testler {
         // Sınır 0: bütün kayıtlar sığmaz
         let ozet = ozet_al(&mesaj, Some(0));
         assert_eq!(ozet.analiz.satirlar[0].kalip, DIGER);
-        assert!(katistir(&[], &ozet.analiz).is_empty());
+        assert!(katistir(&[], hatirlanan(&ozet.analiz)).is_empty());
         let sonuc = hafiza(Some(&doldur(&[&mesaj]))).karsilastir(&ozet.analiz);
         assert_eq!((sonuc.ilk_kez, sonuc.gorulen), (vec![0], 0));
         // Logda böyle yazılmış bir mesaj olağan bir mesajdır
         let ozet = ozet_al(&diger, None);
-        assert_eq!(katistir(&[], &ozet.analiz).len(), 1);
+        assert_eq!(katistir(&[], hatirlanan(&ozet.analiz)).len(), 1);
         assert!(ilk_kez(&[&diger], &diger).is_empty());
     }
 
@@ -1411,6 +1478,143 @@ mod testler {
         assert!(!ayni_kalip(&["'<*>'", "<*>"], &["'<*>'", "dolu"], false));
     }
 
+    #[test]
+    fn konumlarin_yarisi_ortak_olmayan_kaliplar_ayri_hatalardir() {
+        let ayni = |a: &str, b: &str| {
+            let (a, b): (Vec<_>, Vec<_>) = (a.split(' ').collect(), b.split(' ').collect());
+            ayni_kalip(&a, &b, false)
+        };
+        assert!(ayni("Disk <*> dolu", "Disk sda dolu"));
+        assert!(ayni("Kuyruk <*> durdu <*>", "Kuyruk emails durdu yine"));
+        assert!(!ayni("Aktarım <*> <*>", "Aktarım disk dolu"));
+        assert!(!ayni("Kuyruk <*> durdu <*>", "Kuyruk emails <*> yine"));
+        // Adıyla yazılan bir değer konumunu belli eder
+        assert!(ayni("Giriş ad=<*> rol=<*>", "Giriş ad=ayşe rol=<*>,"));
+        assert!(!ayni("Giriş ad=<*> <*>", "Giriş <*> <*>"));
+        assert!(!ayni("Giriş ad=<*> rol", "Giriş <*>= <*>"));
+        // Aynı kalıp ne kadar genel olursa olsun kendisidir
+        assert!(ayni("Aktarım <*> <*>", "Aktarım <*> <*>"));
+    }
+
+    /// Kelimeleri hep başka olan `adet` mesaj: hepsinin tek ortak kelimesi vardır.
+    fn genel_sel(seviye: &str, adet: usize, tohum: usize) -> String {
+        let kelime = |no: usize| -> String {
+            let harf = |sira: u32| char::from(b'a' + (no / 26_usize.pow(sira) % 26) as u8);
+            (0..6).map(harf).collect()
+        };
+        let mesaj = |no: usize| {
+            let kelimeler = [1, 2, 3, 4].map(|yer| kelime((no * 7 + yer) * 1_000_003 + tohum));
+            satir(0, seviye, &format!("Aktarım {}", kelimeler.join(" ")))
+        };
+        (0..adet).map(mesaj).collect()
+    }
+
+    #[test]
+    fn genel_kalip_uydugu_yeni_hatayi_bilinen_yapmaz() {
+        let genel = "Aktarım <*> <*> <*> <*>";
+        for seviye in ["INFO", "ERROR", "CRITICAL"] {
+            let sel = genel_sel(seviye, 101, 5);
+            assert_eq!(ozet(&sel).analiz.satirlar[0].kalip, genel);
+            let yeni = satir(5, seviye, "Aktarım durdu çünkü disk doldu");
+            let mesaj = "Aktarım durdu çünkü disk doldu";
+            assert_eq!(ilk_kez(&[&sel], &yeni), [mesaj], "{seviye}");
+            // Bildirilen hata artık bilinir; selin kendisi, kelimeleri değişse de
+            assert!(ilk_kez(&[&sel, &yeni], &yeni).is_empty());
+            assert!(ilk_kez(&[&sel, &yeni], &genel_sel(seviye, 101, 999)).is_empty());
+            // Genel kalıp sonradan gelirse de bilinen hatayı içine almaz
+            let metin = doldur(&[&yeni, &sel]);
+            assert!(metin.contains(mesaj) && metin.contains(genel), "{metin}");
+        }
+    }
+
+    #[test]
+    fn hata_ancak_hata_olarak_gorulduyse_bilinir() {
+        let biten =
+            |seviye: &str, sonuc: &str| satir(0, seviye, &format!("Aktarım bitti, sonuç: {sonuc}"));
+        let olagan = ["tamam", "bos", "eksik"].map(|sonuc| biten("INFO", sonuc));
+        let olagan = olagan.concat() + &biten("WARNING", "yavas");
+        assert_eq!(
+            ozet(&olagan).analiz.satirlar[0].kalip,
+            "Aktarım bitti, sonuç: <*>"
+        );
+        assert!(ilk_kez(&[&olagan], &biten("WARNING", "baska")).is_empty());
+        let hata = biten("ERROR", "hatayla");
+        let kritik = biten("CRITICAL", "kayipla");
+        let yeni = ["Aktarım bitti, sonuç: hatayla"];
+        assert_eq!(ilk_kez(&[&olagan], &hata), yeni);
+        // Bir kez bildirilir ve genel kalıbın önemini yükseltmez
+        assert!(ilk_kez(&[&olagan, &hata], &hata).is_empty());
+        assert_eq!(
+            ilk_kez(&[&olagan, &hata], &kritik),
+            ["Aktarım bitti, sonuç: kayipla"]
+        );
+        assert_eq!(ilk_kez(&[&olagan, &kritik], &hata), yeni);
+        // Sırası değişince de: olağan kalıp bilinen hatayı içine alıp önemini devralmaz
+        assert_eq!(ilk_kez(&[&kritik, &olagan], &hata), yeni);
+        assert!(ilk_kez(&[&kritik, &olagan], &kritik).is_empty());
+        // Önemli görülen, önemsizken de bilinir; aynı kalıp önemi yükseldikçe yeniden bildirilir
+        assert!(ilk_kez(&[&hata], &biten("INFO", "hatayla")).is_empty());
+        assert_eq!(ilk_kez(&[&hata], &biten("CRITICAL", "hatayla")), yeni);
+        assert!(ilk_kez(&[&hata, &biten("CRITICAL", "hatayla")], &hata).is_empty());
+    }
+
+    /// Modülün başındaki iki güvence: hiçbir grup unutulmaz, hiçbir önem uydurulmaz.
+    #[test]
+    fn katistirma_ne_unutur_ne_uydurur() {
+        let seviyeler = [
+            Seviye::Info,
+            Seviye::Warning,
+            Seviye::Error,
+            Seviye::Critical,
+            Seviye::Emergency,
+        ];
+        let mut rastgele = Rastgele(0x2545_f491_4f6c_dd1d);
+        let (mut silinen, mut ayri_kalan) = (0, 0);
+        for tur in 0..600 {
+            let mut hafiza: Vec<Grup> = Vec::new();
+            let mut gorulen: Vec<Grup> = Vec::new();
+            for _ in 0..4 {
+                let adet = rastgele.sec(&[1, 4, 16]);
+                let rapor: Vec<Grup> = (0..adet)
+                    .map(|_| Grup {
+                        seviye: rastgele.sec(&seviyeler),
+                        ..rastgele.grup(&[1, 2, 2, 4], tur % 3 == 0)
+                    })
+                    .collect();
+                let yeni = katistir(&hafiza, rapor.iter().cloned());
+                let mut dizin = Dizin::new(&yeni);
+                for grup in rapor.iter().chain(&hafiza) {
+                    let mut eslesen = dizin.bul(grup).into_iter();
+                    let bilinir = eslesen.any(|sira| yeterince_onemli(&yeni[sira], grup));
+                    assert!(bilinir, "{grup:?} unutuldu: {yeni:?}");
+                }
+                gorulen.extend(rapor);
+                for grup in &yeni {
+                    let raporda = |bu: &&Grup| bu.anahtar() == grup.anahtar();
+                    let onemler = gorulen.iter().filter(raporda).map(|bu| onem(bu.seviye));
+                    assert!(onemler.max() >= Some(onem(grup.seviye)), "{grup:?}");
+                }
+                let kalan = |grup: &&Grup| yeni.iter().any(|bu| bu.anahtar() == grup.anahtar());
+                silinen += hafiza.iter().filter(|grup| !kalan(grup)).count();
+                ayri_kalan += (hafiza.iter().filter(kalan))
+                    .filter(|eski| {
+                        let mut yeniler = yeni.iter();
+                        yeniler.any(|bu| kapsar_ama_onemsiz(bu, eski))
+                    })
+                    .count();
+                hafiza = yeni;
+            }
+        }
+        // Sınama boş değildir
+        assert!(silinen > 100 && ayri_kalan > 500, "{silinen} {ayri_kalan}");
+    }
+
+    fn kapsar_ama_onemsiz(genis: &Grup, dar: &Grup) -> bool {
+        let ayri = genis.kalip != dar.kalip && !yeterince_onemli(genis, dar);
+        let uzunluk = |grup: &Grup| grup.belirtecler().count();
+        ayri && uzunluk(genis) == uzunluk(dar) && super::kapsar(genis, dar)
+    }
+
     /// Loga `<*>` yazmak joker üretmez: yazılan kalıp yalnızca kendisini tanır.
     #[test]
     fn mesajda_yazili_joker_baska_hatalari_bilinen_yapmaz() {
@@ -1487,7 +1691,7 @@ mod testler {
         assert_eq!(bilinmeyen(&eski, &cok), 0);
         let eski = hafiza(Some(&eski));
         assert_eq!(
-            katistir(&eski.gruplar, &ozet(&cok).analiz),
+            katistir(&eski.gruplar, hatirlanan(&ozet(&cok).analiz)),
             hafiza(Some(&metin)).gruplar
         );
         // Jokerin yeri bir `<*>`ı göstermiyorsa dosya bozuktur
@@ -1512,8 +1716,8 @@ mod testler {
         (0..gruplar.len()).filter(eslesir).collect()
     }
 
-    /// Jokerler ayrılmadan önceki kural: metindeki ilk `<*>` jokerdir.
-    fn eski_kural(a: &str, b: &str, istisna: bool) -> bool {
+    /// Kuralın metinlerle yazılmış hali: metindeki ilk `<*>` jokerdir.
+    fn metinle_kural(a: &str, b: &str, istisna: bool) -> bool {
         let yanlar = |belirtec: &str| {
             let (bas, son) = belirtec.split_once(WILDCARD)?;
             Some((bas.to_owned(), son.to_owned()))
@@ -1524,8 +1728,17 @@ mod testler {
                 kalan.is_some_and(|kalan| kalan.ends_with(&son))
             })
         };
-        let mut ortak_kelime = false;
+        let harf = |metin: &str| metin.contains(char::is_alphabetic);
+        let (mut ortak_kelime, mut ortak, mut uzunluk) = (false, 0, 0);
         for (a, b) in a.split_whitespace().zip(b.split_whitespace()) {
+            uzunluk += 1;
+            ortak += i32::from(match (yanlar(a), yanlar(b)) {
+                (None, None) => true,
+                (Some((bas, son)), None) | (None, Some((bas, son))) => harf(&bas) || harf(&son),
+                (Some((a_bas, a_son)), Some((b_bas, b_son))) => {
+                    harf(&a_bas) && harf(&b_bas) || harf(&a_son) && harf(&b_son)
+                }
+            });
             let uyar = match (yanlar(a), yanlar(b)) {
                 (Some((a_bas, a_son)), Some((b_bas, b_son))) => {
                     (a_bas.starts_with(&b_bas) || b_bas.starts_with(&a_bas))
@@ -1539,7 +1752,7 @@ mod testler {
                 return false;
             }
         }
-        ortak_kelime || istisna || a == b
+        istisna || a == b || (ortak_kelime && 2 * ortak >= uzunluk)
     }
 
     /// Tekrarlanabilir sayılar (xorshift).
@@ -1601,7 +1814,7 @@ mod testler {
                 bulunan += beklenen.len();
                 let birebir = |grup: &Grup| grup.anahtar() == aranan.anahtar();
                 assert_eq!(dizin.ayni(&aranan), gruplar.iter().position(birebir));
-                // Her `<*>` jokerse kural da eskisidir
+                // Her `<*>` jokerse kural metinle de yazılabilir
                 for grup in gruplar.iter().filter(|_| !yazili).take(100) {
                     let (a, b) = (grup.belirtecler(), aranan.belirtecler());
                     let (a, b): (Vec<_>, Vec<_>) = (a.collect(), b.collect());
@@ -1609,7 +1822,7 @@ mod testler {
                         for istisna in [false, true] {
                             assert_eq!(
                                 super::ayni_kalip(&a, &b, istisna),
-                                eski_kural(&grup.kalip, &aranan.kalip, istisna),
+                                metinle_kural(&grup.kalip, &aranan.kalip, istisna),
                                 "{} / {}",
                                 grup.kalip,
                                 aranan.kalip
@@ -1648,8 +1861,8 @@ mod testler {
     #[test]
     fn butce_bitince_yalnizca_birebir_ayni_grup_bilinir() {
         let kalip = |no: usize| match no % 2 {
-            0 => grup(&format!("Sepet <*> k{no}")),
-            _ => grup(&format!("Sepet k{no} <*>")),
+            0 => grup(&format!("Sepet dolu <*> k{no}")),
+            _ => grup(&format!("Sepet dolu k{no} <*>")),
         };
         let gruplar: Vec<Grup> = (0..400).map(kalip).collect();
         // Her satır yüzlerce gruba uyar; yarısı hafızada birebir de var
@@ -1808,6 +2021,19 @@ mod testler {
         assert!(fs::read_to_string(&yol).unwrap().contains("Başka bir hata"));
         // Geçici dosya geride kalmaz
         assert_eq!(fs::read_dir(&klasor).unwrap().count(), 1);
+        // Aynı numaralı, yarıda kesilmiş bir çalıştırmanınki kaldıysa hafıza yine yazılır
+        let kalan = klasor.join(format!(".h.json.{}-0.tmp", process::id()));
+        fs::write(&kalan, "yarım").unwrap();
+        let hafiza = Hafiza::ac(&secenek(false)).unwrap();
+        let ucuncu = ayarla(&satir(0, "ERROR", "Üçüncü bir hata"), &ozet.ayarlar);
+        hafiza.guncelle(&ucuncu.analiz, &ucuncu.ayarlar).unwrap();
+        assert!(
+            fs::read_to_string(&yol)
+                .unwrap()
+                .contains("Üçüncü bir hata")
+        );
+        assert_eq!(fs::read_to_string(&kalan).unwrap(), "yarım");
+        assert_eq!(fs::read_dir(&klasor).unwrap().count(), 2);
         assert!(matches!(
             Hafiza::ac(&HafizaSecenegi {
                 dosya: klasor.clone(),

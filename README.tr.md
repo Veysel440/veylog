@@ -144,8 +144,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   dosyalar birlikte verilebilir.
 - **Birden çok dosya, tek rapor.** `veylog "laravel-*.log"` günlük logları kayıtlarının sırasıyla
   okur.
-- **Büyük loglar.** 100 GB'lık yapay bir log işlemciye göre 12–18 dakikada, 80 MB bellekle özetlenir
-  ([performans](#performans)).
+- **Büyük loglar.** 100 GB'lık yapay bir log dört çekirdekte, işlemciye göre 6,5–9,5 dakikada, 110 MB
+  bellekle özetlenir ([performans](#performans)).
 - **Dört çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub issue'ları ve
   PR'lar için Markdown, arama, filtreler ve zaman çizelgesiyle tek dosyalık [HTML rapor](#html-rapor).
 - **Etkileşimli arayüz.** `--arayuz` (`--tui`) raporu klavyeyle gezdirir: arama, sırayı değiştirme,
@@ -587,6 +587,11 @@ sonra yarısında en az 2 kaydı olmalı ve artış tesadüf olmamalı (p < 0,01
 "Ödeme sağlayıcısı yanıt vermedi" kalıbı da 1 kayıttan 2'ye çıkar ve sıklığı 6 kat artar;
 ama toplam 3 kaydın tesadüfen böyle dağılma ihtimali %15'tir, listeye girmez.
 
+O andan sonra yalnızca trafik arttıysa her kalıp daha sık görülür. veylog bunu WARNING'in altındaki
+kalıplardan ölçer, raporda söyler ve yalnızca trafiğin de en az iki katı artanları listeler. Kümeler
+halinde gelen kayıtlar az sayıda olay sayılır, yüzlerce kalıpta eşik sıkılaşır
+([nasıl ve neyle sınandı](docs/karsilastirma-ve-ani-artis.md#trafik-de-artmış-olabilir)).
+
 ### Ani artışlar
 
 Karşılaştırma için bakılacak anı bilmek gerekir. `--ani-artis` ise logu dilimlere böler ve her
@@ -698,6 +703,10 @@ sınıfları ve yerleri, seviyeler ve zamanlar; örnek mesaj yoktur. Bir kalıpt
 değişken olarak tanımadığı bir değer kalabilir; dosyaya rapor gibi davranın. Çıkış kodu 3 olduğunda da
 dosya güncellenir, yani bir hata bir kez bildirilir; `--hafiza-salt-okunur` ile, bu seçenek olmadan
 yapılan bir çalıştırma onu kabul edene kadar bildirilir.
+
+Bir hata ancak daha önce de hataysa bilinir: INFO bilinen bir mesaj ERROR olarak, ERROR bilinen bir mesaj
+CRITICAL olarak gelirse listelenir. Çok genel bir kalıp da (`Aktarım <*> <*> <*>`) ona uyan her mesajı
+bilinen yapmaz.
 
 ### Paylaşılacak rapor
 
@@ -824,20 +833,21 @@ Her adımın ayrıntısı, gerekçesi ve gerçek loglarda nasıl sınandığı
 
 ## Performans
 
-GitHub Actions makinelerinde (4 çekirdek, 16 GB, Ubuntu 24.04), yapay loglarla ve 28 Aralık 2026'nın
-`--release` derlemeleriyle ölçüldü; `main`'de bunlardan sonra yalnızca son düzeltmeler var. veylog tek
-çekirdekte okur. Süre, ayrıca yazmıyorsa 3–9 koşunun ortancasıdır; bellek en yüksek yerleşik bellektir.
+GitHub Actions makinelerinde (4 çekirdek, 16 GB, Ubuntu 24.04), yapay loglarla ve 29 Aralık 2026'nın
+`--release` derlemeleriyle ölçüldü. veylog en çok sekiz çekirdekte okur; rapor çekirdek sayısına bağlı değildir.
+Süre, ayrıca yazmıyorsa 3–9 koşunun ortancasıdır; bellek en yüksek yerleşik bellektir.
 
 | Log | Boyut | Kayıt | Süre | Bellek |
 |---|---:|---:|---:|---:|
-| Olağan, diskten | 500 MB | 4,4 milyon | 3,6 sn | 13 MB |
-| Farklı mesajlar seli, diskten | 500 MB | 4,4 milyon | 4,5 sn | 228 MB |
-| Olağan, borudan | 10 GB | 87 milyon | 111 sn | 79 MB |
-| Farklı mesajlar seli, borudan | 10 GB | 88 milyon | 122 sn | 463 MB |
-| Olağan, borudan (2 koşu, 29 Aralık) | 100 GB | 870 milyon | 1.096 sn | 80 MB |
+| Olağan, diskten | 500 MB | 4,4 milyon | 1,0 sn | 38 MB |
+| Farklı mesajlar seli, diskten | 500 MB | 4,4 milyon | 1,5 sn | 247 MB |
+| Olağan, borudan | 10 GB | 87 milyon | 48 sn | 105 MB |
+| Farklı mesajlar seli, borudan | 10 GB | 88 milyon | 46 sn | 496 MB |
+| Olağan, borudan (2 koşu) | 100 GB | 870 milyon | 390 sn | 110 MB |
 
 Olağan logda istisnaları ve sayılarıyla yaklaşık 120 kalıp vardır; selde kayıtların onda biri daha önce hiç
 görülmemiş kelimeler taşır. Satırlar farklı işlemcilerde ölçüldü: sürelerini birbiriyle karşılaştırmayın.
+Eskisi gibi tek çekirdekte okunsaydı aynı makinede 100 GB 805 saniye sürerdi.
 
 - **Bellek dosyanın boyuyla değil, farklı mesajların sayısıyla büyür.** Onlardan saklanan 512 MB'la
   sınırlıdır; sınırdan sonra da kayıt, seviye ve zaman sayıları kesin kalır, rapor sınıra ulaşıldığını
@@ -951,6 +961,7 @@ src/
 │   ├── lz4.rs       .lz4: çerçeve biçimi; XXH32 ile
 │   ├── tar.rs       bir tar'ın içindeki loglar, açık tek bir akıştan sırayla
 │   └── testler.rs   gerçek araçların yazdığı dosyalar, kesilmiş ve bozulmuş halleri (testler/ornekler.rs)
+├── paralel.rs       logu birden çok çekirdekle okur; sonuç tek çekirdekle okunmuş gibidir
 ├── okuyucu.rs       girdiyi satır satır okur; bir kaydı yeniden okumak için seyrek dizin
 ├── izle.rs          --izle: eklenen baytları satırlara ayırır, döndürmeyi algılar, raporu yeniden çizer
 ├── tui/             --arayuz: etkileşimli arayüz

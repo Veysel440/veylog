@@ -18,8 +18,8 @@ use crate::karsilastirma::Karsilastirma;
 use crate::lang::{self, Lang};
 use crate::rapor::{
     Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
-    bellek_aciklamasi, degerler_metni, dilim_araligi, gorunur, guvenli_aciklamasi,
-    karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
+    bellek_aciklamasi, degerler_metni, dilim_araligi, genel_artis_cumlesi, gorunur,
+    guvenli_aciklamasi, karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
     karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu,
     zaman_goster,
 };
@@ -237,6 +237,10 @@ fn karsilastirma_yaz(
                 "- **{ad}:** {bas} → {bit} · {sure} · {kayit}, {saatlik} per hour"
             )?,
         }
+    }
+    if let Some(genel) = genel_artis_cumlesi(karsilastirma) {
+        writeln!(cikti)?;
+        writeln!(cikti, "{genel}")?;
     }
 
     for (baslik, degisimler) in karsilastirma_bolumleri(karsilastirma) {

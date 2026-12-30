@@ -3,6 +3,8 @@
 Durum: **uygulandı** (`src/drain/outliers.rs`, `Depo::ayrilanlar`). Ölçümler main'in `d3988c9` sürümü ile,
 aksi yazılmadıkça geçici bir kopyadaki prototip arasında, 28 Aralık 2026'da yerel bilgisayarda (Windows 11)
 yapıldı. Loglar yapaydır. Uygulamanın tasarımdan farkları ve kendi ölçümleri: [Uygulanan](#uygulanan).
+30 Aralık'ta ölçütler yeniden kuruldu: [Ölçütlerin yenilenmesi](#ölçütlerin-yenilenmesi). Oraya kadarki bölümler ilk
+ölçütleri anlatır.
 
 ## Özet
 
@@ -137,6 +139,96 @@ Tasarımdan farkları:
 bilinmiyor. Hiç ayırma yapılmayan uzun satır senaryosunda fark ilk koşuda −%1,6, ikincisinde +%3,3: birkaç
 yüzdelik farklar ölçüm gürültüsüdür.
 
+## Ölçütlerin yenilenmesi
+
+30 Aralık 2026. İlk ölçütlerin iki eksiği vardı:
+
+- **Uçurum.** Mesajların %5'inden bir fazlasını seçen ölçüt hiçbirini ayırmıyordu: 100 mesajlık bir kümede tekrar eden
+  5 hatanın 5'i, 6 hatanın 0'ı kendi satırını alıyordu.
+- **Aileler.** Mesajına bir ad yazan hatanın (`stok servisi <ad> için yanıt vermedi`) kayıtları hiç ayrılmıyordu: her mesaj
+  bir kez görülür, kelimeleri de kendi aralarında yaygındır, yani "yabancı" sayılmaz.
+
+### Yöntem
+
+Sel, her kelimenin kendi konumunda kaç mesajda geçtiğiyle tarif edilir. Payı p olan kelimenin şaşırtıcılığı −ln p'dir;
+kelimeler birbirinden bağımsız dağılsaydı bir kelime kümesi n·e^(−toplam şaşırtıcılık) mesajda birlikte görülürdü. Ölçülen bundan
+yeterince çoksa kelimeleri bir araya getiren rastlantı değildir. Sıra: aileler (tek satır), tekrar edenler, yabancılar.
+Süre O(n·w), bellek mesaj başına birkaç bayt ve en çok 4 milyon sayaçlık tablolardır.
+
+Satır sayısı yalnızca seçilenlerin payına bakar: %5'e kadar hepsi (en çok 1.000), %10'da 50, arada orantılı.
+
+### Neye ne kadar güvenilir?
+
+n mesaj, w kelime. "Rastlantı" için model: her konumun kelimeleri birbirinden bağımsız karıştırılır, hangi kelimenin kaç
+mesajda geçtiği aynı kalır.
+
+| Özellik | Dayanağı |
+|---|---|
+| Rastlantı bütün selde ortalama en çok 28 aile açar | **İspat**, model altında, her n için (aşağıda) |
+| Nadir kelime sayısının dağılımı | **İspat**, model altında: bağımsız ve farklı olasılıklı olayların sayısı (Poisson-binom), tam hesaplanır |
+| Yabancılarda yanlışların payı en çok %5 | **Yaklaşık.** Eşik Benjamini–Hochberg kuralıdır; güvencesi mesajların bağımsızlığını ister, burada tam sağlanmaz |
+| Tekrar edenlerin rastlantı sınaması | **Yaklaşık.** Paylar farklı mesajlardan sayılır; denemelerde en çok 50 gereksiz satır |
+| Bir ölçütün seçtikleri bir artınca satırları en çok bir eksilir; %5'e kadar hepsi gösterilir | **İspat**; ayrıca 51 ile 1.000.000 mesaj arasında dokuz küme boyunda, 70.000'e kadar her seçim sayısıyla sınandı |
+| Sonuç mesajların sırasına bağlı değildir | **Test**: karıştırılmış girdiler |
+| Benzersiz kelimeli bir selde bir kez görülen hata ayrılamaz | **İspat**: hatanın kelimeleri selin bir mesajınınkilerle yer değiştirirse log, sırası dışında aynı kalır; kelimelerin anlamına ve mesajın yerine bakmayan hiçbir kural ikisini ayıramaz |
+
+**Ailelerin ispatı.** Bir mesaj S kümesini taşısın; cᵢ, i. kelimenin geçtiği mesaj sayısı, q = ∏(cᵢ/n). Başka belirli k mesajın
+hepsinin S'yi taşıma olasılığı ∏ᵢ∏ⱼ₌₁ᵏ (cᵢ−j)/(n−j) ≤ qᵏ'dir, çünkü cᵢ ≤ n iken (cᵢ−j)/(n−j) ≤ cᵢ/n. En az k başka mesajın
+taşıma olasılığı bu yüzden en çok C(n−1,k)·qᵏ ≤ (nq)ᵏ/k! ≤ (e·nq/k)ᵏ/e'dir. Program S'yi ancak (e·nq/k)ᵏ ≤ 50/n ise açar; bu
+koşulu sağlayan k'ler belli bir k₀'dan sonrakilerin hepsidir, o hâlde bir mesajın bir kümesi rastlantıyla en çok 50/(e·n) olasılıkla
+açılır. Mesaj başına en çok üç küme denenir ve açılan bir aileyi en az iki mesaj bulur: beklenen aile sayısı
+≤ 3n·50/(e·n)/2 = 75/e < 28. Sayaç tablosundaki çakışmalar kelimeyi olduğundan sık gösterir, yani yalnızca daha az aile açtırır. ∎
+
+### Ölçümler
+
+Bütün program, yerel; 60.000 kayıtlık, 6 kelimelik seller, nadir hatayla aynı seviyede. Kendi satırını bulan hatalar:
+
+| Sel | Nadir hata | WARNING: önce → sonra | ERROR: önce → sonra |
+|---|---|---:|---:|
+| Bütün kelimeleri benzersiz | 20 aile | 0 → **20** | 0 → **20** |
+| | 200 tekrar eden | 200 → 200 | 200 → 200 |
+| | 4.000 tekrar eden | 0 → **728** | 4.000 → 4.000 |
+| | 200 ya da 4.000 bir kez görülen | 0 → 0 | 0 → 0 |
+| Kelimelerinin yarısı sabit | 20 aile | 0 → **20** | 0 → **20** |
+| | 4.000 tekrar eden | 0 → **1.645** | 4.000 → 4.000 |
+| | 200 bir kez görülen | 200 → 200 | 200 → 200 |
+| | 4.000 bir kez görülen | 0 → **710** | 0 → **710** |
+| Kendi mesajlarını tekrarlayan | 20 aile | 0 → **20** | 0 → **20** |
+| | 200 tekrar eden | 0 → 0 | 200 → 200 |
+| Az kelimeyi karıştıran; doğal dildeki gibi dağılan | hepsi | değişmedi | değişmedi |
+
+ERROR'da tekrar edenler, seçime değil kalan yerin dağıtılmasına ([kurallar](../nasil-calisir.md#selden-ayırma)) borçludur.
+
+Seçimin kendisi (taşma kümesi doğrudan verilir; 198 durum, ölçüt ayarlanırken kullanılmayan beş ayar): bulunan
+hataların payı %18–24'ten %67–70'e çıktı. Aynı 198 durumdaki gereksiz satırların toplamı 7.645 → 2.167,
+428 → 13.591, 6.957 → 2.386, 0 → 2.196 ve 12.272 → 2.063 oldu: beş ayarın ikisinde arttı.
+
+Bedeli yalnızca selde vardır, çünkü seçim ancak taşma kümesinde çalışır: 25 MB'lık üç selde süre %4–7 uzadı (en iyi koşu; 5 tekrar),
+1 milyon kayıtlık dört selde işlemci süresi −%3 ile +%3 arasında değişti (tek koşu). Tepe bellek aynı kaldı (663 → 666,
+427 → 431, 494 → 490, 567 → 567 MB). 196 rapordan 184'ü birebir aynı; değişen 12'si tek bir sel logunundur, karışık
+satırdaki kayıtlar 8.403'ten 8.095'e indi.
+
+Bulut (`5a28161`, taban `eb8fe50`; aynı makine):
+
+- Doğruluk (`dogruluk-202612300728-dabf54`): 61 senaryonun hiçbirinde korunan hata azalmadı ya da artmadı; bu
+  senaryolarda aile ve %5'i aşan nadir grup yoktur. Tek koşuda süre ortanca 0,05 sn, en çok 0,10 sn uzadı; en büyük oran
+  %7 (200.000 kayıtlık sel, 1,00 → 1,07 sn). 1.013 birim ve 219 laboratuvar testi geçti.
+- Hız (`hiz-202612300728-7e2f92`), 500 MB: olağan log 2,62 → 2,63 sn (9 tekrar), sel 3,23 → 3,24 sn (5 tekrar);
+  20 MB'ta komut sayısı +%0,1 ve +%0,0.
+
+### Kalan sınırlar
+
+- Adı, öteki kelimeleriyle aynı sıklıkta geçen iki kişilik bir aile ayrılamayabilir: hangisinin ad olduğu belli değildir.
+- Mesajların yarısından çoğu tekrar ediyorsa ortanca da tekrarlıdır; "tekrar eden" ölçütü o noktada en çok 50 satırlık bir
+  sıçrama yapar.
+- Az kelimeli bir selde (konum başına 60 kelime) rastlantıyla birkaç ikili aile açılır.
+- 50 ve daha az mesajlı taşma kümelerinin hepsi açılır. Böyle bir küme ancak dolu bir yapraktan taşar; yaprak zaten en
+  az 1.000 satırdır, eklenen en çok %5'tir.
+- Eşikler yapay loglarla seçildi, gerçek bir sel logunda denenmedi.
+
+Aynı fikir başka alanlarda bilinir: bir kelime kümesinin rastlantıya göre anlamlı sıklıkta görülmesi (sık küme madenciliğinde
+istatistiksel anlamlılık). Buradaki birleşim Veylog'a göre kuruldu; literatürde aynısı aranmadı, "ilk" olduğu iddia edilmiyor.
+
 ## Uygulama planı
 
 - **`src/drain/`**: Ayırma, saf bir işlev olarak ayrı bir dosyada: taşma kümesinin mesajları ve sayıları girer,
@@ -152,6 +244,7 @@ yüzdelik farklar ölçüm gürültüsüdür.
 
 1. **%5 kuralı küçük taşma kümelerinde erken devreye girer.** Sel birçok uzunluğa ve seviyeye dağılmışsa her
    kümede az mesaj olur: "sürekli değişen kalıp, dar" senaryosunda 1.000 nadir hatadan korunan 193'te kaldı.
+   30 Aralık'taki ölçütlerde bu kural yumuşadı.
 2. **`--memory` ile "ilk kez görüldü".** Bir mesaj bir raporda karışık satırda, ötekinde kendi satırında
    olabilir ve yanlışlıkla yeni sayılabilir. Uygulamada ayrıca sınanmalı; `--fail-on first-seen` buna bağlı.
 3. **Boşuna satır.** Doğal dile benzeyen sellerde küme başına yüz kadar gereksiz satır çıkabilir. Tablo yine

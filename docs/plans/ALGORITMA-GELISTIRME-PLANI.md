@@ -1,7 +1,9 @@
 # Algoritma geliştirme planı
 
-28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. Bütün işler
-`main`'dedir (`a548d33`), bekleyen dal yoktur.
+28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. `main`
+`eb8fe50`'dedir. Birleştirme bekleyen: PR 48 (ani artış güveni) ve `perf/cok-cekirdekli-okuma` (aşama 11).
+Süren: `feat/aykiri-secimi` (selden ayrılacak nadir mesajların seçimi) ve `perf/dogrusal-genisletme`
+(kalıp genişletmenin doğrusal zamanlı hali).
 
 ## Değişmeyen kurallar
 
@@ -27,6 +29,7 @@
 | 8 | Laravel doğruluk laboratuvarı | 33 | Bitti: 23 aile, 85 hata, ayar ve değerlendirme seti ayrı: [doğruluk](../DOGRULUK-RAPORU.md) |
 | 9 | Ölçüm matrisi, 100 MB – 100 GB | 28, 35 | Bitti; [100 GB'ta süre](#100-gbta-süre) düzeltildi |
 | 10 | Kararlılık | 35 | Bitti; 30 ve 120 dakika temiz: [kararlılık](../KARARLILIK-RAPORU.md) |
+| 11 | Birden çok çekirdek | açık | 4 çekirdekte süre %45–62 kısalır, 100 GB 390 sn; raporlar aynı: [ölçümler](../BENCHMARK-RAPORU.md#birden-çok-çekirdek) |
 
 Birleştirmeden önce iki bağımsız kod incelemesi altı hata buldu (uzun mesajlarda süre, artış etiketi, sayının bir
 eksilmesi, ayrılan mesajların belleği, sınırdan sonra yanlış satır, hafıza başlığının sayısı). Her biri önce düşen

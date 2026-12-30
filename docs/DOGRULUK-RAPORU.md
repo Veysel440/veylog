@@ -49,6 +49,46 @@ Bedeli: bu sellerde tepe bellek 2–22 MB (%0,3–9,9) artıyor, süre −0,03 i
 
 Bu yüzden "hiçbir kritik hata kaybolmaz" denemez.
 
+### Kendi seviyesindeki selde
+
+30 Aralık'ta ölçütler yenilendi. Yerel, 60.000 kayıtlık WARNING selleri; kendi satırını bulan nadir WARNING'ler:
+
+| Sel | Nadir hata | Önce | Sonra |
+|---|---|---:|---:|
+| Bütün kelimeleri benzersiz | mesajına ad yazan 20 hata | 0 | **20** |
+| | iki kez görülen 4.000 hata | 0 | **728** |
+| | bir kez görülen 200 hata | 0 | 0 |
+| Kelimelerinin yarısı sabit | mesajına ad yazan 20 hata | 0 | **20** |
+| | iki kez görülen 4.000 hata | 0 | **1.645** |
+| | bir kez görülen 4.000 hata | 0 | **710** |
+
+Seçilenler mesajların %5'ini aşınca satırları orantılı azalır; 4.000 hatanın hepsi bu yüzden görünmez. Kanıtlar, öteki
+seller ve sınırlar: [tasarım](plans/AYNI-SEVIYE-SEL-TASARIMI.md#ölçütlerin-yenilenmesi).
+
+### Yeri aşan sayıda hatada
+
+Ayrılan yer rapor başına bir kez görülen 10.000, tekrar eden 50.000 satırdır; bir kez görülen ERROR'larda küme başına
+500. Bunları aşan bir grup eskiden hiç açılmazdı, şimdi artan yeri paylaşır. Yerel, benzersiz kelimeli INFO seli; kendi
+satırını bulan hatalar:
+
+| Selin içindeki farklı hatalar | Önce | Sonra |
+|---|---:|---:|
+| bir kez görülen 900 ERROR | 900 | 900 |
+| bir kez görülen 1.100 ERROR | 499 | **899** |
+| bir kez görülen 1.300 ERROR | 500 | **700** |
+| bir kez görülen 3.000 ERROR | 500 | 500 |
+| bir kez görülen 10.000 CRITICAL | 9.997 | 9.997 |
+| bir kez görülen 12.000 CRITICAL | 1.000 | **10.000** |
+| bir kez görülen 16.000 CRITICAL | 998 | **5.999** |
+| tekrar eden 50.000 ERROR | 49.995 | 49.995 |
+| tekrar eden 52.000 ERROR | 499 | **49.003** |
+| tekrar eden 70.000 ERROR | 499 | **31.000** |
+
+Sınır aşıldıkça satırlar birden değil, birer birer azalır; iki katında hiçbiri kalmaz. Bulutta 61 senaryonun hiçbirinde
+korunan hata azalmadı ya da artmadı (`dogruluk-202612300843-7e0326`, süre ortancası +%0,3, bellek aynı); hız da değişmedi
+(`hiz-202612300843-6d8089`, 500 MB olağan logda +%1,6, selde +%0,2, 20 MB'ta komut sayısı +%0,0). Bellek sınırı dolmuşsa
+artan yer yoktur: ad kalıbı dar 10.000 hatadan çok satırlı logda 1.003'ünün, sınırdaki logda 2.203'ünün satırı vardır.
+
 ## 3. Laravel hata aileleri
 
 23 aile, 85 etiketli hata, 10 tohum, set başına ~11.500 kayıt. Kurallar değerlendirme setine bakılarak seçilmedi.

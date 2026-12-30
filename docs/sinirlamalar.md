@@ -69,7 +69,8 @@ bir iştir.
   CRITICAL hatayı yutmaz. Aynı seviyedeki bir selin içinde kalan ya da bir yaprakta seviyesinin
   payını (ERROR için 500, CRITICAL ve üstü için 1 000 küme) aşan nadir hatalar taşma kümesine düşer.
   Okuma bitince oradan [ayrılırlar](nasil-calisir.md#selden-ayırma): rapor başına birden çok kez görülen
-  50 000, bir kez görülen 10 000 mesaja kadar; yüzlerce kelimelik mesajlarda daha az. Her satırı başka olan büyük bir selin içinde bir kez görülmüş ve
+  50 000, bir kez görülen 10 000 mesaja kadar; yüzlerce kelimelik mesajlarda daha az. Daha çoğundan bir bölümü
+  ayrılır, sınırın iki katında hiçbiri. Her satırı başka olan büyük bir selin içinde bir kez görülmüş ve
   selin kelimeleriyle yazılmış bir hata ise sayılır, kendi satırı olmaz. Tersine, selin bazı mesajları da
   gereksiz yere kendi satırını alabilir. Rapor kalan satırları
   [karışık](nasil-calisir.md#karışık-satırlar) diye işaretler.
@@ -317,12 +318,19 @@ bir iştir.
 
 ## Karşılaştırma ve ani artışlar
 
-- İkisi de kayıtları sayar. Trafik iki katına çıkarsa her kalıp iki kat sık görünür; veylog
-  bunu yük artışından ayırt edemez.
-- Her kalıp ayrı ayrı sınanır. %1 eşiği ve 2 kat şartı yanlış alarmı az tutar ama
-  sıfırlamaz; çok kalıplı bir logda arada bir tesadüfi bir "artan" görülebilir.
-- Karşılaştırmadaki test, kayıtların zamana rastgele serpildiğini varsayar. Zamanlanmış
-  görevler gibi düzenli olaylar ve tek bir anda yığılan patlamalar bu varsayıma uymaz.
+- Karşılaştırma trafiği WARNING'in altındaki kalıplardan ölçer. Yalnızca hata yazan bir logda ya da birkaç INFO kalıbı
+  olan küçük bir logda ölçemez: her şey iki kat ya da daha çok arttıysa hepsi "artan" görünür ve rapor nedeninin
+  bilinmediğini söyler.
+- Trafik, kalıpların çoğunun birlikte artmasıdır. INFO kayıtlarının çoğunu da artıran bir hata (sürekli yeniden deneme)
+  trafik sayılır; o hatanın kendisi trafiğin iki katından az arttıysa listelenmez.
+- Karşılaştırmadaki "artanların" ortalama en çok %5'i tesadüftür, sıfır değil. Yöntem kaçırır da: kayıtları kümelerle
+  gelen az kayıtlı bir kalıbın gerçek artışı tesadüften ayırt edilemez
+  ([ölçümler](karsilastirma-ve-ani-artis.md#nasıl-sınandı)).
+- "Yeni çıkanlar" ve "kaybolanlar" sınanmaz: az görülen bir kalıp tesadüfen de yalnızca bir yarıda olabilir. Tesadüf
+  ihtimali JSON'daki `p_value` alanındadır.
+- Kayıtların kümelerle gelip gelmediği önce yarısından ölçülür. O yarı bir saatten kısaysa ölçülemez; yalnızca sonra
+  kümelenmeye başlayan bir kalıp da artmış sayılabilir.
+- Ani artışlar kayıtları sayar. Trafik iki katına çıkarsa her kalıp iki kat sık görünür.
 - Log tek bir noktada ikiye bölünür; iki keyfi aralık karşılaştırılamaz. Ayrı günlerin logları
   birlikte okunup aralarından bölünebilir; önceki çalıştırmalarla fark için `--hafiza` vardır.
 - Hafıza yalnızca "görüldü mü" sorusuna cevap verir; sayı tutmaz, artışı ölçmez. Eşik, konum ya da
@@ -333,8 +341,10 @@ bir iştir.
   grupların çoğuna benzeyen, bunun için yazılmış bir log sınıra ulaşabilir; o zaman sınıra takılan
   satırların yalnızca birebir aynı kalıbı aranır. Bilinen bir hata ilk kez görülmüş sayılabilir,
   yeni bir hata bu yüzden bilinen sayılmaz.
-- Hafıza seviyeyi kimlikten saymaz: INFO olarak bilinen bir kalıp CRITICAL olarak gelirse ilk kez
-  görülmüş sayılmaz.
+- Hafıza bir hatayı gizlemektense iki kez bildirir. Kelimelerinin çoğu değişken olan bir kalıp
+  (`Aktarım <*> <*> <*>`) yalnızca kendisini tanır: böyle bir hata selinin ertesi gün birkaç kez
+  görülen mesajları yeniden ilk kez görülmüş sayılabilir. INFO bilinen bir kalıbın WARNING olması ise
+  bildirilmez; yalnızca ERROR'a ve CRITICAL'a yükselmesi bildirilir.
 - Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
   tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
 - Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.

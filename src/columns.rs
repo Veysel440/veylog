@@ -34,7 +34,8 @@
 //!
 //! - *Comparison and spikes* ask on which side of a moment, or in which minute, a record is. Both
 //!   are known before reading (`Slices`): records on different sides are never in one summary, and
-//!   the answers are the same as from the records.
+//!   the answers are the same as from the records. The comparison also asks how evenly the records
+//!   came, in slices of a length that grows with the log (`burst_slice`).
 //! - *The second pass* clusters the records again in their order, and that order is lost within a
 //!   chunk: a summary stands where its first record stood. The result is the exact result for a log
 //!   whose records traded places within a chunk. It is also the exact result for this log unless the
@@ -42,10 +43,10 @@
 //!   first record gave, so the change can only come from a first record, and those are in order.
 //!
 //! **The bound.** The summaries are kept under 32 MiB: past that, neighbouring chunks are merged, two
-//! by two, then four by four... In the end every subgroup has one summary, and the memory budget of
-//! the store (`butce`) bounds the number of subgroups. Without spikes the columns thus do not grow
-//! with the number of records any more. With spikes they can grow with the number of minutes that
-//! have records, as spike detection itself does.
+//! by two, then four by four... In the end every subgroup has one summary, with a comparison at most
+//! about a hundred, and the memory budget of the store (`butce`) bounds the number of subgroups.
+//! Without spikes the columns thus do not grow with the number of records any more. With spikes they
+//! can grow with the number of minutes that have records, as spike detection itself does.
 //!
 //! The columns can only be read from start to end; everything that needs them goes through them
 //! once, from start to end, anyway.
@@ -57,6 +58,22 @@ const LONGEST_RECORD: usize = 15;
 /// The shortest summary: subgroup, count, first record and time.
 const SHORTEST_SUMMARY: usize = 4;
 const SECONDS_PER_DAY: i64 = 86_400;
+/// A comparison counts the records in slices of so many seconds...
+const BURST_SLICE: i64 = 900;
+/// ...and in longer ones if the log has more than so many of them.
+const BURST_SLICES: i64 = 96;
+
+/// The length of the slices in which a comparison looks for bursts, in a log of so many seconds.
+///
+/// Every length is a multiple of the shorter ones, so a slice never crosses a border of longer
+/// ones. That is why the slices can grow while the log is read.
+pub fn burst_slice(seconds: i64) -> i64 {
+    let mut length = BURST_SLICE;
+    while seconds / length > BURST_SLICES {
+        length *= 2;
+    }
+    length
+}
 
 /// How much the columns keep.
 #[derive(Debug, Default, Clone, Copy)]
@@ -78,10 +95,28 @@ pub struct Slices {
     pub at: Option<TimePoint>,
 }
 
-impl Slices {
-    /// Equal for two times only if no slice border is between them.
-    fn of(&self, time: i64) -> (i64, i64) {
-        let side = match self.at {
+/// The borders that no summary crosses.
+#[derive(Debug, Default, Clone, Copy)]
+struct Borders {
+    slices: Slices,
+    /// The length of the slices of a comparison (`burst_slice`).
+    burst: Option<i64>,
+}
+
+impl Borders {
+    /// The borders in a log that is at least so many seconds long.
+    fn new(slices: Slices, seconds: i64) -> Borders {
+        Borders {
+            slices,
+            burst: slices.at.map(|_| burst_slice(seconds)),
+        }
+    }
+
+    /// Equal for two times only if there is no border between them: no part of the sum gets smaller
+    /// with time, so the sum stays the same only if all of them do.
+    fn of(&self, time: i64) -> i64 {
+        let slice = |length: Option<i64>| length.map_or(0, |length| time.div_euclid(length));
+        let side = match self.slices.at {
             None => 0,
             Some(TimePoint::Full(point)) => i64::from(time >= point.epoch_seconds()),
             Some(TimePoint::TimeOfDay {
@@ -93,7 +128,7 @@ impl Slices {
                 time.wrapping_sub(point).div_euclid(SECONDS_PER_DAY)
             }
         };
-        (self.every.map_or(0, |length| time.div_euclid(length)), side)
+        slice(self.slices.every) + slice(self.burst) + side
     }
 }
 
@@ -213,9 +248,9 @@ pub struct RecordColumns {
 #[derive(Debug, Clone)]
 struct Open {
     parts: Parts,
-    slices: Slices,
+    borders: Borders,
     /// The slice of the last record.
-    slice: (i64, i64),
+    slice: i64,
     /// The number of the first record, the time of the one before it, and how many records there are.
     first: usize,
     time: i64,
@@ -225,11 +260,11 @@ struct Open {
 }
 
 impl Open {
-    fn new(slices: Slices, chunk: usize, first: usize, time: i64) -> Open {
+    fn new(borders: Borders, chunk: usize, first: usize, time: i64) -> Open {
         Open {
             parts: Parts::new(chunk / SHORTEST_SUMMARY),
-            slices,
-            slice: slices.of(time),
+            borders,
+            slice: borders.of(time),
             first,
             time,
             count: 0,
@@ -244,7 +279,7 @@ impl Open {
             return false;
         }
         if time != last_time {
-            self.slice = self.slices.of(time);
+            self.slice = self.borders.of(time);
         }
         let number = self.first + self.count;
         self.count += 1;
@@ -259,12 +294,14 @@ impl Open {
     }
 
     /// The summaries as a chunk. The memory is kept for the next one, which begins here.
-    fn close(&mut self, last_time: i64) -> Chunk {
+    fn close(&mut self, last_time: i64, borders: Borders) -> Chunk {
         let chunk = self.parts.chunk(self.first, self.time);
         self.parts.clear();
         self.first += self.count;
         self.time = last_time;
         self.count = 0;
+        self.borders = borders;
+        self.slice = borders.of(last_time);
         chunk
     }
 }
@@ -301,6 +338,14 @@ impl RecordColumns {
         self.count += 1;
     }
 
+    /// The borders of the next summaries. The log is at least as long as the time from its first
+    /// record to the last one.
+    fn borders(&self, slices: Slices) -> Borders {
+        let first = self.chunks.first().and_then(|chunk| chunk.iter().next());
+        let seconds = first.map_or(0, |first| self.last_time.saturating_sub(first.min_time));
+        Borders::new(slices, seconds)
+    }
+
     /// The last chunk is full of records, or there is none yet: begins the next one. Summarizes the
     /// full one if it comes after the exact ones.
     #[cold]
@@ -311,32 +356,37 @@ impl RecordColumns {
         if self.chunks.len() < sizes.exact {
             return self.begin_records(sizes.chunk);
         }
+        let borders = self.borders(slices);
         if self.chunks.len() > sizes.exact {
             let last = self.chunks.last_mut().expect("it is full");
-            if let Some(summaries) = summarize(std::slice::from_ref(last), &slices) {
+            if let Some(summaries) = summarize(std::slice::from_ref(last), &borders) {
                 *last = summaries;
             }
             let few = last.summaries && last.bytes.len() < self.count - last.first;
-            self.last_summarized(&slices, sizes);
+            self.last_summarized(&borders, sizes);
             if !few {
                 return self.begin_records(sizes.chunk);
             }
         }
-        self.open = Some(Open::new(slices, sizes.chunk, self.count, self.last_time));
+        self.open = Some(Open::new(borders, sizes.chunk, self.count, self.last_time));
     }
 
     /// The summaries being filled become a chunk. A record takes at least a byte: if they take more
     /// than that, the next chunk is of records.
     #[cold]
     fn close_open(&mut self) {
-        let (Some(open), Detail::Summaries(slices, sizes)) = (&mut self.open, self.detail) else {
+        let Detail::Summaries(slices, sizes) = self.detail else {
+            return;
+        };
+        let borders = self.borders(slices);
+        let Some(open) = &mut self.open else {
             return;
         };
         let records = open.count;
-        let chunk = open.close(self.last_time);
+        let chunk = open.close(self.last_time, borders);
         let few = chunk.bytes.len() < records;
         self.chunks.push(chunk);
-        self.last_summarized(&slices, sizes);
+        self.last_summarized(&borders, sizes);
         if !few {
             self.open = None;
             self.begin_records(sizes.chunk);
@@ -360,20 +410,20 @@ impl RecordColumns {
     }
 
     /// The last chunk, after the exact ones, will not change any more.
-    fn last_summarized(&mut self, slices: &Slices, sizes: Sizes) {
+    fn last_summarized(&mut self, borders: &Borders, sizes: Sizes) {
         self.summarized += self.chunks.last().map_or(0, |chunk| chunk.bytes.len());
         if self.summarized > self.merge_at {
-            self.merge_chunks(slices, sizes);
+            self.merge_chunks(borders, sizes);
         }
     }
 
     /// Merges neighbouring chunks after the exact ones, in ever larger groups, until half of the
     /// room is free. If that is not enough the room grows with what is left, so the time spent here
     /// stays proportional to the records.
-    fn merge_chunks(&mut self, slices: &Slices, sizes: Sizes) {
+    fn merge_chunks(&mut self, borders: &Borders, sizes: Sizes) {
         let mut chunks = self.chunks.split_off(sizes.exact);
         // Each minute has summaries of its own: larger groups have little more in common than two
-        let largest = if slices.every.is_some() {
+        let largest = if borders.slices.every.is_some() {
             2
         } else {
             chunks.len()
@@ -388,7 +438,7 @@ impl RecordColumns {
                 match next.len() {
                     0 => break,
                     1 => merged.append(&mut next),
-                    _ => match summarize(&next, slices) {
+                    _ => match summarize(&next, borders) {
                         Some(chunk) => merged.push(chunk),
                         None => merged.append(&mut next),
                     },
@@ -445,7 +495,7 @@ impl RecordColumns {
             assert!(columns.chunks.is_empty(), "small enough for one chunk");
             chunk.first = result.count;
             result.count += part.len();
-            let summaries = summarize_below(usize::MAX, &[chunk], &Slices::default());
+            let summaries = summarize_below(usize::MAX, &[chunk], &Borders::default());
             result.chunks.extend(summaries);
         }
         result
@@ -482,33 +532,34 @@ impl RecordColumns {
 }
 
 /// The chunks as one chunk of summaries; None if that would not be smaller.
-fn summarize(chunks: &[Chunk], slices: &Slices) -> Option<Chunk> {
+fn summarize(chunks: &[Chunk], borders: &Borders) -> Option<Chunk> {
     let size = chunks.iter().map(|chunk| chunk.bytes.len()).sum();
-    summarize_below(size, chunks, slices)
+    summarize_below(size, chunks, borders)
 }
 
 /// The chunks as one chunk of summaries; None if that would take `size` bytes or more.
-fn summarize_below(size: usize, chunks: &[Chunk], slices: &Slices) -> Option<Chunk> {
+fn summarize_below(size: usize, chunks: &[Chunk], borders: &Borders) -> Option<Chunk> {
     let mut parts = Parts::new(size.div_ceil(SHORTEST_SUMMARY));
     for chunk in chunks {
         if chunk.summaries {
             for records in chunk.iter() {
-                match parts.of(records.subgroup, slices.of(records.min_time)) {
+                let slice = borders.of(records.min_time);
+                match parts.of(records.subgroup, slice) {
                     Some(summary) => summary.merge(&records),
-                    None => parts.add(records, slices.of(records.min_time))?,
+                    None => parts.add(records, slice)?,
                 }
             }
             continue;
         }
         // The slice is looked up only when the time changes
         let (bytes, mut pos) = (&chunk.bytes[..], 0);
-        let (mut time, mut slice) = (chunk.time, slices.of(chunk.time));
+        let (mut time, mut slice) = (chunk.time, borders.of(chunk.time));
         let mut number = chunk.first;
         while pos < bytes.len() {
             let head = read_leb128(bytes, &mut pos);
             if head & 1 == 1 {
                 time = time.wrapping_add(zigzag_decode(read_leb128(bytes, &mut pos)));
-                slice = slices.of(time);
+                slice = borders.of(time);
             }
             let subgroup = subgroup_number(head >> 1);
             match parts.of(subgroup, slice) {
@@ -529,7 +580,7 @@ struct Parts {
     most: usize,
     summaries: Vec<Summary>,
     /// The slice of each.
-    slices: Vec<(i64, i64)>,
+    slices: Vec<i64>,
     /// Subgroup → one more than the place of its last summary. A subgroup can have several: one for
     /// each slice, and one more when the log goes back to an earlier slice.
     places: Vec<u32>,
@@ -569,7 +620,7 @@ impl Parts {
     }
 
     /// The last summary of the subgroup, if it is of this slice.
-    fn of(&mut self, subgroup: u32, slice: (i64, i64)) -> Option<&mut Summary> {
+    fn of(&mut self, subgroup: u32, slice: i64) -> Option<&mut Summary> {
         let place = self.places.get(subgroup as usize)?.checked_sub(1)? as usize;
         if self.slices[place] != slice {
             return None;
@@ -578,7 +629,7 @@ impl Parts {
     }
 
     /// Begins a summary; None if there would be too many.
-    fn add(&mut self, records: Summary, slice: (i64, i64)) -> Option<()> {
+    fn add(&mut self, records: Summary, slice: i64) -> Option<()> {
         if self.summaries.len() + 1 >= self.most {
             return None;
         }
@@ -872,15 +923,23 @@ mod tests {
         assert_eq!(columns.renumber(|_| 0).iter().next(), None);
     }
 
+    /// The borders in the whole log.
+    fn all_borders(records: &[(i64, u32)], slices: &Slices) -> Borders {
+        let times = || records.iter().map(|&(time, _)| time);
+        let seconds = times().max().unwrap() - times().min().unwrap();
+        Borders::new(*slices, seconds)
+    }
+
     /// Everything the summaries claim, checked against the records themselves: each subgroup and
     /// slice has the same count, first, earliest and latest record.
     fn check_summaries(columns: &RecordColumns, records: &[(i64, u32)], slices: &Slices) {
         use std::collections::BTreeMap;
+        let borders = all_borders(records, slices);
         let total = |parts: &mut dyn Iterator<Item = Summary>| {
             let mut totals: BTreeMap<_, Summary> = BTreeMap::new();
             for part in parts {
-                assert_eq!(slices.of(part.min_time), slices.of(part.max_time));
-                (totals.entry((part.subgroup, slices.of(part.min_time))))
+                assert_eq!(borders.of(part.min_time), borders.of(part.max_time));
+                (totals.entry((part.subgroup, borders.of(part.min_time))))
                     .and_modify(|total| total.merge(&part))
                     .or_insert(part);
             }
@@ -894,6 +953,68 @@ mod tests {
         );
         let firsts: Vec<usize> = columns.iter().map(|part| part.first).collect();
         assert!(firsts.is_sorted_by(|a, b| a < b), "in the order of the log");
+    }
+
+    #[test]
+    fn burst_slices_double_with_the_log() {
+        assert_eq!(burst_slice(0), 900);
+        assert_eq!(burst_slice(97 * 900 - 1), 900);
+        assert_eq!(burst_slice(97 * 900), 1_800);
+        for seconds in (0..62).flat_map(|power| [(1_i64 << power) - 1, 1 << power]) {
+            let length = burst_slice(seconds);
+            assert!(seconds / length <= BURST_SLICES, "{seconds}");
+            // No longer than needed, and every slice lies within one of the longer ones
+            assert!(length == BURST_SLICE || seconds / (length / 2) > BURST_SLICES);
+            assert_eq!(length % BURST_SLICE, 0);
+            assert_eq!((length / BURST_SLICE).count_ones(), 1, "{length}");
+        }
+    }
+
+    /// One number stands for the three places a time has: it is the same only if all of them are.
+    #[test]
+    fn the_sum_changes_at_every_border() {
+        let mut state = 0x51ce_b0a7_1234_5679;
+        let point = 1_761_350_007;
+        let of_day = TimePoint::TimeOfDay {
+            hour: 23,
+            minute: 59,
+            second: 58,
+        };
+        let full = TimePoint::Full(DateTime::from_epoch_seconds(point));
+        let mut crossed = [0; 2];
+        for (every, at) in [
+            (None, None),
+            (Some(60), None),
+            (Some(420), Some(full)),
+            (None, Some(of_day)),
+        ] {
+            for seconds in [0, 100_000, 10_000_000] {
+                let borders = Borders::new(Slices { every, at }, seconds);
+                let places = |time: i64| {
+                    let day = |time: i64| (time + 2).div_euclid(SECONDS_PER_DAY);
+                    let side = match at {
+                        Some(TimePoint::Full(_)) => i64::from(time >= point),
+                        Some(_) => day(time),
+                        None => 0,
+                    };
+                    let slice = every.map(|length| time.div_euclid(length));
+                    (
+                        slice,
+                        borders.burst.map(|length| time.div_euclid(length)),
+                        side,
+                    )
+                };
+                for _ in 0..5_000 {
+                    let time = point + random(&mut state, 400_000) as i64 - 200_000;
+                    let reach = [3, 900, 100_000][random(&mut state, 3) as usize];
+                    let later = time + random(&mut state, reach) as i64;
+                    let same = places(time) == places(later);
+                    assert_eq!(borders.of(time) == borders.of(later), same);
+                    crossed[usize::from(same)] += 1;
+                }
+            }
+        }
+        assert!(crossed.iter().all(|&count| count > 5_000), "{crossed:?}");
     }
 
     #[test]
@@ -982,6 +1103,36 @@ mod tests {
             check_summaries(&columns, &records, &slices);
         }
         assert!(columns.chunks.iter().any(|chunk| chunk.summaries));
+    }
+
+    /// A comparison asks for slices, but for no more in a log of years than in one of days.
+    #[test]
+    fn a_comparison_of_a_long_log_does_not_take_more() {
+        let sizes = Sizes {
+            chunk: 1_000,
+            exact: 4,
+            summaries: 8_000,
+        };
+        for pace in [1, 60, 3_600] {
+            let slices = Slices {
+                every: None,
+                at: Some(TimePoint::Full(DateTime::from_epoch_seconds(
+                    1_761_300_000 + 100_000 * pace,
+                ))),
+            };
+            let records: Vec<(i64, u32)> = (0..200_000)
+                .map(|i| (1_761_300_000 + i * pace, (i % 20) as u32))
+                .collect();
+            let mut columns = RecordColumns::new(Detail::Summaries(slices, sizes));
+            let mut most = 0;
+            for &(time, subgroup) in &records {
+                columns.push(time, subgroup);
+                most = most.max(columns.byte_count());
+            }
+            // 20 subgroups in at most 98 slices, at most 12 bytes each: twice that is merged again
+            assert!(most < 2 * 20 * 98 * 12, "{pace}: {most}");
+            check_summaries(&columns, &records, &slices);
+        }
     }
 
     #[test]

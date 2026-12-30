@@ -91,6 +91,43 @@ fn ln_choose(n: usize, k: usize) -> f64 {
     (1..=k).map(|i| ((n - k + i) as f64 / i as f64).ln()).sum()
 }
 
+/// A lower confidence bound of the median of the distribution that independent values come from: it
+/// is above that median with a probability of at most `risk`. None if the values are too few for
+/// any bound.
+///
+/// It is the sign test turned around and assumes nothing about the distribution. The j-th smallest
+/// of n values is above the median only if fewer than j of them are at or below it. Each of them is
+/// with a probability of at least 1/2, so this happens with one of at most P(Binom(n, 1/2) ≤ j − 1).
+pub fn median_lower_bound(values: &mut [f64], risk: f64) -> Option<f64> {
+    let n = values.len();
+    // The largest j for which P(Binom(n, 1/2) ≤ j − 1) = P(Binom(n, 1/2) ≥ n − j + 1) is not above it
+    let (mut safe, mut risky) = (0, n + 1);
+    while risky - safe > 1 {
+        let j = safe.midpoint(risky);
+        if binomial_upper_tail(n, n - j + 1, 0.5) <= risk {
+            safe = j;
+        } else {
+            risky = j;
+        }
+    }
+    let (_, bound, _) = values.select_nth_unstable_by(safe.checked_sub(1)?, f64::total_cmp);
+    Some(*bound)
+}
+
+/// Which of many tests to believe: the largest p value that is still significant if at most `rate` of
+/// the significant ones may be chance on average (the false discovery rate). 0 if none is.
+///
+/// Benjamini and Hochberg (1995): the k smallest p values are significant, for the largest k with
+/// p₍ₖ₎ ≤ rate · k / tests. The guarantee holds for tests that are independent or, as Benjamini and
+/// Yekutieli (2001) showed, depend on each other positively. `p_values` need not have those that are
+/// too large to be believed anyway; `tests` counts them too.
+pub fn discovery_threshold(p_values: &mut [f64], tests: usize, rate: f64) -> f64 {
+    p_values.sort_unstable_by(f64::total_cmp);
+    (p_values.iter().enumerate())
+        .rfind(|&(i, &p)| p <= rate * (i + 1) as f64 / tests as f64)
+        .map_or(0.0, |(_, &p)| p)
+}
+
 /// Upper tail of the Poisson distribution: P(X ≥ k), X ~ Poisson(mean).
 ///
 /// The probability of at least k events in a time slice whose usual number is `mean`, if events
@@ -288,6 +325,55 @@ mod tests {
                 "{k} {mean}: {poisson} {binomial}"
             );
         }
+    }
+
+    /// The rank against its definition, with the binomial coefficients as whole numbers.
+    #[test]
+    fn median_bound_has_the_largest_safe_rank() {
+        assert_eq!(median_lower_bound(&mut [], 0.5), None);
+        for risk in [0.025, 0.1, 0.3] {
+            for n in 1..=60_u128 {
+                // At most i of n values are at or below the median: Σ C(n, 0..=i) / 2ⁿ
+                let (mut choose, mut below, mut rank) = (1_u128, 0_u128, 0);
+                for i in 0..n {
+                    below += choose;
+                    if below as f64 / (1_u128 << n) as f64 > risk {
+                        break;
+                    }
+                    rank = i + 1;
+                    choose = choose * (n - i) / (i + 1);
+                }
+                // 1..=n in another order: the value is its rank
+                let mut values: Vec<f64> = (1..=n).map(|i| (i * 61 % (n + 1)) as f64).collect();
+                if (n + 1) % 61 == 0 {
+                    continue;
+                }
+                let expected = (rank > 0).then_some(rank as f64);
+                assert_eq!(
+                    median_lower_bound(&mut values, risk),
+                    expected,
+                    "{n} {risk}"
+                );
+            }
+        }
+    }
+
+    /// The example of the paper: of these 15 tests the first four are significant at 5%, three with
+    /// the correction of Bonferroni.
+    #[test]
+    fn discoveries_of_benjamini_and_hochberg() {
+        let mut p_values = [
+            0.0459, 0.0001, 0.3240, 0.0019, 0.0095, 0.0201, 0.0004, 0.0278, 0.0298, 0.0344, 0.4262,
+            0.5719, 0.6528, 0.7590, 1.0,
+        ];
+        assert_eq!(discovery_threshold(&mut p_values, 15, 0.05), 0.0095);
+        // The large ones can be left out, but still count
+        assert_eq!(discovery_threshold(&mut p_values[..5], 15, 0.05), 0.0095);
+        assert_eq!(discovery_threshold(&mut p_values[..5], 60, 0.05), 0.0019);
+        // A smaller one that fails alone is significant together with a larger one
+        assert_eq!(discovery_threshold(&mut [0.04, 0.03], 2, 0.05), 0.04);
+        assert_eq!(discovery_threshold(&mut [0.06, 0.03], 2, 0.05), 0.0);
+        assert_eq!(discovery_threshold(&mut [], 9, 0.05), 0.0);
     }
 
     #[test]

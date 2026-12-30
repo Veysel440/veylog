@@ -37,6 +37,7 @@ mod mask;
 mod metin;
 mod metin_logu;
 mod okuyucu;
+mod paralel;
 mod parmak_izi;
 mod rapor;
 mod saatli;
@@ -460,9 +461,10 @@ fn ozet_cikar(
             Some(girdi)
         }
         None => {
-            let ic: Box<dyn io::BufRead + '_> = match &akis {
+            let ic: Box<dyn io::BufRead + Send + '_> = match &akis {
                 Some(akis) => Box::new(BufReader::with_capacity(TAMPON, akis)),
-                None => Box::new(io::stdin().lock()),
+                // Kilidi alınmış standart girdi başka bir iş parçacığında okunamaz
+                None => Box::new(BufReader::with_capacity(TAMPON, io::stdin())),
             };
             let mut ic = acici::borudan(ic)
                 .and_then(|ic| zarf::borudan(ic, desenli))
@@ -621,7 +623,7 @@ fn coklu_ozet_cikar(
         }
         let gosterilen_ad = gorunur(&girdi.ad);
         let mut acik = ac(girdi);
-        let sonuc = okuyucu::oku(&mut acik, &girdi.bicim, &mut depo)
+        let sonuc = paralel::oku(&mut acik, &girdi.bicim, &mut depo)
             .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gosterilen_ad));
         okuma_uyarilari(sonuc, Some(&mut acik), &gosterilen_ad, bicim);
         toplam.ekle(sonuc);
@@ -704,7 +706,7 @@ fn depoyu_doldur(
     secenekler: &Secenekler,
     bicim: &satir_bicimi::SatirBicimi,
     en_yeni: Option<datetime::DateTime>,
-    girdi: impl io::BufRead,
+    girdi: impl io::BufRead + Send,
 ) -> Result<Depo, Hata> {
     let ayarlar = DepoAyarlari {
         satir_bicimi: bicim.clone(),

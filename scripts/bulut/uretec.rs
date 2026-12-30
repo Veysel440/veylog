@@ -2,6 +2,7 @@
 //!
 //! `uretec hacim <olagan|sel> <bytes> <seed>`
 //! `uretec dogruluk <scenario> <flood records> <rare patterns> <dar|genis> <seed>`
+//! `uretec erisim <bytes> <seed>`: an nginx access log in the combined format
 //! `uretec diger <flood records> <seed>`
 //!
 //! The log goes to standard output, one JSON line with the truth to standard error. The same
@@ -92,6 +93,60 @@ fn volume(kind: &str, target: u64, seed: u64) -> io::Result<()> {
             );
         }
         line.push(b'\n');
+        out.write_all(&line)?;
+        bytes += line.len() as u64;
+        records += 1;
+    }
+    out.flush()?;
+    eprintln!("{{\"records\":{records},\"bytes\":{bytes}}}");
+    Ok(())
+}
+
+/// An access log: 20 000 addresses, 60 routes, half of them with a number in the path.
+fn access(target: u64, seed: u64) -> io::Result<()> {
+    const AGENTS: [&str; 6] = [
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+        "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+        "curl/8.5.0",
+        "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+    ];
+    const STATUSES: [u16; 16] =
+        [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 304, 301, 302, 404, 404, 500];
+    let mut rng = Rng(seed);
+    let mut out = BufWriter::with_capacity(1 << 20, io::stdout().lock());
+    let (mut bytes, mut records, mut clock) = (0u64, 0u64, 0u64);
+    let mut line = Vec::with_capacity(4096);
+    while bytes < target {
+        line.clear();
+        clock += u64::from(rng.below(40) == 0);
+        let address = rng.below(20_000);
+        let route = rng.below(60) * rng.below(60) / 60;
+        write!(
+            line,
+            "10.{}.{}.{} - - [{:02}/Jan/2024:{:02}:{:02}:{:02} +0000] \"{} /",
+            address >> 16,
+            address >> 8 & 255,
+            address & 255,
+            clock / 86_400 % 31 + 1,
+            clock / 3600 % 24,
+            clock / 60 % 60,
+            clock % 60,
+            if route % 7 == 6 { "POST" } else { "GET" },
+        )?;
+        word(&mut line, route, 6);
+        if route % 2 == 0 {
+            write!(line, "/{}", rng.below(10_000))?;
+        }
+        write!(
+            line,
+            " HTTP/1.1\" {} {} \"https://magaza.example/",
+            STATUSES[rng.below(16) as usize],
+            rng.below(60_000),
+        )?;
+        word(&mut line, rng.below(60), 6);
+        writeln!(line, "\" \"{}\"", AGENTS[rng.below(6) as usize])?;
         out.write_all(&line)?;
         bytes += line.len() as u64;
         records += 1;
@@ -269,6 +324,7 @@ fn main() -> io::Result<()> {
             assert!(number(2) / number(3) >= 4, "at least 4 flood records per rare pattern");
             accuracy(&args[1], number(2), number(3), &args[4], number(5))
         }
+        Some("erisim") if args.len() == 3 => access(number(1), number(2)),
         Some("diger") if args.len() == 3 => other(number(1), number(2)),
         _ => panic!("see the comment at the top of the file"),
     };

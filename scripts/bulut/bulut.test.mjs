@@ -136,6 +136,19 @@ test("yerleşim ölçümünde dizilişlerin ortancaları karşılaştırılır",
   assert.ok(satir.includes("açıklık %10.0") && satir.endsWith("(+0.0%)"), satir);
 });
 
+test("benzer araçların ölçümü istenir ve yazılır", () => {
+  const p = { ...plan, benzer: [{ tur: "erisim", mb: 20, tekrar: 1, araclar: ["veylog-test", "wc"] }] };
+  const olcum = (arac, sure_sn) => ({ arac, tur: "erisim", mb: 20, tekrar: 1, bayt: 20_000_050, kayit: 100_000, sure_sn, cpu_sn: 1, tepe_rss_mb: 9 });
+  const g = gecerli();
+  g.sonuc.benzer = [olcum("veylog-test", 0.1)];
+  assert.throws(() => dogrula(gorev, dosyala(g), p), /eksik ya da fazla/);
+  g.sonuc.benzer.push(olcum("wc", 0.05));
+  const satirlar = karsilastir(dogrula(gorev, dosyala(g), p));
+  assert.ok(satirlar.some((s) => s.startsWith("benzer, erisim 20 veylog-test: 0.10 [0.10–0.10] sn, 200 MB/sn, 1000 bin")), satirlar.join("\n"));
+  g.sonuc.benzer[0].bayt = 1000;
+  assert.throws(() => dogrula(gorev, dosyala(g), p), /tutarsız/);
+});
+
 test("kararlılık ölçümü denetlenir, eksik sayılan kayıt kusurdur", () => {
   const uzun = { ...plan, kararlilik: [{ dakika: 2, hiz: 10 }] };
   const olcum = (surum, sayilan) => ({ surum, dakika: 2, hiz: 10, yazilan: 1202, sayilan, cizim: 100, olay: 8, yeni_hata: 2, gorulen_hata: 2, gecikme_ortanca_sn: 1, gecikme_en_cok_sn: 2, cpu_ceyrek: [["ceyrek1", 1], ["ceyrek2", 1], ["ceyrek3", 1], ["ceyrek4", 1]], tepe_rss_mb: 9, son_rss_mb: 9, artis_mb_saat: 0.1, bellek_egrisi: [[0, 8], [120, 9]] });
