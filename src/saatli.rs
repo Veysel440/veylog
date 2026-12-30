@@ -109,6 +109,26 @@ fn saat(satir: &str) -> Option<i64> {
     Some(DateTime::from_record(&kayit.zaman).epoch_seconds())
 }
 
+/// Bir kapsayıcının satırı yalnızca saat yazan bir kayıtsa saatinin satırdaki yeri ve günü,
+/// `2026-12-29`: kapsayıcının yazdığı zamana (`zaman`) en yakın gün.
+pub fn gunu_eksik_mi(satir: &[u8], zaman: &str) -> Option<(usize, String)> {
+    // Saat satırın başındadır, önünde en fazla bir seviye vardır. Çoğu satır burada elenir
+    let yer = satir.windows(8).take(24).position(|parca| {
+        parca[2] == b':'
+            && parca[5] == b':'
+            && [0, 1, 3, 4, 6, 7]
+                .iter()
+                .all(|&no| parca[no].is_ascii_digit())
+    })?;
+    let saat = saat(str::from_utf8(satir).ok()?)?;
+    let gun = en_yakin_gun(saat, DateTime::from_record(zaman));
+    let mut gun = DateTime::from_epoch_seconds(gun * GUN).to_string();
+    gun.truncate(10);
+    let tarihli = [&satir[..yer], gun.as_bytes(), b" ", &satir[yer..]].concat();
+    metin_logu::ayristir(str::from_utf8(&tarihli).ok()?)?;
+    Some((yer, gun))
+}
+
 /// Saati bu olan ve `tarih`e en yakın düşen gün.
 fn en_yakin_gun(saat: i64, tarih: DateTime) -> i64 {
     (tarih.epoch_seconds() - saat + GUN / 2).div_euclid(GUN)
