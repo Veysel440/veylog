@@ -740,19 +740,31 @@ sayılmaz. Hangi mesajların toplandığı logda aranabilir; örnek ve en sık d
 #### Selden ayırma
 
 Selle aynı seviyedeki nadir bir hata da taşma kümesine düşer. Okuma bitince sel artık tarif edilebilir;
-ona benzemeyenler kendi satırlarına çıkarılır (`drain::outliers`). Bir mesaj şu iki durumda ayrılır:
+ona benzemeyenler kendi satırlarına çıkarılır (`drain::outliers`). Kümede en çok 50 mesaj varsa ortada sel
+yoktur, her biri kendi satırını alır. Daha çoksa üç şey ayrılır, bu sırayla:
 
-- **Tekrar ediyorsa:** kümedeki ortanca mesajın en az iki katı kadar görülmüştür.
-- **Yabancıysa:** kelimelerinin yarısından çoğu, kendi konumunda en çok 5 farklı mesajda geçer.
+- **Aile:** kelimelerinin yarısından çoğu ortak, ötekileri değişen mesajlar. Mesajına kullanıcı adı ya da
+  kupon kodu yazan bir hatanın kayıtları böyledir; hepsi tek satır olur.
+- **Tekrar eden:** kümedeki ortanca mesajın en az iki katı kadar görülmüş mesaj.
+- **Yabancı:** kelimelerinin yarısından çoğu, kendi konumunda en çok 5 farklı mesajda geçen mesaj.
 
-Bir ölçüt kümedeki mesajların yirmide birinden çoğunu seçiyorsa selin kendisini tarif ediyordur; o ölçüt
-kullanılmaz. Bir taşma kümesinden en çok 1 000 mesaj ayrılır: önce çok görülenler, eşitse önce gelenler.
+**Rastlantı.** Birkaç kelimeyi karıştırıp duran bir sel kendini de tekrarlar, kelimelerini de paylaşır. Bu yüzden
+sel her kelimenin kaç mesajda geçtiğiyle tarif edilir ve her ölçüt, kelimeler birbirinden bağımsız dağılsaydı ne
+bulunacağıyla karşılaştırılır: payları p₁, p₂, … olan kelimeler bir arada n·p₁·p₂·… mesajda beklenir. Bir satır,
+ancak rastlantı bütün selde o türden en çok 50 satır açabilecek kadar şaşırtıcıysa açılır
+([kanıtlar ve ölçümler](plans/AYNI-SEVIYE-SEL-TASARIMI.md#ölçütlerin-yenilenmesi)).
+
+**Satır sayısı.** Bir ölçüt mesajların yirmide birini ya da daha azını seçtiyse hepsi gösterilir, en çok 1 000 satır.
+Daha çoğunu seçtiyse selin kendisini tarif etmeye başlamıştır: satırlar orantılı azalır, onda birde 50'ye iner ve en
+belirginleri kalır. Seçilenler bir artınca satırlar en çok bir eksilir.
+
 Ayrılanlar kendi aralarında yeniden kümelenir, bu kez değişken konum aranmadan: birbiriyle ilgisiz yüz hata her
 konumu değişken gösterir ve hepsi yeniden tek kalıpta birleşirdi.
 
 **Boş yerin dağıtılması.** Yaprağın payları (CRITICAL'a 1 000, ERROR'a 500 küme) okurken dağıtılır ve ne
 geleceği bilinmediği için küçüktür. Okuma bitince raporda ve [bellek bütçesinde](#bellek-sınırı) ne kadar yer
-kaldığı bellidir; o yer, taşan CRITICAL ve ERROR mesajlarına kendi satırlarını açar (`depo::yer_dagit`):
+kaldığı bellidir (`depo::yer_dagit`). Önce yukarıda ayrılan satırlar açılır: ağır seviyeler önde, yer yetmezse
+taşma kümeleri arasında eşit bölünür. Kalan yer, taşan öteki CRITICAL ve ERROR mesajlarına kendi satırlarını açar:
 
 - Bir taşma kümesinin **birden çok kez görülen** mesajları bir gruptur, **bir kez görülenleri** ayrı bir grup.
 - Bir grup ya bütünüyle açılır ya hiç. Sığmayan grup selin kendisidir; bir kısmını seçmek gelişigüzel satırlar

@@ -150,10 +150,12 @@ grows with the number of records.
   rare CRITICAL patterns in the report. Logs that fill no leaf and do not reach the memory limit give
   the same report as before.
 - A rare error in a flood of its own level gets its own row. It used to be counted in the mixed row,
-  because nothing told it from the flood. After reading, the messages of a mixed row that are
-  repeated more than the flood or are written in other words are taken out of it. In a flood of
-  200,000 errors, 200 of 200 rare errors seen twice now have a row; it was 1. A message seen once in
-  the flood's own words still cannot be told apart. Reports without a mixed row do not change.
+  because nothing told it from the flood. After reading, three kinds of messages are taken out of a mixed
+  row: those that share most of their words and differ in the others, all in one row (an error that writes a
+  name into its message); those that are repeated more than the flood; and those written in other words. None is
+  taken out where chance alone explains it. In a flood of 200,000 errors, 200 of 200 rare errors seen twice
+  now have a row; it was 1. A message seen once in the flood's own words still cannot be told apart. Reports
+  without a mixed row do not change.
 - Up to 50,000 different ERROR and CRITICAL messages seen more than once, and 10,000 seen once, get
   their own rows even when their level has filled its share of the pattern tree. What a level gets is
   decided while reading, when nobody knows what will come; the room that is left at the end now goes

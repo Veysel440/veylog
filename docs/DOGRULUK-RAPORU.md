@@ -48,6 +48,22 @@ Bedeli: bu sellerde tepe bellek 2–22 MB (%0,3–9,9) artıyor, süre −0,03 i
 
 Bu yüzden "hiçbir kritik hata kaybolmaz" denemez.
 
+### Kendi seviyesindeki selde
+
+30 Aralık'ta ölçütler yenilendi. Yerel, 60.000 kayıtlık WARNING selleri; kendi satırını bulan nadir WARNING'ler:
+
+| Sel | Nadir hata | Önce | Sonra |
+|---|---|---:|---:|
+| Bütün kelimeleri benzersiz | mesajına ad yazan 20 hata | 0 | **20** |
+| | iki kez görülen 4.000 hata | 0 | **728** |
+| | bir kez görülen 200 hata | 0 | 0 |
+| Kelimelerinin yarısı sabit | mesajına ad yazan 20 hata | 0 | **20** |
+| | iki kez görülen 4.000 hata | 0 | **1.645** |
+| | bir kez görülen 4.000 hata | 0 | **710** |
+
+Seçilenler mesajların %5'ini aşınca satırları orantılı azalır; 4.000 hatanın hepsi bu yüzden görünmez. Kanıtlar, öteki
+seller ve sınırlar: [tasarım](plans/AYNI-SEVIYE-SEL-TASARIMI.md#ölçütlerin-yenilenmesi).
+
 ## 3. Laravel hata aileleri
 
 23 aile, 85 etiketli hata, 10 tohum, set başına ~11.500 kayıt. Kurallar değerlendirme setine bakılarak seçilmedi.
