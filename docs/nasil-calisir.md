@@ -767,14 +767,18 @@ kaldığı bellidir (`depo::yer_dagit`). Önce yukarıda ayrılan satırlar aç�
 taşma kümeleri arasında eşit bölünür. Kalan yer, taşan öteki CRITICAL ve ERROR mesajlarına kendi satırlarını açar:
 
 - Bir taşma kümesinin **birden çok kez görülen** mesajları bir gruptur, **bir kez görülenleri** ayrı bir grup.
-- Bir grup ya bütünüyle açılır ya hiç. Sığmayan grup selin kendisidir; bir kısmını seçmek gelişigüzel satırlar
-  açardı.
 - Yer: tekrar edenlere rapor başına 50 000, bir kez görülenlere 10 000 satır, ikisi de bellek bütçesinde kalan
-  yer kadar. Önce CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
-- Açılan mesajlar birbirleriyle karşılaştırılır. Bu iş raporda en çok 40 milyar kelime çiftidir (birkaç saniye):
-  50 000 mesaj 16 kelimeye, 10 000 mesaj 400 kelimeye kadar açılır; daha uzunları karışık satırda kalır.
-- Bir kez görülen ERROR'lar bir kümede 500'ü geçerse açılmaz: her satırı başka olan bir ERROR seli, her
-  çalıştırmada yeni satırlar açıp `--hafiza`nın "ilk kez" listesini doldururdu.
+  yer kadar. Açılan mesajlar birbirleriyle karşılaştırılır; bu iş raporda en çok 40 milyar kelime çiftidir
+  (birkaç saniye). 50 000 mesaj 16 kelimeye, 10 000 mesaj 400 kelimeye kadar açılır, daha uzunlarından sığan
+  kadarı.
+- Önce bütünüyle sığan gruplar açılır: CRITICAL ve üstü, sonra ERROR; içlerinde önce küçük gruplar.
+- Sığmayanlar artan yeri aynı sırayla bölüşür. Aynı seviyedekilerin payı eşittir, az isteyenin artırdığı
+  ötekilere kalır. Bir gruptan önce en çok görülen mesajlar açılır, eşitlerde önce gelen. Daha önce sığmayan
+  bir grup hiç açılmazdı: 12 000 farklı CRITICAL'dan 1 000'inin satırı vardı, şimdi 10 000'inin.
+- Bir grup sınırını (bir kez görülen ERROR'larda küme başına 500, ötekilerde yukarıdaki satır sayıları) aştıkça
+  selin kendisi olmaya başlar: her fazla mesaj bir satır eksiltir, sınırın iki katında hiçbiri kalmaz. Böylece bir
+  mesaj daha gelince yüzlerce satır birden kapanmaz. Her satırı başka olan bir ERROR seli de her çalıştırmada yeni
+  satırlar açıp `--hafiza`nın "ilk kez" listesini doldurmaz.
 
 İstisnası olan kayıtlara bakılmaz; onları parmak izi zaten ayırır. Selin kelimeleriyle yazılmış ve bir kez
 görülmüş bir hatayı büyük bir selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
