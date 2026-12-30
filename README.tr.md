@@ -826,21 +826,22 @@ Her adımın ayrıntısı, gerekçesi ve gerçek loglarda nasıl sınandığı
 
 ## Performans
 
-GitHub Actions makinelerinde (4 çekirdek, 16 GB, Ubuntu 24.04), yapay loglarla ve 29 Aralık 2026'nın
+GitHub Actions makinelerinde (4 çekirdek, 16 GB, Ubuntu 24.04), yapay loglarla ve 30 Aralık 2026'nın
 `--release` derlemeleriyle ölçüldü. veylog en çok sekiz çekirdekte okur; rapor çekirdek sayısına bağlı değildir.
-Süre, ayrıca yazmıyorsa 3–9 koşunun ortancasıdır; bellek en yüksek yerleşik bellektir.
+Süre, ayrıca yazmıyorsa 3 koşunun ortancasıdır; bellek en yüksek yerleşik bellektir.
 
 | Log | Boyut | Kayıt | Süre | Bellek |
 |---|---:|---:|---:|---:|
-| Olağan, diskten | 500 MB | 4,4 milyon | 1,0 sn | 38 MB |
-| Farklı mesajlar seli, diskten | 500 MB | 4,4 milyon | 1,5 sn | 247 MB |
-| Olağan, borudan | 10 GB | 87 milyon | 48 sn | 105 MB |
-| Farklı mesajlar seli, borudan | 10 GB | 88 milyon | 46 sn | 496 MB |
-| Olağan, borudan (2 koşu) | 100 GB | 870 milyon | 390 sn | 110 MB |
+| Olağan, diskten | 1 GB | 8,7 milyon | 2,0 sn | 45 MB |
+| Farklı mesajlar seli, borudan | 1 GB | 8,8 milyon | 3,6 sn | 440 MB |
+| Olağan, borudan | 10 GB | 87 milyon | 52 sn | 106 MB |
+| Farklı mesajlar seli, borudan | 10 GB | 88 milyon | 48 sn | 495 MB |
+| Olağan, borudan (2 koşu) | 100 GB | 870 milyon | 544 sn | 107 MB |
 
 Olağan logda istisnaları ve sayılarıyla yaklaşık 120 kalıp vardır; selde kayıtların onda biri daha önce hiç
 görülmemiş kelimeler taşır. Satırlar farklı işlemcilerde ölçüldü: sürelerini birbiriyle karşılaştırmayın.
-Eskisi gibi tek çekirdekte okunsaydı aynı makinede 100 GB 805 saniye sürerdi.
+Tek çekirdekte okuyan önceki sürüm 100 GB'ı aynı makinede 1.154 saniyede okudu. Daha hızlı bir
+işlemcide 100 GB, 805 yerine 390 saniye sürdü.
 
 - **Bellek dosyanın boyuyla değil, farklı mesajların sayısıyla büyür.** Onlardan saklanan 512 MB'la
   sınırlıdır; sınırdan sonra da kayıt, seviye ve zaman sayıları kesin kalır, rapor sınıra ulaşıldığını
@@ -858,7 +859,7 @@ sayıları da orada).
 
 ## Testler ve kalite
 
-- **Testler:** 1.100'den fazla. Birim testleri her modülü ayrı ayrı, uçtan uca testler derlenmiş
+- **Testler:** 1.300'den fazla. Birim testleri her modülü ayrı ayrı, uçtan uca testler derlenmiş
   programı çalıştırıp kullanıcının gördüğünü sınar: çıktı metinleri karakter karakter, JSON
   serde_json ile ayrıştırılarak, Markdown tablosu satır satır, HTML rapor öğe öğe ve JSON
   raporuyla karşılaştırılarak, `--arayuz` gerçek (sözde) bir terminalde.

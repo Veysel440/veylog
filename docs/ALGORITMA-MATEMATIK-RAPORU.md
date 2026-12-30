@@ -19,7 +19,7 @@
 | C | Kalan yerin dağıtılması | `main`'de (PR 55) | 12.000 tekil CRITICAL'da 1.000 → 10.000 satır | Bellek bütçesi dolmuşsa çoğu yine sığmaz |
 | D | Kayıt sütunları | `main`'de | 100 GB'ta 1.372 → 80 MB; sayılar tam | Özetlenen parçada sıra kaybolur; bulunan bellek açığını [PR 61](#1-iç-içe-zamanlarda-sütunlar-büyümeyi-sürdürüyordu) kapatır |
 | E | Ani artışlar | PR 48 ve 58; birleşene kadar `main`'de değil | Yapay loglarda bulunan olay %75,4 → %97,2 (1 dk) | Zor dalgalarda yanlışlar da artar |
-| F | Çok çekirdekli okuma | `main`'de (PR 49) | 4 vCPU'da 2,0–2,6 kat hızlı, rapor aynı | Diskten okurken işlemci süresi %42–47 arttı |
+| F | Çok çekirdekli okuma | `main`'de (PR 49) | 4 vCPU'da 1,9–2,7 kat hızlı, rapor aynı | Diskten okurken işlemci süresi %42–47 arttı |
 
 ## Kanıt türleri
 
@@ -76,7 +76,7 @@ Ayrıntı ve koşullar aşağıdaki bölümlerdedir. Farklar **[Ölçüm]**'dür
 | `depo.rs` (C) | PR 55 | O(m log m), aynı | O(m), aynı | 61 sel: ortanca +%0,3 | 12.000 tekil hatada 1.000 → 10.000 satır |
 | `columns.rs` (D) | programdan önce; PR 61 | O(n) → kanıtlanan O(n·log n) | O(n) → O(a): 1.372 → 80 MB | 100 GB: −%0,8 | sayılar tam; satır sayısı değişmedi |
 | `ani_artis.rs`, `guven.rs` (E) | PR 48 ve 58 | O(d log d), aynı | O(d), aynı | seçenek yoksa fark yok; en kötü 0,88 → 1,11 sn | bulunan olay %75 → %97 |
-| `paralel.rs` (F) | PR 49 | O(n·w) → O(sıralı + paralel/C) | 8–31 MB eklenir | 2,0–2,6 kat hızlı | rapor aynı |
+| `paralel.rs` (F) | PR 49 | O(n·w) → O(sıralı + paralel/C) | 8–33 MB eklenir | 1,9–2,7 kat hızlı | rapor aynı |
 | `karsilastirma.rs` | PR 56 | O(n' + s log s), aynı | O(s), aynı | 200 MB: +%0,6 | yanlış "artan" 186 → 0; bulunan %91 → %72 |
 | `butce.rs` | PR 60 | O(1), aynı | hesap ≤ 576 MB + bir kayıt | 61 sel: ortanca +%0,5 | 196 rapor ve 61 senaryo aynı |
 | `stats.rs` | PR 56 ve 58: yeni istatistik sınamaları | terim sayısıyla doğrusal | O(1) | — | son denetimde bağımsız hesapla fark ≤ 8·10⁻¹² |
@@ -537,16 +537,19 @@ tohum, aynı derleme ayarları; üreteç ile program aynı makinede çalışır.
 
 | Log | Tekrar | Süre (sn) | İşlemci süresi (sn) | Tepe bellek (MB) | İşlemci |
 |---|---:|---|---|---|---|
-| Olağan 1 GB, disk ve akış; sel 1 GB, akış | 3 | **ölçülüyor** | | | |
+| Olağan 1 GB, akış | 3 | 7,18 [7,18–7,19] → **3,78** [3,43–3,87] (−%47,4) | 5,64 → 6,32 (+%12,1) | 19,9 → 45,8 | Xeon 6975P-C |
+| Olağan 1 GB, disk | 3 | 5,22 [5,22–5,23] → **1,97** [1,97–1,98] (−%62,3) | 5,22 → 7,68 (+%47,1) | 19,9 → 45,3 | Xeon 6975P-C |
+| Sel 1 GB, akış | 3 | 8,45 [8,37–8,45] → **3,59** [3,55–3,60] (−%57,5) | 6,94 → 8,99 (+%29,4) | 407 → 440 | Xeon 6975P-C |
 | Olağan 10 GB, akış | 3 | 109,5 [109,0–109,7] → **51,6** [51,5–51,7] (−%52,9) | 88,1 → 94,1 (+%6,8) | 79,2 → 106 | EPYC 9V74 |
 | Sel 10 GB, akış | 3 | 121,9 [121,1–122,1] → **48,4** [48,3–48,4] (−%60,3) | 101,8 → 125,7 (+%23,5) | 470 → 495 | EPYC 9V74 |
-| Olağan 100 GB, akış | 2 | **ölçülüyor** | | | |
+| Olağan 100 GB, akış | 2 | 1.154 [1.144–1.164] → **544** [543–545] (−%52,9) | 934 → 1.058 (+%13,3) | 79,1 → 107 | EPYC 7763 |
 
-- Çok çekirdekli okumanın ilk sürümü (`b0f488b`) 29 Aralık'ta 100 GB'ı 805 yerine 390 saniyede okudu, tepe bellek 79 → 110 MB (2 tekrar).
-- 29 Aralık'taki 10 GB koşusunda aynı sürümün aynı tür işlemcideki süreleri 97,4 ve 108,9 saniyeydi, burada 109,5 ve 121,9: aynı tür iki makine %12 ayrışabiliyor.
-  Süreler yalnızca kendi satırının tabanıyla karşılaştırılır.
+- 100 GB 9 dakikada okundu; önceki sürüm aynı makinede 19 dakika sürdü. Daha hızlı bir işlemcide çok çekirdekli okumanın ilk sürümü 805 yerine 390 saniye sürmüştü.
+- Aynı tür işlemcide bile iki 10 GB koşusunun tabanı %12 ayrıştı (97,4 ve 109,5 sn). Bir satırın süresi yalnızca kendi tabanıyla karşılaştırılır.
+- Süreyi kısaltan çok çekirdekli okumadır (F). Öteki değişikliklerin etkisi [tek tek ölçüldü](#bütün-algoritmalar-tek-bakışta); bu tablodan ayrılamaz.
+- Bellek logun boyuyla büyümüyor: olağan logda 10 GB'ta 106, 100 GB'ta 107 MB.
 
-Görev: `hacim-10-202612301135-6ebc1e`.
+Görevler ve eski ölçümler: [benchmark raporu](BENCHMARK-RAPORU.md#1-10-ve-100-gb).
 
 ## Kanıtlanamayanlar
 

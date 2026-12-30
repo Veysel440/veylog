@@ -96,7 +96,7 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 | Testler | 1.340'tan çok test geçti; Clippy ve biçim temiz |
 | CI | Linux, macOS, Windows, biçim ve en düşük Rust sürümü geçti (PR 58) |
 | Doğruluk | 61 senaryoda gerileme yok |
-| Bellek ve kararlılık | 100 GB'ta 110 MB (tek çekirdekte 80); iki saatlik izleme temiz |
+| Bellek ve kararlılık | 100 GB'ta 107–110 MB (tek çekirdekte 80); iki saatlik izleme temiz |
 | Hız | 4 çekirdekte 10 ve 100 GB yarı sürede: [ölçümler](../ALGORITMA-MATEMATIK-RAPORU.md#1-10-ve-100-gb) |
 | Belgeler | README, kullanım belgeleri ve raporlar güncel |
 | Sürüm numarası | `Cargo.toml` 0.4.0; yayımlanan son sürüm 0.3.0 |
