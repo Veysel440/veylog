@@ -13,8 +13,9 @@
 //!    dokunamaz. Kaydın payı da bitince (`sigar`) kayıt, seviyesiyle birlikte `<OTHER>` satırında
 //!    sayılır.
 //!
-//! Harcanan hiçbir zaman sınır + yedek + tek bir kaydın payını aşmaz: `sigar` denmeden bir şey
-//! saklanmaz; kaydın kendi payı da mesajın (64 KB) ve yığın izinin sınırlarıyla bellidir.
+//! Harcanan hiçbir zaman sınır + yedek + tek bir kaydın payını aşmaz: sınıra gelindikten sonra
+//! `sigar` denmeden bir şey saklanmaz, bilinen bir mesajın yeni kümesi de. Kaydın kendi payı
+//! mesajın (64 KB) ve yığın izinin sınırlarıyla bellidir.
 //!
 //! Boylar ölçülmez, hesaplanır: aynı log her bilgisayarda aynı yerde sınıra ulaşsın, rapor aynı
 //! olsun diye. Sabitler, raporun kurulması dahil gerçek bellekle karşılaştırılarak seçildi

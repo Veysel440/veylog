@@ -322,12 +322,9 @@ impl Clusterer {
     /// opens a cluster, the pattern shares the message's text. `share`: whose place in a full leaf
     /// it takes.
     pub fn add_as(&mut self, id: usize, message: &Rc<str>, share: Share) -> usize {
-        if let Some(Some(previous)) = self.cache.get(id)
-            && self.drain.version(previous.len) == previous.version
-            && previous.overflow_of.is_none_or(|own| own == share)
-        {
-            self.drain.clusters[previous.cluster].count += 1;
-            return previous.cluster;
+        if let Some(cluster) = self.cached(id, share) {
+            self.drain.clusters[cluster].count += 1;
+            return cluster;
         }
         let bounds = token_bounds(message);
         let tokens: Vec<&str> = bounds
@@ -348,6 +345,15 @@ impl Clusterer {
             overflow_of: overflow.then_some(share),
         });
         cluster
+    }
+
+    /// The cluster this message was last put in, if `add_as` would put it there again without a
+    /// search: nothing it depends on has changed since.
+    pub fn cached(&self, id: usize, share: Share) -> Option<usize> {
+        let previous = self.cache.get(id)?.as_ref()?;
+        (self.drain.version(previous.len) == previous.version
+            && previous.overflow_of.is_none_or(|own| own == share))
+        .then_some(previous.cluster)
     }
 
     /// The cluster `add_as` would put this message in, if it would not open one. Nothing changes: the

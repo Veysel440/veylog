@@ -435,17 +435,22 @@ impl Depo {
     }
 
     /// Drain'in başka bir kümeye koyduğu, mesajı ve istisnası bilinen bir kaydı sayar: `yaz` gibi.
+    /// `kume`: yeni kümesi; açılması gerekiyor ama sığmıyorsa None.
     fn baska_kumeye_yaz(
         &mut self,
-        anahtar: AltGrupAnahtari,
+        onceki: AltGrupAnahtari,
+        kume: Option<u32>,
         kayit: &HazirKayit<'_>,
         sira: usize,
         zaman: DateTime,
     ) -> (u32, Option<Yazilan>) {
-        match self.alt_grupta_say(anahtar, kayit, sira, zaman) {
-            Some(no) => (no, Some(Yazilan { anahtar, no })),
-            None => (self.digerine_yaz(kayit, sira, zaman), None),
+        if let Some(kume) = kume {
+            let anahtar = AltGrupAnahtari { kume, ..onceki };
+            if let Some(no) = self.alt_grupta_say(anahtar, kayit, sira, zaman) {
+                return (no, Some(Yazilan { anahtar, no }));
+            }
         }
+        (self.digerine_yaz(kayit, sira, zaman), None)
     }
 
     fn dizine_girer(&self, sira: usize) -> bool {
@@ -487,17 +492,14 @@ impl Depo {
             let yazilan = &mut yazilanlar[kayit.cesit as usize];
             let no = if let Some(onceki) = *yazilan {
                 let kume = self.kumele(onceki.anahtar.maskeli, cesit.seviye);
-                if kume == onceki.anahtar.kume {
+                if kume == Some(onceki.anahtar.kume) {
                     self.say(onceki.no, sira, zaman);
                     onceki.no
                 } else {
-                    let anahtar = AltGrupAnahtari {
-                        kume,
-                        ..onceki.anahtar
-                    };
                     let istisna = istisna();
                     let kayit = &hazir(istisna.as_ref());
-                    let (no, yeni) = self.baska_kumeye_yaz(anahtar, kayit, sira, zaman);
+                    let (no, yeni) =
+                        self.baska_kumeye_yaz(onceki.anahtar, kume, kayit, sira, zaman);
                     *yazilan = yeni;
                     no
                 }
@@ -1617,7 +1619,7 @@ impl Depo {
         };
         let anahtar = AltGrupAnahtari {
             maskeli,
-            kume: self.kumele(maskeli, kayit.seviye),
+            kume: self.kumeye_koy(maskeli, kayit.seviye),
             istisna: IstisnaNo::Yok,
             satir: None,
             seviye: kayit.seviye,
@@ -1675,10 +1677,10 @@ impl Depo {
 
     /// Maskeli mesajın numarası, Drain kümesi ve kendisinin saklanmadığı (`eksik`). İlk kez
     /// görülen bir mesaj saklanır; bellek sınırından sonra yalnızca hiçbir kümeye benzemiyorsa.
-    /// O da sığmıyorsa None.
+    /// Mesajın ya da yeni kümesinin payı sığmıyorsa None.
     fn yerlestir(&mut self, maskeli: &str, seviye: Seviye) -> Option<(u32, u32, bool)> {
         if let Some(&no) = self.maskeli_sirasi.get(maskeli) {
-            return Some((no, self.kumele(no, seviye), false));
+            return Some((no, self.kumele(no, seviye)?, false));
         }
         if self.butce.dolu() || self.maskeli_sayaci.is_some() {
             self.maskeli_say(maskeli);
@@ -1710,7 +1712,7 @@ impl Depo {
         }
         self.butce.harca(butce::mesaj_payi(maskeli));
         let no = self.maskeli_ekle(maskeli);
-        Some((no, self.kumele(no, seviye), false))
+        Some((no, self.kumeye_koy(no, seviye), false))
     }
 
     /// Saklanmayabilecek bir maskeli mesajı farklı mesajların sayısına katar.
@@ -1734,8 +1736,27 @@ impl Depo {
         no
     }
 
-    /// Saklanan mesajı Drain'e verir; dönen kümesi. `seviye`: bu kaydınki.
-    fn kumele(&mut self, maskeli: u32, seviye: Seviye) -> u32 {
+    /// Saklanan mesajı Drain'e verir; dönen kümesi. `seviye`: bu kaydınki. Bilinen bir mesaj da yeni
+    /// bir küme açabilir (dolu bir yaprakta, daha önemli bir seviyeyle): bellek sınırından sonra
+    /// onun payı da sorulur, sığmıyorsa None.
+    fn kumele(&mut self, maskeli: u32, seviye: Seviye) -> Option<u32> {
+        if self.butce.dolu() {
+            let (no, pay) = (maskeli as usize, yaprak_payi(seviye));
+            let metin = &self.maskeliler[no];
+            // Ucuzdan pahalıya: kümesi belli mi, yenisi sığar mı, yenisi gerekli mi?
+            if self.kumeleyici.cached(no, pay).is_none()
+                && !self.butce.sigar(butce::kume_payi(metin), seviye)
+                && self.kumeleyici.find(metin, pay).is_none()
+            {
+                return None;
+            }
+        }
+        Some(self.kumeye_koy(maskeli, seviye))
+    }
+
+    /// `kumele`, yeni bir kümenin payı sorulmadan: çağıran sormuştur ya da küme bir kez açılır
+    /// (`DIGER`).
+    fn kumeye_koy(&mut self, maskeli: u32, seviye: Seviye) -> u32 {
         let metin = &self.maskeliler[maskeli as usize];
         let onceki = self.kumeleyici.clusters().len();
         let pay = yaprak_payi(seviye);
@@ -3172,6 +3193,49 @@ mod testler {
         for (no, alt) in depo.alt_gruplar().iter().enumerate() {
             assert_eq!(depo.alt_grup_sirasi.get(&alt.anahtar), Some(&numara(no)));
         }
+    }
+
+    /// Dolu bir yaprakta bilinen bir mesaj da, daha önemli bir seviyeyle gelirse yeni bir küme açar:
+    /// onun payı da sorulur, sığmayan kayıt `DIGER` satırında sayılır.
+    #[test]
+    fn bilinen_mesajlarin_yeni_kumeleri_butceyi_asmaz() {
+        // Kelime sayısı başına birkaç küçük yaprak; INFO seli hepsini doldurur, sonra aynı mesajlar
+        // CRITICAL olarak gelir
+        let sel: String = (3..60)
+            .map(|boy| nadir_hatali_sel(120, "INFO", 1, "INFO", boy))
+            .collect();
+        let kayit = sel.lines().count();
+        let metin = sel.clone() + &sel.replace("local.INFO", "local.CRITICAL");
+        let mut sigmayan = 0;
+        for sinir in [500_000, 2_000_000, 4_000_000, 6_000_000] {
+            let ayarlar = DepoAyarlari {
+                bellek_siniri: Some(sinir),
+                drain: drain::Settings {
+                    max_children: 2,
+                    ..drain::Settings::default()
+                },
+                ..DepoAyarlari::default()
+            };
+            let depo = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
+            // Bir kaydın payı 3.000 baytı aşmaz
+            let harcanan = depo.butce.harcanan();
+            assert!(
+                harcanan <= sinir + sinir / 8 + 3_000,
+                "sınır {sinir}: {harcanan}"
+            );
+            assert_eq!(
+                depo.seviye_sayilari(),
+                [(Seviye::Critical, kayit), (Seviye::Info, kayit)]
+            );
+            let toplam: usize = depo.alt_gruplar().iter().map(AltGrup::adet).sum();
+            assert_eq!(toplam, 2 * kayit);
+            sigmayan += (depo.alt_gruplar().iter())
+                .filter(|alt| alt.anahtar.seviye == Seviye::Critical)
+                .filter(|alt| &*depo.maskeliler[alt.anahtar.maskeli as usize] == DIGER)
+                .map(AltGrup::adet)
+                .sum::<usize>();
+        }
+        assert!(sigmayan > 1_000, "{sigmayan}");
     }
 
     /// Üyelerinin sayıları verilen bir taşma kümesi; hiçbir üyesi selden ayrılmamış.

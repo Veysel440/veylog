@@ -183,6 +183,9 @@ grows with the number of records.
 - A severe error that fits a loose pattern gets its own row. One CRITICAL in 150,000 INFO records of
   `Job <*> <*> <*>` made the row look like 150,001 CRITICAL records and was itself not to be seen. Only for
   patterns with more wildcards than words, and when the more severe records are at most one in twenty.
+- The memory limit also holds when messages seen before come back with a more severe level. In a full leaf of the
+  pattern tree each could open a row of its own past the limit and its reserve; now the records that do not fit
+  are counted in `<OTHER>`, with their level, like any other. Logs that do not reach the limit do not change.
 - 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5.
 - Bringing two patterns together takes time in proportion to their words. For messages of 4,096 words it is
   14 times faster, for ordinary ones about 10%; the reports are the same.
