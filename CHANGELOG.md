@@ -178,6 +178,8 @@ grows with the number of records.
   `Job <*> <*> <*>` made the row look like 150,001 CRITICAL records and was itself not to be seen. Only for
   patterns with more wildcards than words, and when the more severe records are at most one in twenty.
 - 10,000 records in which every word is new take 0.2 s of processor time instead of 5.5.
+- Bringing two patterns together takes time in proportion to their words. For messages of 4,096 words it is
+  14 times faster, for ordinary ones about 10%; the reports are the same.
 - All changes together, an ordinary log takes about 5% more processor time than in the middle of December,
   mostly for the search for secrets (`docs/BENCHMARK-RAPORU.md`).
 - A pattern keeps what is constant around a variable: `Login user=<*>, ok` instead of
