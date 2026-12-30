@@ -135,6 +135,9 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
     "unlisted_records": 0
   }
   ```
+
+  Adetlerin toplamı satırın kayıt sayısından az olabilir: metni kaydın mesajında geçen kayıtlar, güvenli raporda
+  da hiçbir kelimesi bilinmeyen metinler burada sayılmaz.
 - `response` yalnızca bir erişim logundaki hatalarda vardır: sunucunun yanıtı, `HTTP 500` (güvenli
   raporda `HTTP 5xx`). O satırlarda `exception` `null`'dır.
 - `location`: konumun neyle belirlendiği (`--konum`): `method` ya da `line`. `sort`:
