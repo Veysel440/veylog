@@ -711,6 +711,10 @@ did not recognize as variable, so treat the file like the report. After exit cod
 updated too, so an error is reported once; with `--memory-read-only` it is reported until a run
 without that option accepts it.
 
+An error is only known if it was an error before: a message known as INFO is listed when it comes as
+ERROR, one known as ERROR when it comes as CRITICAL. Nor does a very general pattern
+(`Import <*> <*> <*>`) make every message that fits it known.
+
 ### A report to share
 
 Known secrets are masked in every report, but a name or a password that looks like an ordinary word is

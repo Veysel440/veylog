@@ -118,6 +118,12 @@ grows with the number of records.
   name such as `@someone` no longer notifies anybody on GitHub.
 - A `<*>` written in a message is only text for `--memory`: nobody can make later errors count as
   known by logging one.
+- `--memory` no longer takes a new error for a known one. A very general pattern such as
+  `Import <*> <*> <*> <*>` made every message that fits it known, also a CRITICAL one after a day of INFO
+  records: it was not listed and `--fail-on first-seen` exited with 0. Now at least half of the words must
+  be the same, and an error is known only if it was seen as an error, a critical one only as a critical
+  one. Memory files stay valid. And a temporary file left by a run that was killed no longer keeps later
+  runs with the same process number, as in a container, from updating the memory.
 - Logs written to slow veylog down no longer do: very long closure names took 946 MB and more for a
   log of 0.26 MB, thousands of parentheses in a token 3.3 s, comparing with a memory file of 50,000
   groups 11 minutes. Now the first two take 0.2 s or less, the memory file about one.
