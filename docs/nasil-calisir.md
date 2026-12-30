@@ -1362,7 +1362,8 @@ Bellek GNU `time`'ın ölçtüğü en yüksek yerleşik bellektir. Süre de kıs
 çekirdekli bir makinede 0.1.0'da 36, 0.3.0'da 15 saniyede okundu. Kazanç satırların
 okunmasından (geçerli UTF-8 hızlı yoldan denetlenir), maskelemeden (ASCII kelime sınırları) ve
 Drain'in sıkışık kalıplarından gelir. O sürümden sonra kayıt sütunları özetlenmeye başladı ve büyüme
-durdu: 100 GB'lık yapay bir log 80 MB bellekle okunur ([bellek analizi](BELLEK-ANALIZI.md)).
+durdu: 100 GB'lık yapay bir log tek çekirdekte 80, dört çekirdekte 110 MB bellekle okunur
+([bellek analizi](BELLEK-ANALIZI.md)).
 
 **Birden çok çekirdek, tek sonuç.** Bir kaydın işinin büyük kısmı yalnızca kendisine bağlıdır: satırları
 ayırmak, ayrıştırmak, maskelemek, istisnasını bulmak. Log 1 MB'lık parçalara bölünür ve bu iş en çok sekiz iş

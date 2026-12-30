@@ -2,22 +2,23 @@
 
 Ölçümler yapıldıkları sırayla durur; her bölüm kendi eski ve yeni sürümünü söyler. Son durum aşağıdaki tablodadır.
 
-## Son durum (29 Aralık 2026)
+## Son durum (30 Aralık 2026)
 
-Yapay loglar, 4 çekirdek; süre ortancadır. Karşılaştırılan önceki sürüm tek çekirdekte okuyan `eb8fe50`'dir. Ayrıntı:
-[birden çok çekirdek](#birden-çok-çekirdek).
+Yapay loglar, 4 çekirdek; süre ortancadır. Ölçülen sürüm `84631a3` (PR 58), karşılaştırılan önceki sürüm tek çekirdekte okuyan `eb8fe50`'dir.
+Ayrıntı: [1, 10 ve 100 GB](#1-10-ve-100-gb).
 
 | Log | Süre | Tepe bellek | Önceki sürüme göre |
 |---|---:|---:|---|
-| Olağan 500 MB, disk | 0,98 sn | 38 MB | süre −%61,7, bellek 13,5 → 38,2 MB |
-| Sel 500 MB, disk | 1,50 sn | 247 MB | süre −%55,4, bellek 239 → 247 MB |
-| Olağan 10 GB, akış | 47,9 sn | 105 MB | süre −%50,8, bellek 79 → 105 MB |
-| Sel 10 GB, akış | 46,4 sn | 496 MB | süre −%57,4, bellek 470 → 496 MB |
-| Olağan 100 GB, akış | 390 sn | 110 MB | süre −%51,5, bellek 79 → 110 MB |
+| Olağan 1 GB, akış | 3,78 sn | 45,8 MB | süre −%47,4, bellek 19,9 → 45,8 MB |
+| Olağan 1 GB, disk | 1,97 sn | 45,3 MB | süre −%62,3, bellek 19,9 → 45,3 MB |
+| Sel 1 GB, akış | 3,59 sn | 440 MB | süre −%57,5, bellek 407 → 440 MB |
+| Olağan 10 GB, akış | 51,6 sn | 106 MB | süre −%52,9, bellek 79,2 → 106 MB |
+| Sel 10 GB, akış | 48,4 sn | 495 MB | süre −%60,3, bellek 470 → 495 MB |
+| Olağan 100 GB, akış | 544 sn | 107 MB | süre −%52,9, bellek 79,1 → 107 MB |
 
 Satırlar farklı işlemcilerde ölçüldü: süreleri birbiriyle değil, yalnızca önceki sürümle karşılaştırılır.
 
-Toplam işlemci süresi önceki sürümden borudan okurken %3–17, diskten okurken %42–47 fazladır
+Toplam işlemci süresi önceki sürümden borudan okurken %7–29, diskten okurken %47 fazladır
 ([neden](#birden-çok-çekirdek)). Ondan önce de olağan log 17 Aralık'taki sürüme göre %5,2 daha
 çok işlemci süresi istiyordu; en büyük kalem gizli verilerin aranmasıdır ([kalan yavaşlama](#kalan-yavaşlamanın-nedeni)).
 
@@ -318,6 +319,33 @@ Bu tablo "hangisi daha iyi" sorusunu yanıtlamaz:
 
 Görev: `benzerler-202612291855-fdedc9` (veylog'un ara sürümüyle, `4185c09`).
 
+## 1, 10 ve 100 GB
+
+30 Aralık 2026. Taban `eb8fe50`: çok çekirdekli okumadan ve [algoritma değişikliklerinden](ALGORITMA-MATEMATIK-RAPORU.md) önceki sürüm. Ölçülen `84631a3`: PR 49–58'in
+hepsi. 4 çekirdek; üreteç ile program aynı makinede çalışır. Ortanca [en az–en çok].
+
+| Log | Tekrar | Süre (sn) | İşlemci süresi (sn) | Tepe bellek (MB) | İşlemci |
+|---|---:|---|---|---|---|
+| Olağan 1 GB, akış | 3 | 7,18 [7,18–7,19] → **3,78** [3,43–3,87] (−%47,4) | 5,64 → 6,32 (+%12,1) | 19,9 → 45,8 | Xeon 6975P-C |
+| Olağan 1 GB, disk | 3 | 5,22 [5,22–5,23] → **1,97** [1,97–1,98] (−%62,3) | 5,22 → 7,68 (+%47,1) | 19,9 → 45,3 | Xeon 6975P-C |
+| Sel 1 GB, akış | 3 | 8,45 [8,37–8,45] → **3,59** [3,55–3,60] (−%57,5) | 6,94 → 8,99 (+%29,4) | 407 → 440 | Xeon 6975P-C |
+| Olağan 10 GB, akış | 3 | 109,5 [109,0–109,7] → **51,6** [51,5–51,7] (−%52,9) | 88,1 → 94,1 (+%6,8) | 79,2 → 106 | EPYC 9V74 |
+| Sel 10 GB, akış | 3 | 121,9 [121,1–122,1] → **48,4** [48,3–48,4] (−%60,3) | 101,8 → 125,7 (+%23,5) | 470 → 495 | EPYC 9V74 |
+| Olağan 100 GB, akış | 2 | 1.154 [1.144–1.164] → **544** [543–545] (−%52,9) | 934 → 1.058 (+%13,3) | 79,1 → 107 | EPYC 7763 |
+
+- **100 GB 9 dakika 4 saniyede okundu:** saniyede 1,6 milyon kayıt, 184 MB. Önceki sürüm aynı makinede 19 dakika 14 saniye sürdü.
+- **İşlemci süreyi çok, kazancı az değiştirir.** 29 Aralık'taki 100 GB koşusu daha hızlı bir işlemcideydi: 805 → 390 sn, −%51,5
+  ([üstteki bölüm](#birden-çok-çekirdek)). Aynı tür işlemcide bile iki 10 GB koşusunun tabanı 97,4 ve 109,5 saniyeydi (%12). Bir satırın
+  süresi yalnızca kendi tabanıyla karşılaştırılır.
+- **Bellek logun boyuyla büyümedi:** olağan logda 10 GB'ta 106, 100 GB'ta 107 MB.
+- **Diskten okuma borudan hızlıdır,** çünkü boruda üreteç de aynı dört çekirdekte çalışır. Diskten 1 GB: saniyede 4,4 milyon kayıt.
+- Taban bütün değişikliklerden öncedir, bu yüzden hangisinin ne kattığı bu tablodan okunamaz. Süreyi kısaltan çok çekirdekli okumadır;
+  ötekilerin etkisi tek tek ölçüldü ([özet](ALGORITMA-MATEMATIK-RAPORU.md#bütün-algoritmalar-tek-bakışta)).
+- Sonraki iki değişiklik 500 MB'lık loglarda ayrı ölçüldü (taban `fda5193`): süre PR 60'ta (bellek sınırı) en çok %1,9, PR 62'de (gizli değerler)
+  en çok %1,7 uzadı (`hiz-202612301210-35c5d1`, `hiz-202612301211-d97aa8`).
+
+Görevler: `hacim-kucuk-202612301220-bd56c2`, `hacim-10-202612301135-6ebc1e`, `hacim-100-202612301129-3dc83b`.
+
 ## Yapılmayan ve tamamlanmayan testler
 
 - `benzerler-duman-202612291852-4a65a3` başarısız oldu: Drain3'ün satır sayımı yığın izlerini kayıt sayıyordu.
@@ -327,7 +355,7 @@ Görev: `benzerler-202612291855-fdedc9` (veylog'un ara sürümüyle, `4185c09`).
   kurulum düzeltilip yinelendi.
 - `duman-202612271805-f2c2cf`: uzak oturum sonucunu gönderemedi (GitHub 403), ölçüm yok.
 - 100 GB'lık koşular 28 Aralık'a kadar tek tekrardır ve iki sürüm hep aynı sırayla çalıştı: tek bir farktan sonuç
-  çıkarılmamalı. 29 Aralık'taki koşu iki tekrardır; üç tekrar bir görevin süre sınırına sığmaz.
+  çıkarılmamalı. 29 ve 30 Aralık'taki koşular iki tekrardır; üç tekrar bir görevin süre sınırına sığmaz.
 - 100 GB koşusunun bellek eğrisi baş kısımda seyrektir (ölçüm aracındaki kusur sonradan düzeltildi); tepe
   değer çekirdekten geldiği için bundan etkilenmez.
 - 100 GB diskten okuma: makinenin diski yetmez, yalnızca akışla ölçüldü.

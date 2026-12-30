@@ -31,6 +31,7 @@ Turkish.*
 |---|---|
 | [Tasarım kataloğu](tasarim-katalogu.md) | HTML raporun ve `--arayuz`ün görünüm kuralları |
 | [Bulut test mimarisi](CLOUD-TEST-MIMARISI.md) | Büyük ve uzun testler GitHub Actions'ta nasıl çalışır |
+| [Algoritmaların matematiği](ALGORITMA-MATEMATIK-RAPORU.md) | Her algoritmada ne kanıtlandı, ne ölçüldü, ne bilinmiyor |
 | [Kani ile doğrulama](KANI-DOGRULAMA.md) | Hangi küçük fonksiyonlar, hangi sınırla bütün girdiler için denetlendi |
 | [Accuracy Lab](accuracy-lab.md) (İngilizce) | Kümelemeyi ölçen laboratuvar, Loghub sonuçları |
 | [Algoritma karşılaştırması](ALGORITMA-KARSILASTIRMA.md) | Nadir hatalar için denenen ve seçilen yöntemler |

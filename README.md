@@ -859,24 +859,25 @@ in [How it works](docs/nasil-calisir.md) and
 ## Performance
 
 Measured on GitHub Actions runners (4 cores, 16 GB, Ubuntu 24.04) with synthetic logs and `--release`
-builds of 29 December 2026. veylog reads on up to eight cores, and the report does not depend on how many
-there are. Times are medians of 3 to 9 runs unless noted; memory is the peak resident set size.
+builds of 30 December 2026. veylog reads on up to eight cores, and the report does not depend on how many
+there are. Times are medians of 3 runs unless noted; memory is the peak resident set size.
 
 | Log | Size | Records | Time | Memory |
 |---|---:|---:|---:|---:|
-| Ordinary, from disk | 500 MB | 4.4 million | 1.0 s | 38 MB |
-| Flood of different messages, from disk | 500 MB | 4.4 million | 1.5 s | 247 MB |
-| Ordinary, from a pipe | 10 GB | 87 million | 48 s | 105 MB |
-| Flood of different messages, from a pipe | 10 GB | 88 million | 46 s | 496 MB |
-| Ordinary, from a pipe (2 runs) | 100 GB | 870 million | 390 s | 110 MB |
+| Ordinary, from disk | 1 GB | 8.7 million | 2.0 s | 45 MB |
+| Flood of different messages, from a pipe | 1 GB | 8.8 million | 3.6 s | 440 MB |
+| Ordinary, from a pipe | 10 GB | 87 million | 52 s | 106 MB |
+| Flood of different messages, from a pipe | 10 GB | 88 million | 48 s | 495 MB |
+| Ordinary, from a pipe (2 runs) | 100 GB | 870 million | 544 s | 107 MB |
 
 An ordinary log has about 120 patterns with exceptions and numbers; in the flood one record in ten
 carries words never seen before. The rows come from different processors: do not compare their times with each other.
-On one core, as before, the 100 GB took 805 s on the same machine.
+The version before, which read on one core, took 1,154 s for the 100 GB on the same machine. On a faster
+processor the 100 GB took 390 s instead of 805 s.
 
 - **Memory follows the number of different messages, not the size of the file.** What is kept of them is
   limited to 512 MB; past it the counts of records, levels and times stay exact and the report says
-  that the limit was reached. The process as a whole can take more: 685 MB in the worst log measured.
+  that the limit was reached. The process as a whole can take more: 714 MB in the worst log measured.
 - **`--watch` is the exception.** It keeps the time of every record, about 1.2 bytes each. In a
   two-hour run it counted all 14.4 million records and showed each of 120 new errors within two seconds
   ([stability](docs/KARARLILIK-RAPORU.md), in Turkish).
@@ -890,7 +891,7 @@ How the numbers were measured, every result and what was not measured:
 
 ## Testing and quality
 
-- **Tests:** more than 1,100. Unit tests cover each module on its own; end-to-end tests run the
+- **Tests:** more than 1,300. Unit tests cover each module on its own; end-to-end tests run the
   compiled binary and check what the user sees: output text character by character, JSON parsed with
   serde_json, Markdown tables line by line, the HTML report element by element against the
   JSON one, `--tui` in a real (pseudo) terminal. `scripts/html-report/browser_test.mjs` uses the HTML
@@ -1067,6 +1068,7 @@ tests/tui.rs         the interface in a real (pseudo) terminal, on Unix; tui_win
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt
 tests/accuracy_lab.rs the Accuracy Lab: a larger labeled dataset, reports and the quality gate
 tests/semantic_equivalence.rs the same results for semantic codes as an older commit
+tests/reading_model.rs every interleaving of a small model of the reading threads
 benches/             criterion benchmarks: masking and Drain on generated workloads, the binary end to end
 examples/            workload_dump: writes the benchmark workloads to files
 scripts/             measure_memory.sh: wall time and peak memory of the binary (Linux);
