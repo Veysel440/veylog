@@ -196,6 +196,16 @@ grows with the number of records.
   `Ctrl K` for the search and `↑` `↓` from group to group.
 - Sorting the page of a report with 20,000 groups takes about 0.01 seconds instead of 0.4: only the
   listed rows stay in the document.
+- `--compare` no longer lists every pattern as increased when only the traffic did. A night in the first half, or one
+  record left from weeks ago, made all of them "more frequent". The general increase is measured from the patterns below
+  WARNING and written in the report; an increased pattern rose at least twice beyond it. A log without such records
+  lists them all as before, because then it could be an outage. Records that come in bursts count as few events, and
+  the limit gets stricter with the number of patterns, so that at most 5% of the listed ones are chance on average. On
+  synthetic logs of 300 patterns with ten times more traffic by day 186 wrong rows became 0, with bursts of five 25
+  became 0.4; of the real fourfold increases 79% are found instead of 85%, with bursts 46% instead of 74%. JSON has
+  `overall_factor`, `overall_is_traffic`, `required_factor` and `false_discovery_rate` in `comparison`.
+- With `--level`, `--compare` splits the time of the whole log, not only that of the records shown. A quiet morning before
+  the first error counts, and a moment after the last error is not "outside the log" any more.
 
 ## [0.4.0] - 2026-12-25
 

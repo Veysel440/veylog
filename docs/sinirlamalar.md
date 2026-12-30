@@ -317,12 +317,19 @@ bir iştir.
 
 ## Karşılaştırma ve ani artışlar
 
-- İkisi de kayıtları sayar. Trafik iki katına çıkarsa her kalıp iki kat sık görünür; veylog
-  bunu yük artışından ayırt edemez.
-- Her kalıp ayrı ayrı sınanır. %1 eşiği ve 2 kat şartı yanlış alarmı az tutar ama
-  sıfırlamaz; çok kalıplı bir logda arada bir tesadüfi bir "artan" görülebilir.
-- Karşılaştırmadaki test, kayıtların zamana rastgele serpildiğini varsayar. Zamanlanmış
-  görevler gibi düzenli olaylar ve tek bir anda yığılan patlamalar bu varsayıma uymaz.
+- Karşılaştırma trafiği WARNING'in altındaki kalıplardan ölçer. Yalnızca hata yazan bir logda ya da birkaç INFO kalıbı
+  olan küçük bir logda ölçemez: her şey iki kat ya da daha çok arttıysa hepsi "artan" görünür ve rapor nedeninin
+  bilinmediğini söyler.
+- Trafik, kalıpların çoğunun birlikte artmasıdır. INFO kayıtlarının çoğunu da artıran bir hata (sürekli yeniden deneme)
+  trafik sayılır; o hatanın kendisi trafiğin iki katından az arttıysa listelenmez.
+- Karşılaştırmadaki "artanların" ortalama en çok %5'i tesadüftür, sıfır değil. Yöntem kaçırır da: kayıtları kümelerle
+  gelen az kayıtlı bir kalıbın gerçek artışı tesadüften ayırt edilemez
+  ([ölçümler](karsilastirma-ve-ani-artis.md#nasıl-sınandı)).
+- "Yeni çıkanlar" ve "kaybolanlar" sınanmaz: az görülen bir kalıp tesadüfen de yalnızca bir yarıda olabilir. Tesadüf
+  ihtimali JSON'daki `p_value` alanındadır.
+- Kayıtların kümelerle gelip gelmediği önce yarısından ölçülür. O yarı bir saatten kısaysa ölçülemez; yalnızca sonra
+  kümelenmeye başlayan bir kalıp da artmış sayılabilir.
+- Ani artışlar kayıtları sayar. Trafik iki katına çıkarsa her kalıp iki kat sık görünür.
 - Log tek bir noktada ikiye bölünür; iki keyfi aralık karşılaştırılamaz. Ayrı günlerin logları
   birlikte okunup aralarından bölünebilir; önceki çalıştırmalarla fark için `--hafiza` vardır.
 - Hafıza yalnızca "görüldü mü" sorusuna cevap verir; sayı tutmaz, artışı ölçmez. Eşik, konum ya da
