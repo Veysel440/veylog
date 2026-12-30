@@ -250,7 +250,11 @@ bir iştir.
   sayıda log varsa arşivi önce çıkarın.
 - Gizli veriler biçimlerinden ya da önlerindeki addan tanınır
   ([kurallar](nasil-calisir.md#gizli-veriler)); sıradan bir kelimeye benzeyen bir parola kalır.
-  Tersine, `session_id = 4056` gibi zararsız bir değer de `<GIZLI>` olur.
+  Tersine, `session_id = 4056` ya da derleyicinin `pass=dead-code-elimination` satırı gibi zararsız bir
+  değer de `<GIZLI>` olur. Şunlar açık kalır: `--password kiraz` satırın sonundaysa (cümle de olabilir),
+  virgülden sonrası `ad=değer`e benzeyen bir parola (`password=ab,cd=ef`), rakamsız ya da 16 karakterden kısa bir
+  `code=`, durum bildiren bir kelimeyle aynı olan bir jeton ya da `pass=` değeri (`pass=valid`) ve iki kez
+  kodlanmış bir URL (`password%253D`).
 - `--guvenli` okunabilirlikten verir: listede olmayan her kelime `<*>` olduğu için yalnızca
   uygulamaya özgü kelimelerle ayrılan iki hata tek satırda birleşebilir. Fonksiyon ve satır da
   yazılmaz.

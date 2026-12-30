@@ -30,37 +30,89 @@ pub enum Target {
     Sample,
 }
 
+/// What the name of a value says about it, and so what of it is hidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Name {
+    /// Someone chose the secret: every word can be one, and a comma can be in it.
+    Chosen,
+    /// A program made it. A word that says how it is (`token=expired`) is therefore not one.
+    Made,
+    /// As `Made`, and the name of a scheme can stand before it: `Authorization: Token ...`.
+    Authorization,
+    /// A password or the result of a test: `pass=3 fail=0`. `alone`: not the end of a longer name
+    /// such as `DB_PASS`.
+    Pass { alone: bool },
+    /// Random, but its name is also that of a feature: `csrf=disabled`.
+    Csrf,
+    /// Only what is random is that of a login: `code=404`, `code=E_CONN`.
+    Code,
+}
+
 /// The ends of the names whose value is a secret, without `_` and `-` and in lower case: `password`
 /// is the end of `DB_PASSWORD`, `token` that of `X-XSRF-TOKEN`. Letters outside ASCII are compared as
-/// they are, so `şifre` is here in each of its cases.
-const NAMES: [&str; 27] = [
-    "password",
-    "passwd",
-    "pwd",
-    "passphrase",
-    "passwordconfirmation",
-    "secret",
+/// they are, so `şifre` is here in each of its cases. `pass` and `code` are the ends of too many words and
+/// are looked for in `whole_word`.
+const NAMES: [(&str, Name); 34] = [
+    ("password", Name::Chosen),
+    ("passwd", Name::Chosen),
+    ("pwd", Name::Chosen),
+    ("passphrase", Name::Chosen),
+    ("passwordconfirmation", Name::Chosen),
+    ("dbpass", Name::Chosen),
+    ("userpass", Name::Chosen),
+    ("secret", Name::Chosen),
+    ("token", Name::Made),
+    ("apikey", Name::Made),
+    ("appkey", Name::Made),
+    ("accesskey", Name::Made),
+    ("accesskeyid", Name::Made),
+    ("secretkey", Name::Made),
+    ("privatekey", Name::Made),
+    ("encryptionkey", Name::Made),
+    ("authkey", Name::Made),
+    ("signature", Name::Made),
+    ("authorization", Name::Authorization),
+    ("cookie", Name::Made),
+    ("session", Name::Made),
+    ("sessionid", Name::Made),
+    ("sessid", Name::Made),
+    ("csrf", Name::Csrf),
+    ("xsrf", Name::Csrf),
+    ("authcode", Name::Code),
+    ("authorizationcode", Name::Code),
+    ("credentials", Name::Made),
+    ("cvv", Name::Made),
+    ("sifre", Name::Chosen),
+    ("şifre", Name::Chosen),
+    ("Şifre", Name::Chosen),
+    ("Şİfre", Name::Chosen),
+    ("parola", Name::Chosen),
+];
+
+/// Values that say how a token, a session or a test is. They are not secrets, and errors that
+/// differ only in them are different errors.
+const STATES: &str = "\
+    absent accepted active bad blank blocked changed closed created deleted denied destroyed \
+    disabled duplicate empty enabled error expired fail failed failure first found inactive \
+    incorrect invalid last locked lost malformed mismatch missing new next no not_found off ok \
+    old on open opened passed pending present ready refreshed refused rejected renewed \
+    required revoked second skipped stale started success third timeout undefined unknown \
+    unset unverified used valid verified wrong yes eksik gecersiz geçersiz yok";
+
+/// What can stand between `Authorization:` and the credentials. Schemes with named parts, such as
+/// `Digest username="..."`, are not here.
+const SCHEMES: [&str; 11] = [
+    "basic",
+    "bearer",
     "token",
     "apikey",
-    "appkey",
-    "accesskey",
-    "accesskeyid",
-    "secretkey",
-    "privatekey",
-    "encryptionkey",
-    "authkey",
-    "signature",
-    "authorization",
-    "cookie",
-    "session",
-    "sessionid",
-    "credentials",
-    "cvv",
-    "sifre",
-    "şifre",
-    "Şifre",
-    "Şİfre",
-    "parola",
+    "api-key",
+    "key",
+    "jwt",
+    "oauth",
+    "hmac",
+    "ntlm",
+    "negotiate",
 ];
 
 /// Beginnings by which keys of well-known services are recognized. The run they start must be at
@@ -99,26 +151,36 @@ const HEX_LENGTH: usize = 32;
 /// The shortest run of digits hidden in a sample: a card number has 14 to 19. Shorter than each of
 /// the other runs that are secrets (`possible`).
 const CARD_LENGTH: usize = 14;
-/// How far back the name before a separator is looked for; longer than each of `NAMES`.
+/// How far back the name before a separator is looked for; longer than each of `NAMES`. As far a name
+/// is looked for after a comma.
 const NAME_LIMIT: usize = 32;
+/// The shortest code of a login, and how much of a value is looked at to say if it is random.
+const CODE_LENGTH: usize = 16;
+const JUDGED_LENGTH: usize = 256;
 
 /// The text with its secrets replaced; None if it has none.
 pub fn mask(text: &str, target: Target) -> Option<String> {
     let bytes = text.as_bytes();
     let mut replaced = String::new();
-    // `last`: up to where the text was copied; `i`: where the pass is; `sentence`: up to where a
-    // value was read that is only the rest of a sentence (`value`)
-    let (mut last, mut i, mut sentence) = (0, 0, 0);
+    // `last`: up to where the text was copied; `i`: where the pass is
+    let (mut last, mut i, mut words) = (0, 0, Words::default());
     while i < bytes.len() {
         let found = match KINDS[usize::from(bytes[i])] {
             Kind::Other => None,
             Kind::Separator if bytes[i..].starts_with(b"://") => user_info(bytes, i + 3),
-            Kind::Separator => value(text, i, &mut sentence, target),
+            Kind::Separator => value(text, i, &mut words, target),
+            Kind::Percent if encoded_equals(bytes, i) => value(text, i, &mut words, target),
+            Kind::Percent => None,
             Kind::Run => {
                 let end = run_end(bytes, i, is_run_byte);
                 // Nearly every run is a word: neither long enough nor `Bearer` or `Basic`
                 let word = end - i < CARD_LENGTH && !matches!(bytes[i], b'B' | b'b');
-                let found = if word {
+                let found = if bytes[i] == b'-'
+                    && bytes.get(i + 1) == Some(&b'-')
+                    && let Some(option) = option(text, i..end, &mut words, target)
+                {
+                    Some(option)
+                } else if word {
                     None
                 } else {
                     run(text, i..end, target)
@@ -145,8 +207,8 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
 }
 
 /// Could the text have a secret at all? Nearly every message has none, and this is much cheaper
-/// than `mask`: every secret follows a `=` or a `:`, is or begins with a run of at least
-/// `CARD_LENGTH` letters and digits, or follows the word `Bearer` or `Basic`.
+/// than `mask`: every secret follows a `=`, a `:`, a `%3D` or an option (`--`), is or begins with a run
+/// of at least `CARD_LENGTH` letters and digits, or follows the word `Bearer` or `Basic`.
 pub fn possible(text: &str) -> bool {
     let bytes = text.as_bytes();
     let Some((_, before_last)) = bytes.split_last() else {
@@ -154,10 +216,12 @@ pub fn possible(text: &str) -> bool {
     };
     // Without an early exit and over two slices of the same length, so that the compiler turns the
     // loop into vector instructions. A separator at the very end has no value after it.
-    // `scheme`: the first two letters of `Bearer` or `Basic`
+    // `separator`: also `%3` and `--`; `scheme`: the first two letters of `Bearer` or `Basic`
     let (mut separator, mut scheme) = (0, 0);
     for (&byte, &next) in before_last.iter().zip(&bytes[1..]) {
         separator |= u8::from(byte == b'=') | u8::from(byte == b':');
+        separator |= u8::from(byte == b'%') & u8::from(next == b'3');
+        separator |= u8::from(byte == b'-') & u8::from(next == b'-');
         scheme |= u8::from(byte | 0x20 == b'b')
             & (u8::from(next | 0x20 == b'e') | u8::from(next | 0x20 == b'a'));
     }
@@ -194,6 +258,8 @@ enum Kind {
     Run,
     /// `=` or `:`
     Separator,
+    /// `%`, which can begin an encoded `=`.
+    Percent,
     Other,
 }
 
@@ -203,6 +269,7 @@ static KINDS: [Kind; 256] = {
     while byte < 256 {
         kinds[byte] = match byte as u8 {
             b'=' | b':' => Kind::Separator,
+            b'%' => Kind::Percent,
             b'_' | b'-' => Kind::Run,
             letter if letter.is_ascii_alphanumeric() => Kind::Run,
             _ => Kind::Other,
@@ -248,13 +315,7 @@ fn run(text: &str, run: Range<usize>, target: Target) -> Option<Range<usize>> {
         if start == run.end {
             return None;
         }
-        // `+`, `/` and `=` are in Base64, `.` in a JWT, `|` in a Sanctum token, `~` in RFC 6750
-        let end = run_end(bytes, start, |byte| {
-            is_run_byte(byte) || matches!(byte, b'+' | b'/' | b'=' | b'.' | b'|' | b'~')
-        });
-        let credentials = text[start..end].trim_end_matches('.');
-        let secret = credentials.len() >= 8 && opaque(credentials);
-        return secret.then(|| start..start + credentials.len());
+        return credentials(text, start, false);
     }
     if word.len() < KEY_LENGTH - 1 {
         // `digits only` in a sample is at least CARD_LENGTH, which is shorter by one
@@ -273,6 +334,25 @@ fn run(text: &str, run: Range<usize>, target: Target) -> Option<Range<usize>> {
     }
     let hex = word.len() >= HEX_LENGTH && word.bytes().all(|byte| byte.is_ascii_hexdigit());
     (digits > 0 && (hex || mixed(word) || iban(word))).then_some(run)
+}
+
+/// The credentials after the name of a scheme, if they look like some. `header`: they are those of an
+/// `Authorization:`, where a user and a key can be written with a colon; elsewhere it can be `basic http://`.
+fn credentials(text: &str, start: usize, header: bool) -> Option<Range<usize>> {
+    let bytes = text.as_bytes();
+    // `+`, `/` and `=` are in Base64, `.` in a JWT, `|` in a Sanctum token, `~` in RFC 6750
+    let end = run_end(bytes, start, |byte| {
+        is_run_byte(byte)
+            || matches!(byte, b'+' | b'/' | b'=' | b'.' | b'|' | b'~')
+            || header && byte == b':'
+    });
+    let found = text[start..end].trim_end_matches(['.', ':']);
+    // `Token token="..."`: the value has a name of its own and is found by it
+    let named = found.find('=').is_some_and(|equals| {
+        matches!(bytes.get(end), Some(b'"' | b'\'')) && end == start + equals + 1
+            || name_before(text, start + equals).is_some()
+    });
+    (!named && found.len() >= 8 && opaque(found)).then(|| start..start + found.len())
 }
 
 /// Letters of both cases and digits, going back and forth between letters and digits.
@@ -303,95 +383,317 @@ fn iban(word: &str) -> bool {
 
 /// Not a word of a language: a digit, a sign of Base64 or a capital letter inside.
 fn opaque(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let sign = |byte: &u8| {
-        byte.is_ascii_digit()
-            || matches!(
-                byte,
-                b'+' | b'/' | b'=' | b'!' | b'@' | b'#' | b'$' | b'%' | b'*'
-            )
-    };
-    let capital_inside = |pair: &[u8]| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase();
-    bytes.iter().any(sign) || bytes.windows(2).any(capital_inside)
+    last_sign(value.as_bytes()).is_some()
 }
 
-/// The value after the separator (`=`, `=>`, `:`) at `separator`, if the name before it is one of
-/// `NAMES`. Quoted names and values are read as JSON, PHP and SQL write them, also when the quotes
-/// are escaped: `"password":"..."`, `'password' => '...'`, `\"token\":\"...\"`, `[token] => ...`.
+/// Where the last sign is that a value is not a word of a language.
+fn last_sign(bytes: &[u8]) -> Option<usize> {
+    let sign = |i: usize| {
+        bytes[i].is_ascii_digit()
+            || matches!(
+                bytes[i],
+                b'+' | b'/' | b'=' | b'!' | b'@' | b'#' | b'$' | b'%' | b'*'
+            )
+            || bytes[i].is_ascii_lowercase() && bytes.get(i + 1).is_some_and(u8::is_ascii_uppercase)
+    };
+    (0..bytes.len()).rev().find(|&i| sign(i))
+}
+
+/// Random letters and digits: they go back and forth between capital letters, small letters and
+/// digits much more often than words, also those of `Oauth2TokenExpiredException`, do.
+fn random(value: &str) -> bool {
+    let bytes = &value.as_bytes()[..value.len().min(JUDGED_LENGTH)];
+    let class = |byte: u8| match byte {
+        b'0'..=b'9' => 1,
+        b'a'..=b'z' => 2,
+        b'A'..=b'Z' => 3,
+        _ => 0,
+    };
+    let has = |class_: u8| bytes.iter().any(|&byte| class(byte) == class_);
+    if bytes.len() < CODE_LENGTH || !has(1) || !(has(2) || has(3)) {
+        return false;
+    }
+    if bytes.iter().all(u8::is_ascii_hexdigit) {
+        return true;
+    }
+    let (mut pairs, mut changes) = (0, 0);
+    for pair in bytes.windows(2) {
+        let (one, next) = (class(pair[0]), class(pair[1]));
+        pairs += usize::from(one != 0 && next != 0);
+        changes += usize::from(one != 0 && next != 0 && one != next);
+    }
+    // Of 100 pairs of random letters and digits 62 change, of those with letters of one case 40
+    let expected = if has(2) && has(3) { 40 } else { 25 };
+    pairs >= 12 && changes >= 4 && 100 * changes >= expected * pairs
+}
+
+/// Is there an encoded `=` at `i`?
+fn encoded_equals(bytes: &[u8], i: usize) -> bool {
+    bytes[i..].starts_with(b"%3D") || bytes[i..].starts_with(b"%3d")
+}
+
+/// How a value without quotes is written, which says where it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Writing {
+    separator: u8,
+    /// A comma can be part of the value.
+    commas: bool,
+}
+
+/// The values without quotes that were read last, one for each `Writing`: where the value ends and where
+/// its last sign is that it is not a word (`last_sign`).
 ///
-/// `sentence` is the end of the last value after a colon that is not opaque, so only the rest of a
-/// sentence. A value that begins inside it ends at the same place and is not opaque either: `opaque`
-/// asks whether something is in the text, and it is not in a part if it is not in the whole. So it
-/// is not read again, and every value is read once however many names are in it (`cvv:cvv:cvv:`).
-fn value(
-    text: &str,
-    separator: usize,
-    sentence: &mut usize,
-    target: Target,
-) -> Option<Range<usize>> {
+/// Whether a value ends at a position does not depend on where it began, and the same is true for a
+/// sign. So one that begins inside another (`cvv:cvv:cvv:`) needs no second look at the text, and every
+/// text is read once however many names are in it. Values are asked for from left to right.
+#[derive(Debug, Default)]
+struct Words([(usize, Option<usize>); 6]);
+
+impl Words {
+    /// The end of the value that begins at `start`, and whether it is opaque.
+    fn word(&mut self, bytes: &[u8], start: usize, writing: Writing) -> (usize, bool) {
+        let kind = match writing.separator {
+            b':' => 0,
+            b'=' => 1,
+            _ => 2,
+        };
+        let known = &mut self.0[2 * kind + usize::from(writing.commas)];
+        if start >= known.0 {
+            let mut end = start;
+            while end < bytes.len() && !ends_word(bytes, end, writing) {
+                end += 1;
+            }
+            *known = (end, last_sign(&bytes[start..end]).map(|sign| start + sign));
+        }
+        (known.0, known.1.is_some_and(|sign| sign >= start))
+    }
+}
+
+/// Does a value without quotes end at `i`?
+fn ends_word(bytes: &[u8], i: usize, writing: Writing) -> bool {
+    match bytes[i] {
+        b',' => !(writing.commas && goes_on(bytes, i + 1, writing.separator)),
+        // An encoded `&`
+        b'%' => writing.separator == b'%' && bytes[i..].starts_with(b"%26"),
+        byte => ends_any_word(byte),
+    }
+}
+
+/// Whitespace, quotes and what stands between or around values; the comma is not among them.
+fn ends_any_word(byte: u8) -> bool {
+    byte.is_ascii_whitespace()
+        || matches!(byte, b'&' | b';' | b'"' | b'\'' | b'`' | b')' | b']' | b'}')
+}
+
+/// Is the comma before `i` inside a password (`password=abc,def`)? Not if nothing follows it or a name
+/// with the same separator: `password=abc,user=x`, `{password:abc,id:5}`.
+fn goes_on(bytes: &[u8], i: usize, separator: u8) -> bool {
+    if bytes.get(i).is_none_or(|&byte| ends_any_word(byte)) {
+        return false;
+    }
+    let rest = &bytes[i..bytes.len().min(i + NAME_LIMIT)];
+    let name = run_end(rest, 0, |byte| {
+        is_run_byte(byte) || matches!(byte, b'.' | b'[' | b']' | b'<' | b'>')
+    });
+    let name = i + run_end(rest, name, |byte| byte == b' ');
+    let after = match bytes.get(name) {
+        Some(b'%') if encoded_equals(bytes, name) => name + 3,
+        Some(_) => name + 1,
+        None => return true,
+    };
+    let named = bytes[name] == separator
+        && bytes
+            .get(after)
+            .is_some_and(|&byte| byte != b'=' && !byte.is_ascii_whitespace());
+    !named
+}
+
+/// The value after the separator (`=`, `=>`, `:`, `%3D`) at `separator`, if the name before it is that of a
+/// secret. Quoted names and values are read as JSON, PHP and SQL write them, also when the quotes
+/// are escaped: `"password":"..."`, `'password' => '...'`, `\"token\":\"...\"`, `[token] => ...`.
+fn value(text: &str, separator: usize, words: &mut Words, target: Target) -> Option<Range<usize>> {
     let bytes = text.as_bytes();
-    // `Token::find`, `$token == $other`, `$token->id`
-    let twin = |i: usize| matches!(bytes.get(i), Some(b':' | b'='));
-    if twin(separator + 1) || separator > 0 && twin(separator - 1) {
-        return None;
-    }
-    if !has_secret_name(text, separator) {
-        return None;
-    }
+    let sign = bytes[separator];
     let mut start = separator + 1;
-    if bytes[separator] == b'=' && bytes.get(start) == Some(&b'>') {
+    if sign == b'%' {
+        start = separator + 3;
+        // The end of an encoded Base64 text
+        if encoded_equals(bytes, start) || separator >= 3 && encoded_equals(bytes, separator - 3) {
+            return None;
+        }
+    } else {
+        // `Token::find`, `$token == $other`, `$token->id`
+        let twin = |i: usize| matches!(bytes.get(i), Some(b':' | b'='));
+        if twin(separator + 1) || separator > 0 && twin(separator - 1) {
+            return None;
+        }
+    }
+    let name = name_before(text, separator)?;
+    if sign == b'=' && bytes.get(start) == Some(&b'>') {
         start += 1;
     }
     start = run_end(bytes, start, |byte| byte == b' ');
-    let escaped = bytes.get(start) == Some(&b'\\');
-    let quote = start + usize::from(escaped);
-    if let Some(&mark @ (b'"' | b'\'')) = bytes.get(quote) {
-        let start = quote + 1;
-        let end = closing_quote(bytes, start, mark, escaped);
-        return is_value(&text[start..end], target).then_some(start..end);
+    // A list with one value, as the headers of a request are written: `"authorization":["Token ..."]`
+    let list = bytes.get(start) == Some(&b'[');
+    start += usize::from(list);
+    if let Some(quoted) = quoted(bytes, start) {
+        // Laravel writes what is wrong with a field like this: `"password":["The password is short."]`
+        let first = text[quoted.clone()].split(' ').next().unwrap_or_default();
+        if list && name != Name::Authorization && !opaque(first) {
+            return None;
+        }
+        return hides(name, &text[quoted.clone()], target).then_some(quoted);
     }
-    let colon = bytes[separator] == b':';
-    if colon && start < *sentence {
-        return None;
+    if name == Name::Authorization {
+        let end = run_end(bytes, start, is_run_byte);
+        let scheme = |name: &&str| name.eq_ignore_ascii_case(&text[start..end]);
+        if bytes.get(end) == Some(&b' ') && SCHEMES.iter().any(|name| scheme(&name)) {
+            return credentials(text, run_end(bytes, end, |byte| byte == b' '), true);
+        }
     }
-    let end = run_end(bytes, start, |byte| {
-        !byte.is_ascii_whitespace()
-            && !matches!(
-                byte,
-                b'&' | b',' | b';' | b'"' | b'\'' | b'`' | b')' | b']' | b'}'
-            )
-    });
-    let found = &text[start..end];
-    // After a colon there is often just the rest of a sentence: `Invalid token: expected string`
-    if colon && !(found.len() >= 4 && opaque(found)) {
-        *sentence = end;
-        return None;
+    let writing = Writing {
+        separator: sign,
+        commas: matches!(name, Name::Chosen | Name::Pass { .. }),
+    };
+    let (end, opaque) = words.word(bytes, start, writing);
+    if sign == b':' {
+        // After a colon there is often just the rest of a sentence: `Invalid token: expected string`
+        if end - start < 4 || !opaque {
+            return None;
+        }
+        // The result of a test: `PASS: TestUserLogin`
+        if name == (Name::Pass { alone: true }) && bytes[separator - 1] == b'S' {
+            return None;
+        }
     }
-    is_value(found, target).then_some(start..end)
+    hides(name, &text[start..end], target).then_some(start..end)
 }
 
-/// Is the name that ends right before `separator` the name of a secret? The name is compared from its
-/// end, without being copied: SQL has a `=` for every column.
-fn has_secret_name(text: &str, separator: usize) -> bool {
+/// The value after an option whose name is that of a secret: `--password hunter2`, also with quotes:
+/// `'--password' 'hunter2'`, `["--password","hunter2"]`. Without them the next word can belong to a sentence
+/// (`--password is required`); it is hidden if it is not a word or if another option follows.
+fn option(
+    text: &str,
+    run: Range<usize>,
+    words: &mut Words,
+    target: Target,
+) -> Option<Range<usize>> {
     let bytes = text.as_bytes();
-    let skip = |end: usize, belongs: fn(u8) -> bool| {
-        let part = bytes[..end].iter().rev().take(2);
-        end - part.take_while(|&&byte| belongs(byte)).count()
+    let mut after = run.end;
+    let closed = matches!(bytes.get(after), Some(b'"' | b'\''));
+    if closed {
+        after += 1;
+        after += usize::from(bytes.get(after) == Some(&b','));
+    } else if bytes.get(after) != Some(&b' ') {
+        return None;
+    }
+    if bytes[run.clone()].starts_with(b"--no-") {
+        return None;
+    }
+    let name = name_before(text, run.end)?;
+    let start = run_end(bytes, after, |byte| byte == b' ');
+    if let Some(quoted) = quoted(bytes, start) {
+        return hides(name, &text[quoted.clone()], target).then_some(quoted);
+    }
+    if closed || bytes.get(start) == Some(&b'-') {
+        return None;
+    }
+    let writing = Writing {
+        separator: b'=',
+        commas: matches!(name, Name::Chosen | Name::Pass { .. }),
     };
-    let end = skip(separator, |byte| byte == b' ');
-    let end = skip(end, |byte| {
-        matches!(byte, b'"' | b'\'' | b'`' | b']' | b'\\')
-    });
+    let (end, opaque) = words.word(bytes, start, writing);
+    let option_follows = bytes[end..].starts_with(b" -")
+        && bytes
+            .get(end + 2)
+            .is_some_and(|&byte| byte == b'-' || byte.is_ascii_alphabetic());
+    let word = &text[start..end];
+    ((word.len() >= 4 && opaque || option_follows) && hides(name, word, target))
+        .then_some(start..end)
+}
+
+/// The text between the quotes that open at `start`, if some do.
+fn quoted(bytes: &[u8], start: usize) -> Option<Range<usize>> {
+    let escaped = bytes.get(start) == Some(&b'\\');
+    let quote = start + usize::from(escaped);
+    match bytes.get(quote) {
+        Some(&mark @ (b'"' | b'\'')) => {
+            Some(quote + 1..closing_quote(bytes, quote + 1, mark, escaped))
+        }
+        _ => None,
+    }
+}
+
+/// The kind of the name that ends right before `separator`, if it is that of a secret. The name is compared
+/// from its end, without being copied: SQL has a `=` for every column.
+fn name_before(text: &str, separator: usize) -> Option<Name> {
+    let bytes = text.as_bytes();
+    let end = name_end(bytes, separator);
     let letters = bytes[..end]
         .iter()
         .rev()
         .filter(|byte| !matches!(byte, b'_' | b'-'));
-    NAMES.iter().any(|name| {
+    let named = |name: &str| {
         let mut letters = letters.clone().take(NAME_LIMIT).map(u8::to_ascii_lowercase);
         name.bytes()
             .rev()
             .all(|letter| letters.next() == Some(letter.to_ascii_lowercase()))
-    })
+    };
+    // Nearly every name of a value ends in a letter that rules out nearly all of these
+    let last = letters.clone().next()?.to_ascii_lowercase();
+    let known = NAMES
+        .iter()
+        .find(|(name, _)| name.as_bytes()[name.len() - 1] == last && named(name));
+    known
+        .map(|&(_, kind)| kind)
+        .or_else(|| whole_word(bytes, end))
+}
+
+/// Where the name before `separator` ends: before spaces, quotes and brackets, and before the index of a
+/// list (`password[]`, `password[0]`, `password%5B%5D`).
+fn name_end(bytes: &[u8], separator: usize) -> usize {
+    let skip = |end: usize, most: usize, belongs: fn(u8) -> bool| {
+        let part = bytes[..end].iter().rev().take(most);
+        end - part.take_while(|&&byte| belongs(byte)).count()
+    };
+    let end = skip(separator, 2, |byte| byte == b' ');
+    // Three: `\"password[]\":`
+    let mut end = skip(end, 3, |byte| {
+        matches!(byte, b'"' | b'\'' | b'`' | b']' | b'\\')
+    });
+    if bytes[..end].ends_with(b"%5D") || bytes[..end].ends_with(b"%5d") {
+        end -= 3;
+    }
+    let index = skip(end, 4, |byte| byte.is_ascii_digit());
+    match &bytes[..index] {
+        [.., b'['] => index - 1,
+        [.., b'%', b'5', b'B' | b'b'] => index - 3,
+        _ => end,
+    }
+}
+
+/// `pass` and `code` if they are a word of their own: not in `compass` and `barcode`. `pass` can also be the
+/// last word of a name (`DB_PASS`, `dbPass`); `error_code` is not the code of a login.
+fn whole_word(bytes: &[u8], end: usize) -> Option<Name> {
+    let start = end.checked_sub(4)?;
+    let word = &bytes[start..end];
+    let pass = word.eq_ignore_ascii_case(b"pass");
+    if !pass && !word.eq_ignore_ascii_case(b"code") {
+        return None;
+    }
+    let before = &bytes[..start];
+    let alone = match before {
+        [.., b'%', high, low] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() => true,
+        [.., last] => last.is_ascii() && !is_run_byte(*last),
+        [] => true,
+    };
+    let part = matches!(before.last(), Some(b'_' | b'-')) || word.starts_with(b"Pa");
+    match (pass, alone) {
+        (true, true) => Some(Name::Pass { alone }),
+        (true, false) if part => Some(Name::Pass { alone }),
+        (false, true) => Some(Name::Code),
+        _ => None,
+    }
 }
 
 /// Where a quoted value ends. One whose quote is never closed (the message was cut) goes on to
@@ -411,6 +713,52 @@ fn closing_quote(bytes: &[u8], start: usize, mark: u8, escaped: bool) -> usize {
     bytes.len()
 }
 
+/// Is the value after such a name hidden?
+fn hides(name: Name, value: &str, target: Target) -> bool {
+    is_value(value, target)
+        && match name {
+            Name::Chosen => true,
+            Name::Made | Name::Authorization => !is_state(value),
+            Name::Pass { alone } => !is_state(value) && !is_count(value, alone),
+            Name::Csrf => {
+                let start = &value.as_bytes()[..value.len().min(JUDGED_LENGTH)];
+                start.len() >= 8
+                    && start.iter().any(u8::is_ascii_digit)
+                    && start.iter().any(u8::is_ascii_alphabetic)
+            }
+            Name::Code => random(value),
+        }
+}
+
+/// `expired`, `missing.`
+fn is_state(value: &str) -> bool {
+    let value = value.trim_end_matches(['.', '!']);
+    STATES
+        .split(' ')
+        .any(|state| value.eq_ignore_ascii_case(state))
+}
+
+/// The number of passed tests or a measurement: `3`, `12/15`, `99.5%`, `120ms`. A longer number and one
+/// after a name such as `DB_PASS` can be a password.
+fn is_count(value: &str, alone: bool) -> bool {
+    if value.len() > 12 || !value.starts_with(|letter: char| letter.is_ascii_digit()) {
+        return false;
+    }
+    let number = value.trim_end_matches(|letter: char| letter.is_ascii_alphabetic());
+    if number.bytes().all(|byte| byte.is_ascii_digit()) && number.len() == value.len() {
+        return alone && value.len() < 6;
+    }
+    let unit = &value[number.len()..];
+    [
+        "", "s", "ms", "us", "ns", "m", "h", "hz", "khz", "x", "b", "kb", "mb", "gb",
+    ]
+    .iter()
+    .any(|known| unit.eq_ignore_ascii_case(known))
+        && number
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'/' | b'%' | b':' | b','))
+}
+
 /// Is there something to hide? Not an empty value, a constant, a question mark of a prepared
 /// statement or a value that is one placeholder already.
 fn is_value(value: &str, target: Target) -> bool {
@@ -427,8 +775,12 @@ fn is_value(value: &str, target: Target) -> bool {
             name.bytes()
                 .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
         });
+    // `password = $1` in PostgreSQL
+    let parameter = value.len() <= 3
+        && (value.strip_prefix('$'))
+            .is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit()));
     let number = value.bytes().all(|byte| byte.is_ascii_digit());
-    !placeholder && !(number && target == Target::Pattern)
+    !placeholder && !parameter && !(number && target == Target::Pattern)
 }
 
 #[cfg(test)]
@@ -535,6 +887,57 @@ mod tests {
         }
     }
 
+    /// The messages of a list whose lines start with the sign.
+    fn examples(list: &'static str, sign: &'static str) -> impl Iterator<Item = &'static str> {
+        list.lines().filter_map(move |line| line.strip_prefix(sign))
+    }
+
+    /// Both lists of examples: each secret is hidden, each ordinary message stays. `held-out.txt` was
+    /// written without knowing the rules, so it says how they do with messages nobody thought of.
+    #[test]
+    fn the_lists_of_examples() {
+        let mut wrong = Vec::new();
+        for (name, list) in [
+            ("tuning", include_str!("../tests/data/secrets/tuning.txt")),
+            (
+                "held-out",
+                include_str!("../tests/data/secrets/held-out.txt"),
+            ),
+        ] {
+            assert!(examples(list, "+ ").count() > 50 && examples(list, "- ").count() > 60);
+            for example in examples(list, "+ ") {
+                let secrets: Vec<&str> = (example.split('⟦').skip(1))
+                    .map(|rest| rest.split_once('⟧').expect("a closing bracket").0)
+                    .collect();
+                assert!(!secrets.is_empty(), "{example}");
+                let text = example.replace(['⟦', '⟧'], "");
+                for target in [Target::Pattern, Target::Sample] {
+                    let masked = mask(&text, target).unwrap_or_else(|| text.clone());
+                    // Of a secret with a comma none of the parts may be left
+                    let mut parts = secrets.iter().flat_map(|secret| secret.split(','));
+                    if !possible(&text) || parts.any(|part| masked.contains(part)) {
+                        wrong.push(format!("{name}: + {text} → {masked}"));
+                    }
+                }
+            }
+            // Known to be wrong: what a compiler does and a password look the same after `pass=`
+            for text in examples(list, "? ") {
+                assert!(
+                    mask(text, Target::Pattern).is_some(),
+                    "right by now: {text}"
+                );
+            }
+            for text in examples(list, "- ") {
+                for target in [Target::Pattern, Target::Sample] {
+                    if let Some(masked) = mask(text, target) {
+                        wrong.push(format!("{name}: - {text} → {masked}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     #[test]
     fn digits_are_secrets_only_in_a_sample() {
         assert_eq!(pattern("pin token=4711"), "pin token=4711");
@@ -551,11 +954,20 @@ mod tests {
     #[test]
     fn short_texts_exhaustively() {
         const LETTERS: [&str; 11] = ["=", ":", "\"", "\\", " ", "/", "@", "ş", "7", "token", ">"];
+        // What the rules for commas, options, encoded text and lists decide on
+        const OTHERS: [&str; 11] = [
+            "=", ":", "'", " ", "--", ",", "%3D", "pass", "pwd", "[", "a7Bc",
+        ];
+        short_texts(LETTERS);
+        short_texts(OTHERS);
+    }
+
+    fn short_texts(letters: [&str; 11]) {
         let mut texts = vec![String::new()];
         for length in 1..=5 {
             let longer: Vec<String> = texts
                 .iter()
-                .flat_map(|text| LETTERS.iter().map(move |letter| format!("{text}{letter}")))
+                .flat_map(|text| letters.iter().map(move |letter| format!("{text}{letter}")))
                 .collect();
             for text in &longer {
                 for target in [Target::Pattern, Target::Sample] {
@@ -585,6 +997,15 @@ mod tests {
             "\"token\":\"ab\"",
             "mysql://app:pw@db",
             "0123456789abcdef0123456789abcdef",
+            "pass=hunter2",
+            "_csrf=Zk39fjQp",
+            "code=Zk39fjQpLs82mdXa",
+            "cvv[]=a7",
+            "--cvv ab12",
+            "--cvv 'ab'",
+            "'--cvv' 'ab'",
+            "cvv%3Dab",
+            "cvv%3dab",
         ];
         for secret in secrets {
             for before in 0..40 {
@@ -626,6 +1047,31 @@ mod tests {
             "x://cvv:",
             "a_-:",
             "Bearer a/",
+            "code:",
+            "code=",
+            "code=a7",
+            "code:'",
+            "code:\\\"",
+            "csrf=",
+            "csrf=x,",
+            "pass=",
+            "pass=1/",
+            "pass:",
+            "pwd:a,",
+            "pwd=,",
+            "pwd,",
+            "pwd[]=[",
+            "code%3D",
+            "code%3Da",
+            "pwd%3D%26",
+            "%3D",
+            "--cvv ",
+            "--cvv a",
+            "--cvv\"",
+            "--code a",
+            "authorization:token ",
+            "authorization:token",
+            "authorization:token a=",
         ] {
             let text = piece.repeat((1 << 18) / piece.len());
             for target in [Target::Pattern, Target::Sample] {
@@ -634,35 +1080,72 @@ mod tests {
         }
     }
 
+    /// The positions the pass asks `value` about.
+    fn separators(text: &str) -> impl Iterator<Item = (usize, char)> {
+        text.char_indices().filter(|&(i, sign)| {
+            matches!(sign, ':' | '=') || sign == '%' && encoded_equals(text.as_bytes(), i)
+        })
+    }
+
     /// What `value` remembers changes no result: from left to right it finds the same values as when
     /// each separator is looked at alone.
     #[test]
     fn a_value_is_the_same_with_and_without_the_memory() {
-        const PIECES: [&str; 16] = [
-            "cvv", "token", ":", ":", ":", "=", "=>", " ", "\"", "'", "\\", ",", "a", "bC", "7",
+        const PIECES: [&str; 32] = [
+            "cvv",
+            "token",
+            ":",
+            ":",
+            ":",
+            "=",
+            "=>",
+            " ",
+            "\"",
+            "'",
+            "\\",
+            ",",
+            "a",
+            "bC",
+            "7",
             "<X>",
+            ":",
+            "=",
+            "=",
+            "pwd",
+            "pwd",
+            "pass",
+            "csrf",
+            "code",
+            "%3D",
+            "%3D",
+            "%26",
+            ",",
+            ",",
+            "[",
+            "]",
+            "Zk39fjQpLs82mdXa",
         ];
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         let (mut values, mut remembered) = (0, 0);
-        for _ in 0..60_000 {
+        for _ in 0..100_000 {
             let mut text = String::new();
             for _ in 0..12 {
                 state ^= state << 13;
                 state ^= state >> 7;
                 state ^= state << 17;
-                text.push_str(PIECES[(state >> 60) as usize]);
+                text.push_str(PIECES[(state >> 59) as usize]);
             }
             for target in [Target::Pattern, Target::Sample] {
-                let mut sentence = 0;
-                for (separator, _) in text.match_indices([':', '=']) {
-                    let alone = value(&text, separator, &mut 0, target);
+                let mut words = Words::default();
+                for (separator, _) in separators(&text) {
+                    let alone = value(&text, separator, &mut Words::default(), target);
                     assert_eq!(
-                        value(&text, separator, &mut sentence, target),
+                        value(&text, separator, &mut words, target),
                         alone,
                         "{text:?} at {separator}"
                     );
                     values += usize::from(alone.is_some());
-                    remembered += usize::from(separator + 1 < sentence);
+                    remembered += usize::from(words.0.iter().any(|word| separator + 1 < word.0));
                 }
             }
         }
