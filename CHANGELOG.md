@@ -168,6 +168,8 @@ grows with the number of records.
 
 ### Changed
 
+- The estimated number of distinct messages (`≈`, above 262,144 of them) is never higher than the number of records
+  or lower than the number of masked messages.
 - An error in a view that was published from a package (`resources/views/vendor/...`) has that view as its place.
   These files belong to the application; they were taken for Composer's, and errors of different views were one row.
 - Logs are read on several cores, eight at most: a log of 10 GB takes half the time on a machine with four, and
