@@ -1,8 +1,8 @@
 # Algoritma geliştirme planı
 
-28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. 30 Aralık'ta `main`
-`fda5193`'tedir (PR 49–57). Birleştirme bekleyen: PR 58 (PR 48'i de içerir), PR 59 (matematik raporu),
-PR 60 (bellek sınırı) ve PR 61 (iç içe zamanlarda sütunlar).
+28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. 30 Aralık'ta
+[matematik raporundaki](../ALGORITMA-MATEMATIK-RAPORU.md) altı geliştirmenin hepsi `main`'dedir (PR 48–63). İstisnanın kendi
+metnini gösteren değişiklik [PR 64](https://github.com/Veysel440/veylog/pull/64)'tedir.
 
 ## Değişmeyen kurallar
 
@@ -73,14 +73,14 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 | Çok satırlı yığın izleri ve bellek sınırı dolmuş selde 10.000 nadir hata | Mesajlara bütçede yer kalmıyor (1.003 ve 2.203'ü korunuyor) |
 | `--safe` raporda gizlenen durum kodları okurken bellek harcar | Yalnızca sınıra ulaşan logda `<OTHER>` sayısını etkileyebilir |
 
-30 Aralık'taki kod incelemesinin doğrulanan dört bulgusu ayrı dallarda düzeltiliyor; birleşene kadar açıktırlar:
+30 Aralık'taki kod incelemesinin doğrulanan dört bulgusu ve onları düzelten PR'lar (ilk üçü `main`'de):
 
-| Bulgu | Örnek |
-|---|---|
-| Seviyesiz tek bir `[zaman] metin` satırı dosyayı Laravel logu yapar | Bir Java logunun ortasındaysa ondan sonraki kayıtlar sayılmaz, uyarı da çıkmaz. Başındaysa hiçbir kayıt okunmaz (uyarı çıkar); `docker logs -t` da başlangıç metniyle başlıyorsa böyledir |
-| Olağan raporda gizlenmeyen gizli veri biçimleri | `pass=`, `DB_PASS=`, `PHPSESSID=`, `_csrf=`, `password[]=`, `--password X`, `password%3D`, `Authorization: Token`, OAuth `code=`. `--guvenli` rapor hepsini gizler |
-| Zamanları iç içe geçen bir logda kayıt sütunları büyür (PR 61 düzeltir) | `--karsilastir` ya da `--ani-artis` ile, iki sunucu aynı dosyaya farklı saatlerle yazıyorsa: [ayrıntı](../ALGORITMA-MATEMATIK-RAPORU.md#bulunan-kusurlar) |
-| Bağlamda verilen istisnanın kendi metni raporda yazmaz | `Log::error('Sipariş tamamlanamadı', ['exception' => $e])`: "Kart limiti yetersiz" hiçbir çıktı biçiminde görünmez, iki ayrı nedenin kayıtları tek satırdadır |
+| Bulgu | Örnek | Düzelten |
+|---|---|---|
+| Seviyesiz tek bir `[zaman] metin` satırı dosyayı Laravel logu yapıyordu | Bir Java logunun ortasındaysa ondan sonraki kayıtlar sayılmıyor, uyarı da çıkmıyordu. Başındaysa hiçbir kayıt okunmuyordu; başlangıç metniyle başlayan `docker logs -t` çıktısı da böyleydi | [PR 63](https://github.com/Veysel440/veylog/pull/63) |
+| Olağan raporda gizlenmeyen gizli veri biçimleri | `pass=`, `DB_PASS=`, `PHPSESSID=`, `_csrf=`, `password[]=`, `--password X`, `password%3D`, `Authorization: Token`, OAuth `code=`. `--guvenli` rapor hepsini zaten gizliyordu; [hâlâ açık kalanlar](../sinirlamalar.md) | [PR 62](https://github.com/Veysel440/veylog/pull/62) |
+| Zamanları iç içe geçen bir logda kayıt sütunları büyüyordu | `--karsilastir` ya da `--ani-artis` ile, iki sunucu aynı dosyaya farklı saatlerle yazıyorsa: [ayrıntı](../ALGORITMA-MATEMATIK-RAPORU.md#bulunan-kusurlar) | [PR 61](https://github.com/Veysel440/veylog/pull/61) |
+| Bağlamda verilen istisnanın kendi metni raporda yazmıyordu | `Log::error('Sipariş tamamlanamadı', ['exception' => $e])`: "Kart limiti yetersiz" hiçbir çıktı biçiminde görünmüyordu | [PR 64](https://github.com/Veysel440/veylog/pull/64) |
 
 ## Bekleyen kararlar
 
