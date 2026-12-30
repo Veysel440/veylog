@@ -1200,6 +1200,10 @@ fn kelimesiyle_icerir(metin: &str, aranan: &str) -> bool {
     if metin.ends_with(aranan) && ayrik(son) {
         return true;
     }
+    // Çoğu mesajda hiç geçmez; standart kütüphane bunu aşağıdaki aramalardan çabuk görür
+    if !metin.contains(aranan) {
+        return false;
+    }
     if aranan.len() > KISA_METIN {
         return metin.match_indices(aranan).any(|(bas, _)| ayrik(bas));
     }
