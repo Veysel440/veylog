@@ -146,3 +146,80 @@ mod testler {
         );
     }
 }
+
+/// Kani ile denetlenen sınırlı kanıtlar (`docs/KANI-DOGRULAMA.md`); başka derlemelere girmez.
+#[cfg(kani)]
+mod kanitlar {
+    use super::*;
+
+    const EN_UZUN_METIN: usize = 1_024;
+    const BAYTLAR: [u8; EN_UZUN_METIN] = [b'a'; EN_UZUN_METIN];
+
+    fn herhangi_seviye() -> Seviye {
+        let sira: usize = kani::any();
+        kani::assume(sira < Seviye::HEPSI.len());
+        Seviye::HEPSI[sira]
+    }
+
+    /// Herhangi bir harcama ve sınır: hangi kayıtlardan sonra gelindiği önemli değildir.
+    fn herhangi_butce() -> Butce {
+        Butce {
+            harcanan: kani::any(),
+            sinir: kani::any(),
+        }
+    }
+
+    /// `sigar` denen bir pay harcanınca sınır + yedek aşılmaz; kalan tam pay kadar azalır.
+    #[kani::proof]
+    fn sigan_pay_siniri_asmaz() {
+        let once = herhangi_butce();
+        // Sınır + yedek bir `usize`a sığar
+        kani::assume(once.sinir <= usize::MAX / 2);
+        let (pay, seviye) = (kani::any(), herhangi_seviye());
+        kani::assume(once.sigar(pay, seviye));
+        kani::cover!(once.dolu() && pay > 0);
+        let mut sonra = once;
+        sonra.harca(pay);
+        assert!(sonra.harcanan <= once.sinir + once.sinir / YEDEK);
+        assert!(once.kalan() >= pay && sonra.kalan() == once.kalan() - pay);
+        // Yedeğin daha önemli seviyelere ayrılan dörtte birlerine dokunulmaz
+        let dortte_bir = once.sinir / YEDEK / 4;
+        assert!(sonra.harcanan <= once.sinir + dortte_bir * yedek_payi(seviye));
+    }
+
+    /// Sınır + yedek aşılmışsa hiçbir seviyenin hiçbir payı sığmaz: `sigar`da sorulandan çok
+    /// harcanırsa aşan, yalnızca o tek harcamadır.
+    #[kani::proof]
+    fn asilan_butceye_bir_sey_sigmaz() {
+        let butce = herhangi_butce();
+        kani::assume(butce.sinir <= usize::MAX / 2);
+        kani::assume(butce.harcanan > butce.sinir + butce.sinir / YEDEK);
+        assert!(butce.dolu() && butce.kalan() == 0);
+        assert!(!butce.sigar(kani::any(), herhangi_seviye()));
+    }
+
+    /// Bir seviyeye sığan pay, daha önemlisine de, daha küçüğü de sığar. Sınırsız her değer.
+    #[kani::proof]
+    fn onemli_seviyeye_daha_cok_sigar() {
+        let butce = herhangi_butce();
+        let (az, cok): (usize, usize) = (kani::any(), kani::any());
+        let (dusuk, yuksek) = (herhangi_seviye(), herhangi_seviye());
+        kani::assume(az <= cok && dusuk as u8 <= yuksek as u8);
+        assert!(!butce.sigar(cok, dusuk) || butce.sigar(az, yuksek));
+    }
+
+    /// Payın tam değeri; mesajın bütün okuma sırasındaki payından az değildir. Yalnızca metnin boyu
+    /// önemlidir.
+    #[kani::proof]
+    fn ayrilan_payi_tam_degeri() {
+        let boy: usize = kani::any();
+        kani::assume(boy <= EN_UZUN_METIN);
+        // SAFETY: bütün baytlar ASCII
+        let metin = unsafe { std::str::from_utf8_unchecked(&BAYTLAR[..boy]) };
+        let kelime: usize = kani::any();
+        kani::assume(kelime <= boy);
+        let pay = ayrilan_payi(metin, kelime);
+        assert_eq!(pay, 800 + 4 * boy + 10 * kelime);
+        assert!(pay >= mesaj_payi(metin) + sayili_kume_payi(metin, kelime));
+    }
+}

@@ -1,0 +1,38 @@
+# Küçük, saf fonksiyonların sınırlı kanıtları (docs/KANI-DOGRULAMA.md). CI'ın parçası değildir: elle
+# ya da `kani/` ile başlayan bir dala gönderince çalışır (elle başlatma, dosya ana daldayken olur).
+name: Kani kanıtları
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["kani/**"]
+    paths: ["src/**", Cargo.toml, Cargo.lock, .github/workflows/kani.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kani-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  KANI_SURUMU: 0.69.0
+
+jobs:
+  kanitlar:
+    name: Kanıtlar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - run: cargo install --locked kani-verifier --version "$KANI_SURUMU"
+      - run: cargo kani setup
+      # Kanıtlar sırayla: ikisi birden belleği doldurabilir. Sınırı aşan bir kanıt makineyi kapatmaz,
+      # yalnızca kendisi kalır
+      - run: |
+          ulimit -v 14000000
+          cargo kani -Z unstable-options --harness-timeout 15m --output-format terse
