@@ -31,13 +31,13 @@ const EN_AZ_OLCEK: f64 = 0.05;
 pub struct Tepeler([Gumbel; PENCERELER.len()]);
 
 #[derive(Debug, Clone, Copy)]
-struct Gumbel {
+pub struct Gumbel {
     yer: f64,
     olcek: f64,
 }
 
 impl Gumbel {
-    fn new(tepeler: &mut [f64], pencere: usize) -> Gumbel {
+    pub fn new(tepeler: &mut [f64], pencere: usize) -> Gumbel {
         // Standart Gumbel'in çeyrekleri arasındaki fark ln(ln 4 / ln(4/3)), medyanı −ln(ln 2)
         let ceyrek = parcalarin_dilimi(tepeler, 0.75) - parcalarin_dilimi(tepeler, 0.25);
         let olcek = (ceyrek / 1.5725).max(EN_AZ_OLCEK / (pencere as f64).sqrt());
@@ -48,12 +48,13 @@ impl Gumbel {
     }
 
     /// Bir parçanın tepesinin bu yüksekliğe ulaşma ihtimali.
-    fn ihtimal(self, yukseklik: f64) -> f64 {
+    pub fn ihtimal(self, yukseklik: f64) -> f64 {
         -(-(-(yukseklik - self.yer) / self.olcek).exp()).exp_m1()
     }
 }
 
-fn yukseklik(adet: usize, taban: f64) -> f64 {
+/// Sayının tabanı ne kadar aştığı.
+pub fn yukseklik(adet: usize, taban: f64) -> f64 {
     ((adet + 1) as f64 / (taban + 1.0)).ln()
 }
 

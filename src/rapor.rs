@@ -1309,7 +1309,7 @@ fn ani_artis_yaz(
             "{}: {}; {}",
             lang::pick("artış", "spike"),
             ani_artis_aciklamasi(artis, gosterim),
-            guven_metni(artis.guven)
+            guven_metni(artis)
         );
         satir_yaz(
             cikti,
@@ -1377,9 +1377,14 @@ pub fn ani_artis_basligi(ani_artislar: &AniArtislar) -> String {
     }
 }
 
-/// Bir artışın güveni ve zayıfsa nedeni.
-pub fn guven_metni(guven: Guven) -> &'static str {
-    match guven {
+/// Bir artışın güveni; zayıfsa nedeni, süren bir artışsa bitip bitmediği.
+pub fn guven_metni(artis: &AniArtis) -> &'static str {
+    match artis.guven {
+        Guven::Guclu if artis.suren && artis.bitmedi => lang::pick(
+            "güçlü (süren artış, logun sonunda hâlâ var)",
+            "strong (sustained, still going at the end of the log)",
+        ),
+        Guven::Guclu if artis.suren => lang::pick("güçlü (süren artış)", "strong (sustained)"),
         Guven::Guclu => lang::pick("güçlü", "strong"),
         Guven::YakinDuzey => lang::pick(
             "zayıf (yakın geçmişindeki düzeye yakın)",
@@ -2479,6 +2484,8 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 241 dilim, puan > 3,5): 1 (1 gü
 
         let mut artis = AniArtis {
             guven: Guven::Guclu,
+            suren: false,
+            bitmedi: false,
             satir: 0,
             seviye: Seviye::Error,
             ornek: "cURL error 28".to_string(),
@@ -2710,6 +2717,8 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
         let zaman = DateTime::from_record;
         let mut artis = AniArtis {
             guven: Guven::Guclu,
+            suren: false,
+            bitmedi: false,
             satir: 0,
             seviye: Seviye::Error,
             ornek: "cURL error 28".to_string(),

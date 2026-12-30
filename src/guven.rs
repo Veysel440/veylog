@@ -30,6 +30,7 @@ use std::cell::OnceCell;
 use crate::stats::{median, poisson_upper_tail};
 use tepeler::Tepeler;
 
+pub mod suren;
 mod tepeler;
 
 /// Taban, dilimden önceki bu kadar dakikanın medyanıdır. Dilim sayısı sabit olsaydı 10
