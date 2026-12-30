@@ -384,6 +384,7 @@ impl KayitAlici for Depo {
             maskeli: &maskeli,
             maskelendi: matches!(maskeli, Cow::Owned(_)),
             istisna: istisna.as_ref(),
+            istisna_yeri: None,
             istisna_metni: istisna_metni.as_deref(),
             mesaj: &|| Cow::Borrowed(kayit.mesaj()),
         };
@@ -403,11 +404,18 @@ struct HazirKayit<'k> {
     /// Maskeleme mesajı değiştirdi mi? Değiştirmediyse örnek mesajın kendisidir.
     maskelendi: bool,
     istisna: Option<&'k Istisna<'k>>,
+    /// İstisnanın yeri, aynı seviyedeki bir kayıtta bulunduysa.
+    istisna_yeri: Option<IstisnaYeri>,
     /// İstisnanın, mesajın söylemediği metni (`Istisna::farkli_metin`).
     istisna_metni: Option<&'k str>,
     /// Ham mesaj; yalnızca yeni bir alt grubun örneği için sorulur.
     mesaj: &'k dyn Fn() -> Cow<'k, str>,
 }
+
+/// Bir istisnanın numarası ve parmak izinde gösterilecek satırı (`Depo::istisna_no`). Bir seviyede bir
+/// kez bulunduysa o seviyede hep aynıdır: sığan bir istisnanın numarası okuma boyunca değişmez, bütçe
+/// yalnızca dolar. Bulunamayan bir istisna ise sonradan, daha önemli bir kayıtla saklanabilir.
+type IstisnaYeri = (IstisnaNo, Option<u32>);
 
 /// Bir kaydın yazıldığı yer: aynı mesajlı, aynı istisnalı bir sonraki kayıt bunları yeniden
 /// aramaz. Yalnızca mesajı saklananlar için vardır; bir mesajın ve bir istisnanın numarası
@@ -517,6 +525,10 @@ impl Depo {
     pub fn parcayi_kat(&mut self, parca: &Islenmis) {
         self.okunan_en_yeni = self.okunan_en_yeni.max(parca.elenen_en_yeni);
         let mut yazilanlar: Vec<Option<Yazilan>> = vec![None; parca.cesitler.len()];
+        let istisnalar: Vec<Istisna<'_>> =
+            (parca.istisnalar.iter().map(IstisnaTaslagi::istisna)).collect();
+        // Birçok çeşidin istisnası aynıdır; yeri, son bulunduğu seviyeyle
+        let mut istisna_yerleri: Vec<Option<(Seviye, IstisnaYeri)>> = vec![None; istisnalar.len()];
         // İşçinin elediği kayıtlar da logdaki yerlerinde aralığı genişletir
         let mut elenenler = parca.elenenler.iter().peekable();
         for (yer, kayit) in parca.kayitlar.iter().enumerate() {
@@ -529,13 +541,18 @@ impl Depo {
             };
             self.ham_mesajlar.insert_hash(kayit.ozet);
             let mesaj = || Cow::Owned(parca.mesaj(yer));
-            // İstisna yalnızca çeşidin ilk kaydında gerekir
-            let istisna = || cesit.istisna.as_ref().map(|taslak| taslak.istisna());
-            let hazir = |istisna| HazirKayit {
+            let istisna = cesit.istisna.map(|no| no as usize);
+            let istisna_yeri = || {
+                let (seviye, yeri) = istisna_yerleri[istisna?]?;
+                (seviye == cesit.seviye).then_some(yeri)
+            };
+            // Yalnızca çeşidin ilk kaydında gerekir
+            let hazir = || HazirKayit {
                 seviye: cesit.seviye,
                 maskeli: parca.maskeli(cesit),
                 maskelendi: cesit.maskelendi,
-                istisna,
+                istisna: istisna.map(|no| &istisnalar[no]),
+                istisna_yeri: istisna_yeri(),
                 istisna_metni: parca.istisna_metni(cesit),
                 mesaj: &mesaj,
             };
@@ -546,16 +563,18 @@ impl Depo {
                     self.say(onceki.no, sira, zaman);
                     onceki.no
                 } else {
-                    let istisna = istisna();
-                    let kayit = &hazir(istisna.as_ref());
                     let (no, yeni) =
-                        self.baska_kumeye_yaz(onceki.anahtar, kume, kayit, sira, zaman);
+                        self.baska_kumeye_yaz(onceki.anahtar, kume, &hazir(), sira, zaman);
                     *yazilan = yeni;
                     no
                 }
             } else {
-                let (no, yeni) = self.yaz(&hazir(istisna().as_ref()), sira, zaman);
+                let (no, yeni) = self.yaz(&hazir(), sira, zaman);
                 *yazilan = yeni;
+                if let (Some(istisna), Some(Yazilan { anahtar, .. })) = (istisna, yeni) {
+                    let yeri = (anahtar.istisna, anahtar.satir);
+                    istisna_yerleri[istisna] = Some((cesit.seviye, yeri));
+                }
                 no
             };
             self.columns.push(zaman.epoch_seconds(), no);
@@ -1605,7 +1624,10 @@ impl Depo {
         sira: usize,
         zaman: DateTime,
     ) -> Option<Yazilan> {
-        let (istisna, satir) = self.istisna_no(kayit.istisna, kayit.seviye)?;
+        let (istisna, satir) = match kayit.istisna_yeri {
+            Some(yeri) => yeri,
+            None => self.istisna_no(kayit.istisna, kayit.seviye)?,
+        };
         let (maskeli, kume, eksik) = self.yerlestir(kayit.maskeli, kayit.seviye)?;
         let mut anahtar = AltGrupAnahtari {
             maskeli,
