@@ -153,6 +153,12 @@ grows with the number of records.
 
 ### Fixed
 
+- `--since 15:00` in a log whose last record is at 00:10 matches no record, since a time alone means the log's last
+  day. A note on standard error now says so and how to ask for the day before.
+- One record dated in the future no longer moves the window of `--last` and `--since 15:00` to itself: a record more
+  than a day later than the last change of the file is not the end of the log. A note on standard error names it.
+- The lines of a container whose program writes only the time of day (`10:00:01 ERROR ...`) get the day the
+  container wrote them, not one counted back from the date of the file.
 - A line with a time but no level, such as `[2026-12-30 10:00:00] application started`, no longer hides the
   records of other programs after it. At the start of a log all of them were lost, in the middle those after it,
   without a warning. `docker logs -t` is also recognized when the program first prints a banner. Lines that look

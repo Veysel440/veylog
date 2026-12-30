@@ -148,6 +148,9 @@ bir iştir.
   okunamaz: raporun her satırında zaman vardır. .NET'in terminal günlüğü de zamanı ancak `TimestampFormat`
   verilirse yazar. Seviyesi yazmayan bir kayıt sayılmaz, bir öncekinin devamı
   olur.
+- İleri tarihli bir kayıt (saati bozuk bir sunucu) `--son` penceresini belirlemez, ama rapora girer: zaman aralığı
+  onunla biter. `--karsilastir` da son günü ondan alır: böyle bir logda tarihi de yazın
+  (`--karsilastir "2026-10-24 15:00"`).
 - Yalnızca saat yazan bir logda günler dosyanın tarihinden geriye sayılır. İki kaydın arası 23 saati aşıyorsa
   öncekiler gerçek günlerinden sonra görünür. Tarihi korunmadan kopyalanmış eski bir dosyada bütün günler
   kayar, kayıtların arası doğru kalır.

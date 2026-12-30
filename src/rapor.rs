@@ -4266,6 +4266,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
                     ayarlar.saat_dilimi,
                 )
                 .unwrap()
+                .zaman()
             } else {
                 None
             };

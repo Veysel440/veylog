@@ -449,11 +449,10 @@ fn ozet_cikar(
             bicim = gunlerini_bul(bicim, &mut girdi, gosterilen_yol)?;
             girdi.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
             let en_yeni = if on_tarama {
-                let en_yeni =
-                    okuyucu::en_yeni_zaman(&mut girdi, &bicim, secenekler.rapor.saat_dilimi)
-                        .map_err(Hata::Okuma)?;
+                let sonu = okuyucu::en_yeni_zaman(&mut girdi, &bicim, secenekler.rapor.saat_dilimi)
+                    .map_err(Hata::Okuma)?;
                 girdi.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
-                en_yeni
+                logun_sonu(sonu, gosterilen_yol)
             } else {
                 None
             };
@@ -491,6 +490,7 @@ fn ozet_cikar(
                     if on_tarama || saatli {
                         let en_yeni_zaman = |girdi: &mut dyn io::BufRead, bicim: &_| {
                             okuyucu::en_yeni_zaman(girdi, bicim, secenekler.rapor.saat_dilimi)
+                                .map(|sonu| logun_sonu(sonu, gosterilen_yol))
                                 .map_err(Hata::Okuma)
                         };
                         let mut kopyasi = gecici.dosya();
@@ -605,15 +605,16 @@ fn coklu_ozet_cikar(
             .ac()
             .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)))
     };
-    let mut en_yeni = None;
+    let mut sonu = filtre::LogunSonu::default();
     if secenekler.rapor.filtre.sonu_gerekir() {
         let mut cevirici = datetime::ZoneConverter::new(dilim);
         for girdi in &girdiler {
             let bulunan = okuyucu::dosyadaki_en_yeni_zaman(ac(girdi), &girdi.bicim, &mut cevirici)
                 .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)));
-            en_yeni = en_yeni.max(bulunan);
+            sonu.birlestir(bulunan);
         }
     }
+    let en_yeni = logun_sonu(sonu, gosterilen_yol);
     let mut depo = Depo::new(depo_ayarlari(secenekler, en_yeni)?);
     let mut toplam = OkumaSonucu::default();
     let mut paylar = Vec::with_capacity(girdiler.len());
@@ -733,6 +734,9 @@ fn depo_ayarlari(
     } else {
         Some(rapor.filtre.coz(en_yeni).map_err(Hata::Filtre)?)
     };
+    if let (Some(baslangic), Some(en_yeni)) = (rapor.filtre.logdan_sonra_baslar(en_yeni), en_yeni) {
+        eprintln!("{}", erken_biten_log_notu(baslangic, en_yeni));
+    }
     Ok(DepoAyarlari {
         drain: rapor.drain.clone(),
         filtre,
@@ -765,6 +769,14 @@ fn gunlerini_bul(
     };
     eprintln!("{}", saatli_notu(gosterilen_yol, &gunler));
     Ok(bicim.gunlu(Arc::new(gunler)))
+}
+
+/// Zaman filtrelerinin göre çözüleceği en yeni kayıt; ileri tarihli bir kayıt sayılmadıysa yazar.
+fn logun_sonu(sonu: filtre::LogunSonu, gosterilen_yol: &str) -> Option<datetime::DateTime> {
+    if let (Some(en_yeni), Some(ileri)) = (sonu.zaman(), sonu.sayilmayan()) {
+        eprintln!("{}", ileri_tarih_notu(gosterilen_yol, en_yeni, ileri));
+    }
+    sonu.zaman()
 }
 
 /// Kopyalanan girdinin kopyasını diske yazar; kopyalanırken bir hata olduysa onu döndürür.
@@ -818,6 +830,31 @@ pub(crate) fn saatli_notu(gosterilen_yol: &str, gunler: &saatli::Gunler) -> Stri
         ),
         Lang::En => format!(
             "Note: the records in {gosterilen_yol} only have a time of day; their dates were counted back from when the log was last written{araligi}."
+        ),
+    }
+}
+
+/// Log son yazıldığında daha gelmemiş bir zamanı olan kayıtlar logun sonunu belirlemedi.
+fn ileri_tarih_notu(yol: &str, en_yeni: datetime::DateTime, ileri: datetime::DateTime) -> String {
+    match lang::current() {
+        Lang::Tr => format!(
+            "Not: {yol} içinde logun son yazıldığı andan ileri tarihli kayıt var ({ileri}); logun sonu {en_yeni} sayıldı."
+        ),
+        Lang::En => format!(
+            "Note: {yol} has a record dated after the log was last written ({ileri}); {en_yeni} is taken as the end of the log."
+        ),
+    }
+}
+
+/// `--baslangic 15:00`, log son gününde o saatten önce bitiyor.
+fn erken_biten_log_notu(baslangic: datetime::DateTime, en_yeni: datetime::DateTime) -> String {
+    let onceki = datetime::DateTime::from_epoch_seconds(baslangic.epoch_seconds() - 86_400);
+    match lang::current() {
+        Lang::Tr => format!(
+            "Not: log {en_yeni} anında, --baslangic'ın saatinden önce bitiyor. Önceki gün için tarihini de yazın: --baslangic \"{onceki}\"."
+        ),
+        Lang::En => format!(
+            "Note: the log ends at {en_yeni}, before the time of --since. For the day before, write its date too: --since \"{onceki}\"."
         ),
     }
 }

@@ -1020,6 +1020,46 @@ fn filtreler_raporu_daraltir() {
     assert_eq!(rapor["time_range"]["newest"], "2026-10-24 16:58:12");
 }
 
+/// Saati bozuk bir sunucunun tek kaydı `--son`un penceresini kendine çekmez.
+#[test]
+fn ileri_tarihli_kayit_son_penceresini_cekmez() {
+    let kayitlar = "[2026-10-20 10:00:00] a.ERROR: Eski\n\
+                    [2031-01-01 00:00:00] a.INFO: Saat bozuk\n\
+                    [2026-10-20 11:30:00] a.ERROR: Yeni\n\
+                    [2026-10-20 12:00:00] a.ERROR: Yeni\n";
+    let yol = gecici_dosya("ileri-tarih.log", kayitlar.as_bytes());
+    // Dosyanın tarihi belli olsun: testin çalıştığı günün önemi yok
+    let tarih = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_792_497_600);
+    (fs::File::options().write(true).open(&yol).unwrap())
+        .set_modified(tarih)
+        .unwrap();
+    let yol = yol.to_str().unwrap();
+    for secenek in [["--son", "1sa"], ["--baslangic", "11:00"]] {
+        let cikti = veylog(&[secenek[0], secenek[1], yol]);
+        let (stdout, stderr) = (metin(&cikti.stdout), metin(&cikti.stderr));
+        assert!(
+            stdout.contains("2026-10-20 11:00:00 ve sonrası"),
+            "{stdout}"
+        );
+        assert!(stdout.contains("3 kayıt\n"), "{stdout}");
+        assert!(
+            stderr.contains("ileri tarihli kayıt var (2031-01-01 00:00:00); logun sonu 2026-10-20 12:00:00 sayıldı"),
+            "{stderr}"
+        );
+    }
+    // Yalnızca saati yazılmış başlangıç son kayıttan sonraysa önceki günün nasıl isteneceği yazılır
+    let cikti = veylog(&["--baslangic", "13:00", yol]);
+    let stderr = metin(&cikti.stderr);
+    assert!(metin(&cikti.stdout).contains("2026-10-20 13:00:00 ve sonrası: 1 kayıt\n"));
+    assert!(
+        stderr.contains("--baslangic \"2026-10-19 13:00:00\""),
+        "{stderr}"
+    );
+    // Logun sonu sorulmuyorsa not da yok
+    let cikti = veylog(&[yol]);
+    assert_eq!(metin(&cikti.stderr), "");
+}
+
 #[test]
 fn son_standart_girdiden_de_okunur() {
     // `--son` için en yeni kayıt önce bulunur: standart girdi geçici bir dosyaya kopyalanır,

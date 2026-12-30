@@ -878,7 +878,9 @@ impl<'a> Izleyici<'a> {
                 }
             }
         }
-        self.toplayici.tarih_ver(crate::simdi());
+        let simdi = crate::simdi();
+        self.toplayici.tarih_ver(simdi);
+        self.depo.simdi_ver(simdi);
         self.tampon.ekle(parca, |satir, konum| {
             self.toplayici.satir(satir, konum, &mut self.depo);
         });
