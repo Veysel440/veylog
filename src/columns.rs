@@ -1285,8 +1285,8 @@ mod proofs {
         check_record(time, time, kani::any());
     }
 
-    /// Every time after every other one. The subgroup is not any number, or the solver runs out of
-    /// memory: this one takes a byte, the next one all five.
+    /// Every time after every other one. The subgroup is not any number, or the solver does not
+    /// finish: this one takes a byte, the next one all five.
     #[kani::proof]
     #[kani::unwind(11)]
     fn record_at_any_time_of_a_small_subgroup() {
