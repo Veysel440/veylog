@@ -208,6 +208,14 @@ Bedeli yalnızca selde vardır, çünkü seçim ancak taşma kümesinde çalış
 427 → 431, 494 → 490, 567 → 567 MB). 196 rapordan 184'ü birebir aynı; değişen 12'si tek bir sel logunundur, karışık
 satırdaki kayıtlar 8.403'ten 8.095'e indi.
 
+Bulut (`5a28161`, taban `eb8fe50`; aynı makine):
+
+- Doğruluk (`dogruluk-202612300728-dabf54`): 61 senaryonun hiçbirinde korunan hata azalmadı ya da artmadı; bu
+  senaryolarda aile ve %5'i aşan nadir grup yoktur. Tek koşuda süre ortanca 0,05 sn, en çok 0,10 sn uzadı; en büyük oran
+  %7 (200.000 kayıtlık sel, 1,00 → 1,07 sn). 1.013 birim ve 219 laboratuvar testi geçti.
+- Hız (`hiz-202612300728-7e2f92`), 500 MB: olağan log 2,62 → 2,63 sn (9 tekrar), sel 3,23 → 3,24 sn (5 tekrar);
+  20 MB'ta komut sayısı +%0,1 ve +%0,0.
+
 ### Kalan sınırlar
 
 - Adı, öteki kelimeleriyle aynı sıklıkta geçen iki kişilik bir aile ayrılamayabilir: hangisinin ad olduğu belli değildir.
