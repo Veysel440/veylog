@@ -49,9 +49,11 @@
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead};
+use std::iter;
 use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -89,6 +91,14 @@ enum IstisnaNo {
 const METIN_SAYISI: usize = 32;
 /// Güvenli raporda istisnalar ayırt edilmez (`Depo::metin_sahibi`): mesaj başına daha çok.
 const GUVENLI_METIN_SAYISI: usize = 256;
+
+/// Bir mesajın bir istisnasıyla saklanan metinlerin numaraları. Çoğunda tek metin vardır, ilki için
+/// ayrıca yer ayrılmaz.
+#[derive(Debug)]
+struct SaklananMetinler {
+    ilk: u32,
+    kalan: Vec<u32>,
+}
 
 /// Kaydın istisnasının kendi metni.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -334,9 +344,8 @@ pub struct Depo {
     /// İstisnaların kaydın mesajında yazmayan metinleri, maskelenmiş ve kısaltılmış; ilk görülme
     /// sırasıyla.
     istisna_metinleri: Vec<Rc<str>>,
-    istisna_metni_sirasi: HashMap<Rc<str>, u32>,
     /// Hangi mesajın hangi istisnasıyla hangi metinler saklandı (`METIN_SAYISI`)?
-    metin_sahipleri: HashMap<(u32, IstisnaNo), Vec<u32>>,
+    metin_sahipleri: HashMap<(u32, IstisnaNo), SaklananMetinler>,
     taslaklar: Vec<IstisnaTaslagi>,
     taslak_sirasi: HashMap<IstisnaTaslagi, u32>,
     alt_gruplar: Vec<AltGrup>,
@@ -872,7 +881,6 @@ impl Depo {
             iz_sirasi: HashMap::new(),
             metot_haritasi: MetotHaritasi::default(),
             istisna_metinleri: Vec::new(),
-            istisna_metni_sirasi: HashMap::new(),
             metin_sahipleri: HashMap::new(),
             taslaklar: Vec::new(),
             taslak_sirasi: HashMap::new(),
@@ -922,7 +930,6 @@ impl Depo {
         self.ara_durum(sonuc);
         // Yalnızca okunurken gerekir
         self.alt_grup_sirasi = HashMap::new();
-        self.istisna_metni_sirasi = HashMap::new();
         self.metin_sahipleri = HashMap::new();
     }
 
@@ -1043,7 +1050,6 @@ impl Depo {
             iz_sirasi: HashMap::new(),
             metot_haritasi: self.metot_haritasi.clone(),
             istisna_metinleri: self.istisna_metinleri.clone(),
-            istisna_metni_sirasi: HashMap::new(),
             metin_sahipleri: HashMap::new(),
             taslaklar: self.taslaklar.clone(),
             taslak_sirasi: HashMap::new(),
@@ -1715,7 +1721,6 @@ impl Depo {
         if anahtar.eksik {
             return MetinNo::Saklanmadi;
         }
-        let bilinen = self.istisna_metni_sirasi.get(metin).copied();
         // Hangi kayıtların istisnasının aynı olduğu, sınıfı ve yeri dışında, gizlenen değerlere
         // bağlıdır (HTTP durumu, yığın izi): güvenli raporda sınır ona bağlı olamaz (`safe`)
         let (sahip, en_cok) = match self.maskeleyici.safe {
@@ -1725,9 +1730,11 @@ impl Depo {
         let sahip = (anahtar.maskeli, sahip);
         let saklananlar = self.metin_sahipleri.get(&sahip);
         let dolu = self.butce.dolu();
-        if let Some(no) = bilinen
-            && saklananlar.is_some_and(|metinler| metinler.contains(&no))
-        {
+        let bilinen = saklananlar.and_then(|metinler| {
+            (iter::once(&metinler.ilk).chain(&metinler.kalan))
+                .find(|&&no| *self.istisna_metinleri[no as usize] == *metin)
+        });
+        if let Some(&no) = bilinen {
             let metin = MetinNo::No(no);
             let yeni = AltGrupAnahtari { metin, ..anahtar };
             return match dolu && !self.alt_grup_sirasi.contains_key(&yeni) {
@@ -1735,18 +1742,19 @@ impl Depo {
                 false => metin,
             };
         }
-        if dolu || saklananlar.is_some_and(|metinler| metinler.len() >= en_cok) {
+        if dolu || saklananlar.is_some_and(|metinler| metinler.kalan.len() + 1 >= en_cok) {
             return MetinNo::Saklanmadi;
         }
         self.butce.harca(butce::istisna_metni_payi(metin));
-        let no = bilinen.unwrap_or_else(|| {
-            let no = numara(self.istisna_metinleri.len());
-            let metin: Rc<str> = Rc::from(metin);
-            self.istisna_metinleri.push(Rc::clone(&metin));
-            self.istisna_metni_sirasi.insert(metin, no);
-            no
-        });
-        self.metin_sahipleri.entry(sahip).or_default().push(no);
+        let no = numara(self.istisna_metinleri.len());
+        self.istisna_metinleri.push(Rc::from(metin));
+        match self.metin_sahipleri.entry(sahip) {
+            Entry::Occupied(mut saklananlar) => saklananlar.get_mut().kalan.push(no),
+            Entry::Vacant(yer) => {
+                let kalan = Vec::new();
+                yer.insert(SaklananMetinler { ilk: no, kalan });
+            }
+        }
         MetinNo::No(no)
     }
 

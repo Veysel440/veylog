@@ -122,6 +122,23 @@ fn a_message_that_says_it_is_not_repeated() {
     }
 }
 
+/// The message says it as it is written, but a secret in it is masked: the text alone, where nothing
+/// shows that it is one, must not bring it back.
+#[test]
+fn a_secret_of_the_message_is_not_in_the_text() {
+    let log = record(0, "password=abc123x", "abc123x");
+    for options in [
+        &[][..],
+        &["--format", "json"],
+        &["--format", "markdown"],
+        &["--format", "html"],
+        &["--safe"],
+    ] {
+        let report = report("secret", &log, options);
+        assert!(!report.contains("abc123x"), "{options:?}: {report}");
+    }
+}
+
 #[test]
 fn the_text_is_masked_and_limited() {
     let secret = "sk_live_gizliZQ7gizliZQ7";

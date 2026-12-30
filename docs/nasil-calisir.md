@@ -974,9 +974,11 @@ Kalıplar: 1 farklı mesaj → maskeleyince 1 → Drain ile 1 kalıp (eşik 0,7)
                                                 Banka baglantisi koptu ×3
 ```
 
-- **Yinelenmez.** Metin maskelendikten sonra kaydın maskeli mesajında geçiyorsa gösterilmez: `report($e)`,
-  yakalanmayan istisna ve `'Olmadı: '.$e->getMessage()` onu zaten söyler. `Log::error($e)`de mesaj metnin
-  kendisidir.
+- **Yinelenmez.** Kaydın mesajında geçen bir metin gösterilmez: `report($e)`, yakalanmayan istisna ve
+  `'Olmadı: '.$e->getMessage()` onu zaten söyler. `Log::error($e)`de mesaj metnin kendisidir. Önce mesajın ve
+  metnin logda yazılan hallerine, sonra maskelenmişlerine bakılır; birinde geçmesi yeter. Böylece
+  `password=...` mesajında gizlenen bir değer, tek başına bir istisna metni olarak da görünmez. Güvenli raporda
+  yalnızca maskelenmiş hallerine bakılır.
 - **Mesajlar gibi maskelenir.** Gizli değerler, e-postalar ve sayılar yer tutucu olur; güvenli raporda yalnızca
   bilinen kelimeler kalır.
 - **Kısadır.** Boş olmayan ilk satırı alınır, en çok 300 karakteri; bir SQL sorgusu sayfalarca sürebilir.
@@ -1368,7 +1370,7 @@ Her kayıttan özet için gerekenler bir depoya alınır:
 | Kayıt sütunları: kayıtların zamanı ve alt grubu | kayıt başına 1–3 bayt, 64 MB'tan sonra özetlenir | İkinci tur, karşılaştırma, ani artışlar |
 | Seyrek dizin: her 1024 kayıtta bir (çok uzun loglarda daha seyrek) kaydın dosyadaki yeri | en fazla birkaç MB | Bir kaydın mesajını yeniden okumak |
 | Parmak izleri, proje kökleri, kökü bekleyen istisnalar | farklı istisna başına | Konum sütunu |
-| İstisnaların mesajda yazmayan metinleri, maskelenmiş | farklı metin başına, mesaj ve istisna başına en çok 32 | `istisna:` satırı |
+| İstisnaların mesajda yazmayan metinleri, maskelenmiş | mesaj ve istisna başına en çok 32 farklı metin | `istisna:` satırı |
 | Farklı ham mesaj sayısı | en fazla 4–8 MB, sonra 64 KB | "45 farklı mesaj" |
 
 Bellek böylece dosyanın boyuyla değil, farklı mesajların sayısı ve uzunluğuyla büyür:

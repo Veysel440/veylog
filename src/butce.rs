@@ -69,7 +69,7 @@ pub fn istisna_payi(boy: usize) -> usize {
     400 + 3 * boy
 }
 
-/// Bir istisnanın kendi metni: metni, sözlükteki ve listedeki yeri, sahibinin listesindeki numarası.
+/// Bir istisnanın kendi metni: metni, listedeki yeri ve sahibinin numaraları arasındaki yeri.
 pub fn istisna_metni_payi(metin: &str) -> usize {
     200 + metin.len()
 }

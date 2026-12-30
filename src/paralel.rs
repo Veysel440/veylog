@@ -44,7 +44,7 @@ use crate::kayit::{
 };
 use crate::mask::Masker;
 use crate::okuyucu::{self, OkumaSonucu, SatirOkuyucu};
-use crate::parmak_izi::{Istisna, IstisnaTaslagi};
+use crate::parmak_izi::{Istisna, IstisnaTaslagi, gosterilecek_metin};
 use crate::satir_bicimi::{SatirBicimi, Tanima};
 
 /// Bir parçanın boyu, bayt olarak.
@@ -301,7 +301,7 @@ fn oku_ile<R: BufRead + Send>(
                 maskeleyici: maskeleyici.clone(),
                 filtre,
                 sozluk: HashMap::default(),
-                ham_metinler: HashMap::default(),
+                metinler: MetinHafizasi::default(),
             };
             let sonuc_ver = sonuc_ver.clone();
             alan.spawn(move || isci.calis(isler, &sonuc_ver));
@@ -556,24 +556,68 @@ struct Isci {
     maskeleyici: Masker,
     filtre: Option<CozulmusFiltre>,
     /// Parçanın çeşitlerinin özetleri → sıraları.
-    sozluk: Sozluk<u32>,
-    /// Parçada görülen ham istisna metinleri, mesaj ve istisnalarıyla birlikte özetlenmiş.
-    ham_metinler: Sozluk<GorulenMetin>,
+    sozluk: Sozluk,
+    metinler: MetinHafizasi,
 }
 
-type Sozluk<T> = HashMap<u64, T, BuildHasherDefault<IdentityHasher>>;
+type Sozluk = HashMap<u64, u32, BuildHasherDefault<IdentityHasher>>;
 
-/// Bir parçada işlenmiş bir istisna metni: ham hali ve kaydının çeşidi.
-struct GorulenMetin {
-    ham: Box<str>,
-    kacisli: bool,
-    cesit: u32,
+/// Son görülen istisna metinleri. Bir hatanın metni logda binlerce kez gelir, maskelemek ise kaydın
+/// okunmasının en uzun adımıdır. Metnin maskelenmiş hali yalnızca kendisine bağlıdır: hatırlamak
+/// sonucu değiştirmez.
+///
+/// Metnin yeri özetinden bellidir ve yeni gelen eskisinin yerine yazılır: hepsi başka olan metinler
+/// (sipariş numaraları) sürekli yinelenenlerin yerini tutamaz, saklamak için yer de ayrılmaz.
+#[derive(Default)]
+struct MetinHafizasi {
+    yerler: Vec<Hatirlanan>,
+    /// Hatırlanmayacak kadar uzun son metin.
+    uzun: Hatirlanan,
 }
 
-/// Bir parçada en çok bu kadar ham metin hatırlanır, her biri en çok `HAM_METIN_SINIRI` bayt: hepsi
-/// başka olan metinlerde (sipariş numaraları) hatırlamanın yararı yoktur.
-const HAM_METIN_SAYISI: usize = 1024;
-const HAM_METIN_SINIRI: usize = 512;
+#[derive(Default)]
+struct Hatirlanan {
+    ham: String,
+    maskeli: String,
+    /// İşlenen parçada onu taşıyan son kaydın çeşidi.
+    cesit: Option<u32>,
+}
+
+/// Hatırlanan en fazla metin ve birinin en fazla boyu: bir işçide en çok birkaç yüz KB.
+const HAFIZA_YERI: usize = 256;
+const HAFIZA_METNI: usize = 512;
+
+impl MetinHafizasi {
+    /// Çeşitlerin sıraları parçanındır, maskelenmiş metinler sonrakinde de geçerlidir.
+    fn yeni_parca(&mut self) {
+        for yer in &mut self.yerler {
+            yer.cesit = None;
+        }
+    }
+
+    /// Metnin yeri, maskelenmiş haliyle.
+    fn hatirla(&mut self, metin: &str, maskeleyici: &Masker) -> &mut Hatirlanan {
+        let kisa = metin.len() <= HAFIZA_METNI;
+        let yer = if kisa {
+            self.yerler.resize_with(HAFIZA_YERI, Hatirlanan::default);
+            let mut ozetleyici = HizliOzet::default();
+            metin.hash(&mut ozetleyici);
+            &mut self.yerler[ozetleyici.finish() as usize % HAFIZA_YERI]
+        } else {
+            &mut self.uzun
+        };
+        if yer.ham != metin {
+            yer.ham.clear();
+            yer.maskeli.clear();
+            yer.cesit = None;
+            yer.maskeli.push_str(&maskeleyici.mask(metin));
+            if kisa {
+                yer.ham.push_str(metin);
+            }
+        }
+        yer
+    }
+}
 
 impl Isci {
     fn calis(mut self, isler: &Mutex<Receiver<Is>>, sonuc_ver: &Sender<thread::Result<Sonuc>>) {
@@ -590,7 +634,7 @@ impl Isci {
 
     fn isle(&mut self, is: Is) -> Sonuc {
         self.sozluk.clear();
-        self.ham_metinler.clear();
+        self.metinler.yeni_parca();
         let baglam = match is.bas {
             Bas::Tahmin(baglam) => baglam,
             Bas::Baslik | Bas::Belirsiz => Baglam::Yok,
@@ -724,8 +768,9 @@ impl Isleyen<'_> {
     /// Kaydın çeşidinin sırası. İki çeşit aynı olabilir (özetleri çakıştıysa): çeşitler yalnızca
     /// ana iş parçacığının işini azaltır, sonucu değiştirmez. `mesaj`: kaydın ham mesajı.
     ///
-    /// İstisna metni maskeli mesajla ham metne bağlıdır (`Istisna::farkli_metin`): ikisi de bu
-    /// parçada görüldüyse yeniden çözülmez ve maskelenmez, çeşit doğrudan bulunur.
+    /// Mesajın olduğu gibi söylemediği bir istisna metninin raporda gösterilip gösterilmeyeceği yalnızca
+    /// maskeli mesajla metne bağlıdır (`gosterilecek_metin`): ikisi de bu parçadaki son kaydınkiyle
+    /// aynıysa çeşidi de aynıdır.
     fn cesit(
         &mut self,
         seviye: Seviye,
@@ -749,24 +794,25 @@ impl Isleyen<'_> {
                 && maskeliler[cesit.maskeli.clone()] == *maskeli
         };
 
-        let mut ham_ozeti = None;
+        let Isci {
+            maskeleyici,
+            metinler,
+            sozluk,
+            ..
+        } = &mut *self.isci;
+        let mut hatirlanan = None;
         let mut istisna_metni = None;
         if let Some(istisna) = istisna
-            && let Some(ham) = istisna.ham_metin()
+            && let Some(satir) = istisna.soylenmeyen_satir(mesaj, maskeleyici.safe)
         {
-            let mut ozetleyici = ozetleyici;
-            ham.hash(&mut ozetleyici);
-            let ozet = ozetleyici.finish();
-            if let Some(gorulen) = self.isci.ham_metinler.get(&ozet)
-                && *gorulen.ham == *ham.0
-                && gorulen.kacisli == ham.1
-                && ayni(&self.cesitler[gorulen.cesit as usize], &self.maskeliler)
+            let yer = metinler.hatirla(&satir, maskeleyici);
+            if let Some(no) = yer.cesit
+                && ayni(&self.cesitler[no as usize], &self.maskeliler)
             {
-                return gorulen.cesit;
+                return no;
             }
-            // Çok uzun bir metin saklanmaz; o her seferinde işlenir
-            ham_ozeti = (ham.0.len() <= HAM_METIN_SINIRI).then_some((ozet, ham));
-            istisna_metni = istisna.farkli_metin(mesaj, maskeli, &self.isci.maskeleyici);
+            hatirlanan = Some(&mut yer.cesit);
+            istisna_metni = gosterilecek_metin(&yer.maskeli, maskeli, maskeleyici.safe);
         }
 
         // Kayıtların çoğunda metin yoktur: boş metinleri özetlemek ve karşılaştırmak ölçülür bir
@@ -775,7 +821,7 @@ impl Isleyen<'_> {
             metin.hash(&mut ozetleyici);
         }
         let ozet = ozetleyici.finish();
-        let bulunan = self.isci.sozluk.get(&ozet).copied().filter(|&no| {
+        let bulunan = sozluk.get(&ozet).copied().filter(|&no| {
             let cesit = &self.cesitler[no as usize];
             ayni(cesit, &self.maskeliler)
                 && match &istisna_metni {
@@ -797,19 +843,11 @@ impl Isleyen<'_> {
                 maskelendi,
                 istisna: istisna.map(|istisna| Box::new(istisna.taslak())),
             });
-            self.isci.sozluk.insert(ozet, no);
+            sozluk.insert(ozet, no);
             no
         });
-        if let Some((ozet, (ham, kacisli))) = ham_ozeti
-            && self.isci.ham_metinler.len() < HAM_METIN_SAYISI
-        {
-            let ham = ham.into();
-            let gorulen = GorulenMetin {
-                ham,
-                kacisli,
-                cesit: no,
-            };
-            self.isci.ham_metinler.insert(ozet, gorulen);
+        if let Some(hatirlanan) = hatirlanan {
+            *hatirlanan = Some(no);
         }
         no
     }
@@ -975,16 +1013,19 @@ mod testler {
         }
     }
 
-    /// Bir parçada hatırlanan ham metin, yalnızca aynı mesaj ve istisnayla yeniden kullanılır.
+    /// Hatırlanan bir metin sonucu değiştirmez: mesajı, istisnası ya da parçası başka olsa da, hafızada
+    /// yerine başkası yazılmış olsa da.
     #[test]
     fn hatirlanan_istisna_metni_kaydina_gore() {
         let mut metin = String::new();
-        for no in 0..400 {
+        for no in 0..3_000 {
             // Metin ikinci mesajda geçer: orada gösterilmez. Sınırdan uzun olan hatırlanmaz
             let mesaj = ["Olmadı", "Olmadı: Kart yok", "Başka"][no % 3];
             let uzun = "uzun ".repeat(150);
-            let neden = ["Kart yok", "Banka yok", "Kart 17 yok", &uzun][no / 3 % 4];
-            let sinif = ["Bir", "Iki"][no / 12 % 2];
+            // Hafızadaki yerlerden çok, yinelenen metin
+            let baska = format!("Neden-{}", no * 7 % (HAFIZA_YERI + 44));
+            let neden = ["Kart yok", "Banka yok", "Kart 17 yok", &uzun, &baska][no / 3 % 5];
+            let sinif = ["Bir", "Iki"][no / 15 % 2];
             metin += &format!(
                 "[2026-10-24 10:{:02}:{:02}] a.ERROR: {mesaj} {{\"exception\":\"[object] ({sinif}(code: 0): {neden} at /srv/app/A.php:7)\\n[stacktrace]\\n#0 {{main}}\\n\"}} \n",
                 no / 60,

@@ -819,34 +819,32 @@ impl<'k> Istisna<'k> {
         }
     }
 
-    /// İstisnanın metni logda yazıldığı gibi, ve JSON kaçışlarıyla mı yazıldığı. `farkli_metin`in
-    /// sonucu bir maskeleyicide yalnızca bununla kaydın maskeli mesajına bağlıdır.
-    pub fn ham_metin(&self) -> Option<(&'k str, bool)> {
-        self.metin.0.map(|metin| (metin.ham, metin.kacisli))
-    }
-
-    /// İstisnanın metni, kaydın mesajı onu söylemiyorsa: ilk satırı, mesajlar gibi maskelenmiş ve
-    /// `METIN_SINIRI`na kısaltılmış. `mesaj`: kaydın mesajı; `maskeli`: onun maskelenmiş hali.
+    /// İstisnanın metninin boş olmayan ilk satırı. Metin yoksa ya da kaydın mesajı onu olduğu gibi
+    /// söylüyorsa None: `report($e)`nin kaydında mesaj metnin kendisidir, `'Olmadı: '.$e->getMessage()`
+    /// de onu içerir. Aynı şey iki kez yazılmaz, o kayıtlarda metin maskelenmez de.
     ///
-    /// `report($e)`nin kaydında mesaj metnin kendisidir, `'Olmadı: '.$e->getMessage()` de onu
-    /// içerir: aynı şey iki kez yazılmaz. Karar maskeli metinlere bakılarak verilir; güvenli
-    /// raporda böylece gizlenen kelimelere bağlı değildir (`safe`, 3. teorem). Ham metinleri eşit
-    /// olanların maskelileri de eşittir, onlar maskelenmeden atlanır.
-    pub fn farkli_metin(&self, mesaj: &str, maskeli: &str, maskeleyici: &Masker) -> Option<String> {
+    /// Güvenli raporda (`guvenli`) yalnızca eşitliğe bakılır: karar gizlenen kelimelere bağlı olamaz
+    /// (`safe`, 3. teorem). Eşit metinlerin maskelileri de eşittir.
+    pub fn soylenmeyen_satir(&self, mesaj: &str, guvenli: bool) -> Option<Cow<'k, str>> {
         let HamMetin { ham, kacisli } = self.metin.0?;
         let metin = match kacisli {
             true => metni_coz(ham),
             false => Cow::Borrowed(ham),
         };
-        let satir = (metin.lines().map(str::trim)).find(|satir| !satir.is_empty())?;
-        let satir = bayt_siniri(satir, MESAJ_SINIRI);
-        if satir == mesaj {
-            return None;
-        }
-        let metin = maskeleyici.mask(satir);
-        let bos = metin.is_empty() || maskeleyici.safe && metin == safe::HIDDEN;
-        (!bos && !kelimesiyle_icerir(maskeli, &metin))
-            .then(|| metni_sinirla(&metin, maskeleyici.safe))
+        let satir = match metin {
+            Cow::Borrowed(metin) => Cow::Borrowed(ilk_dolu_satir(metin)?),
+            Cow::Owned(metin) => Cow::Owned(ilk_dolu_satir(&metin)?.to_owned()),
+        };
+        let soyluyor = satir == mesaj || !guvenli && kelimesiyle_icerir(mesaj, &satir);
+        (!soyluyor).then_some(satir)
+    }
+
+    /// İstisnanın metni, kaydın mesajı onu söylemiyorsa: mesajlar gibi maskelenmiş ilk satırı.
+    /// `mesaj`: kaydın mesajı; `maskeli`: onun maskelenmiş hali.
+    pub fn farkli_metin(&self, mesaj: &str, maskeli: &str, maskeleyici: &Masker) -> Option<String> {
+        let satir = self.soylenmeyen_satir(mesaj, maskeleyici.safe)?;
+        let metin = maskeleyici.mask(&satir);
+        gosterilecek_metin(&metin, maskeli, maskeleyici.safe).map(Cow::into_owned)
     }
 
     /// İstisnanın satırlardan bağımsız bir kopyası; parmak izi sonradan çıkarılabilsin.
@@ -1195,6 +1193,13 @@ fn kelimesiyle_icerir(metin: &str, aranan: &str) -> bool {
         !(metin[..bas].chars().next_back()).is_some_and(char::is_alphanumeric)
             && !(metin[bas + aranan.len()..].chars().next()).is_some_and(char::is_alphanumeric)
     };
+    let Some(son) = metin.len().checked_sub(aranan.len()) else {
+        return false;
+    };
+    // En sık yeri mesajın sonudur: `'Olmadı: '.$e->getMessage()`
+    if metin.ends_with(aranan) && ayrik(son) {
+        return true;
+    }
     if aranan.len() > KISA_METIN {
         return metin.match_indices(aranan).any(|(bas, _)| ayrik(bas));
     }
@@ -1208,18 +1213,41 @@ fn kelimesiyle_icerir(metin: &str, aranan: &str) -> bool {
         .any(|bas| baytlar[bas..].starts_with(aranan.as_bytes()) && ayrik(bas))
 }
 
+/// Metnin boş olmayan ilk satırı, bir mesajdan uzun olmayan kadarı.
+fn ilk_dolu_satir(metin: &str) -> Option<&str> {
+    let mut satirlar = metin.lines().map(str::trim);
+    satirlar
+        .find(|satir| !satir.is_empty())
+        .map(|satir| bayt_siniri(satir, MESAJ_SINIRI))
+}
+
+/// Maskelenmiş bir istisna metninin raporda gösterilecek hali, `METIN_SINIRI`na kısaltılmış. Kaydın
+/// maskeli mesajı onu söylüyorsa ya da güvenli raporda hiçbir kelimesi kalmadıysa None.
+pub fn gosterilecek_metin<'m>(
+    metin: &'m str,
+    maskeli_mesaj: &str,
+    guvenli: bool,
+) -> Option<Cow<'m, str>> {
+    let bos = metin.is_empty() || guvenli && metin == safe::HIDDEN;
+    (!bos && !kelimesiyle_icerir(maskeli_mesaj, metin)).then(|| metni_sinirla(metin, guvenli))
+}
+
 /// Maskeli metnin en fazla `METIN_SINIRI` karakterlik başı; kısaldıysa sonunda ` ...` olur. Kelime
 /// bölünmez: güvenli raporda bir kelimenin başı listede olmayan bir kelime olurdu.
-fn metni_sinirla(metin: &str, guvenli: bool) -> String {
+fn metni_sinirla(metin: &str, guvenli: bool) -> Cow<'_, str> {
+    // Karakterleri baytlarından çok olamaz
+    if metin.len() <= METIN_SINIRI {
+        return Cow::Borrowed(metin);
+    }
     let Some((son, _)) = metin.char_indices().nth(METIN_SINIRI) else {
-        return metin.to_owned();
+        return Cow::Borrowed(metin);
     };
     let bas = match metin[..son].rfind(char::is_whitespace) {
         Some(bosluk) => metin[..bosluk].trim_end(),
         None if guvenli => safe::HIDDEN,
         None => &metin[..son],
     };
-    format!("{bas} ...")
+    Cow::Owned(format!("{bas} ..."))
 }
 
 /// İstisna başlığından sınıf adını (kaçışları çözülmüş), kodunu ve satırda onlardan sonra gelen
@@ -3416,7 +3444,8 @@ Stack trace:
         let uzun = "ş".repeat(METIN_SINIRI + 1);
         assert_eq!(metni_sinirla(&uzun, false), format!("{tam} ..."));
         assert_eq!(metni_sinirla(&uzun, true), "<*> ...");
-        let kelimeler = metni_sinirla(&"abcdefg ".repeat(100), false);
+        let uzun = "abcdefg ".repeat(100);
+        let kelimeler = metni_sinirla(&uzun, false);
         assert!(kelimeler.ends_with("abcdefg ..."), "{kelimeler}");
         assert!(kelimeler.chars().count() <= METIN_SINIRI + 4);
     }
