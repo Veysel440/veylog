@@ -819,6 +819,12 @@ impl<'k> Istisna<'k> {
         }
     }
 
+    /// İstisnanın metni logda yazıldığı gibi, ve JSON kaçışlarıyla mı yazıldığı. `farkli_metin`in
+    /// sonucu bir maskeleyicide yalnızca bununla kaydın maskeli mesajına bağlıdır.
+    pub fn ham_metin(&self) -> Option<(&'k str, bool)> {
+        self.metin.0.map(|metin| (metin.ham, metin.kacisli))
+    }
+
     /// İstisnanın metni, kaydın mesajı onu söylemiyorsa: ilk satırı, mesajlar gibi maskelenmiş ve
     /// `METIN_SINIRI`na kısaltılmış. `mesaj`: kaydın mesajı; `maskeli`: onun maskelenmiş hali.
     ///
@@ -1178,10 +1184,17 @@ fn metin_sonu<'a>(metin: &'a str, satir: &str, yer: Option<usize>) -> &'a str {
 /// Metin `aranan`ı kelimeleri bölmeden içeriyor mu? `Kart 5 gecersiz`, `Olmadi: Kart 5 gecersiz`in
 /// içindedir; `art`, `Kart`ın içinde sayılmaz.
 fn kelimesiyle_icerir(metin: &str, aranan: &str) -> bool {
-    metin.match_indices(aranan).any(|(bas, _)| {
-        let onceki = metin[..bas].chars().next_back();
-        let sonraki = metin[bas + aranan.len()..].chars().next();
-        !onceki.is_some_and(char::is_alphanumeric) && !sonraki.is_some_and(char::is_alphanumeric)
+    // Önce ilk bayt aranır, `metin` modülündeki gibi. UTF-8'de bir harfin ilk baytı başka bir harfin
+    // içinde olamaz: bulunan yer harf sınırıdır
+    let baytlar = metin.as_bytes();
+    let Some(&ilk) = aranan.as_bytes().first() else {
+        return true;
+    };
+    let yerler = (baytlar.iter().enumerate()).filter(|&(_, &bayt)| bayt == ilk);
+    yerler.map(|(bas, _)| bas).any(|bas| {
+        baytlar[bas..].starts_with(aranan.as_bytes())
+            && !(metin[..bas].chars().next_back()).is_some_and(char::is_alphanumeric)
+            && !(metin[bas + aranan.len()..].chars().next()).is_some_and(char::is_alphanumeric)
     })
 }
 
@@ -3354,6 +3367,8 @@ Stack trace:
         assert!(!kelimesiyle_icerir("Kartlar", "Kart"));
         assert!(!kelimesiyle_icerir("eKart", "Kart"));
         assert!(kelimesiyle_icerir("Kartlar Kart", "Kart"));
+        assert!(kelimesiyle_icerir("Şu ödeme: şu", "ödeme"));
+        assert!(!kelimesiyle_icerir("önödeme", "ödeme"));
 
         assert_eq!(metni_sinirla("kısa", false), "kısa");
         let tam = "ş".repeat(METIN_SINIRI);

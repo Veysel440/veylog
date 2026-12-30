@@ -3804,47 +3804,6 @@ mod testler {
             "{ikinci_turlu} {ozetlenen} {bolunen} {eksik}"
         );
     }
-}
-
-/// Kani ile denetlenen sınırlı kanıtlar (`docs/KANI-DOGRULAMA.md`); başka derlemelere girmez.
-#[cfg(kani)]
-mod kanitlar {
-    use super::*;
-
-    /// `istek` yalnızca üyelerin sayısına bakar.
-    fn grup(adet: usize, sinir: usize) -> Grup {
-        Grup {
-            sinif: (0, 0),
-            sinir,
-            kume: 0,
-            kelime: 1,
-            uyeler: vec![0; adet],
-        }
-    }
-
-    /// Bir mesaj daha gelince satırlar en çok bir değişir; sınıra kadar hepsi açılır, iki katında
-    /// hiçbiri. Kullanılan en büyük sınırın iki katından büyük gruplar da içindedir.
-    #[kani::proof]
-    fn istek_bir_mesajla_en_cok_bir_degisir() {
-        let (adet, sinir): (usize, usize) = (kani::any(), kani::any());
-        kani::assume(adet <= 3 * TEKRAR_EDENLERE_YER && sinir <= TEKRAR_EDENLERE_YER);
-        let istek = grup(adet, sinir).istek();
-        assert!(istek.abs_diff(grup(adet + 1, sinir).istek()) <= 1);
-        assert!(istek <= adet && istek <= sinir);
-        assert!(adet > sinir || istek == adet);
-        assert!(adet < 2 * sinir || istek == 0);
-    }
-
-    /// `r · (acik + r) <= cift` olan en büyük `r`. 8 bitlik `acik`, 16 bitlik `cift`.
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn karsilastirilabilen_en_buyuk_degerdir() {
-        let acik = u64::from(kani::any::<u8>());
-        let cift = u64::from(kani::any::<u16>());
-        let r = karsilastirilabilen(acik, cift) as u64;
-        assert!(r * (acik + r) <= cift);
-        assert!((r + 1) * (acik + r + 1) > cift);
-    }
 
     /// Alt grupların istisna metinleri ve adetleri; metni olmayanlar yok.
     fn istisna_metinleri(depo: &Depo) -> Vec<(Option<&str>, usize)> {
@@ -3943,5 +3902,46 @@ mod kanitlar {
                 depo.butce.harcanan()
             );
         }
+    }
+}
+
+/// Kani ile denetlenen sınırlı kanıtlar (`docs/KANI-DOGRULAMA.md`); başka derlemelere girmez.
+#[cfg(kani)]
+mod kanitlar {
+    use super::*;
+
+    /// `istek` yalnızca üyelerin sayısına bakar.
+    fn grup(adet: usize, sinir: usize) -> Grup {
+        Grup {
+            sinif: (0, 0),
+            sinir,
+            kume: 0,
+            kelime: 1,
+            uyeler: vec![0; adet],
+        }
+    }
+
+    /// Bir mesaj daha gelince satırlar en çok bir değişir; sınıra kadar hepsi açılır, iki katında
+    /// hiçbiri. Kullanılan en büyük sınırın iki katından büyük gruplar da içindedir.
+    #[kani::proof]
+    fn istek_bir_mesajla_en_cok_bir_degisir() {
+        let (adet, sinir): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(adet <= 3 * TEKRAR_EDENLERE_YER && sinir <= TEKRAR_EDENLERE_YER);
+        let istek = grup(adet, sinir).istek();
+        assert!(istek.abs_diff(grup(adet + 1, sinir).istek()) <= 1);
+        assert!(istek <= adet && istek <= sinir);
+        assert!(adet > sinir || istek == adet);
+        assert!(adet < 2 * sinir || istek == 0);
+    }
+
+    /// `r · (acik + r) <= cift` olan en büyük `r`. 8 bitlik `acik`, 16 bitlik `cift`.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn karsilastirilabilen_en_buyuk_degerdir() {
+        let acik = u64::from(kani::any::<u8>());
+        let cift = u64::from(kani::any::<u16>());
+        let r = karsilastirilabilen(acik, cift) as u64;
+        assert!(r * (acik + r) <= cift);
+        assert!((r + 1) * (acik + r + 1) > cift);
     }
 }
