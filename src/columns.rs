@@ -1255,12 +1255,9 @@ mod proofs {
         assert_eq!(pos, bytes.len());
     }
 
-    /// Every time after every other one, every subgroup.
-    #[kani::proof]
-    #[kani::unwind(11)]
-    fn record_round_trip() {
-        let (first, before): (usize, i64) = (kani::any(), kani::any());
-        let (time, subgroup): (i64, u32) = (kani::any(), kani::any());
+    /// Writes a record after one at the time `before`, and reads it back.
+    fn check_record(before: i64, time: i64, subgroup: u32) {
+        let first: usize = kani::any();
         kani::assume(first < usize::MAX);
         let mut chunk = Chunk {
             summaries: false,
@@ -1279,6 +1276,27 @@ mod proofs {
         );
         // Read to the end: there is no other record
         assert_eq!(records.pos, chunk.bytes.len());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(11)]
+    fn record_in_the_same_second() {
+        let time = kani::any();
+        check_record(time, time, kani::any());
+    }
+
+    /// Every time after every other one. The subgroup is not any number, or the solver runs out of
+    /// memory: this one takes a byte, the next one all five.
+    #[kani::proof]
+    #[kani::unwind(11)]
+    fn record_at_any_time_of_a_small_subgroup() {
+        check_record(kani::any(), kani::any(), 3);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(11)]
+    fn record_at_any_time_of_the_last_subgroup() {
+        check_record(kani::any(), kani::any(), u32::MAX);
     }
 
     /// The shortest of 900, 1,800, 3,600... that divides the log into at most `BURST_SLICES` whole

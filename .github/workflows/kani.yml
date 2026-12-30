@@ -21,25 +21,7 @@ env:
 
 jobs:
   kanitlar:
-    name: Kanıtlar (${{ matrix.modul }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # Süzgeç: adında bu geçen kanıtlar. Ağır olanlar ayrı makinede koşar; yeni bir modül buraya da
-        # eklenir
-        modul:
-          - "butce::"
-          - "depo::"
-          - "columns::proofs::merge"
-          - "columns::proofs::add_later"
-          - "columns::proofs::zigzag"
-          - "columns::proofs::leb128"
-          - "columns::proofs::record"
-          - "columns::proofs::burst_slice"
-          - "columns::proofs::borders_of_spikes"
-          - "columns::proofs::borders_of_a_moment"
-          - "columns::proofs::borders_of_a_time_of_day"
-          - "columns::proofs::borders_of_everything"
+    name: Kanıtlar
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -49,8 +31,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.101.0
       - run: cargo install --locked kani-verifier --version "$KANI_SURUMU"
       - run: cargo kani setup
-      # Bellek sınırı: çok yer isteyen bir kanıt makineyi kapatmasın, kendisi kalsın
+      # Kanıtlar sırayla: ikisi birden belleği doldurabilir. Sınırı aşan bir kanıt makineyi kapatmaz,
+      # yalnızca kendisi kalır
       - run: |
           ulimit -v 14000000
-          cargo kani --harness "${{ matrix.modul }}" -Z unstable-options --harness-timeout 10m \
-            --output-format terse
+          cargo kani -Z unstable-options --harness-timeout 10m --output-format terse
