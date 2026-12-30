@@ -119,8 +119,9 @@ grows with the number of records.
 - A `<*>` written in a message is only text for `--memory`: nobody can make later errors count as
   known by logging one.
 - Logs written to slow veylog down no longer do: very long closure names took 946 MB and more for a
-  log of 0.26 MB, thousands of parentheses in a token 3.3 s, comparing with a memory file of 50,000
-  groups 11 minutes. Now the first two take 0.2 s or less, the memory file about one.
+  log of 0.26 MB, thousands of parentheses in a token 3.3 s, a line of 64 KB with the name of a secret
+  again and again (`cvv:cvv:cvv:`) 2.2 s, comparing with a memory file of 50,000 groups 11 minutes. Now the
+  first three take 0.2 s or less, the memory file about one.
 
 ### Changed
 
