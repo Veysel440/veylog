@@ -27,7 +27,9 @@ grows with the number of records.
 - More programs are read without any option: klog and `logcat` (their year is found as for syslog), Redis,
   ClickHouse, SQL Server, Django's recommended format, CodeIgniter, PM2 with `--time`, AWS Lambda, Rust's
   `env_logger`, and the JSON of systemd (`journalctl -o json`), MongoDB, GELF, OpenTelemetry and Google Cloud.
-- UTF-16 files (PowerShell's `>`) and colored logs are read. Before, a UTF-16 file only got a warning.
+- UTF-16 files (PowerShell's `>`) and colored logs are read. Before, a UTF-16 file only got a warning. The colors
+  may start after a plain banner, as Spring Boot's do, within the first 8 KB. A container's log that PowerShell saved
+  with `Out-File -Encoding utf8` starts with a byte order mark; it is read like any other.
 - Logs that only write a time of day are read without any option: Logback's default and Serilog's console.
   Their dates are counted back from when the file was last changed, and a note on standard error says so. The
   log is read once more for this; other logs are not. From a pipe such a log is first copied to a temporary

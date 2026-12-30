@@ -82,7 +82,9 @@ gider: başlık, devam ya da yetim.
   | UTF-16 (PowerShell'in `>`'ı) | ilk iki baytı `ff fe` ya da `fe ff` |
   | Terminal renkleri | `ESC[31mERROR ESC[0m` |
 
-  - Zarf olup olmadığına bir kez, ilk 512 bayta bakılarak karar verilir. Zarfsız bir log buradan geçmez,
+  - Zarf olup olmadığına bir kez, logun başına bakılarak karar verilir. Baştaki UTF-8 işaretinin (PowerShell'in
+    `Out-File -Encoding utf8`'i yazar) önemi yoktur. Renkler daha sonra başlayabilir: Spring Boot'un açılış yazısı
+    çoğu zaman renksizdir. Bu yüzden ilk 8 KB'ta aranırlar. Zarfsız bir log buradan geçmez,
     hızı değişmez. Zarflar iç içe olabilir (üç kat).
   - `docker logs -t` zamanından tanınır: kapsayıcılar saniyenin kesrini hep dokuz haneyle yazar. İlk satır
     programın başlangıç metni olsa da olur. Başka türlü yazılmış bir zaman ancak ardında ikinci bir zaman ya

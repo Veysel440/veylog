@@ -10,7 +10,8 @@
 //! ```
 //!
 //! **Ne zaman.** Bir kez, girdinin başına bakılarak karar verilir (`bul`); sonrasında zarfı olmayan
-//! bir satır olduğu gibi geçer. Zarfı olmayan bir girdi buradan hiç geçmez, hızı değişmez. Zarflar
+//! bir satır olduğu gibi geçer. Renkler başka: bir programın açılış metni renksiz olabilir, ilk `BAS`
+//! baytın herhangi bir yerinde başlayabilirler. Zarfı olmayan bir girdi buradan hiç geçmez, hızı değişmez. Zarflar
 //! iç içe olabilir: PowerShell'in `docker compose logs > a.log`'u UTF-16'dır.
 //!
 //! **Bölünen satırlar.** Docker 16 KB'tan uzun satırları böler: son parça dışında `log` `\n` ile
@@ -41,12 +42,14 @@ use crate::okuyucu::SATIR_SINIRI;
 use crate::saatli;
 
 /// Karar için girdinin en fazla bu kadar baytına bakılır.
-pub const BAS: usize = 512;
+pub const BAS: usize = 8 << 10;
 /// İç içe en fazla bu kadar zarf açılır.
 const EN_COK_KAT: usize = 3;
 const DURAK_ARALIGI: u64 = if cfg!(test) { 1 << 14 } else { 1 << 20 };
 
 const DOCKER: &[u8] = b"{\"log\":\"";
+/// Windows programlarının UTF-8 dosyaların başına yazdığı işaret.
+const ISARET: &[u8] = "\u{feff}".as_bytes();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zarf {
@@ -86,12 +89,12 @@ enum Karar {
 /// (`Zarf::zamani_var`); satırlarda duran zamanı o eklemiş ya da bırakmış olabilir.
 fn bul(bas: &[u8], desenli: bool, zamani_soyuldu: bool) -> Karar {
     let bas = match bas {
-        [] | [0xff] | [0xfe] => return Karar::Bekle,
+        [] | [0xff] | [0xfe] | [0xef] | [0xef, 0xbb] => return Karar::Bekle,
         [0xff, 0xfe, ..] => return Karar::Var(Zarf::Utf16 { buyuk: false }),
         [0xfe, 0xff, ..] => return Karar::Var(Zarf::Utf16 { buyuk: true }),
         _ if desenli => return Karar::Yok,
         // Baştaki boş satırlar
-        _ => bas.trim_ascii_start(),
+        _ => bas.strip_prefix(ISARET).unwrap_or(bas).trim_ascii_start(),
     };
     let karar = match bas {
         [] => Karar::Bekle,
@@ -103,18 +106,23 @@ fn bul(bas: &[u8], desenli: bool, zamani_soyuldu: bool) -> Karar {
         [b'[', ..] => match (bas.starts_with(b"[pod/"), b"[pod/".starts_with(bas)) {
             (true, _) => Karar::Var(Zarf::Onek),
             (_, true) => Karar::Bekle,
+            // Laravel'in kaydı mı?
+            _ if bas.len() < 6 && bas[1..].iter().all(u8::is_ascii_digit) => Karar::Bekle,
             _ => Karar::Yok,
         },
         [b'0'..=b'9', ..] => zamanla_baslayan(bas, zamani_soyuldu),
-        [0x1b, ..] if bas.len() < 16 && !renkli_mi(bas) => Karar::Bekle,
         _ => compose(bas),
     };
-    // Laravel'in bir mesajındaki renk kodu mesajındır
-    let laravel = matches!(bas, [b'[', kalan @ ..] if yil_mi(kalan));
-    if karar == Karar::Yok && !laravel && renkli_mi(bas) {
+    if karar == Karar::Yok && renkli_olabilir(bas) && renkli_mi(bas) {
         return Karar::Var(Zarf::Renk);
     }
     karar
+}
+
+/// Laravel'in bir mesajındaki renk kodu mesajındır.
+fn renkli_olabilir(bas: &[u8]) -> bool {
+    let bas = bas.strip_prefix(ISARET).unwrap_or(bas).trim_ascii_start();
+    !matches!(bas, [b'[', kalan @ ..] if yil_mi(kalan))
 }
 
 /// `2026-12-29T10:00:01.123456789Z stderr F ...` ya da ardında ikinci bir zaman ya da JSON.
@@ -247,15 +255,9 @@ fn seviye_mi(ad: &[u8]) -> bool {
     .any(|seviye| seviye.as_bytes() == ad)
 }
 
-/// Metinde bir renk kodu var mı: `ESC [ 3 1 m`
-fn renkli_mi(metin: &[u8]) -> bool {
-    metin.windows(2).enumerate().any(|(yer, ikili)| {
-        ikili == b"\x1b["
-            && metin[yer + 2..]
-                .iter()
-                .find(|bayt| !(bayt.is_ascii_digit() || **bayt == b';'))
-                == Some(&b'm')
-    })
+/// Girdinin ilk `BAS` baytında terminale yazılmış bir denetim dizisi var mı: `ESC [ 3 1 m`
+fn renkli_mi(bas: &[u8]) -> bool {
+    bas[..bas.len().min(BAS)].contains(&0x1b)
 }
 
 /// Terminalin denetim dizileri (`ESC [ ... harf`) atılmış satır.
@@ -372,6 +374,7 @@ impl Soyucu {
     /// `ham` satır sonuyla biter; girdinin son satırı bitmeyebilir.
     fn satir(&mut self, ham: &[u8], cikti: &mut Vec<u8>) {
         let satir = ham.strip_suffix(b"\n").unwrap_or(ham);
+        let satir = satir.strip_prefix(ISARET).unwrap_or(satir);
         let ic = match self.zarf {
             Zarf::Docker => docker(satir),
             Zarf::Cri => cri(satir),
@@ -705,7 +708,7 @@ fn siradaki_zarf(
     desenli: bool,
     zamani_soyuldu: bool,
 ) -> io::Result<Option<Zarf>> {
-    let mut bas = [0; BAS];
+    let mut bas = vec![0; BAS];
     let okunan = bas_oku(akis, &mut bas)?;
     akis.seek(SeekFrom::Start(0))?;
     Ok(match bul(&bas[..okunan], desenli, zamani_soyuldu) {
@@ -741,10 +744,12 @@ pub fn borudan<'a>(
 ) -> io::Result<Box<dyn BufRead + Send + 'a>> {
     let mut zamani_soyuldu = false;
     for _ in 0..EN_COK_KAT {
-        let mut bas = [0; BAS];
+        let mut bas = vec![0; BAS];
         let okunan = bas_oku(&mut akis, &mut bas)?;
-        let tamami = io::Cursor::new(bas).take(okunan as u64).chain(akis);
-        akis = match bul(&bas[..okunan], desenli, zamani_soyuldu) {
+        bas.truncate(okunan);
+        let karar = bul(&bas, desenli, zamani_soyuldu);
+        let tamami = io::Cursor::new(bas).chain(akis);
+        akis = match karar {
             Karar::Var(zarf) => {
                 zamani_soyuldu |= zarf.zamani_var();
                 Box::new(Soyulan::new(tamami, zarf))
@@ -762,6 +767,8 @@ pub struct CanliSoyucu {
     /// Karar verilene kadar gelenler.
     bas: Vec<u8>,
     karar: bool,
+    /// Zarf yok, ama ilk `BAS` bayt bitmedi: renkler başlayabilir.
+    renk_bekleniyor: bool,
     katlar: Vec<Soyucu>,
     acik: u64,
     ham: u64,
@@ -774,6 +781,7 @@ impl CanliSoyucu {
             desenli,
             bas: Vec::new(),
             karar: false,
+            renk_bekleniyor: false,
             katlar: Vec::new(),
             acik: 0,
             ham: 0,
@@ -783,14 +791,26 @@ impl CanliSoyucu {
 
     /// Bir parçanın soyulmuş hali.
     pub fn ekle<'a>(&mut self, parca: &'a [u8]) -> Cow<'a, [u8]> {
+        let onceki = self.ham;
         self.ham += parca.len() as u64;
         if !self.karar {
             if self.bas.is_empty() && bul(parca, self.desenli, false) == Karar::Yok {
                 self.karar = true;
+                self.renk_bekleniyor = !self.desenli && renkli_olabilir(parca);
                 return Cow::Borrowed(parca);
             }
             self.bas.extend_from_slice(parca);
             return Cow::Owned(self.karar_ver(false));
+        }
+        if self.renk_bekleniyor {
+            let kalan = (BAS as u64).saturating_sub(onceki) as usize;
+            self.renk_bekleniyor = kalan > 0;
+            if renkli_mi(&parca[..parca.len().min(kalan)]) {
+                self.renk_bekleniyor = false;
+                self.katlar.push(Soyucu::new(Zarf::Renk, false));
+                // Buraya kadar hiçbir şey atılmadı
+                self.acik = onceki;
+            }
         }
         if self.katlar.is_empty() {
             return Cow::Borrowed(parca);
@@ -827,6 +847,7 @@ impl CanliSoyucu {
             }
         }
         self.karar = true;
+        self.renk_bekleniyor = katlar.is_empty() && !self.desenli && renkli_olabilir(&self.bas);
         self.katlar = katlar;
         self.bas = Vec::new();
         self.acik = veri.len() as u64;
@@ -1014,6 +1035,29 @@ mod testler {
         }
     }
 
+    /// PowerShell'in `Out-File -Encoding utf8`'i
+    #[test]
+    fn utf8_isaretinden_sonraki_zarf_soyulur() {
+        for onek in [
+            "2026-12-29T07:00:01.123456789Z stderr F ",
+            "2026-12-29T07:00:01.123456789Z ",
+            "app-1  | ",
+            "[pod/web-5d9/app] ",
+            "\x1b[36mapp-1  | \x1b[0m",
+        ] {
+            let ham = format!("\u{feff}{onek}{LARAVEL}\n{onek}son\n");
+            let beklenen = format!("{LARAVEL}\nson\n");
+            assert_eq!(soyulmus(ham.as_bytes()), beklenen, "{onek}");
+        }
+        let docker = docker_satiri(&format!("{LARAVEL}\n"), "stdout");
+        let ham = format!("\u{feff}{docker}{docker}");
+        assert_eq!(soyulmus(ham.as_bytes()), format!("{LARAVEL}\n{LARAVEL}\n"));
+        // Zarf yoksa işaret okuyucuya kalır
+        for metin in ["\u{feff}", "\u{feff}\n", &format!("\u{feff}{LARAVEL}\n")] {
+            assert_eq!(soyulmus(metin.as_bytes()), metin);
+        }
+    }
+
     #[test]
     fn renkler_atilir() {
         let ham = "\x1b[2m2026-12-29T10:00:01Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[1;38;5;9mmagaza\x1b[0m: a\x1b[K\n";
@@ -1021,6 +1065,15 @@ mod testler {
             soyulmus(ham.as_bytes()),
             "2026-12-29T10:00:01Z ERROR magaza: a\n"
         );
+        // Açılış metni renksiz
+        let acilis = "Magaza 3.5 ".repeat(200);
+        assert_eq!(
+            soyulmus(format!("{acilis}\n{ham}").as_bytes()),
+            format!("{acilis}\n2026-12-29T10:00:01Z ERROR magaza: a\n")
+        );
+        // Laravel'in mesajındaki renk ne kadar sonra gelirse gelsin mesajındır
+        let laravel = format!("{LARAVEL}\n{LARAVEL} \x1b[31ma\x1b[0m\n");
+        assert_eq!(soyulmus(laravel.as_bytes()), laravel);
         // Satırın sonunda kesilmiş bir dizi
         assert_eq!(renksiz(b"a\x1b[3"), &b"a"[..]);
         assert_eq!(renksiz(b"a\x1b"), &b"a"[..]);

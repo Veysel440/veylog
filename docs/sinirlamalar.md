@@ -260,7 +260,9 @@ bir iştir.
   ikinci bir zaman ya da JSON yoksa zarf tanınmaz.
 - Docker 16 KB'tan uzun bir satırı bayt sayarak böler. Sınıra denk gelen Türkçe bir harf Docker'ın dosyasına
   bozuk (`\ufffd`) yazılır; satır birleştirilse de o harf geri gelmez. Podman'ın dosyasında bu yoktur.
-- Renk kodları yalnızca logun ilk 512 baytında varsa atılır.
+- Loglar UTF-8 ya da UTF-16 olarak okunur. Windows'un eski kodlamalarıyla (`windows-1254`) yazılmış bir logda Türkçe harfler
+  `�` görünür, rapor bunu bir uyarıyla söyler; kayıtlar ve sayılar doğrudur.
+- Renk kodları yalnızca logun ilk 8 KB'ında başlıyorsa atılır. Laravel'in logunda atılmaz: oradaki renk kodu mesajındır.
 - Sıkıştırılmış bir tar'da loglar kayıtlarının sırasının tersine duruyorsa arşiv her log için baştan açılır.
   30 log ve 150 MB metinle rapor 3,2 saniye yerine 6 saniye sürdü; süre log sayısıyla daha da uzar. Çok
   sayıda log varsa arşivi önce çıkarın.
