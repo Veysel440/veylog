@@ -309,6 +309,8 @@ veylog --bicim json --ani-artis 10 ornekler/laravel.log | jq '.spikes.rows[] | {
     "first": "2026-10-24 16:10:02",
     "last": "2026-10-24 16:16:02",
     "sample": "cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://api.odeme.test/v1/tahsilat",
+    "kind": "jump",
+    "ongoing": false,
     "confidence": "strong",
     "weak_reason": null,
     "peak": {
@@ -324,15 +326,17 @@ veylog --bicim json --ani-artis 10 ornekler/laravel.log | jq '.spikes.rows[] | {
 - `slice_minutes`, `min_level`, `min_slices`, `threshold`, `min_mad`: ayarlar ve eşikler.
 - `start`, `end`, `slices`: izlenen süre, ilk dilimin başından son dilimin sonuna. Logda kayıt
   yoksa `start` ve `end` `null`'dır.
-- `count` bütün artışların, `strong` güçlü olanların, `omitted` `--ilk` yüzünden yazılmayanların sayısıdır. `rows`,
-  tablo satırının alanlarına ek olarak kalıbın olağan seviyesini (`usual`), `mad`'ını ve
-  artışın kendisini (`spike`) taşır: dilim sınırları, dilim ve kayıt sayısı, artıştaki
-  kayıtların en yüksek seviyesi, ilk ve son kayıt, ilk kaydın mesajı (`sample`), zirve dilim
-  ve puanı (`peak`). `confidence` artışın
-  [etiketidir](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar): `strong` ya da `weak`.
-  `weak_reason` zayıf bir artışta `recent_level` (yakın geçmişindeki düzeye yakın), `traffic`
-  (trafikle birlikte artıyor) ya da `repeats` (sık yineleniyor), güçlüde `null`'dır. Satırın kendi `level`, `first`, `last` ve `sample` alanları bütün
-  kalıbındır; artışta yalnızca WARNING ve üstündeki kayıtlar sayıldığı için ikisi farklı
+- `count` bütün artışların, `strong` güçlü olanların, `omitted` `--ilk` yüzünden yazılmayanların sayısıdır.
+  `rows`, tablo satırının alanlarına ek olarak kalıbın olağan seviyesini (`usual`), `mad`'ını ve artışın
+  kendisini (`spike`) taşır: dilim sınırları, dilim ve kayıt sayısı, artıştaki kayıtların en yüksek seviyesi,
+  ilk ve son kayıt, ilk kaydın mesajı (`sample`), zirve dilim ve puanı (`peak`). `kind` bir sıçramada `jump`,
+  [süren bir artışta](karsilastirma-ve-ani-artis.md#süren-artışlar) `sustained`'dir; süren artışta `usual` hemen
+  öncesinde dilim başına düşen kayıt, `score` en belirgin bölümünün puanıdır. `ongoing`, artış logun sonunda
+  hâlâ sürüyorsa `true`'dur. `confidence` artışın
+  [etiketidir](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar): `strong` ya da `weak`. `weak_reason`
+  zayıf bir artışta `recent_level` (yakın geçmişindeki düzeye yakın), `traffic` (trafikle birlikte artıyor) ya
+  da `repeats` (sık yineleniyor), güçlüde `null`'dır. Satırın kendi `level`, `first`, `last` ve `sample`
+  alanları bütün kalıbındır; artışta yalnızca WARNING ve üstündeki kayıtlar sayıldığı için ikisi farklı
   olabilir.
 
 ### jq ile
@@ -437,11 +441,11 @@ $ veylog --bicim markdown --ilk 2 ornekler/laravel.log
 … 22 satır daha; tümünü görmek için `--hepsi`
 ```
 
-Karşılaştırmanın her bölümü ayrı bir tablodur ve artanların "Sonra" sütununda kat da yazar:
-`5 (15,4 kat)`. Ani artışlar da ayrı bir tablodur; `Zirve` hücresine zirve dilimin aralığı
-yazılır: `6 (16:10–16:20)`. `Değerler` sütunu kalıptaki `<*>` konumlarının en sık değerlerini
-taşır, her değer kod olarak: `` `giriş` ×8, `çıkış` ×1 ``; birden çok `<*>` varsa konum
-sırasıyla (`` 2: `ahmet` ×4; 4: `giriş` ×5 ``). Kalıpta `<*>` yoksa hücre boştur.
+Karşılaştırmanın her bölümü ayrı bir tablodur ve artanların "Sonra" sütununda kat da yazar: `5 (15,4 kat)`. Ani
+artışlar da ayrı bir tablodur; `Zirve` hücresine zirve dilimin aralığı yazılır: `6 (16:10–16:20)`, `Puan`
+hücresine de güveni: `4,0 (güçlü)`, `6,1 (güçlü, süren)`. `Değerler` sütunu kalıptaki `<*>` konumlarının en sık
+değerlerini taşır, her değer kod olarak: `` `giriş` ×8, `çıkış` ×1 ``; birden çok `<*>` varsa konum sırasıyla
+(`` 2: `ahmet` ×4; 4: `giriş` ×5 ``). Kalıpta `<*>` yoksa hücre boştur.
 
 Markdown'da logdan gelen metin için dört tuzak var; ilk üçü GitHub'ın ayrıştırıcısıyla
 ([cmark-gfm](https://github.com/github/cmark-gfm)) denendi:

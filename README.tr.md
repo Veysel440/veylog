@@ -110,7 +110,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Ani artışlar.** `--ani-artis 5` her kalıbın WARNING ve üstündeki kayıtlarını beşer
   dakikalık dilimlerde sayar ve olağan seviyesinden sıçradığı anları bulur. Olağan seviye
   medyanla, dalgalanma MAD ile ölçülür; aranan patlama kendi ölçüsünü bozmaz.
-  Her artış, nedeniyle birlikte güçlü ya da zayıf diye etiketlenir.
+  Her artış, nedeniyle birlikte güçlü ya da zayıf diye etiketlenir. Yavaşça yükselen ya da hiçbir dilimi
+  göze çarpmadan saatlerce süren sorunlar da bulunur.
 - **Daha önce hiç görülmemiş hatalar.** `--hafiza <dosya>` önceki çalıştırmaların hata gruplarını
   hatırlar ve ilk kez görülenleri listeler; `--hata-ver ilk-kez` bir CI adımını onlarda durdurur.
 - **Canlı izleme.** `--izle` raporu yazar, sonra eklenen kayıtları okumaya devam eder ve yeni kayıt
@@ -610,6 +611,11 @@ göre tesadüfle açıklanamaz ve kalıp logun her yanında böyle sıçramıyor
 nedeni yazar: `yakın geçmişindeki düzeye yakın`, `trafikle birlikte artıyor` (INFO ve DEBUG kayıtları da
 o kadar arttı) ya da `sık yineleniyor` (uyarılarını saatte bir toplu yazan bir iş). `--hata-ver ani-artis` ikisini de sayar.
 
+Üç saat boyunca üç dakikada bir yazılan bir hata hiç sıçramaz. Böyle **süren** artışlar için art arda dilimler hemen
+öncesiyle karşılaştırılır; rapor artışın ne zaman başladığını, ne zaman bittiğini ya da `logun sonunda hâlâ var`
+olduğunu yazar. Kayıtları birbirinden bağımsız ve sabit sıklıkta gelen bir kalıpta bütün logda tek bir yanlış süren
+artış çıkma ihtimali en çok %1'dir ([kanıt ve ölçümler](docs/karsilastirma-ve-ani-artis.md#süren-artışlar)).
+
 ### Kategorik konumlar
 
 Bir kuyruk işçisinin logu ([ornekler/kuyruk.log](ornekler/kuyruk.log)): iş sınıfları, olay
@@ -791,7 +797,8 @@ laravel.log
    yalnızca böler: aynı mesaj iki yerden geliyorsa iki ayrı hatadır.
 5. **İstatistik.** Karşılaştırmada iki Poisson sıklığını karşılaştıran koşullu binom testi;
    ani artışlarda dilim başına kayıt sayılarının medyanı ve MAD'ı; güçlü mü zayıf mı olduğuna bir önceki
-   saat, trafik ve kalıbın alışkanlığı karar verir.
+   saat, trafik ve kalıbın alışkanlığı karar verir. Süren artışlarda aynı binom testi en çok iki saatlik
+   bölümlere uygulanır.
 6. **Canlı izleme.** `--izle` ile depo okuma durumunu korur: eklenen baytlar satırlara,
    satırlar kayıtlara, kayıtlar depoya akar; rapor her çizimde depodan yeniden üretilir.
    Okunan son kayıt, devam satırları gelebileceği için, bir sonraki kayıt başlayınca ya da
@@ -903,7 +910,8 @@ cargo test
 - Saat dilimi yazılmamış kayıtlar (Laravel'in varsayılan biçimi) raporun diliminde yazılmış
   sayılır; `--saat-dilimi` onların zamanını değiştiremez.
 - Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır. Yapay
-  günlerde güçlü denen artışların %9–13'ü gerçek bir olay değildi.
+  günlerde güçlü denen artışların %2–4'ü gerçek bir olay değildi; kayıtları düzensiz kümeler hâlinde gelen
+  kalıplarda %23–30'u.
 - Parolalar ve jetonlar biçimlerinden ya da önlerindeki addan tanınır; sıradan bir kelimeye benzeyen
   kalır. `--guvenli` yalnızca bilinen kelimeleri yazar.
 - veylog nelerin birlikte olduğunu gösterir, neyin neye yol açtığını değil: kök neden adı vermez.
@@ -995,7 +1003,7 @@ src/
 ├── karsilastirma.rs iki zaman aralığının karşılaştırılması
 ├── ani_artis.rs     dilimler, medyan ve MAD, değiştirilmiş z puanı, çift eşik
 ├── guven.rs         bir artışa ne kadar güvenilir: güçlü ya da zayıf, ve nedeni
-├── guven/           dalgalı bir kalıbın kendi tepeleri ne kadar yükselir (tepeler.rs)
+├── guven/           dalgalı bir kalıbın kendi tepeleri ne kadar yükselir (tepeler.rs), süren artışlar (suren.rs)
 ├── stats.rs         binom ve Poisson dağılımlarının kuyruğu; seyrek dizilerde medyan ve MAD
 ├── datetime.rs      tarih ve saat hesapları, saat dilimleri
 ├── json.rs          JSON çıktısı

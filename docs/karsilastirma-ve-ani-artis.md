@@ -318,9 +318,9 @@ başına günde):
 
 Bedel tek yerdedir: kayıtları zaten kümeler hâlinde gelen bir kalıpta, o kümelerin yüksekliğindeki bir olay artık
 zayıf denir. Öteki durumlarda bulunan olaylar en çok iki puan değişir. Saatlerce süren kritik durumun %70'i
-ve iki saatte yavaşça yükselmenin neredeyse hepsi hâlâ güçlü denmeden kalır: logun büyük bölümünü kaplayan bir
-sorun olağan seviyenin kendisi olur, medyan yükselir, sıçrama kalmaz; onu
-[`--karsilastir`](#zaman-aralıklarını-karşılaştırma) gösterir.
+ve iki saatte yavaşça yükselmenin neredeyse hepsi bu etiketle güçlü denmeden kalır: logun büyük bölümünü kaplayan
+bir sorun olağan seviyenin kendisi olur, medyan yükselir, sıçrama kalmaz. Onları [süren artışlar](#süren-artışlar)
+bulur.
 
 Tepeler yalnızca dalgalı bir kalıpta, sınanacak bir artışı varsa ölçülür. Bilerek kurulan en kötü durumda (30
 günlük log, 1 dakikalık 43 200 dilim, her dakika dalgalanan beş kalıp) rapor 0,35 saniyeden 0,41 saniyeye çıktı
@@ -342,28 +342,145 @@ tablodaki karışım için ölçülmüş bir sonuçtur; her log için bir güven
 ölçülmedi. Bir olay INFO kayıtlarını da on katına yakın çoğaltıyorsa hatanın artışı "trafikle birlikte" sayılabilir.
 Bu yüzden zayıf artışlar da listede durur ve `--hata-ver ani-artis` ikisini de sayar.
 
-**Denenen öteki yöntemler.** Aynı loglarda (1 ve 10 dakikalık dilim), doğruluk / bulunan / F1:
+Benzetimdeki hesap, 486 log ve dilim çiftinde programın kendi etiketleriyle karşılaştırıldı: hepsi aynı.
 
-| Yöntem | 1 dk | 10 dk | |
-|---|---|---|---|
-| Medyan + MAD, etiketsiz | 16 / 87 / 27 | 31 / 92 / 46 | Birinci adım; etiketin elediği artışlar |
-| Ortalama + 3σ (Welford) | 39 / 100 / 56 | 39 / 99 / 56 | Ortalama yavaş değişir, bütün gün alarm |
-| EWMA (üstel düzeltme) | 12 / 85 / 21 | 50 / 97 / 66 | Seyrek kalıpta her kayıt sapma |
-| CUSUM (Poisson) | 16 / 100 / 28 | 41 / 93 / 57 | Trafikle artışı ve saatlik işi olay sayar |
-| Page-Hinkley | 65 / 98 / 78 | 60 / 88 / 71 | Günde 2–9 yanlış alarm |
-| Kayan medyan + MAD | 19 / 77 / 31 | 39 / 96 / 55 | |
-| Yerel Poisson | 15 / 84 / 26 | 40 / 94 / 56 | |
-| Yerel negatif binom | 39 / 71 / 51 | 71 / 91 / 80 | Dalgayı tek saatten ölçer; kısa pencerede oynak |
-| ADWIN benzeri | 72 / 89 / 80 | 61 / 18 / 28 | 10 dakikalık dilimde veri yetmiyor |
-| Seçilen, tepelere bakmadan | 90 / 75 / 82 | 92 / 88 / 90 | |
-| **Seçilen** | **97 / 75 / 85** | **98 / 84 / 91** | Son iki satırın tohumları farklıdır |
+### Süren artışlar
 
-Öteki yöntemlerin sabitleri bu loglara göre ince ayarlanmadı, sonuçları kaba bir karşılaştırmadır. Mevsimsel taban
-(haftanın aynı saati) denenmedi: bir haftadan uzun log ister. Dalga için iki yol daha denendi: negatif binom
-kuyruğu 5 dakikalık dilimlerde yanlışları azaltmadı; tepeleri parçanın tek bir medyanına göre ölçmek saatlerce süren
-dalgaları gözden kaçırdı. Seçilen yöntem bilinen parçaların (medyan/MAD, quasi-Poisson, Bonferroni, maruziyete
-göre oranlama, parça tepelerine Gumbel uydurma) Veylog'a uyarlanmış birleşimidir. Benzetimdeki hesap, 486 log ve
-dilim çiftinde programın kendi etiketleriyle karşılaştırıldı: hepsi aynı.
+Sıçrama kuralı bir dilimi bütün logun medyanıyla karşılaştırır. Bu yüzden üç tür olayı göremez: logun yarısından
+çoğunu kaplayanı, yavaşça yükseleni ve hiçbir dilimde 6 kayda ulaşmadan saatlerce süreni. Bunlar ayrıca aranır ve
+aynı listeye yazılır. On iki saatlik yapay bir logda:
+
+```text
+$ veylog --ani-artis 1 --ilk 3 gun.log
+...
+Ani artışlar (WARNING ve üstü, 1 dakikalık 720 dilim, puan > 3,5): 3 (3 güçlü)
+  zirve  olağan  puan  seviye     ilk       son       kalıp
+     12       0   8,1  ERROR      11:20:40  11:20:51  Ödeme reddedildi
+                                                      artış: 11:20–11:21 arası 12 kayıt; güçlü
+      1       0   7,4  WARNING    18:00:30  19:58:30  Stok servisi yavaş
+                                                      artış: 18:00–19:59 arası 119 dilimde 60 kayıt, zirve 18:00–18:01; güçlü (süren artış, logun sonunda hâlâ var)
+      1       0   6,1  ERROR      14:00:20  16:57:20  Kargo servisi yanıt vermedi
+                                                      artış: 14:00–16:58 arası 178 dilimde 60 kayıt, zirve 14:00–14:01; güçlü (süren artış)
+```
+
+Kargo hatası üç dakikada bir yazılmış: hiçbir dakikası sıçramaz, ama üç saat sürmüş. `olağan` süren artışta
+kalıbın bütün logdaki medyanı değil, artışın hemen öncesinde dilim başına düşen kayıttır. `puan`, en belirgin
+bölümündeki kayıtların öncesine göre beklenenden kaç standart sapma çok olduğudur. Süren bir artış hep güçlüdür:
+koşulları sağlamayan yazılmaz. En az yarısı güçlü sıçramalardan oluşan bir artış da ikinci kez yazılmaz.
+
+**Arama.** Tek dilimlere değil, art arda dilimlerin toplamına bakılır. 4, 8, 16… dilimlik pencereler (en çok 128
+dakika ve logun sekizde biri) kalıbın kaydı olan her dilimde başlatılır ve hemen önlerindeki tabanla karşılaştırılır.
+Taban bir saat (en az 12 dilim) ya da pencerenin iki katıdır, hangisi uzunsa; logun başında kısalabilir. Trafik
+bilinmiyorsa pencere en çok 32 dakikadır ve kendisi kadar önceki süreyi de ikiye katlamalıdır: günün yavaşça
+yoğunlaşması bir olay değildir. İş, kalıbın kaydı olan dilim başına en çok altı penceredir; boş dilimler gezilmez.
+
+**Sınama.** Pencerede *a*, tabanında *b* kayıt varsa ve kalıbın sıklığı değişmediyse, *a + b* kaydın her biri
+pencereye p = k·w / (k·w + u) ihtimalle düşer (*w* ve *u* pencerenin ve tabanın dilimleri, *k* ≥ 1 trafiğin kaç
+katına çıktığı). *a*, binom dağılır; [karşılaştırmanın testi](#tesadüf-mü) de budur. Pencerede en az 10 kayıt ve
+beklenenin en az iki katı bulunmalı, P(X ≥ a) de %1 / (dilim sayısı × pencere uzunluğu sayısı)'nın altında
+kalmalıdır.
+
+*Kanıtlanan:* kayıtları birbirinden bağımsız gelen ve sıklığı değişmeyen bir kalıpta, bütün logda tek bir yanlış
+süren artış bulma ihtimali en çok %1'dir. Koşullu test kesindir, kalıbın gerçek sıklığını bilmek gerekmez; sınır
+bakılabilecek pencerelerin sayısına bölündüğü için toplamları %1'i geçmez (birleşim sınırı); geri kalan her koşul
+yalnızca eler. *Kanıtlanmayan:* kümeler hâlinde gelen ya da gün içinde inip çıkan kayıtlarda bu sınır geçerli
+değildir. Aşağıdaki üç koşul onlar içindir, etkileri ölçülmüştür:
+
+- *Dalga.* Komşu iki öbeğin sayıları *a* ve *b* ise (a − b)² / (a + b)'nin ortalaması bağımsız kayıtlarda 1'dir
+  (Allan oranı). Logun öbür bölümlerinde bundan büyükse sayılar ona bölünür; belirgin büyükse pencere, logun öteki
+  parçalarının aynı uzunluktaki tepelerini de (Gumbel) aşmalı ve benzeri en çok beş parçada görülmelidir. Ölçü
+  artışın kendi yükselişini ve inişini saymaz: saatlerce süren bir olay kendini dalga gösteremez.
+- *Günlük iş.* Önceki ve sonraki üçer günün aynı saatinde benzer bir yükselme varsa (sorulabilen en az iki günün üçte
+  ikisinde) yazılmaz.
+- *Sessizlik.* Bütün logun sustuğu uzun aralıklar (gece kapanan bir uygulama) zamandan çıkarılır: sabahın ilk saati
+  gecenin boşluğuyla değil, önceki akşamla karşılaştırılır.
+
+**Başı ve sonu.** Pencere yalnızca yeri gösterir. Artışın başı ve sonu, Poisson olabilirliği en yüksek olan
+kesittir; değen artışlar birleşir. Süren bir artışı bitmiş sanıp aramayı erken bırakma ihtimali bütün logda en çok
+%1'dir (Ville eşitsizliği; artışın sıklığı doğru kestirildiyse). Logun sonundaki düşüş belirgin değilse `logun
+sonunda hâlâ var` yazılır.
+
+**Ölçüm.** Yöntemin seçiminde hiç bakılmamış tohumlarla, her durum 120 yapay log (bir haftalıkların 1 dakikalık
+dilimi 42). "Önce", yalnızca güçlü sıçramalar; "sonra", süren artışlarla birlikte (yavaşça yükselen durum ilk üç
+satırın bulunanlarında yine sayılmadı):
+
+| Loglar | Dilim | Doğruluk, önce | sonra | Bulunan, önce | sonra | Yanlış (log başına), önce | sonra |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Yukarıdaki 19 durum | 1 dk | %96,7 | %96,5 | %75,4 | **%97,2** | 0,016 | 0,024 |
+| | 5 dk | %98,2 | %98,1 | %88,1 | **%96,3** | 0,009 | 0,012 |
+| | 10 dk | %97,8 | %98,0 | %84,9 | **%92,3** | 0,011 | 0,012 |
+| Uzun süren olaylar, 13 durum | 1 dk | %97,0 | %98,8 | %20,5 | **%88,7** | 0,006 | 0,008 |
+| | 5 dk | %98,5 | %99,4 | %30,0 | **%85,1** | 0,004 | 0,004 |
+| | 10 dk | %98,4 | %99,2 | %40,5 | **%80,5** | 0,005 | 0,005 |
+| Bir haftalık loglar | 1 dk | %75,0 | %96,5 | %3,6 | **%96,4** | 0,003 | 0,010 |
+| | 5 dk | %90,9 | %97,8 | %16,7 | **%92,5** | 0,005 | 0,006 |
+| | 10 dk | %97,4 | %98,2 | %31,3 | **%87,9** | 0,002 | 0,005 |
+| Dört zor dalga türü | 1 dk | %83,8 | %77,1 | %47,5 | %55,8 | 0,051 | 0,095 |
+| | 5 dk | %77,4 | %74,4 | %53,5 | %55,8 | 0,078 | 0,097 |
+| | 10 dk | %72,6 | %69,9 | %51,9 | %53,5 | 0,098 | 0,116 |
+
+Olay türüne göre bulunanlar (1 / 5 / 10 dakikalık dilim, %):
+
+| Olay | Önce | Sonra |
+|---|---|---|
+| İki saatte yavaşça yükselir | 2 / 6 / 23 | 100 / 100 / 100 |
+| Yarım saatte yükselip saatlerce kalır | 8 / 19 / 20 | 100 / 100 / 100 |
+| Dört saatte yükselip kalır | 1 / 0 / 3 | 100 / 78 / 78 |
+| Saatlerce süren kritik durum | 19 / 22 / 23 | 100 / 100 / 100 |
+| Üç katına çıkıp logun sonuna kadar sürer | 11 / 21 / 26 | 100 / 100 / 100 |
+| Aynısı, logda INFO yok | 15 / 23 / 26 | 76 / 71 / 26 |
+| 2,5 katına çıkar, 3 saat | 37 / 55 / 80 | 98 / 94 / 98 |
+| 2,5 katına çıkar, 1 saat | 37 / 55 / 78 | 77 / 81 / 87 |
+
+Bulunan olayın başı ve sonu ortancada tam yerindedir; artışların %90'ında sonun yanılgısı 1 dakikalık dilimlerde
+6, 5 dakikalıkta 20 dakikayı geçmez. Logun sonuna kadar süren 540 olaydan 511'ine `logun sonunda hâlâ var`
+yazıldı. Düz ya da gün içinde inip çıkan, olaysız loglarda (durum başına 1.000 log) kalıpların en çok %2,0'sinde
+yanlış bir süren artış çıktı; logda INFO yoksa en çok %3,8'inde, trafiği üç saatte bir yarısı kadar inip çıkan
+bir logda dakikada 9 hata yazan kalıpta %6,7'sinde. Dalgalı kalıplarda bedel açıktır: 1 dakikalık dilimlerde
+yanlışlar 0,05'ten 0,10'a çıkar, bulunan olaylar 8 puan artar.
+
+Program, aynı hesabı bağımsız yazılmış bir benzetimle 4.700 log ve dilim çiftinde karşılaştırılarak denetlendi:
+başları, sonları, olağan seviyeleri, puanları ve sürüp sürmedikleri aynı. Süre: 200 MB'lık olağan ve 100 MB'lık
+sel logunda ölçülebilir bir fark çıkmadı. Bilerek kurulan en kötü durumda (30 günlük, 35 MB'lık log, 1 dakikalık
+43.200 dilim, her dakika dalgalanan beş kalıp) rapor 0,88 saniyeden 1,11 saniyeye çıktı (yerel, 7 koşunun en
+hızlısı). `--ani-artis` verilmeyince hiçbir şey hesaplanmaz.
+
+### Denenen öteki yöntemler
+
+Yukarıdaki 19 durum, aynı tohumlar; doğruluk / bulunan / F1:
+
+| Yöntem | 1 dk | 5 dk | 10 dk | |
+|---|---|---|---|---|
+| Medyan + MAD, etiketsiz | 18 / 87 / 30 | 21 / 93 / 35 | 31 / 92 / 46 | Birinci adım; etiketin elediği artışlar |
+| Ortalama + 3σ (Welford) | 40 / 100 / 57 | 31 / 100 / 47 | 38 / 100 / 55 | Ortalama yavaş değişir, bütün gün alarm |
+| EWMA (üstel düzeltme) | 12 / 86 / 21 | 30 / 99 / 46 | 50 / 97 / 66 | Seyrek kalıpta her kayıt sapma |
+| CUSUM (Poisson) | 16 / 100 / 28 | 28 / 97 / 44 | 40 / 93 / 56 | Trafikle artışı ve saatlik işi olay sayar |
+| Page-Hinkley | 66 / 99 / 79 | 62 / 94 / 75 | 61 / 89 / 72 | Günde 2–9 yanlış alarm |
+| Kayan medyan + MAD | 20 / 77 / 31 | 26 / 97 / 41 | 38 / 96 / 54 | |
+| ADWIN benzeri | 71 / 90 / 79 | 67 / 49 / 56 | 60 / 17 / 27 | Uzun dilimlerde veri yetmiyor |
+| Uyarlanan eşik (DSPOT) | 54 / 78 / 63 | 47 / 65 / 54 | 46 / 67 / 54 | Kuyruk modeli küçük tam sayılara oturmuyor: düz logda da günde 0,7 yanlış |
+| Yerel Poisson, Bonferroni | 16 / 87 / 27 | 21 / 99 / 35 | 40 / 95 / 56 | |
+| Yerel Poisson, Benjamini–Hochberg | 11 / 88 / 20 | 18 / 99 / 31 | 34 / 94 / 50 | |
+| Yerel negatif binom, Bonferroni | 40 / 70 / 51 | 54 / 90 / 67 | 70 / 91 / 79 | Dalgayı tek saatten ölçer; kısa pencerede oynak |
+| Yerel negatif binom, Benjamini–Hochberg | 32 / 69 / 44 | 47 / 91 / 62 | 67 / 91 / 77 | |
+| Etiket, dalganın tepelerine bakmadan | 90 / 76 / 82 | 88 / 91 / 90 | 92 / 87 / 90 | Trafik, quasi-Poisson, alışkanlık |
+| Güçlü sıçramalar | 97 / 75 / 85 | 98 / 88 / 93 | 98 / 85 / 91 | Gumbel tepeleriyle |
+| Yalnızca süren artışlar | 99 / 95 / 97 | 100 / 87 / 93 | 100 / 77 / 87 | Bir iki dilimlik patlamayı göremez |
+| **Seçilen: ikisi birlikte** | **97 / 97 / 97** | **98 / 96 / 97** | **98 / 92 / 95** | |
+
+Öteki yöntemlerin sabitleri bu loglara göre ince ayarlanmadı, sonuçları kaba bir karşılaştırmadır. Çoklu sınama
+düzeltmesini gevşetmek (Benjamini–Hochberg) hiçbir dilimde kazandırmadı: yanlışların çoğu eşikten değil, dalgalı
+kalıplardan, saatlik işlerden ve trafikten gelir. Mevsimsel taban (haftanın aynı saati) denenmedi: bir haftadan
+uzun log ister. Dalganın tepelerini parçanın tek bir medyanına göre ölçmek saatlerce süren dalgaları gözden
+kaçırdı.
+
+Seçilen yöntem bilinen parçaların Veylog'a uyarlanmış birleşimidir: medyan ve MAD, quasi-Poisson, Bonferroni,
+maruziyete göre oranlama, parça tepelerine Gumbel uydurma; süren artışlarda koşullu binom testi
+([Krishnamoorthy ve Thomson, 2004](https://userweb.ucs.louisiana.edu/~kxk4695/JSPI-04.pdf)), katlanan pencereler
+([Zhu ve Shasha, 2003](https://cs.nyu.edu/~shasha/papers/burst.pdf)), Allan oranı
+([Lowen ve Teich](https://arxiv.org/pdf/adap-org/9709006); serbestlik derecesi
+[NIST SP 1065](https://tf.nist.gov/general/pdf/2220.pdf)), en yüksek puanlı aralık
+([Karlin ve Altschul, 1990](https://pmc.ncbi.nlm.nih.gov/articles/PMC53667)) ve Ville eşitsizliği.
 
 ### Yalnızca WARNING ve üstü
 
@@ -392,13 +509,18 @@ gündüz yüksektir; toplam 3 821 kayıt.
 | 14:20–14:35 ödeme zaman aşımları, dakikada ~5 hata | ✓ tek parça, 15 dilimde 59 kayıt | ✓ 3 dilimde 59 kayıt |
 | Aynı arızanın uyarıları (WARNING), dakikada ~4 | kısmen: 14:30–14:35, 55 kaydın 25'i | ✓ 55 kaydın tamamı |
 | 19:42 Redis çöküşü: 2 dakikada 39 CRITICAL | ✓ 2 dilimde 39 kayıt | ✓ |
-| 16:00 dağıtımından sonra başlayan kargo hatası, dakikada ~0,3 | yok | yok |
+| 16:00 dağıtımından sonra başlayan kargo hatası, dakikada ~0,3 | yok (şimdi süren artış, aşağıda) | yok (aşağıda) |
 | Saat başı stok senkronizasyonu uyarıları (2–4) ve seyrek hatalar | yok | yok |
 
 İki dilim uzunluğunda da yanlış alarm çıkmadı. Uyarılar dakikalık dilimlerde kısmen bulundu:
 ilk dokuz dakikada hiçbir dakika 6 kayda ulaşmadı ve 14:29'da hiç kayıt yoktu, çift eşik
 orada koptu. Kargo hatası bir sıçrama değil, kalıcı bir seviye değişimidir; onu
 `--karsilastir 16:00` yeni çıkanlar arasında gösterir.
+
+Tablo, [süren artışlar](#süren-artışlar) eklenmeden önce ölçüldü ve o log artık yok. Yerine aynı trafikle,
+16:00'dan sonra dakikada ortalama 0,3 kez yazılan bir hatayla 300 yapay gün üretildi: sıçrama kuralı hatayı 1
+dakikalık dilimlerle hiç, 5 dakikalıkla günlerin %5'inde güçlü buluyordu; süren artışlarla %100'ünde ve
+%97'sinde bulunuyor, başı ortancada 2 ve 0 dakika yanılgıyla.
 
 Geliştirme sırasında yöntem numpy ve scipy ile yazılmış bağımsız bir hesapla karşılaştırıldı:
 40 rastgele logda beş dilim uzunluğuyla bulunan 1 635 artışın ve gerçekçi loglardaki
@@ -414,6 +536,10 @@ dakikalık dilimler eksiksiz bulur. Dilim uzadıkça yavaş değişimler de art�
 dakikalık dilimlerde kargo hatasının seviye değişimi, 60 dakikalık dilimlerde ayrıca gündüz
 saatlerinde sıklaşan bir hata listeye girer. Kısa arızalar için 1–10 dakika iyi bir
 başlangıçtır.
+
+Süren artışlar için 1–5 dakika en iyisidir. En kısa pencere 4 dilim, en uzunu 128 dakika olduğu için 32
+dakikadan uzun dilimlerde aranmazlar; logda INFO ve DEBUG yoksa (en uzun pencere 32 dakika) 8 dakikadan uzunlarda.
+Log ayrıca en az 32 dilim olmalıdır.
 
 ### Sıra ve sınırlar
 
