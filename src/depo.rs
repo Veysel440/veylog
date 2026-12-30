@@ -840,6 +840,21 @@ impl KalanYer<'_> {
     }
 }
 
+/// Farklı mesajların ve farklı maskeli mesajların sayısından tahmin olanı (ikinci değer true) kesin
+/// bilinene uydurur: maskeli mesaj ≤ mesaj ≤ kayıt. Doğru sayılar buna uyduğu için bir tahmini en yakın
+/// uygun sayıya çekmek hatasını büyütmez.
+fn sayilari_uzlastir(ham: (usize, bool), maskeli: (usize, bool), kayit: usize) -> (usize, usize) {
+    let ham = match ham {
+        (sayi, true) => sayi.max(if maskeli.1 { 0 } else { maskeli.0 }).min(kayit),
+        (sayi, false) => sayi,
+    };
+    let maskeli = match maskeli {
+        (sayi, true) => sayi.min(ham),
+        (sayi, false) => sayi,
+    };
+    (ham, maskeli)
+}
+
 /// Aynı yaprakta `acik` mesaj varken en çok kaç mesaj daha `cift` mesaj çiftiyle karşılaştırılır? `r`
 /// mesajın çiftleri `r · (acik + r)`yi aşmaz; en büyük `r`, ikinci dereceden denklemin köküdür.
 fn karsilastirilabilen(acik: u64, cift: u64) -> usize {
@@ -1436,6 +1451,19 @@ impl Depo {
             // `DIGER` logun bir mesajı değildir
             None => self.maskeliler.len() - usize::from(self.eksikler.diger > 0),
         }
+    }
+
+    /// Farklı mesajların ve farklı maskeli mesajların sayısı, raporda gösterildiği gibi. Bir tahmin
+    /// (`distinct`, %0,41 yanılabilir) kesin bilinenle çelişemez: farklı mesaj kayıttan çok, farklı
+    /// maskeli mesajdan az olamaz.
+    pub fn farkli_mesaj_sayilari(&self) -> (usize, usize) {
+        let (ham, maskeli) = (self.ham_mesajlar.count(), self.maskeli_mesaj_sayisi());
+        let kayit = self.kayit_sayisi();
+        sayilari_uzlastir(
+            (ham, self.ham_mesajlar.is_approximate()),
+            (maskeli, self.maskeli_mesaj_yaklasik()),
+            kayit,
+        )
     }
 
     /// `maskeli_mesaj_sayisi` bir tahmin mi? Yalnızca bellek sınırından sonra olabilir.
@@ -3984,5 +4012,26 @@ mod kanitlar {
         let r = karsilastirilabilen(acik, cift) as u64;
         assert!(r * (acik + r) <= cift);
         assert!((r + 1) * (acik + r + 1) > cift);
+    }
+
+    #[test]
+    fn yaklasik_sayilar_kesinlerle_celismez() {
+        let uzlastir = sayilari_uzlastir;
+        // Tahmin kayıttan çok ya da maskeli mesajdan az
+        assert_eq!(
+            uzlastir((300_981, true), (300_000, false), 300_000),
+            (300_000, 300_000)
+        );
+        assert_eq!(
+            uzlastir((269_552, true), (270_000, false), 300_000),
+            (270_000, 270_000)
+        );
+        assert_eq!(
+            uzlastir((280_000, true), (281_000, true), 300_000),
+            (280_000, 280_000)
+        );
+        // Çelişmeyen tahmin ve kesin sayılar değişmez
+        assert_eq!(uzlastir((280_000, true), (9, false), 300_000), (280_000, 9));
+        assert_eq!(uzlastir((45, false), (3, false), 60), (45, 3));
     }
 }

@@ -601,10 +601,11 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
         .map(|&grup| satirlar[grup].take().expect("her grup bir kez"))
         .collect();
 
+    let (ham_mesaj_sayisi, maskeli_mesaj_sayisi) = depo.farkli_mesaj_sayilari();
     KalipAnalizi {
-        ham_mesaj_sayisi: depo.ham_mesajlar().count(),
+        ham_mesaj_sayisi,
         ham_mesaj_yaklasik: depo.ham_mesajlar().is_approximate(),
-        maskeli_mesaj_sayisi: depo.maskeli_mesaj_sayisi(),
+        maskeli_mesaj_sayisi,
         maskeli_mesaj_yaklasik: depo.maskeli_mesaj_yaklasik(),
         eksikler: depo.eksikler(),
         kalip_sayisi: kumeler.len(),
