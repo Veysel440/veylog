@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Storage;
 
 Artisan::command('stok:esitle', function () {
-    DB::table('urunler')->where('depo_kodu', 'D1')->update(['stok' => 0]);
+    // SQLite tırnaklı bilinmeyen bir sütunu metin sayar; sorgu bu yüzden elle yazıldı
+    DB::update('update urunler set stok = 0 where depo_kodu = ?', ['D1']);
 });
 
 Artisan::command('rapor:buyuk', function () {
