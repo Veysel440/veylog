@@ -4148,6 +4148,54 @@ fn nginx_ve_fpm_logundaki_php_kayitlari_kendi_loglarindaki_gibi_okunur() {
     );
 }
 
+/// supervisor'ın, systemd'nin ya da Docker'ın topladığı `queue:work` çıktısı: başarısız her iş kendi
+/// satırındadır.
+#[test]
+fn kuyruk_iscisinin_ciktisi_okunur() {
+    let isler = [
+        "App\\Jobs\\OdemeAl",
+        "App\\Jobs\\StokDus",
+        "App\\Mail\\Fatura",
+    ];
+    let mut cikti = String::new();
+    let mut saniye = 0;
+    let mut satir = |son: String| {
+        cikti += &format!("  2026-12-29 10:00:{saniye:02} {son}\n");
+        saniye += 1;
+    };
+    for is in isler.iter().cycle().take(12) {
+        satir(format!("{is} ................ RUNNING"));
+        satir(format!("{is} ......... 12.10ms FAIL"));
+    }
+    for onek in [
+        "",
+        "isci-1  | ",
+        "2026-12-29T10:00:00+03:00 web1 php[812]: ",
+    ] {
+        let log: String = cikti.lines().map(|s| format!("{onek}{s}\n")).collect();
+        let yol = gecici_dosya("kuyruk", log.as_bytes());
+        let sonuc = veylog(&["--bicim", "json", yol.to_str().unwrap()]);
+        fs::remove_file(&yol).ok();
+        assert!(sonuc.status.success(), "{}", metin(&sonuc.stderr));
+        let json: serde_json::Value = serde_json::from_slice(&sonuc.stdout).unwrap();
+        assert_eq!(json["records"], 24, "{onek}");
+        let mut hatalar: Vec<_> = json["patterns"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|satir| satir["level"] == "ERROR")
+            .map(|satir| (satir["pattern"].as_str().unwrap(), satir["count"].as_u64()))
+            .collect();
+        hatalar.sort_unstable();
+        let beklenen = isler.map(|is| format!("FAIL:{is}"));
+        assert_eq!(
+            hatalar,
+            beklenen.each_ref().map(|is| (is.as_str(), Some(4))),
+            "{onek}"
+        );
+    }
+}
+
 /// Laravel'in `JsonFormatter`la syslog'a yazdıkları da JSON logundakiyle aynı satırları verir.
 #[test]
 fn laravelin_syslogdaki_jsonu_json_logu_gibi_okunur() {

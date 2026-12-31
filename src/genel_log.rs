@@ -23,6 +23,7 @@
 
 use std::borrow::Cow;
 
+use crate::artisan;
 use crate::datetime::{self, DateTime};
 use crate::istek_logu;
 use crate::json_okuyucu::{self, Deger};
@@ -103,15 +104,23 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
             .or_else(|| metin_logu::ender(satir))
             .or_else(|| istek_logu::ayristir(satir))
             .or_else(|| yilsiz::ayristir(satir, tarih)),
-        b'[' => metin_logu::ayristir(satir).or_else(|| istek_logu::ayristir(satir)),
-        // Adres yerine makine adı ya da IPv6 (`::1`) de olabilir
-        _ => syslog::ayristir(satir, tarih)
-            .or_else(|| logfmt::ayristir(satir))
-            .or_else(|| erisim(satir))
-            .or_else(|| metin_logu::ayristir(satir))
+        b'[' => metin_logu::ayristir(satir)
             .or_else(|| istek_logu::ayristir(satir))
-            .or_else(|| yilsiz::ayristir(satir, tarih)),
+            .or_else(|| artisan::ayristir(satir)),
+        b' ' => artisan::ayristir(satir).or_else(|| digerleri(satir, tarih)),
+        _ => digerleri(satir, tarih),
     }
+}
+
+/// Rakamla ya da parantezle başlamayan satırlar. Adres yerine makine adı ya da IPv6 (`::1`) de
+/// olabilir.
+fn digerleri(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> {
+    syslog::ayristir(satir, tarih)
+        .or_else(|| logfmt::ayristir(satir))
+        .or_else(|| erisim(satir))
+        .or_else(|| metin_logu::ayristir(satir))
+        .or_else(|| istek_logu::ayristir(satir))
+        .or_else(|| yilsiz::ayristir(satir, tarih))
 }
 
 /// Mesajı olmayan bir isteğin (boş ya da HTTP olmayan bir satır; ör. 80. kapıya gelen TLS) mesajı.

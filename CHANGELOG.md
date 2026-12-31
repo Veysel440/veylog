@@ -35,6 +35,9 @@ grows with the number of records.
   into stderr: "..."`) wrap in their own lines are read as in their own files, with exception, place and level. A PHP
   warning in the error log of nginx is now a WARNING, not an ERROR, and a fatal error is CRITICAL; with PHP-FPM each
   line of a stack trace was a record of its own. Of several messages of a request the most severe one is read.
+- The output of Laravel's `queue:work`, `schedule:run` and `serve`, as supervisor, systemd or Docker collect it
+  (`worker.log`), is read: `FAIL:App\Jobs\ChargeCard` is an ERROR, each job has a row of its own. The format of
+  Laravel 8 (`[2026-12-29 10:00:01][812] Failed: ...`) is read too. Before, no record was found in it.
 - More programs are read without any option: klog and `logcat` (their year is found as for syslog), Redis,
   ClickHouse, SQL Server, Django's recommended format, CodeIgniter, PM2 with `--time`, AWS Lambda, Rust's
   `env_logger`, and the JSON of systemd (`journalctl -o json`), MongoDB, GELF, OpenTelemetry and Google Cloud.
