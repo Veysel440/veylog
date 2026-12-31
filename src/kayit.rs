@@ -45,6 +45,7 @@ use crate::metin::son_konumu;
 use crate::metin_logu::{self, IkiSatirinBasi};
 use crate::saatli::Gunler;
 use crate::satir_bicimi::{Baslik, BaslikYeri, SatirBicimi, Tanima};
+use crate::syslog;
 use crate::yigin_izi::{self, YabanciIstisna};
 
 /// Laravel log seviyeleri. Sıralama önem sırasıdır: Debug en düşük, Emergency en yüksek.
@@ -494,6 +495,8 @@ pub struct KayitToplayici {
     genel_zaman: String,
     genel_govde: String,
     genel_metni_altta: bool,
+    /// `syslog::Ek`: bekleyen kayıt syslog'dansa etiketi ve bağlamı.
+    genel_syslog: Option<(String, String)>,
     /// Toplanmakta olan kaydın devam satırları art arda ve her birinin bittiği yer. Tamponlar
     /// kayıttan kayda yeniden kullanılır; her satır için ayrı bir bellek ayrılmaz. Konumlar
     /// `u32`: devam satırları `DEVAM_SINIRI`'nı geçmez.
@@ -751,6 +754,9 @@ impl KayitToplayici {
                     self.genel_govde.clear();
                     self.genel_govde.push_str(&kayit.mesaj);
                     self.genel_metni_altta = kayit.metin_altta;
+                    self.genel_syslog = kayit
+                        .syslog
+                        .map(|ek| (ek.etiket.to_owned(), ek.kalan.to_owned()));
                     self.bekleyen = Bekleyen::Genel(bilgi, kayit.seviye);
                 } else {
                     alici.kayit(&Kayit::genelden(kayit), bilgi);
@@ -882,7 +888,17 @@ impl KayitToplayici {
                 alici.kayit(&kayit, bilgi);
             }
             Bekleyen::Genel(bilgi, seviye) => {
-                let devam_satirlari = devam_satirlari();
+                let mut devam_satirlari = devam_satirlari();
+                let mut baglam = "";
+                if let Some((etiket, kalan)) = &self.genel_syslog {
+                    let mut satirlar = syslog::satirlari(kalan);
+                    baglam = satirlar.next().unwrap_or("");
+                    let ardindakiler = devam_satirlari.into_iter();
+                    devam_satirlari = satirlar
+                        .chain(ardindakiler.filter_map(|satir| syslog::devami(satir, etiket)))
+                        .take(DEVAM_SATIR_SINIRI)
+                        .collect();
+                }
                 if self.genel_metni_altta {
                     alttaki_metni_al(&mut self.genel_govde, &devam_satirlari);
                 }
@@ -891,7 +907,7 @@ impl KayitToplayici {
                     zaman: Cow::Borrowed(&self.genel_zaman),
                     seviye,
                     mesaj: ilk_satir(&govde),
-                    baglam: "",
+                    baglam,
                     govde,
                     devam_satirlari,
                     json: false,

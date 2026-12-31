@@ -24,13 +24,35 @@
 //! **Seviye.** RFC 5424'te ve `<34>` gibi bir önekle gönderilenlerde yazar. Dosyalarda çoğu zaman
 //! yazmaz: mesaj bir seviye adıyla başlıyorsa (`error: ...`, `<warn> ...`) o, yoksa INFO.
 //! "failed" gibi kelimelerden seviye çıkarılmaz.
+//!
+//! **Laravel ve PHP.** Laravel'in `syslog` sürücüsü kendi satırını syslog'a verir: `laravel[3]:
+//! [2026-12-29 10:00:01] production.ERROR: ...`; Monolog'un ve Symfony'nin varsayılanında zaman
+//! yoktur. PHP hatalarını `php-fpm[12]: PHP Fatal error:  ...` diye yazar. Böyle bir metin kendi
+//! dosyasındaki gibi okunur: seviyesi, bağlamı ve istisnasıyla, programın adı olmadan. PHP yığın
+//! izinin her satırını ayrı gönderir, rsyslog satır sonunu `#012` diye yazar; ikisi de kaydın
+//! devamıdır (`Ek`). Ayrı gelen bir satır ancak yığın izinin satırıysa kayıt sayılmaz
+//! (`yigin_satiri_mi`): karar önceki satırlara bağlı değildir, logun ortasından okumak da aynı
+//! kayıtları verir.
 
 use std::borrow::Cow;
+use std::iter;
 
 use crate::datetime::{self, DateTime};
 use crate::genel_log::{GenelKayit, istek_kaydi};
 use crate::istek_logu;
 use crate::kayit::Seviye;
+use crate::metin_logu;
+use crate::satir_bicimi::mesaji_ayir;
+
+/// Laravel'in ya da PHP'nin bir kaydının mesajından sonrası.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ek<'a> {
+    /// Programın adı ve sürecin numarası, satırdaki haliyle: `laravel[3]: `. Ardından gelen
+    /// satırlardan yalnızca etiketi aynı olanlar bu kaydındır (`devami`).
+    pub etiket: &'a str,
+    /// Bağlam ve rsyslog'un aynı satıra yazdığı devam satırları (`satirlari`).
+    pub kalan: &'a str,
+}
 
 /// Satır bir syslog kaydıysa kayıt. `tarih`: log en geç ne zaman yazıldı; bilinmiyorsa yılı
 /// yazmayan satırlar okunmaz.
@@ -75,14 +97,16 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
     {
         return None;
     }
-    let (ad, metin) = programli.unwrap_or(("", metin));
-    kayit(zaman, oncelik, ad, metin)
+    let (ad, kalan) = programli.unwrap_or(("", metin));
+    let etiket = &metin[..metin.len() - kalan.len()];
+    kayit(zaman, oncelik, ad, etiket, kalan)
 }
 
 fn kayit<'a>(
     zaman: Cow<'a, str>,
     oncelik: Option<Seviye>,
     program: &'a str,
+    etiket: &'a str,
     metin: &'a str,
 ) -> Option<GenelKayit<'a>> {
     let metin = metin.trim();
@@ -90,6 +114,19 @@ fn kayit<'a>(
         && let Some((istek, durum)) = istek_logu::haproxy(metin)
     {
         return Some(istek_kaydi(zaman, istek, durum));
+    }
+    if yigin_satiri_mi(metin) || istisna_sonu_mu(metin) {
+        return None;
+    }
+    if let Some((seviye, mesaj, kalan)) = laravel_kaydi(metin).or_else(|| php_kaydi(metin)) {
+        // Kaydın kendi seviyesi syslog'un önceliğinden kesindir
+        return Some(GenelKayit {
+            seviye,
+            mesaj,
+            devamli: true,
+            syslog: Some(Ek { etiket, kalan }),
+            ..GenelKayit::yeni(zaman)
+        });
     }
     let mesaj = match (program, metin) {
         ("", "") => return None,
@@ -108,6 +145,130 @@ fn kayit<'a>(
     })
 }
 
+/// Monolog'un satırı, `[2026-12-29 10:00:01] production.ERROR: ...` ya da `app.ERROR: ...`:
+/// seviyesi, mesajı ve ondan sonrası. Bağlam ilk satırın sonundadır.
+fn laravel_kaydi(metin: &str) -> Option<(Seviye, Cow<'_, str>, &str)> {
+    let zamansiz = metin
+        .strip_prefix('[')
+        .and_then(|geri| geri.split_once("] "))
+        .filter(|(zaman, _)| datetime::is_record_time(zaman))
+        .map_or(metin, |(_, kalan)| kalan);
+    let (kanal, govde) = zamansiz.split_once(':')?;
+    let (kanal, seviye) = kanal.rsplit_once('.')?;
+    let seviye = Seviye::ayristir(seviye)?;
+    if kanal.is_empty() || kanal.len() > 64 || kanal.contains(char::is_whitespace) {
+        return None;
+    }
+    let ilk = satirlari(govde).next()?;
+    let (mesaj, baglam) = mesaji_ayir(ilk);
+    // Bağlam, varsa, ilk satırın sonuna kadar sürer
+    let bas = ilk.trim_end().len() - baglam.len();
+    Some((seviye, Cow::Borrowed(mesaj), &govde[bas..]))
+}
+
+/// `PHP Fatal error:  Uncaught Exception: ... in /app/Odeme.php:12`
+fn php_kaydi(metin: &str) -> Option<(Seviye, Cow<'_, str>, &str)> {
+    if !metin.starts_with("PHP ") {
+        return None;
+    }
+    let ilk = satirlari(metin).next()?;
+    let (seviye, mesaj) = metin_logu::php_mesaji(ilk)?;
+    Some((seviye, mesaj, &metin[ilk.len()..]))
+}
+
+/// rsyslog satır sonunu böyle yazar.
+const SATIR_SONU: &str = "#012";
+
+/// rsyslog'un tek satırda yazdığı bir metnin satırları. Ardında rakam gelen (`#0123`) bir numaradır.
+pub fn satirlari(metin: &str) -> impl Iterator<Item = &str> {
+    let mut kalan = Some(metin);
+    iter::from_fn(move || {
+        let metin = kalan?;
+        let sonrasi = |yer: usize| &metin[yer + SATIR_SONU.len()..];
+        let son = metin
+            .match_indices(SATIR_SONU)
+            .map(|(yer, _)| yer)
+            .find(|&yer| !sonrasi(yer).starts_with(|harf: char| harf.is_ascii_digit()));
+        kalan = son.map(sonrasi);
+        Some(&metin[..son.unwrap_or(metin.len())])
+    })
+}
+
+/// Laravel'in ya da PHP'nin yazdığı bir yığın izinin satırı mı? Başlığı önceki satırlardadır.
+fn yigin_satiri_mi(metin: &str) -> bool {
+    const TAMAMI: [&str; 4] = ["[stacktrace]", "\"}", "Stack trace:", "PHP Stack trace:"];
+    match metin.as_bytes().first() {
+        // `#0 /app/Odeme.php(12): ...`, `#1 [internal function]: ...`, `#2 {main}`
+        Some(b'#') => {
+            let cagri = metin[1..].trim_start_matches(|harf: char| harf.is_ascii_digit());
+            cagri.len() < metin.len() - 1
+                && [" /", " {main}", " [internal function]"]
+                    .iter()
+                    .any(|bas| cagri.starts_with(bas))
+        }
+        Some(b'[' | b'"' | b'S' | b'P' | b't') => {
+            TAMAMI.contains(&metin)
+                || ["[previous exception] ", "PHP   ", "thrown in /"]
+                    .iter()
+                    .any(|bas| metin.starts_with(bas))
+        }
+        _ => false,
+    }
+}
+
+/// İki satırlık bir istisna mesajının Laravel'in yazdığı sonu mu: `... at /app/Odeme.php:12)`?
+/// Parantezi önceki satırda açılmıştır.
+fn istisna_sonu_mu(metin: &str) -> bool {
+    let Some((mesaj, satir_no)) = metin
+        .strip_suffix(')')
+        .and_then(|metin| metin.rsplit_once(".php:"))
+    else {
+        return false;
+    };
+    let say = |parantez: u8| metin.bytes().filter(|bayt| *bayt == parantez).count();
+    !satir_no.is_empty()
+        && satir_no.bytes().all(|bayt| bayt.is_ascii_digit())
+        && mesaj.contains(" at /")
+        && say(b')') > say(b'(')
+}
+
+/// Etiketi `etiket` olan bir kaydın ardından gelen satırın, varsa syslog başlığı atılmış hali;
+/// satır başka bir sürecinse None. Satır sonunu olduğu gibi yazan syslog-ng'de başlık yoktur.
+pub fn devami<'a>(satir: &'a str, etiket: &str) -> Option<&'a str> {
+    if !baslikli(satir) {
+        return Some(satir);
+    }
+    let (_, kalan) = satir.split_once(etiket).filter(|_| !etiket.is_empty())?;
+    if etiket.ends_with(": ") {
+        return Some(kalan);
+    }
+    // RFC 5424: `KİMLİK [veri...] metin`
+    let (_, kalan) = kalan.split_once(' ')?;
+    Some(isaretsiz(veriyi_atla(kalan)?))
+}
+
+/// Satır syslog'un önceliğiyle ya da zamanıyla mı başlıyor?
+fn baslikli(satir: &str) -> bool {
+    match satir.as_bytes() {
+        [b'<', b'0'..=b'9', ..] => true,
+        [b'0'..=b'9', ..] => satir
+            .split_once(' ')
+            .is_some_and(|(zaman, _)| datetime::is_record_time(zaman)),
+        bas => {
+            bas.len() > 15
+                && ay_no(&bas[..3]).is_some()
+                && [3, 6, 15].iter().all(|&yer| bas[yer] == b' ')
+                && [9, 12].iter().all(|&yer| bas[yer] == b':')
+        }
+    }
+}
+
+/// RFC 5424'te metnin önündeki boşluk ve UTF-8 işareti atılmış hali.
+fn isaretsiz(metin: &str) -> &str {
+    let metin = metin.strip_prefix(' ').unwrap_or(metin);
+    metin.strip_prefix('\u{feff}').unwrap_or(metin)
+}
+
 /// RFC 5424, sürümden sonrası: `ZAMAN MAKİNE UYGULAMA SÜREÇ KİMLİK [veri...] mesaj`
 fn yeni_bicim(satir: &str, seviye: Seviye) -> Option<GenelKayit<'_>> {
     let mut alanlar = satir.splitn(6, ' ');
@@ -115,18 +276,19 @@ fn yeni_bicim(satir: &str, seviye: Seviye) -> Option<GenelKayit<'_>> {
     if !datetime::is_record_time(zaman) {
         return None;
     }
-    let (_makine, uygulama) = (alanlar.next()?, alanlar.next()?);
-    let (_surec, kimlik) = (alanlar.next()?, alanlar.next()?);
+    let (makine, uygulama) = (alanlar.next()?, alanlar.next()?);
+    let (surec, kimlik) = (alanlar.next()?, alanlar.next()?);
     let mesaj = veriyi_atla(alanlar.next()?)?;
-    let mesaj = mesaj.trim_start();
-    let mesaj = mesaj.strip_prefix('\u{feff}').unwrap_or(mesaj);
+    let mesaj = isaretsiz(mesaj);
     let yazili = |alan: &'_ str| alan != "-";
     let program = Some(uygulama).filter(|ad| yazili(ad)).unwrap_or("");
     let mesaj = match mesaj.trim() {
         "" if yazili(kimlik) => kimlik,
         mesaj => mesaj,
     };
-    kayit(Cow::Borrowed(zaman), Some(seviye), program, mesaj)
+    let bas = zaman.len() + 1 + makine.len() + 1;
+    let etiket = &satir[bas..bas + uygulama.len() + 1 + surec.len() + 1];
+    kayit(Cow::Borrowed(zaman), Some(seviye), program, etiket, mesaj)
 }
 
 /// Yapısal veriden (`-` ya da `[ad anahtar="değer"]...`) sonrası. Değerin içindeki `"` ve `]`
@@ -382,6 +544,136 @@ mod testler {
             assert_eq!(oku(satir), None, "{satir}");
         }
         assert_eq!(ayristir("Dec 29 10:00:01 web1 a: b", None), None);
+    }
+
+    #[test]
+    fn laravelin_ve_phpnin_kayitlari_kendi_dosyalarindaki_gibi_okunur() {
+        for (metin, seviye, mesaj, kalan) in [
+            (
+                r#"[2026-12-29 10:00:01] production.ERROR: Odeme alinamadi {"id":3} "#,
+                Seviye::Error,
+                "Odeme alinamadi",
+                r#"{"id":3}"#,
+            ),
+            (
+                r#"app.CRITICAL: Uncaught X: {"a" {"exception":"[object] (X(code: 0): a at /a.php:3)#012[stacktrace]#012#0 {main}#012"} []"#,
+                Seviye::Critical,
+                r#"Uncaught X: {"a""#,
+                r##"{"exception":"[object] (X(code: 0): a at /a.php:3)#012[stacktrace]#012#0 {main}#012"} []"##,
+            ),
+            ("local.INFO: ", Seviye::Info, "", ""),
+            (
+                "local.WARNING: a#012b {\"id\":3}",
+                Seviye::Warning,
+                "a",
+                "#012b {\"id\":3}",
+            ),
+            (
+                "PHP Warning:  Undefined variable $a in /a.php on line 3",
+                Seviye::Warning,
+                "Warning: Undefined variable $a in /a.php on line 3",
+                "",
+            ),
+            (
+                "PHP Fatal error:  Uncaught X: a in /a.php:3#012Stack trace:#012#0 {main}",
+                Seviye::Critical,
+                "Fatal error: Uncaught X: a in /a.php:3",
+                "#012Stack trace:#012#0 {main}",
+            ),
+        ] {
+            for (bas, etiket) in [
+                ("Dec 29 10:00:01 web1 laravel[3]: ", "laravel[3]: "),
+                ("<14>Dec 29 10:00:01 web1 laravel: ", "laravel: "),
+                (
+                    "2026-12-29T10:00:01+03:00 web1 laravel[3]: ",
+                    "laravel[3]: ",
+                ),
+                (
+                    "<14>1 2026-12-29T10:00:01Z web1 laravel 3 - - ",
+                    "laravel 3 ",
+                ),
+            ] {
+                let satir = [bas, metin].concat();
+                let kayit = ayristir(&satir, Some(an("2026-12-29 12:00:00"))).expect(&satir);
+                assert_eq!((kayit.seviye, &*kayit.mesaj), (seviye, mesaj), "{satir}");
+                assert_eq!(kayit.syslog, Some(Ek { etiket, kalan }), "{satir}");
+                assert!(kayit.devamli);
+            }
+        }
+        // Programın kendi metni
+        for metin in [
+            "a.ERROR",
+            "bir a.ERROR: b",
+            "a.TRACE: b",
+            ".ERROR: b",
+            "[dun] a.ERROR: b",
+            "PHP 8.4 hazir: a",
+            "PHP: a",
+        ] {
+            let satir = ["Dec 29 10:00:01 web1 app[3]: ", metin].concat();
+            let (_, seviye, mesaj) = oku(&satir).expect(&satir);
+            assert_eq!((seviye, mesaj), (Seviye::Info, format!("app: {metin}")));
+        }
+    }
+
+    #[test]
+    fn yigin_izinin_satirlari_kaydin_devamidir() {
+        for metin in [
+            "[stacktrace]",
+            "#0 /app/Odeme.php(12): ode()",
+            "#11 [internal function]: a()",
+            "#2 {main}",
+            "\"} ",
+            "[previous exception] [object] (X(code: 0): a at /a.php:3)",
+            "Stack trace:",
+            "  thrown in /app/Odeme.php on line 12",
+            "PHP Stack trace:",
+            "PHP   1. {main}() /app/a.php:0",
+            "from b) at /app/Odeme.php:12)",
+        ] {
+            for (bas, etiket) in [
+                ("Dec 29 10:00:01 web1 php[3]: ", "php[3]: "),
+                ("2026-12-29T10:00:01+03:00 web1 php[3]: ", "php[3]: "),
+                (
+                    "<14>1 2026-12-29T10:00:01Z web1 php 3 - [a b=\"c]\"] \u{feff}",
+                    "php 3 ",
+                ),
+            ] {
+                let satir = [bas, metin].concat();
+                assert_eq!(oku(&satir), None, "{satir}");
+                assert_eq!(devami(&satir, etiket), Some(metin), "{satir}");
+                assert_eq!(devami(&satir, "php[4]: "), None, "{satir}");
+                assert_eq!(devami(&satir, ""), None, "{satir}");
+            }
+            // Satır sonunu olduğu gibi yazan syslog-ng
+            assert_eq!(devami(metin, "php[3]: "), Some(metin));
+        }
+        for metin in [
+            "#12 kapandi",
+            "# a",
+            "#0  0x00007f a",
+            "[a] b",
+            "Stack",
+            "durdu (at /a.php:3)",
+            "b at /a.php:)",
+        ] {
+            let satir = ["Dec 29 10:00:01 web1 app[3]: ", metin].concat();
+            assert_eq!(oku(&satir).expect(&satir).2, format!("app: {metin}"));
+        }
+    }
+
+    #[test]
+    fn tek_satirdaki_satirlar_ayrilir() {
+        for (metin, beklenen) in [
+            ("", &[""][..]),
+            ("a", &["a"]),
+            ("a#012b#012", &["a", "b", ""]),
+            ("a#012#0 {main}", &["a", "#0 {main}"]),
+            // Numara
+            ("siparis #0123 #0124#012b", &["siparis #0123 #0124", "b"]),
+        ] {
+            assert_eq!(satirlari(metin).collect::<Vec<_>>(), beklenen, "{metin}");
+        }
     }
 
     #[test]
