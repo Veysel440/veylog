@@ -113,6 +113,13 @@
     ],
     "testler": []
   },
+  "laravel": {
+    "sure_dk": 40,
+    "hacim": [],
+    "dogruluk": [],
+    "laravel": ["sqlite", "mysql", "pgsql"],
+    "testler": []
+  },
   "gercek": {
     "sure_dk": 30,
     "hacim": [],

@@ -60,6 +60,7 @@ const DIGER = { surum: "s", sel: "n", tekrar: "n", kayit: "n", tur_sayisi: "n", 
 const KARARLILIK = { surum: "s", dakika: "n", hiz: "n", yazilan: "n", sayilan: "n", cizim: "n", olay: "n", yeni_hata: "n", gorulen_hata: "n", gecikme_ortanca_sn: "n", gecikme_en_cok_sn: "n", cpu_ceyrek: "c", tepe_rss_mb: "n", son_rss_mb: "n", artis_mb_saat: "n", bellek_egrisi: "e" };
 const YERLESIM = { surum: "s", tur: "s", mb: "n", dizilis: "n", tekrar: "n", sure_sn: "n", cpu_sn: "n" };
 const BENZER = { arac: "s", tur: "s", mb: "n", tekrar: "n", bayt: "n", kayit: "n", sure_sn: "n", cpu_sn: "n", tepe_rss_mb: "n" };
+const LARAVEL = { ad: "s", bicim: "s", olculer: "c" };
 const TALIMAT = { surum: "s", tur: "s", mb: "n", sayi: "n" };
 const TEST = { ad: "s", gecti: "b", gecen: "n", kalan: "n", sure_sn: "n", kalan_adlar: "l" };
 const ORNEKLEME = { surum: "s", tur: "s", mb: "n", tekrar: "n", ornek: "n", islevler: "c" };
@@ -113,7 +114,8 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   sonuc.yerlesim ??= [];
   sonuc.ornekleme ??= [];
   sonuc.benzer ??= [];
-  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "kararlilik", "yerlesim", "ornekleme", "benzer", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
+  sonuc.laravel ??= [];
+  for (const ad of ["hacim", "talimat", "iz", "dogruluk", "diger", "kararlilik", "yerlesim", "ornekleme", "benzer", "laravel", "testler"]) iste(Array.isArray(sonuc[ad]), `${ad} listesi yok`);
 
   // Beklenen ölçümlerin hepsi, birer kez
   const beklenen = new Set();
@@ -128,6 +130,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     for (const d of plan.dogruluk) for (const s of d.senaryo) for (const n of d.nadir) for (const b of d.bicim) beklenen.add(["d", surum, s, n, b].join("|"));
   }
   for (const b of plan.benzer ?? []) for (const a of b.araclar) for (let t = 1; t <= b.tekrar; t++) beklenen.add(["b", a, b.tur, b.mb, t].join("|"));
+  for (const v of plan.laravel ?? []) for (const s of ["ayar", "son"]) for (const b of ["satir", "json"]) beklenen.add(["l", `${s}-${v}`, b].join("|"));
   for (const t of plan.testler) beklenen.add(`t|${t}`);
   const gelen = [
     ...sonuc.hacim.map((h) => ["h", h?.surum, h?.tur, h?.mb, h?.kaynak, h?.tekrar].join("|")),
@@ -139,6 +142,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     ...sonuc.kararlilik.map((k) => ["k", k?.surum, k?.dakika, k?.hiz].join("|")),
     ...sonuc.yerlesim.map((y) => ["y", y?.surum, y?.tur, y?.mb, y?.dizilis, y?.tekrar].join("|")),
     ...sonuc.benzer.map((b) => ["b", b?.arac, b?.tur, b?.mb, b?.tekrar].join("|")),
+    ...sonuc.laravel.map((l) => ["l", l?.ad, l?.bicim].join("|")),
     ...sonuc.testler.map((t) => `t|${t?.ad}`),
   ];
   iste(new Set(gelen).size === gelen.length, "aynı ölçüm iki kez var");
@@ -179,6 +183,12 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   for (const o of sonuc.ornekleme) {
     sema(o, ORNEKLEME, "ornekleme");
     iste(o.ornek > 0 && o.islevler.reduce((t, [, n]) => t + n, 0) <= o.ornek, "ornekleme: örnek sayısı tutarsız");
+  }
+  for (const l of sonuc.laravel) {
+    sema(l, LARAVEL, "laravel");
+    const o = Object.fromEntries(l.olculer);
+    iste(o.kayit > 0 && ["ga", "fga", "pa", "fta", "kesinlik", "duyarlilik", "f1", "seviyesi_dogru"].every((ad) => o[ad] <= 1), "laravel: ölçü 0 ile 1 arasında değil");
+    iste(o.nadir_korunan <= o.nadir && o.sizan <= o.gizli, "laravel: sayılar tutmuyor");
   }
   for (const t of sonuc.testler) sema(t, TEST, "testler");
 
@@ -262,6 +272,12 @@ export function karsilastir({ sonuc, ortam }) {
   for (const k of sonuc.kararlilik) {
     const eksik = k.yazilan - k.sayilan;
     satirlar.push(`${eksik || k.gorulen_hata < k.yeni_hata ? "KUSUR " : ""}kararlılık ${k.dakika} dk, ${k.surum}: ${k.yazilan} kayıttan ${k.sayilan} sayıldı (fark ${eksik}); ${k.olay} döndürme ve kısaltma; yeni hata ${k.gorulen_hata}/${k.yeni_hata}, gecikme ${k.gecikme_ortanca_sn} sn (en çok ${k.gecikme_en_cok_sn}); tepe RSS ${k.tepe_rss_mb.toFixed(1)}, son ${k.son_rss_mb.toFixed(1)} MB, artış ${k.artis_mb_saat.toFixed(1)} MB/saat (${((k.artis_mb_saat * 1e6) / (3600 * k.hiz)).toFixed(2)} bayt/kayıt); CPU çeyrekler ${k.cpu_ceyrek.map(([, n]) => n.toFixed(1)).join(" / ")} sn`);
+  }
+  // 13049 is version 13.49
+  const surum = (n) => `${Math.floor(n / 1000)}.${n % 1000}`;
+  for (const l of sonuc.laravel) {
+    const o = Object.fromEntries(l.olculer);
+    satirlar.push(`${o.yanlis_birlesme || o.sizan || o.okunamayan_satir || o.nadir_korunan < o.nadir ? "KUSUR " : ""}Laravel ${surum(o.framework)} (PHP ${surum(o.php)}), ${l.ad} ${l.bicim}: ${o.kayit} kayıt, ${o.hata} hata, ${o.satir} satır; GA ${o.ga.toFixed(4)}, FGA ${o.fga.toFixed(4)}, PA ${o.pa.toFixed(4)}, FTA ${o.fta.toFixed(4)}; kesinlik ${o.kesinlik.toFixed(5)}, duyarlılık ${o.duyarlilik.toFixed(5)}, F1 ${o.f1.toFixed(5)}; yanlış birleşme ${o.yanlis_birlesme}, yanlış ayrılma ${o.yanlis_ayrilma}; nadir ${o.nadir_korunan}/${o.nadir}; okunamayan satır ${o.okunamayan_satir}; sızan ${o.sizan}/${o.gizli}`);
   }
   for (const t of sonuc.testler) satirlar.push(`${t.gecti ? "" : "KALDI "}${t.ad}: ${t.gecen} geçti, ${t.kalan} kaldı (${t.sure_sn} sn)${t.kalan_adlar.map((ad) => `\n  ${ad}`).join("")}`);
   return satirlar;

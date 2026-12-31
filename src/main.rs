@@ -33,6 +33,8 @@ mod komut_satiri;
 mod kullanici;
 mod lang;
 #[cfg(test)]
+mod laravel_gercek;
+#[cfg(test)]
 mod laravel_lab;
 mod logfmt;
 mod markdown;
