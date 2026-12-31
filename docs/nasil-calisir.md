@@ -1391,6 +1391,13 @@ yarım satır sonrakinin ilk satırıyla birleşmez, bir dosyanın başındaki s
 son kaydına eklenmez. `cat a.log b.log | veylog -` ile fark budur. Filtreler, karşılaştırma ve ani
 artışlar bütün dosyaların kayıtlarına birlikte uygulanır.
 
+**Hangi dosyadan?** (`src/dosya_payi.rs`) Tabloda her satırın altında kayıtlarının geldiği dosyalar yazar, en çok
+kaydı olan başta: `log: web2/laravel.log ×5, web1/laravel.log ×2`. Hepsinin içinde olduğu klasör yazılmaz. Paylar
+kayıt başına iş yapmadan bulunur: bir dosya bitince alt grupların sayıları bir önceki sınırdakilerle
+karşılaştırılır. Sayılar kesindir; bilinemediklerinde hiç yazılmazlar. Bu iki durumda olur: on milyonlarca
+kayıtlık bir logda sütunlar özetlenmişken ikinci kümeleme turu bir alt grubu bölerse, ya da iki milyondan çok pay
+varsa. Etkileşimli arayüz (`--arayuz`) ve ani artış satırları dosyaları göstermez.
+
 ## Kalıp raporu
 
 Drain yalnızca metinle ilgilenir; seviyeyi, zamanı ve stack trace'i bilmez. Rapor, Drain'in

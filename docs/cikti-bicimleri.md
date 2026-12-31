@@ -196,6 +196,14 @@ Yalnızca birden çok dosya okunduysa vardır; dosyalar okundukları sıradadır
 ]
 ```
 
+Kalıp satırlarında da bir `files` dizisi olur: satırın kayıtlarının geldiği dosyalar, aynı adlarla ve aynı
+sırada. Sayıların toplamı kalıbın bütün kayıtlarıdır; ani artış satırlarında da artışın değil kalıbındır. Paylar
+bilinemiyorsa alan yoktur ([ne zaman](nasil-calisir.md#birden-çok-dosya)).
+
+```json
+"files": [{ "file": "web1/laravel.log", "count": 2 }, { "file": "web2/laravel.log", "count": 5 }]
+```
+
 ### Maskeler
 
 `--maskele` verildiyse `patterns.masks` kuralların adlarını taşır: `"masks": ["ORDER"]`. Desenleri
@@ -527,7 +535,8 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
   bir filtre yüzünden gizliyse hepsi sıfırlanır.
 - `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar;
   `--hafiza` ile ilk kez görülen gruplar da işaretlenir ve kendi düğmeleri olur.
-- Birden çok dosya okunduysa dosyalar satır ve kayıt sayılarıyla bir tabloda durur.
+- Birden çok dosya okunduysa dosyalar satır ve kayıt sayılarıyla bir tabloda durur; her grupta hangilerinden
+  geldiği yazar. Klasörler yazılmadığı için aynı adlı dosyalar numaralanır: `laravel.log (2)`.
 - 1200 piksel ve üstünde seçili grubun ayrıntısı listenin sağında sabit durur. Daha dar ekranda,
   baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca listede
   görünen bir grubu gösterir; kuralların tamamı [tasarım kataloğundadır](tasarim-katalogu.md).

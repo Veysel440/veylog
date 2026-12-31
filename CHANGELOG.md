@@ -12,6 +12,9 @@ grows with the number of records.
 
 ### Added
 
+- With several files, each row says which of them its records come from: `log: web2/laravel.log ×5,
+  web1/laravel.log ×2`. An error on one server is told from an error on all of them. In JSON the rows have a
+  `files` array; a report of one file does not change.
 - The text of an exception given in the context (`Log::error('Order failed', ['exception' => $e])`) is in the
   report when the message of the record does not say it: `exception: Card limit exceeded ×3` below the row, in
   Markdown, HTML and the details of `--tui` as well, and in JSON as `exception.messages` (`values`, `others`,

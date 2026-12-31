@@ -148,7 +148,7 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   kütüphanesiz okunur. Bir `.zip`'in ya da `.tar.gz`'nin içindeki her dosya ayrı bir logdur; düz ve sıkıştırılmış
   dosyalar birlikte verilebilir.
 - **Birden çok dosya, tek rapor.** `veylog "laravel-*.log"` günlük logları kayıtlarının sırasıyla
-  okur.
+  okur. Her satırda hangi dosyalardan geldiği yazar: `log: web2/laravel.log ×5` tek bir sunucunun hatasıdır.
 - **Büyük loglar.** 100 GB'lık yapay bir log dört çekirdekte, işlemciye göre 6,5–9,5 dakikada, 110 MB
   bellekle özetlenir ([performans](#performans)).
 - **Dört çıktı biçimi.** Terminal için tablo, betikler ve CI adımları için JSON, GitHub issue'ları ve
@@ -998,6 +998,7 @@ src/
 ├── depo.rs          okunurken her kayıttan özet için gerekenler: alt gruplar, sütunlar, kökler
 ├── butce.rs         bellek sınırı: deponun sakladığı her şeyin hesaplanan boyu
 ├── columns.rs       kayıtların zamanları ve alt grupları, delta ve LEB128 ile sıkıştırılmış
+├── dosya_payi.rs    bir satırın kayıtlarının hangi dosyalardan geldiği
 ├── distinct.rs      farklı mesaj sayacı: tam, çok sayıda farklı değerde HyperLogLog
 ├── json_okuyucu.rs  Monolog'un JSON satırları için kütüphanesiz JSON okuyucu
 ├── metin.rs         metni kısa bir ayraçtan hızlı böler
