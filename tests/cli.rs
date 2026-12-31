@@ -4060,6 +4060,50 @@ fn laravelin_syslog_kayitlari_laravel_log_gibi_okunur() {
     }
 }
 
+/// Laravel'in `JsonFormatter`la syslog'a yazdıkları da JSON logundakiyle aynı satırları verir.
+#[test]
+fn laravelin_syslogdaki_jsonu_json_logu_gibi_okunur() {
+    let kayitlar: Vec<String> = (0..30)
+        .map(|no| {
+            let (seviye, baglam) = match no % 3 {
+                0 => ("ERROR", format!("{{\"userId\":{no},\"exception\":{{\"class\":\"App\\\\OdemeHatasi\",\"message\":\"kart\",\"code\":0,\"file\":\"/var/www/vendor/a/b/Z.php:88\",\"trace\":[\"/var/www/app/Odeme.php:37\"]}}}}")),
+                1 => ("WARNING", format!("{{\"urun\":{no}}}")),
+                _ => ("INFO", "{}".to_owned()),
+            };
+            format!("{{\"message\":\"{seviye} geldi {no}\",\"context\":{baglam},\"level\":100,\"level_name\":\"{seviye}\",\"channel\":\"production\",\"datetime\":\"2026-12-29T10:00:{no:02}+00:00\",\"extra\":{{}}}}")
+        })
+        .collect();
+    let satirlar = |bas: &str, son: &str| -> serde_json::Value {
+        let log: String = (kayitlar.iter())
+            .map(|kayit| format!("{bas}{kayit}{son}\n"))
+            .collect();
+        let yol = gecici_dosya("syslog-json", log.as_bytes());
+        let cikti = veylog(&["--bicim", "json", yol.to_str().unwrap()]);
+        fs::remove_file(&yol).ok();
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        assert_eq!(metin(&cikti.stderr), "", "{log}");
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        let mut satirlar = json["patterns"]["rows"].clone();
+        for satir in satirlar.as_array_mut().unwrap() {
+            // Zamanı syslog'un başlığındandır
+            for alan in ["first", "last"] {
+                satir.as_object_mut().unwrap().remove(alan);
+            }
+        }
+        satirlar
+    };
+    let beklenen = satirlar("", "");
+    assert_eq!(beklenen[0]["exception"]["file"], "app/Odeme.php");
+    assert_eq!(beklenen[0]["level"], "ERROR");
+    for (bas, son) in [
+        ("2026-12-29T10:00:00.123456+03:00 web1 laravel[3]: ", ""),
+        ("2026-12-29T10:00:00.123456+03:00 web1 laravel[3]: ", "#012"),
+        ("<11>1 2026-12-29T10:00:00Z web1 laravel 3 - - ", ""),
+    ] {
+        assert_eq!(satirlar(bas, son), beklenen, "{bas}");
+    }
+}
+
 /// Girintili JSON ve JSON dizisi, satır başına bir nesneyle aynı raporu verir.
 #[test]
 fn satirlara_yayilmis_json_okunur() {

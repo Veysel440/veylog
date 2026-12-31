@@ -33,14 +33,17 @@
 //! devamıdır (`Ek`). Ayrı gelen bir satır ancak yığın izinin satırıysa kayıt sayılmaz
 //! (`yigin_satiri_mi`): karar önceki satırlara bağlı değildir, logun ortasından okumak da aynı
 //! kayıtları verir.
+//!
+//! **JSON.** Mesajın tamamı seviyesi yazan bir JSON nesnesiyse o okunur, Laravel'inki istisnasıyla.
+//! Laravel'in syslog'un kestiği JSON'u, kendi dosyasındaki bozuk bir satır gibi, JSON'un başıdır.
 
 use std::borrow::Cow;
 use std::iter;
 
 use crate::datetime::{self, DateTime};
-use crate::genel_log::{GenelKayit, istek_kaydi};
+use crate::genel_log::{self, GenelKayit, istek_kaydi};
 use crate::istek_logu;
-use crate::kayit::Seviye;
+use crate::kayit::{self, Seviye};
 use crate::metin_logu;
 use crate::satir_bicimi::mesaji_ayir;
 
@@ -115,6 +118,11 @@ fn kayit<'a>(
     {
         return Some(istek_kaydi(zaman, istek, durum));
     }
+    if metin.starts_with('{')
+        && let Some(kayit) = json_kaydi(metin, &zaman)
+    {
+        return Some(kayit);
+    }
     if yigin_satiri_mi(metin) || istisna_sonu_mu(metin) {
         return None;
     }
@@ -143,6 +151,26 @@ fn kayit<'a>(
         mesaj,
         ..GenelKayit::yeni(zaman)
     })
+}
+
+/// Mesajın tamamı bir JSON kaydıysa: Laravel'in `JsonFormatter`ı ya da seviyesini yazan başka bir
+/// program. Kendi dosyasındaki gibi, programın adı olmadan okunur.
+fn json_kaydi<'a>(metin: &'a str, zaman: &Cow<'a, str>) -> Option<GenelKayit<'a>> {
+    // Biçimlendiricinin eklediği satır sonu
+    let metin = metin.strip_suffix(SATIR_SONU).unwrap_or(metin);
+    let monolog = kayit::monolog_jsonu(metin).or_else(|| {
+        let (seviye, bas) = kayit::yarim_monolog_jsonu(metin)?;
+        Some((seviye, Cow::Borrowed(bas), None))
+    });
+    match monolog {
+        Some((seviye, mesaj, json_istisna)) => Some(GenelKayit {
+            seviye,
+            mesaj,
+            json_istisna,
+            ..GenelKayit::yeni(zaman.clone())
+        }),
+        None => genel_log::syslogdaki_json(metin, zaman),
+    }
 }
 
 /// Monolog'un satırı, `[2026-12-29 10:00:01] production.ERROR: ...` ya da `app.ERROR: ...`:
@@ -609,6 +637,57 @@ mod testler {
             "[dun] a.ERROR: b",
             "PHP 8.4 hazir: a",
             "PHP: a",
+        ] {
+            let satir = ["Dec 29 10:00:01 web1 app[3]: ", metin].concat();
+            let (_, seviye, mesaj) = oku(&satir).expect(&satir);
+            assert_eq!((seviye, mesaj), (Seviye::Info, format!("app: {metin}")));
+        }
+    }
+
+    #[test]
+    fn json_kaydi_kendi_dosyasindaki_gibi_okunur() {
+        let monolog = r#"{"message":"Odeme \"3\" yok","context":{"exception":{"class":"X","file":"/a.php:3"}},"level":400,"level_name":"ERROR","channel":"production","datetime":"2026-12-29T10:00:01+03:00","extra":{}}"#;
+        // Bağlamın ortasında kesilmiş
+        let yarim = &monolog[..75];
+        for (metin, seviye, mesaj, istisnali) in [
+            (monolog, Seviye::Error, "Odeme \"3\" yok", true),
+            (yarim, Seviye::Error, yarim, false),
+            (
+                r#"{"level":50,"time":1798538401000,"msg":"kopuk"}"#,
+                Seviye::Error,
+                "kopuk",
+                false,
+            ),
+            // Zamanı syslog yazar
+            (
+                r#"{"level":"warn","msg":"a b"}"#,
+                Seviye::Warning,
+                "a b",
+                false,
+            ),
+        ] {
+            assert!(!metin.is_empty());
+            for (bas, son) in [
+                ("Dec 29 10:00:01 web1 app[3]: ", ""),
+                ("2026-12-29T10:00:01+03:00 web1 app[3]: ", "#012"),
+                ("<14>1 2026-12-29T10:00:01Z web1 app 3 - - ", ""),
+            ] {
+                let satir = [bas, metin, son].concat();
+                let kayit = ayristir(&satir, Some(an("2026-12-29 12:00:00"))).expect(&satir);
+                assert_eq!((kayit.seviye, &*kayit.mesaj), (seviye, mesaj), "{satir}");
+                assert_eq!(kayit.json_istisna.is_some(), istisnali, "{satir}");
+                assert!(kayit.zaman.starts_with("2026-12-29"), "{}", kayit.zaman);
+                assert!(kayit.zaman.contains("10:00:01"), "{}", kayit.zaman);
+            }
+        }
+        // Seviyesi yazmayan, başka bir programın kesilmiş ya da ardında metin olan JSON'u
+        for metin in [
+            r#"{"msg":"a"}"#,
+            r#"{"level":"tuhaf","msg":"a"}"#,
+            r#"{"level":"error","msg":"a"#,
+            r#"{"message":"a","level":"err"#,
+            r#"{"level":"error","msg":"a"} b"#,
+            "{a}",
         ] {
             let satir = ["Dec 29 10:00:01 web1 app[3]: ", metin].concat();
             let (_, seviye, mesaj) = oku(&satir).expect(&satir);

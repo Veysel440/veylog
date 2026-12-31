@@ -384,7 +384,9 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   kayıtları kendi dosyalarındaki gibi okunur: seviyesi, bağlamı ve istisnasıyla. Mesajın önüne programın adı
   yazılmaz, aynı hata `laravel.log`dakiyle aynı satırı verir. Zaman syslog'unkidir. PHP yığın izinin her satırını
   ayrı bir syslog satırı olarak gönderir; rsyslog satır sonunu olduğu gibi alırsa `#012` diye yazar. İkisi de
-  kaydın devamıdır, ayrı gelenler yalnızca programın adı ve süreç numarası kaydınkiyle aynıysa.
+  kaydın devamıdır, ayrı gelenler yalnızca programın adı ve süreç numarası kaydınkiyle aynıysa. Mesajın tamamı
+  seviyesi yazan bir JSON nesnesiyse (Laravel'in `JsonFormatter`ı, pino) o okunur. syslog'un kestiği bir Laravel
+  JSON'u, JSON logundaki bozuk bir satır gibi sayılır.
 
   **Yazmayan yıl.** Dosyanın son değiştiği an (standart girdide ve canlı izlemede şimdi) logun sonudur.
   Kaydın yılı, onu bu andan en fazla bir gün sonraya koyan en büyük yıldır; bir gün, saat dilimlerinin

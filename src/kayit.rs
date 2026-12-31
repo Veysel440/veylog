@@ -191,7 +191,7 @@ impl<'a> Kayit<'a> {
             govde,
             devam_satirlari: Vec::new(),
             json: true,
-            json_istisna: None,
+            json_istisna: genel.json_istisna,
             istisna_metni: false,
             bozuk: false,
             hata_durumu: genel.hata_durumu,
@@ -1455,6 +1455,21 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
     };
     kayit.istisna_metnine_bak();
     Some(kayit)
+}
+
+/// Metnin tamamı Laravel'in JSON kaydıysa seviyesi, mesajı ve istisnası (`syslog`).
+pub fn monolog_jsonu(metin: &str) -> Option<(Seviye, Cow<'_, str>, Option<Deger<'_>>)> {
+    json_satiri_ayristir(metin).map(|kayit| (kayit.seviye, kayit.govde, kayit.json_istisna))
+}
+
+/// Metin Laravel'in yarım kalmış bir JSON kaydıysa seviyesi ve mesajı: syslog uzun satırları
+/// keser. Mesajı, kendi dosyasındaki gibi, JSON'un başıdır.
+pub fn yarim_monolog_jsonu(metin: &str) -> Option<(Seviye, &str)> {
+    let yarim = metin.starts_with(JSON_BASI)
+        && metin.contains("\"context\":")
+        && matches!(json_okuyucu::onek(metin), Onek::Yarim);
+    let seviye = yarim.then(|| bozuk_satirin_seviyesi(metin)).flatten()?;
+    Some((seviye, bayt_siniri(metin, BOZUK_MESAJ_SINIRI)))
 }
 
 /// Mesajın tamamının en fazla `BASLIK_SINIRI` baytı.

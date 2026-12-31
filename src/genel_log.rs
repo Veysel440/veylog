@@ -34,7 +34,7 @@ use crate::syslog;
 use crate::yilsiz;
 
 /// Bir satırdan okunan kayıt.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GenelKayit<'a> {
     /// İç biçimde: `2026-12-29 10:00:01+03:00`.
     pub zaman: Cow<'a, str>,
@@ -54,6 +54,8 @@ pub struct GenelKayit<'a> {
     pub yigin: Option<Cow<'a, str>>,
     /// Laravel'in ya da PHP'nin syslog'a yazdığı bir kaydın geri kalanı.
     pub syslog: Option<syslog::Ek<'a>>,
+    /// Laravel'in syslog'a JSON olarak yazdığı kaydın istisnası.
+    pub json_istisna: Option<Deger<'a>>,
 }
 
 impl<'a> GenelKayit<'a> {
@@ -69,6 +71,7 @@ impl<'a> GenelKayit<'a> {
             metin_altta: false,
             yigin: None,
             syslog: None,
+            json_istisna: None,
         }
     }
 
@@ -84,6 +87,7 @@ impl<'a> GenelKayit<'a> {
             devamli: self.devamli,
             metin_altta: self.metin_altta,
             syslog: None,
+            json_istisna: None,
         }
     }
 }
@@ -307,19 +311,31 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
     let Some(zaman) = ZAMAN.iter().find_map(|ad| zaman_oku(deger.alan(ad)?)) else {
         return mongodb(&deger);
     };
+    json_kaydi(&deger, zaman).map(|(kayit, _)| kayit)
+}
+
+/// syslog'daki bir mesajın tamamı seviyesi yazan bir JSON nesnesiyse kayıt. Zamanı syslog'unkidir.
+pub fn syslogdaki_json<'a>(metin: &'a str, zaman: &Cow<'a, str>) -> Option<GenelKayit<'a>> {
+    let deger = json_okuyucu::genel_oku(metin).ok()?;
+    let (kayit, seviyeli) = json_kaydi(&deger, zaman.clone())?;
+    seviyeli.then_some(kayit)
+}
+
+/// Zamanı bilinen bir JSON nesnesinin kaydı; seviyesi yazıyor muydu?
+fn json_kaydi<'a>(deger: &Deger<'a>, zaman: Cow<'a, str>) -> Option<(GenelKayit<'a>, bool)> {
     let bulunan = (MESAJ.iter()).find_map(|ad| Some((*ad, deger.alan(ad)?.metin()?)));
     let (mesajin_adi, mesaj) = match bulunan {
         Some((ad, mesaj)) => (ad, Some(mesaj)),
-        None => ("", bulut(&deger)),
+        None => ("", bulut(deger)),
     };
     // Sunucuların istek kayıtları: mesaj ya yoktur ya da hepsinde aynıdır
     if mesaj
         .as_ref()
         .is_none_or(|m| m.is_empty() || m == "handled request")
-        && let Some((istek, durum)) = json_istegi(&deger)
+        && let Some((istek, durum)) = json_istegi(deger)
     {
         let kayit = istek_kaydi(Cow::Borrowed(""), &istek, durum).sahiplen();
-        return Some(GenelKayit { zaman, ..kayit });
+        return Some((GenelKayit { zaman, ..kayit }, true));
     }
     let mesaj = mesaj?;
     // systemd'de programın adı ayrı bir alandadır; mesaj syslog'daki gibi yazılır
@@ -338,7 +354,7 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
         _ => None,
     };
     let okunan = onem.map(Some).or_else(|| seviye.map(json_seviyesi));
-    Some(GenelKayit {
+    let kayit = GenelKayit {
         // Serilog olağan seviyeyi yazmaz; yazılı olup da tanınmayan da INFO sayılır, ama sayılır
         seviye: okunan.flatten().unwrap_or(Seviye::Info),
         mesaj,
@@ -352,7 +368,8 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
                     .find_map(|ad| istisna_nesnesi(deger.alan(ad)?))
             }),
         ..GenelKayit::yeni(zaman)
-    })
+    };
+    Some((kayit, okunan.flatten().is_some()))
 }
 
 /// systemd'nin `PRIORITY`si ve GELF'in `level`ı: syslog'un önem derecesi.
