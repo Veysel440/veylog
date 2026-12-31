@@ -195,6 +195,7 @@ grows with the number of records.
   folder when the log shows no `vendor` path.
 - A query run with lists of different lengths is one pattern: `in (?, ?, ?)` is shown as `in (?)`, and
   `in (4, 8, 15)` as `in (<NUM>)`. Lists of words written in the query (`in ('new', 'paid')`) stay as they are.
+  `--memory` reports such patterns as new once.
 - In JSON logs, whose traces have no function names, an error whose line moved in a new release keeps one row when
   the path names the release (`releases/42/`). Lines are paired by their order in the file, and only when it leaves
   no doubt.
