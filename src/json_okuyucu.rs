@@ -172,6 +172,7 @@ const GENEL_ALANLAR: &[(&str, Secim)] = &[
     ("s", Secim::Hepsi),
     ("c", Secim::Hepsi),
     ("status", Secim::Hepsi),
+    ("job", Secim::Hepsi),
     ("request", Secim::Hepsi),
     ("request_method", Secim::Hepsi),
     ("request_uri", Secim::Hepsi),

@@ -357,7 +357,10 @@ fn json_kaydi<'a>(deger: &Deger<'a>, zaman: Cow<'a, str>) -> Option<(GenelKayit<
         let kayit = istek_kaydi(Cow::Borrowed(""), &istek, durum).sahiplen();
         return Some((GenelKayit { zaman, ..kayit }, true));
     }
-    let mesaj = mesaj?;
+    let mesaj = match mesaj? {
+        bos if bos.is_empty() => kuyruk_isi(deger).unwrap_or(bos),
+        mesaj => mesaj,
+    };
     // systemd'de programın adı ayrı bir alandadır; mesaj syslog'daki gibi yazılır
     let program = (mesajin_adi == "MESSAGE").then(|| deger.alan("SYSLOG_IDENTIFIER")?.metin());
     let mesaj = match program.flatten() {
@@ -390,6 +393,13 @@ fn json_kaydi<'a>(deger: &Deger<'a>, zaman: Cow<'a, str>) -> Option<(GenelKayit<
         ..GenelKayit::yeni(zaman)
     };
     Some((kayit, okunan.flatten().is_some()))
+}
+
+/// `queue:work --json`: mesaj yalnızca bir istisna varsa doludur. Boşsa `artisan`daki gibi yazılır:
+/// `{"job":"App\\Jobs\\OdemeAl","status":"success","message":"",...}` → `success:App\Jobs\OdemeAl`
+fn kuyruk_isi<'a>(deger: &Deger<'a>) -> Option<Cow<'a, str>> {
+    let (durum, is) = (deger.alan("status")?.metin()?, deger.alan("job")?.metin()?);
+    (!durum.is_empty() && !is.is_empty()).then(|| Cow::Owned([&*durum, ":", &*is].concat()))
 }
 
 /// systemd'nin `PRIORITY`si ve GELF'in `level`ı: syslog'un önem derecesi.
@@ -539,6 +549,23 @@ mod testler {
         format!(
             r#"203.0.113.7 - ali [29/Dec/2026:10:00:01 +0300] "{istek}" {durum} 512 "https://x.test/?t=1" "Mozilla/5.0""#
         )
+    }
+
+    #[test]
+    fn kuyruk_iscisinin_json_satirlari() {
+        for (durum, metin, mesaj) in [
+            (r#""starting""#, "", r"starting:App\Jobs\OdemeAl"),
+            (r#""success""#, "", r"success:App\Jobs\OdemeAl"),
+            (r#""failed""#, "Kart reddedildi", "Kart reddedildi"),
+            // Kuyruk satırı değil
+            ("200", "", ""),
+            (r#""""#, "", ""),
+        ] {
+            let satir = format!(
+                r#"{{"level":"info","id":"7","job":"App\\Jobs\\OdemeAl","status":{durum},"message":"{metin}","timestamp":"2026-12-29T10:00:01.123456Z"}}"#
+            );
+            assert_eq!(oku(&satir).unwrap().2, mesaj, "{satir}");
+        }
     }
 
     #[test]

@@ -117,6 +117,9 @@ gider: başlık, devam ya da yetim.
   mesajın parçasıdır, bağlam sondaki nesnedir. Monolog boş bağlamı ve eki `[]` diye yazıyorsa
   (`ignoreEmptyContextAndExtra` kapalıyken) mesajın sonundaki `[]`'lar atılır; yoksa aynı mesaj
   bağlamlı ve bağlamsız haliyle iki kalıba bölünürdü.
+- Mesajın tamamı bir JSON nesnesi olabilir: `Log::error($yanit->body())`, `Log::info($model)`. Boşluktan ayırt
+  edilir: `ERROR: {"error":"x"}` bir mesajdır, `ERROR:  {"a":1}` (iki boşluk) boş bir mesajın bağlamı. İçinde
+  `"exception":"[object] (` geçen nesne her durumda bağlamdır.
 - Bağlam bir liste de olabilir: `Log::info('Giriş', ['ali'])` → `Giriş ["ali"] []`. Köşeli
   parantez dürüst mesajlarda da olağan olduğu için liste yalnızca Monolog'un `BAĞLAM EK`
   ikilisinin ilk yarısıysa bağlam sayılır: geçerli bir JSON dizisidir, ardından yalnızca boş
@@ -386,6 +389,8 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   yazılışı da okunur.
   - Mesaj durum ve işin adıdır, bitişik: `FAIL:App\Jobs\OdemeAl`. Ayrı yazılsa Drain farklı işleri `FAIL <*>` diye
     birleştirirdi. `FAIL` ve `Failed` ERROR'dur, gerisi INFO. Süre ve `-v`nin eklediği iş numarası okunmaz.
+  - `queue:work --json` satırlarında mesaj yalnızca bir istisna varsa doludur; boşsa durum ve iş gösterilir:
+    `success:App\Jobs\OdemeAl`.
   - Hatanın nedeni bu satırlarda yazmaz, `laravel.log`dadır. Aynı dosyada Laravel'in kayıtları da varsa
     (`LOG_CHANNEL=stderr`) onlardan sonraki komut satırları kayıt sayılmaz; log bir komut
     satırıyla başlıyorsa veylog bunun için uyarır.

@@ -311,8 +311,7 @@ impl SatirBicimi {
         let (kanal_seviye, govde) = kalan.split_once(':')?; // "production.ERROR" ve " Mesaj {...}"
         let (_, seviye_metni) = kanal_seviye.rsplit_once('.')?; // "ERROR"
         let seviye = Seviye::ayristir(seviye_metni)?;
-        // Bağlam ` {"` ile ayrılır: boş mesajda bağlamın önündeki boşluk kırpılmadan aranır
-        let (mesaj, baglam) = mesaji_ayir(govde);
+        let (mesaj, baglam) = laravel_mesaji(govde);
         Some(Baslik {
             zaman,
             seviye,
@@ -439,6 +438,35 @@ pub fn mesaji_ayir(metin: &str) -> (&str, &str) {
     };
     // `[]`'ların önündeki boşluk mesaj boşken de durur: sağdan atılır, sonra baştan kırpılır
     (bos_ekleri_at(mesaj.trim_end()).trim_start(), baglam.trim())
+}
+
+/// Laravel'in bir satırında seviyeden sonrası (` Mesaj {...}`): mesaj ve bağlam.
+///
+/// Mesajın kendisi bir nesne olabilir: `Log::info($model)`, `Log::error($yanit->body())`. Mesajın
+/// önünde bir boşluk vardır, boş bir mesajın bağlamının önünde iki: `INFO: {"id":7}` bir mesaj,
+/// `INFO:  {"id":7}` bir bağlamdır. Boşlukları sadeleştirilmiş bir satırda istisna yine bağlamdır.
+#[inline]
+pub fn laravel_mesaji(govde: &str) -> (&str, &str) {
+    if govde.as_bytes().starts_with(b" {\"")
+        && let Some(bulunan) = veri_mesaji(&govde[1..])
+    {
+        return bulunan;
+    }
+    mesaji_ayir(govde)
+}
+
+/// Bir nesneyle başlayan metin. Her satırdan geçen `laravel_mesaji`nın içine yerleştirilmez.
+#[cold]
+#[inline(never)]
+fn veri_mesaji(metin: &str) -> Option<(&str, &str)> {
+    let (nesne, kalan) = match json_okuyucu::onek(metin) {
+        Onek::Tam(son) => metin.split_at(son),
+        Onek::Yarim => (metin.trim_end(), ""),
+        Onek::Gecersiz => return None,
+    };
+    let (ardi, baglam) = mesaji_ayir(kalan);
+    let mesaj_mi = ardi.is_empty() && !nesne.contains("\"exception\":\"[object] (");
+    mesaj_mi.then_some((nesne, baglam))
 }
 
 /// `mesaji_ayir`'ın denediği en fazla aday sayısı; listeler ayrıca sayılır.
@@ -1001,6 +1029,45 @@ mod testler {
             SatirBicimi::default().tani("[2026-10-27 14:03:11] production.HATA: x"),
             Tanima::Degil
         );
+    }
+
+    #[test]
+    fn mesajin_kendisi_bir_nesne_olabilir() {
+        for (govde, mesaj, baglam) in [
+            (
+                r#" {"id":7,"ad":"kalem"}  "#,
+                r#"{"id":7,"ad":"kalem"}"#,
+                "",
+            ),
+            (r#" {"id":7} {"ip":"x"} "#, r#"{"id":7}"#, r#"{"ip":"x"}"#),
+            (r#" {"id":7} [] []"#, r#"{"id":7}"#, ""),
+            (
+                r#" {"id":7} {"exception":"[object] (E(code: 0): x at /a.php:1)"#,
+                r#"{"id":7}"#,
+                r#"{"exception":"[object] (E(code: 0): x at /a.php:1)"#,
+            ),
+            // Başlığın sınırında kesilmiş
+            (r#" {"id":7,"ad":"ka"#, r#"{"id":7,"ad":"ka"#, ""),
+            // Boş mesajın bağlamı
+            (r#"  {"id":7} "#, "", r#"{"id":7}"#),
+            (r#"  {"id":7} {"uid":"a"}"#, "", r#"{"id":7} {"uid":"a"}"#),
+            (
+                r#" {"exception":"[object] (E(code: 0): x at /a.php:1)"} "#,
+                "",
+                r#"{"exception":"[object] (E(code: 0): x at /a.php:1)"}"#,
+            ),
+            // Ardında bir kelime varsa mesaj zaten bölünmezdi
+            (
+                r#" {"id":7} alındı {"a":1}"#,
+                r#"{"id":7} alındı"#,
+                r#"{"a":1}"#,
+            ),
+            (r#" Alındı {"id":7}"#, "Alındı", r#"{"id":7}"#),
+            (" ", "", ""),
+            ("", "", ""),
+        ] {
+            assert_eq!(laravel_mesaji(govde), (mesaj, baglam), "{govde}");
+        }
     }
 
     #[test]

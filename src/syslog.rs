@@ -52,7 +52,7 @@ use crate::genel_log::{self, GenelKayit, istek_kaydi};
 use crate::istek_logu;
 use crate::kayit::{self, Seviye};
 use crate::metin_logu;
-use crate::satir_bicimi::mesaji_ayir;
+use crate::satir_bicimi::laravel_mesaji;
 
 /// Laravel'in ya da PHP'nin bir kaydının mesajından sonrası.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,7 +273,7 @@ fn laravel_kaydi(metin: &str) -> Option<(Seviye, Cow<'_, str>, &str)> {
         return None;
     }
     let ilk = satirlari(govde).next()?;
-    let (mesaj, baglam) = mesaji_ayir(ilk);
+    let (mesaj, baglam) = laravel_mesaji(ilk);
     // Bağlam, varsa, ilk satırın sonuna kadar sürer
     let bas = ilk.trim_end().len() - baglam.len();
     Some((seviye, Cow::Borrowed(mesaj), &govde[bas..]))
