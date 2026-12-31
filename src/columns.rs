@@ -36,6 +36,9 @@
 //!   are known before reading (`Slices`): records on different sides are never in one summary, and
 //!   the answers are the same as from the records. The comparison also asks how evenly the records
 //!   came, in slices of a length that grows with the log (`burst_slice`).
+//! - *Periodic errors* ask by the minute as well, and for the seconds at which a run of records
+//!   starts and ends. A summary has the first and the last of its minute: pauses of less than a
+//!   minute between runs are lost, longer ones are not.
 //! - *The second pass* clusters the records again in their order, and that order is lost within a
 //!   chunk: a summary stands where its first record stood. The result is the exact result for a log
 //!   whose records traded places within a chunk. It is also the exact result for this log unless the
@@ -48,8 +51,9 @@
 //! memory budget of the store (`butce`) bounds the number of subgroups. When a log goes back to an
 //! earlier slice (two servers an hour apart write one file), its records join the summary that slice
 //! already has, so going back and forth does not add summaries.
-//! Without spikes the columns thus do not grow with the number of records any more. With spikes they
-//! can grow with the number of minutes that have records, as spike detection itself does.
+//! Without spikes and periodic errors the columns thus do not grow with the number of records any
+//! more. With them they can grow with the number of minutes that have records, as the search for
+//! spikes itself does.
 //!
 //! The columns can only be read from start to end; everything that needs them goes through them
 //! once, from start to end, anyway.

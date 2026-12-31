@@ -3801,6 +3801,60 @@ mod testler {
         assert!(artis_sayisi > 0);
     }
 
+    /// Düzenli tekrarlayan hatalar da: dakikaları aşmayan özetlerde bir işin birkaç saniyede yazdığı kayıtlar
+    /// zaten tek bir olaydır.
+    #[test]
+    fn ozetlenen_kayitlarda_duzenler_aynidir() {
+        use crate::duzenli::Duzenliler;
+        use crate::rapor::{RaporAyarlari, kaliplari_cikar};
+
+        let mut durum: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut sayi = |ust: i64| {
+            durum ^= durum << 13;
+            durum ^= durum >> 7;
+            durum ^= durum << 17;
+            (durum >> 16) as i64 % ust
+        };
+        for deneme in 0..2 {
+            // İki haftalık log: her saat altmış kayıt yazan bir iş, beş dakikada bir çalışıp üçte biri düşen
+            // bir iş, her gece çalışan bir iş ve gelişigüzel kayıtlar
+            const GUN: i64 = 86_400;
+            let bas = 1_792_800_000 / GUN * GUN;
+            let mut kayitlar: Vec<(i64, &str)> = Vec::new();
+            for saat in 0..14 * 24 {
+                let an = saat * 3_600 + 420 + sayi(3);
+                kayitlar.extend((0..60).map(|sira| (an + sira / 20, "ERROR: Stok eşitlenemedi")));
+            }
+            for tur in 0..14 * 288 {
+                if sayi(3) == 0 {
+                    kayitlar.push((tur * 300 + 61 + sayi(2), "WARNING: Nabız gelmedi"));
+                }
+            }
+            kayitlar.extend((0..14).map(|gun| (gun * GUN + 10_920 + sayi(5), "ERROR: Rapor yok")));
+            kayitlar.extend((0..500).map(|_| (sayi(14 * GUN), "ERROR: Ödeme reddedildi")));
+            kayitlar.extend((0..500).map(|_| (sayi(14 * GUN), "INFO: Sepet açıldı")));
+            kayitlar.sort_unstable();
+            let metin: String = (kayitlar.iter())
+                .map(|&(an, mesaj)| {
+                    let zaman = DateTime::from_epoch_seconds(bas + an);
+                    format!("[{zaman}] production.{mesaj}\n")
+                })
+                .collect();
+            let duzenler = |ayarlar| {
+                let depo = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
+                let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
+                let duzenliler = Duzenliler::hesapla(&depo, &analiz);
+                (depo.kayit_ozetleri().count(), duzenliler)
+            };
+            let (kayit, tam) = duzenler(DepoAyarlari::default());
+            let (parca, ozet) = duzenler(ozetli(Some(60), None));
+            assert_eq!(kayit, kayitlar.len());
+            assert!(parca < kayit / 2, "{parca} / {kayit}");
+            assert_eq!(tam.hatalar.len(), 3, "deneme {deneme}: {tam:?}");
+            assert_eq!(format!("{ozet:?}"), format!("{tam:?}"), "deneme {deneme}");
+        }
+    }
+
     /// Kayıtların zamana nasıl dağıldığı da özetlemeden etkilenmez: karşılaştırmanın dilimleri log
     /// uzadıkça uzar ve özetler onları aşmaz.
     #[test]

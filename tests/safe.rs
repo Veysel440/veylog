@@ -22,6 +22,7 @@ const FORMATS: [&[&str]; 8] = [
         "10:20",
         "--spikes",
         "1",
+        "--periodic",
     ],
     &[
         "--all",
@@ -31,6 +32,7 @@ const FORMATS: [&[&str]; 8] = [
         "10:20",
         "--spikes",
         "1",
+        "--periodic",
     ],
 ];
 

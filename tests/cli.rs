@@ -2738,6 +2738,10 @@ fn arayuz_acilamiyorsa_terminale_dokunmaz() {
             "--spikes cannot be used with --tui",
         ),
         (
+            &["--periodic", "--tui", "ornekler/laravel.log"],
+            "--periodic cannot be used with --tui",
+        ),
+        (
             &["--tui", "--watch", "ornekler/laravel.log"],
             terminal_ister,
         ),
@@ -2954,6 +2958,9 @@ fn ingilizce_arayuzde_turkce_kalmaz() {
             "-",
         ],
         &["--lang", "en", "--spikes", "120", "-"],
+        &["--lang", "en", "--periodic", "-"],
+        &["--lang", "en", "--periodic", "--format", "markdown", "-"],
+        &["--lang", "en", "--periodic", "--last", "1m", "-"],
         &[
             "--lang",
             "en",
@@ -3380,6 +3387,154 @@ fn hafizadaki_isaretler() {
     assert_eq!(sirasi(&yazi), ["Disk", "Kargo", "Yavas"]);
     assert!(!yazi.contains("durum:") && !yazi.contains("İşaretler"));
     assert!(!fs::read_to_string(&hafiza).unwrap().contains("marks"));
+    fs::remove_file(hafiza).unwrap();
+    fs::remove_file(log).unwrap();
+}
+
+/// Beş günlük bir log: her gece 03:02'de ve her saatin yedinci dakikasında çalışan iki iş (ikincisi dört
+/// saatte bir başarır), gelişigüzel gelen bir hata ve bilgi kayıtları.
+fn zamanlanmis_isler() -> String {
+    let mut kayitlar: Vec<(u32, &str)> = Vec::new();
+    for gun in 0..5 {
+        kayitlar.push((
+            gun * 86_400 + 10_920 + gun % 3,
+            "ERROR: Gece raporu yazilamadi",
+        ));
+    }
+    for saat in (0..120).filter(|saat| saat % 4 != 3) {
+        kayitlar.push((saat * 3_600 + 420 + saat % 5, "WARNING: Stok esitlenemedi"));
+    }
+    for sira in 0..200u32 {
+        let an = (sira * sira * 1_733 + sira * 90_007) % 432_000;
+        kayitlar.push((
+            an,
+            if sira % 5 == 0 {
+                "CRITICAL: Odeme alinamadi"
+            } else {
+                "INFO: Sepet acildi"
+            },
+        ));
+    }
+    kayitlar.sort_unstable();
+    kayitlar
+        .iter()
+        .map(|(an, mesaj)| {
+            let (gun, saat, dakika) = (19 + an / 86_400, an / 3_600 % 24, an / 60 % 60);
+            format!(
+                "[2026-10-{gun} {saat:02}:{dakika:02}:{:02}] local.{mesaj}\n",
+                an % 60
+            )
+        })
+        .collect()
+}
+
+/// Bir raporun düzenli hatalar bölümü; ondan sonra yalnızca hafıza bölümü gelebilir.
+fn duzenli_bolum(cikti: &Output) -> String {
+    assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+    let yazi = metin(&cikti.stdout);
+    let bolum = &yazi[yazi.rfind("\nDüzenli tekrarlayan hatalar").unwrap()..];
+    bolum[..bolum.find("\nHafıza").unwrap_or(bolum.len())].to_owned()
+}
+
+#[test]
+fn duzenli_hatalar_raporu() {
+    let log = zamanlanmis_isler();
+    let beklenen = "
+Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
+  adet  seviye     ilk             son             kalıp
+     5  ERROR      10-19 03:02:00  10-23 03:02:01  Gece raporu yazilamadi
+                                                   düzen: her gün, 03:02; 5 turda 5 kez
+    90  WARNING    10-19 00:07:00  10-23 22:07:03  Stok esitlenemedi
+                                                   düzen: her saat, :07; 119 turda 90 kez
+";
+    let yol = gecici_dosya("duzenli.log", log.as_bytes());
+    let yol_metni = yol.to_str().unwrap();
+    for secenek in ["--duzenli", "--periodic"] {
+        let cikti = veylog(&[secenek, yol_metni]);
+        assert_eq!(duzenli_bolum(&cikti), beklenen);
+        assert_eq!(metin(&cikti.stderr), "");
+    }
+    // Standart girdiden ve canlı izlerken de aynı
+    assert_eq!(
+        duzenli_bolum(&girdiyle(&["--duzenli", "-"], &log, &[])),
+        beklenen
+    );
+    let izlenen = girdiyle(&["--izle", "--duzenli", "-"], &log, &[]);
+    assert_eq!(duzenli_bolum(&izlenen), beklenen);
+    // Sırası ters verilmiş iki dosyada da; yalnızca her satırın hangi dosyalardan geldiği eklenir
+    let orta = log[..log.len() / 2].rfind('\n').unwrap() + 1;
+    let parcalar = [
+        ("duzenli-2.log", &log[orta..]),
+        ("duzenli-1.log", &log[..orta]),
+    ]
+    .map(|(ad, parca)| gecici_dosya(ad, parca.as_bytes()));
+    let [iki, bir] = parcalar.each_ref().map(|yol| yol.to_str().unwrap());
+    let bolum = duzenli_bolum(&veylog(&["--duzenli", iki, bir]));
+    let (dosyalar, otekiler): (Vec<&str>, Vec<&str>) =
+        (bolum.split_inclusive('\n')).partition(|satir| satir.trim_start().starts_with("log: "));
+    assert_eq!(dosyalar.len(), 2, "{bolum}");
+    assert_eq!(otekiler.concat(), beklenen);
+
+    // Öteki bölümlerle birlikte istenince hiçbiri değişmez: düzenler dakika dakika, ani artışlar yedi
+    // dakikalık dilimlerle, karşılaştırma tek bir anla bakar
+    let json = |secenekler: &[&str]| -> serde_json::Value {
+        let cikti = veylog(&[secenekler, &["--bicim", "json", yol_metni]].concat());
+        serde_json::from_slice(&cikti.stdout).unwrap()
+    };
+    let hepsi = json(&[
+        "--duzenli",
+        "--ani-artis",
+        "7",
+        "--karsilastir",
+        "2026-10-21",
+    ]);
+    assert_eq!(hepsi["periodic"], json(&["--duzenli"])["periodic"]);
+    assert_eq!(hepsi["spikes"], json(&["--ani-artis", "7"])["spikes"]);
+    assert_eq!(
+        hepsi["comparison"],
+        json(&["--karsilastir", "2026-10-21"])["comparison"]
+    );
+    assert_eq!(hepsi["periodic"]["count"], 2);
+    for yol in parcalar.iter().chain([&yol]) {
+        fs::remove_file(yol).unwrap();
+    }
+
+    let cikti = veylog(&["--duzenli=1", "ornekler/laravel.log"]);
+    assert_eq!(cikti.status.code(), Some(2));
+    let stderr = metin(&cikti.stderr);
+    assert!(
+        stderr.starts_with("veylog: --duzenli değer almaz\n"),
+        "{stderr}"
+    );
+}
+
+/// İşaretli satırlar sona geçince düzenli hatalar kendi satırlarını, tablodaki sırayla gösterir.
+#[test]
+fn isaretler_duzenli_hatalarin_satirini_kaydirmaz() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-duzenli.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let log = gecici_dosya("duzenli-isaret.log", zamanlanmis_isler().as_bytes());
+    let bolumu = |secenekler: &[&str]| {
+        let dosyalar = ["--hafiza", hafiza.to_str().unwrap(), log.to_str().unwrap()];
+        duzenli_bolum(&veylog(&[&["--duzenli"], secenekler, &dosyalar].concat()))
+    };
+    let isaretsiz = bolumu(&[]);
+    assert_eq!(isaretsiz.matches("düzen: ").count(), 2, "{isaretsiz}");
+    // İlk satır (CRITICAL) düzenli değil: sona geçince düzenliler onun yerine kayar
+    assert_eq!(bolumu(&["--biliniyor", "Odeme"]), isaretsiz);
+    // Gece raporu sona geçince bu bölümde de stoktan sonra gelir
+    let isaretli = bolumu(&["--biliniyor", "Gece raporu"]);
+    let yeri = |bolum: &str, aranan: &str| bolum.find(aranan).unwrap();
+    assert!(yeri(&isaretsiz, "Gece raporu") < yeri(&isaretsiz, "Stok"));
+    assert!(
+        yeri(&isaretli, "Stok") < yeri(&isaretli, "Gece raporu"),
+        "{isaretli}"
+    );
+    let (_, sonra) = isaretli.split_once("Gece raporu yazilamadi\n").unwrap();
+    assert!(
+        sonra.contains("düzen: her gün, 03:02; 5 turda 5 kez\n"),
+        "{isaretli}"
+    );
     fs::remove_file(hafiza).unwrap();
     fs::remove_file(log).unwrap();
 }

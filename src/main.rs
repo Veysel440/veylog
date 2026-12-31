@@ -14,6 +14,7 @@ mod depo;
 mod distinct;
 mod dosya_payi;
 mod drain;
+mod duzenli;
 mod filtre;
 mod gate;
 mod genel_log;
@@ -776,10 +777,15 @@ fn depo_ayarlari(
         maskeler: rapor.maskeler.clone(),
         guvenli: rapor.guvenli,
         bellek_siniri: rapor.bellek_siniri,
-        // Zamanları yalnızca karşılaştırma ve ani artışlar sorar, ikisi de belli sınırlarla
+        // Zamanları yalnızca karşılaştırma, ani artışlar ve düzenli hatalar sorar, üçü de belli
+        // sınırlarla. Bir dakika, ani artışların bütün dilimlerini böler.
         sutunlar: columns::Detail::Summaries(
             columns::Slices {
-                every: rapor.ani_artis.map(|dakika| i64::from(dakika) * 60),
+                every: if rapor.duzenli {
+                    Some(60)
+                } else {
+                    rapor.ani_artis.map(|dakika| i64::from(dakika) * 60)
+                },
                 at: rapor.karsilastir,
             },
             columns::Sizes::default(),
