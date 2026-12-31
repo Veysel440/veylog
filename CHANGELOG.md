@@ -26,7 +26,8 @@ grows with the number of records.
   of AWS, and the development servers of PHP, Django and Python.
 - What Laravel (the `syslog` driver), Monolog, Symfony and PHP write to syslog is read as in their own files: with its
   level, context, exception and place, so an error gives the same row as in `laravel.log`. Before, such a record was
-  INFO, its context was a part of the message, and each line of a stack trace was a record of its own.
+  INFO, its context was a part of the message, and each line of a stack trace was a record of its own. The same goes
+  for records written as JSON, of Laravel's `JsonFormatter` and of any program that writes its level (`{"level":50,"msg":...}`).
 - More programs are read without any option: klog and `logcat` (their year is found as for syslog), Redis,
   ClickHouse, SQL Server, Django's recommended format, CodeIgniter, PM2 with `--time`, AWS Lambda, Rust's
   `env_logger`, and the JSON of systemd (`journalctl -o json`), MongoDB, GELF, OpenTelemetry and Google Cloud.
