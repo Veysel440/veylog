@@ -15,7 +15,9 @@ final class Saat
         $gunluk->getLogger()->pushProcessor(function (LogRecord $kayit): LogRecord {
             $an = new JsonSerializableDateTimeImmutable(true, new DateTimeZone('UTC'));
 
-            return $kayit->with(datetime: $an->setTimestamp(Durum::$zaman)->setMicrosecond(random_int(0, 999_999)));
+            $an = $an->setTimestamp(Durum::$zaman)->modify('+'.random_int(0, 999_999).' microseconds');
+
+            return $kayit->with(datetime: $an);
         });
     }
 }

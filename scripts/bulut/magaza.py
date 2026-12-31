@@ -74,8 +74,8 @@ class Magaza:
                 for ad, surum in ciftler for ana, alt in [surum.lstrip("v").split(".")[:2]]]
 
     def uret(self, tur):
-        """The logs of both sets on one kind of database: name -> directory."""
-        klasorler, surecler = {}, []
+        """The logs of both sets on one kind of database: name -> directory, and what went wrong."""
+        klasorler, surecler, hatalar = {}, [], []
         for set_ in SETLER:
             cikti = f"{KOK}/gunluk/{set_}-{tur}"
             os.makedirs(f"{cikti}/depo")
@@ -92,8 +92,9 @@ class Magaza:
         for set_, surec in surecler:
             hata = surec.communicate(timeout=self.kalan())[1]
             if surec.returncode:
-                raise RuntimeError(f"{set_} {tur}: {' '.join(hata.split())[-200:]}")
-        return klasorler
+                print(hata[-6000:], flush=True)
+                hatalar.append(f"{set_} {tur}: {' '.join(hata.split())[:200]}")
+        return klasorler, hatalar
 
     @staticmethod
     def sizinti(program, klasor):
@@ -118,13 +119,17 @@ class Magaza:
         try:
             if sunucu.stdout.readline() != "hazır\n":
                 raise RuntimeError("sahte sunucu açılmadı")
-            klasorler = {}
+            klasorler, hatalar = {}, []
             for tur in turler:
                 bas = time.monotonic()
-                klasorler |= self.uret(tur)
+                yeni, yanlis = self.uret(tur)
+                klasorler |= yeni
+                hatalar += yanlis
                 print(f"{tur}: {time.monotonic() - bas:.0f} sn", flush=True)
         finally:
             sunucu.kill()
+        if hatalar:
+            raise RuntimeError("; ".join(hatalar))
         cikti = self.calistir(
             "cargo", "test", "--locked", "--quiet", "--bin", "veylog", "laravel_gercek", "--",
             "--ignored", "--nocapture", cwd=kaynak_kod,
