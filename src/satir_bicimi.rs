@@ -445,15 +445,20 @@ pub fn mesaji_ayir(metin: &str) -> (&str, &str) {
 /// Mesajın kendisi bir nesne olabilir: `Log::info($model)`, `Log::error($yanit->body())`. Mesajın
 /// önünde bir boşluk vardır, boş bir mesajın bağlamının önünde iki: `INFO: {"id":7}` bir mesaj,
 /// `INFO:  {"id":7}` bir bağlamdır. Boşlukları sadeleştirilmiş bir satırda istisna yine bağlamdır.
+#[inline]
 pub fn laravel_mesaji(govde: &str) -> (&str, &str) {
-    veri_mesaji(govde).unwrap_or_else(|| mesaji_ayir(govde))
+    if govde.as_bytes().starts_with(b" {\"")
+        && let Some(bulunan) = veri_mesaji(&govde[1..])
+    {
+        return bulunan;
+    }
+    mesaji_ayir(govde)
 }
 
-fn veri_mesaji(govde: &str) -> Option<(&str, &str)> {
-    let metin = govde.strip_prefix(' ')?;
-    if !metin.starts_with("{\"") {
-        return None;
-    }
+/// Bir nesneyle başlayan metin. Her satırdan geçen `laravel_mesaji`nın içine yerleştirilmez.
+#[cold]
+#[inline(never)]
+fn veri_mesaji(metin: &str) -> Option<(&str, &str)> {
     let (nesne, kalan) = match json_okuyucu::onek(metin) {
         Onek::Tam(son) => metin.split_at(son),
         Onek::Yarim => (metin.trim_end(), ""),
