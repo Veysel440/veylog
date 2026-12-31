@@ -340,7 +340,8 @@ fn zone_end(bytes: &[u8], end: usize) -> usize {
 }
 
 /// The single numbers in a text, from left to right: `(?-u:\b)[0-9]+(?:\.[0-9]+)*(?-u:\b)`.
-/// `381`, `2.4.0`; not the digits in `oauth2` and `3d`, and of `1.2.3a` only `1.2`.
+/// `381`, `2.4.0`; not the digits in `oauth2` and `3d`, and nothing of `1.2.3a` and `3.1ms`: a half of
+/// a value is no number.
 ///
 /// Two kinds of digits next to a letter or an underscore are numbers as well:
 ///
@@ -407,15 +408,18 @@ impl Iterator for Numbers<'_> {
             if inside_a_word || self.is_word(end) {
                 continue;
             }
-            // `.4` and `.0` of `2.4.0`, as long as a word does not start right after
+            // `.4` and `.0` of `2.4.0`
             while self.bytes.get(end) == Some(&b'.') {
                 let next = self.digits_end(end + 1);
-                if next == end + 1 || self.is_word(next) {
+                if next == end + 1 {
                     break;
                 }
                 end = next;
             }
             self.from = end;
+            if self.is_word(end) {
+                continue;
+            }
             return Some(start..end);
         }
     }
@@ -905,15 +909,32 @@ mod tests {
         static NUMBERS: LazyLock<Regex> = LazyLock::new(|| {
             compile(
                 r#"(?x-u)
-                    (?P<before> ^|[\t-\r\ =(\[{:,;"'|_]) - [0-9]+ (?:\.[0-9]+)* \b
+                    (?P<whole> (?: \b | (?:^|[\t-\r\ =(\[{:,;"'|_]) - ) [0-9]+ (?:\.[0-9]+)+ [a-zA-Z_]
+                        | _ [0-9]{6,} (?:\.[0-9]+)+ [a-zA-Z_] )
+                    | (?P<before> ^|[\t-\r\ =(\[{:,;"'|_]) - [0-9]+ (?:\.[0-9]+)* \b
                     | (?P<id> _) [0-9]{6,} (?:\.[0-9]+)* \b
                     | \b (?: 0[xX][0-9a-fA-F]+ | [0-9]+ (?:\.[0-9]+)* ) \b"#,
             )
         });
         let result = apply(Cow::Borrowed(message), u16::MAX);
-        NUMBERS
-            .replace_all(&result, "${before}${id}<NUM>")
-            .into_owned()
+        let (mut masked, mut from) = (String::new(), 0);
+        while let Some(found) = NUMBERS.captures_at(&result, from) {
+            let all = found.get_match();
+            masked.push_str(&result[from..all.start()]);
+            from = all.end();
+            if found.name("whole").is_some() {
+                // What follows it can begin the next number: `1.5_-3`
+                from -= 1;
+                masked.push_str(&result[all.start()..from]);
+            } else {
+                for name in ["before", "id"] {
+                    masked.push_str(found.name(name).map_or("", |sign| sign.as_str()));
+                }
+                masked.push_str("<NUM>");
+            }
+        }
+        masked.push_str(&result[from..]);
+        masked
     }
 
     /// Messages put together from pieces that structures are made of, so that matches, near
@@ -1016,6 +1037,20 @@ mod tests {
             mask("Application version 2.4.0 deployed"),
             "Application version <NUM> deployed"
         );
+    }
+
+    /// The value stays whole, like `3d` and `7ms`: Drain finds that it varies.
+    #[test]
+    fn a_number_is_not_masked_by_half() {
+        for (message, expected) in [
+            ("Query took 3.1ms", "Query took 3.1ms"),
+            ("(-0.25s, 1.5x, 2.5)", "(-0.25s, 1.5x, <NUM>)"),
+            ("PHP 8.4.0rc1 or 8.4.0", "PHP 8.4.0rc1 or <NUM>"),
+            ("a1.5b job_1537864.5s", "a1.5b job_1537864.5s"),
+            ("1.2_-3 1.a", "1.2_<NUM> <NUM>.a"),
+        ] {
+            assert_eq!(mask(message), expected);
+        }
     }
 
     #[test]

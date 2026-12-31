@@ -24,6 +24,9 @@ grows with the number of records.
   of the container's log is used. With `--pattern` the lines are left as they are: the pattern describes them.
 - Requests are read from more servers: IIS, Caddy, Traefik and nginx as JSON, HAProxy, Squid, the load balancers
   of AWS, and the development servers of PHP, Django and Python.
+- A decimal number with a unit stays whole in the report: `Query took 3.1ms`. Before, half of it was masked
+  (`<NUM>.1ms`), in the patterns and in their values. As before, records that differ only in it share a row. A pattern
+  with such a number that was seen once can be reported as new once by `--memory`.
 - What Laravel (the `syslog` driver), Monolog, Symfony and PHP write to syslog is read as in their own files: with its
   level, context, exception and place, so an error gives the same row as in `laravel.log`. Before, such a record was
   INFO, its context was a part of the message, and each line of a stack trace was a record of its own.
