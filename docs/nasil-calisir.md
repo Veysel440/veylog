@@ -523,6 +523,11 @@ Sayının üç biçimi daha tanınır:
 Virgülle ayrılmış IP adresleri tek bir `<IP>` olur: isteğin kaç vekil sunucudan geçtiği
 (`X-Forwarded-For`) olayı değiştirmez.
 
+Bir sorgunun listesi de tek değer olur: `where "id" in (4, 8, 15)` → `where "id" in (<SAYI>)`,
+`in (?, ?, ?)` → `in (?)`. Sepette kaç ürün olduğu olayı değiştirmez; yoksa her uzunluk ayrı bir
+kalıp olurdu. Yalnızca bütün değerleri aynı yer tutucu olan liste kısalır: `in ('new', 'paid')`
+sorgunun kendi parçası olabilir, olduğu gibi kalır.
+
 Dosya yolları `<YOL>` olur. Laravel bir Blade hatasının mesajının sonuna şablonun tam yolunu
 ekler:
 
@@ -1012,7 +1017,10 @@ Sınıf ve konum iki durumda yetmez; kimliğe birer şey daha katılır:
   yazabilir.
 - **Konu.** Hatanın uygulama kodunda yeri yoksa mesajdaki ilk sınıf adı:
   `App\Jobs\FaturaGonder has been attempted too many times.` Kuyruk hataları hep vendor içinde oluşur; konu
-  olmasa bütün işlerinki tek satırda toplanırdı.
+  olmasa bütün işlerinki tek satırda toplanırdı. Mesajda sınıf yoksa ve mesaj bir veritabanı hatasıysa
+  (`SQLSTATE[` ile başlıyorsa) konu, veritabanının söylediği kolon, tablo ya da kısıt adıdır:
+  `column "kargo_firmasi" does not exist` ile `column "stok" does not exist` JSON'da da iki hatadır. İçinde rakam olan
+  ad (`siparisler_2026_10`) sayılmaz; bir kalıpta 100'den çok farklı ad görülürse ad değişkendir, hiçbiri sayılmaz.
 
 Etiketli Laravel hatalarındaki etkisi:
 [tests/data/laravel_lab](../tests/data/laravel_lab/README.md). Gerçek Laravel'in yazdığı loglarda ölçülen sonuç:
@@ -1139,6 +1147,14 @@ JSON ve metin kayıtları böyle birleşir. Harita yalnızca kesin bilgiyle çal
 farklı fonksiyonda görüldüyse (log bir dağıtımı aşıyor ve satır başka bir fonksiyona kaymış)
 o satır kullanılmaz; trait'teki bir satırın farklı sınıflarla görülmesi aynı fonksiyondur. Logun
 hiçbir yığın izinde geçmeyen bir satır da satırla kalır.
+
+**Kayan satırlar.** Satırla kalmış bir konum yeni sürümde birkaç satır kayınca başka bir hata gibi
+görünürdü. Sıfır kesintili dağıtımlarda kaydın sürümü yolunda yazar (`releases/41/`, `releases/42/`);
+veylog iki sürümün satırlarını bununla eşler. Bir dosyada aynı kalıptan, sınıftan ve HTTP durumundan
+hatalar iki sürümde de aynı sayıda satırdaysa satırlar sırayla eşlenir: 38 ve 90, yeni sürümde 41 ve
+93 olmuştur. Kod eklemek satırları kaydırır, sıralarını bozmaz; dosyanın öteki hatalarıyla bu sırada
+çelişen eş alınmaz. Hangisinin yanlış olduğu belli değilse ikisi de alınmaz ve hata iki satırda
+kalır. `--konum satir` ile satırlar eşlenmez.
 
 `--konum satir` 0.1'in davranışıdır: konum dosya ve satırdır. Aynı fonksiyonun iki satırında
 aynı istisna sınıfı ve aynı kalıpla oluşan iki hata fonksiyonla tek satır olur; satırla
