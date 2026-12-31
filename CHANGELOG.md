@@ -22,6 +22,9 @@ grows with the number of records.
   `docker logs -t`, `docker compose logs` and `kubectl logs --prefix`. Lines that the runtime has split are put
   together again. Where a program writes a level but no time, as Python, .NET and Node.js do by default, the time
   of the container's log is used. With `--pattern` the lines are left as they are: the pattern describes them.
+- The output of `heroku logs`, `journalctl -o short-precise` and `-o short-full`, `docker service logs`,
+  `aws logs tail` and `grep -H` or `-n` (also `findstr` and `Select-String`) is read as the log inside it, with
+  stack traces and exceptions. Before, no record was found in it. The router of Heroku writes its level (`at=error`).
 - Requests are read from more servers: IIS, Caddy, Traefik and nginx as JSON, HAProxy, Squid, the load balancers
   of AWS, and the development servers of PHP, Django and Python.
 - What Laravel (the `syslog` driver), Monolog, Symfony and PHP write to syslog is read as in their own files: with its

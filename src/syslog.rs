@@ -5,6 +5,9 @@
 //! Dec 29 10:00:01 web1 sshd[812]: Failed password for root          geleneksel (RFC 3164)
 //! 2026-12-29T10:00:01.123456+03:00 web1 sshd[812]: Failed password  rsyslog'un yeni varsayılanı
 //! <34>1 2026-12-29T10:00:01Z web1 su 812 ID47 - Failed password     RFC 5424
+//! Dec 29 10:00:01.123456 web1 sshd[812]: Failed password            journalctl -o short-precise
+//! Tue 2026-12-29 10:00:01 +03 web1 sshd[812]: Failed password       journalctl -o short-full
+//! 2026-12-29T10:00:01.123456+00:00 app[web.1]: Failed password      Heroku: makinenin adı yoktur
 //! ```
 //!
 //! Mesaj programın adı ve metnidir: `sshd: Failed password for root`. Makinenin adı ve sürecin
@@ -82,15 +85,29 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
             }
             (Cow::Borrowed(zaman), kalan)
         }
-        _ => {
-            let zaman = yili_bul(satir.get(..15)?, tarih?)?;
-            (
-                Cow::Owned(zamani_yaz(zaman.year(), satir)),
-                satir.get(15..)?.strip_prefix(' ')?,
-            )
-        }
+        _ => match gunun_ardi(satir) {
+            Some(kalan) => {
+                let (zaman, kalan) = metin_logu::zaman_oku(kalan)?;
+                (zaman, kalan.strip_prefix(' ')?)
+            }
+            None => {
+                let zaman = yili_bul(satir.get(..15)?, tarih?)?;
+                (
+                    Cow::Owned(zamani_yaz(zaman.year(), satir)),
+                    kesirsiz(satir.get(15..)?)?,
+                )
+            }
+        },
     };
     let (makine, metin) = kalan.split_once(' ')?;
+    // Heroku makinenin adı yerine kaynağı ve süreci yazar: `app[web.1]: `, `heroku[router]: `
+    if makine.ends_with("]:")
+        && let Some((ad, _)) = program(makine)
+    {
+        let etiket = &kalan[..=makine.len()];
+        let oncelik = oncelik.or_else(|| yonlendirici(metin));
+        return kayit(zaman, oncelik, ad, etiket, metin);
+    }
     let programli = program(metin);
     // `2026-12-29T10:00:01Z INFO modul: ...` syslog değil, bir uygulamanın kendi biçimidir
     if makine.is_empty()
@@ -103,6 +120,27 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
     let (ad, kalan) = programli.unwrap_or(("", metin));
     let etiket = &metin[..metin.len() - kalan.len()];
     kayit(zaman, oncelik, ad, etiket, kalan)
+}
+
+/// `Tue 2026-12-29 10:00:01 +03 ...`: günün adından sonrası.
+fn gunun_ardi(satir: &str) -> Option<&str> {
+    const GUNLER: [&str; 7] = ["Mon ", "Tue ", "Wed ", "Thu ", "Fri ", "Sat ", "Sun "];
+    let kalan = satir.get(4..)?;
+    (kalan.as_bytes().get(4) == Some(&b'-') && GUNLER.contains(&&satir[..4])).then_some(kalan)
+}
+
+/// Saniyenin varsa kesrinden ve ardındaki boşluktan sonrası.
+fn kesirsiz(kalan: &str) -> Option<&str> {
+    let kalan = match kalan.strip_prefix('.') {
+        Some(kesir) => kesir.trim_start_matches(|harf: char| harf.is_ascii_digit()),
+        None => kalan,
+    };
+    kalan.strip_prefix(' ')
+}
+
+/// Heroku'nun yönlendiricisi seviyesini `at=error code=H12 ...` diye yazar.
+fn yonlendirici(metin: &str) -> Option<Seviye> {
+    seviye_adi(metin.strip_prefix("at=")?.split(' ').next()?)
 }
 
 fn kayit<'a>(
@@ -282,10 +320,12 @@ fn baslikli(satir: &str) -> bool {
         [b'0'..=b'9', ..] => satir
             .split_once(' ')
             .is_some_and(|(zaman, _)| datetime::is_record_time(zaman)),
+        _ if gunun_ardi(satir).is_some() => true,
         bas => {
             bas.len() > 15
                 && ay_no(&bas[..3]).is_some()
-                && [3, 6, 15].iter().all(|&yer| bas[yer] == b' ')
+                && [3, 6].iter().all(|&yer| bas[yer] == b' ')
+                && matches!(bas[15], b' ' | b'.')
                 && [9, 12].iter().all(|&yer| bas[yer] == b':')
         }
     }
@@ -836,6 +876,36 @@ mod testler {
     fn yili_yazan_satirlar() {
         for (satir, seviye, mesaj) in [
             (
+                "Dec 29 10:00:01.123456 web1 sshd[812]: Failed password",
+                Seviye::Info,
+                "sshd: Failed password",
+            ),
+            (
+                "Tue 2026-12-29 10:00:01 +03 web1 php[8]: [2026-12-29 10:00:01] local.ERROR: a",
+                Seviye::Error,
+                "a",
+            ),
+            (
+                "Tue 2026-12-29 10:00:01 UTC web1 sshd[812]: error: a",
+                Seviye::Error,
+                "sshd: error: a",
+            ),
+            (
+                "2026-12-29T10:00:01.123456+00:00 app[web.1]: [2026-12-29 10:00:01] local.ERROR: a",
+                Seviye::Error,
+                "a",
+            ),
+            (
+                r#"2026-12-29T10:00:01.123456+00:00 heroku[router]: at=error code=H12 path="/""#,
+                Seviye::Error,
+                r#"heroku: at=error code=H12 path="/""#,
+            ),
+            (
+                "2026-12-29T10:00:01+00:00 heroku[web.1]: State changed from up to down",
+                Seviye::Info,
+                "heroku: State changed from up to down",
+            ),
+            (
                 "2026-12-29T10:00:01.123456+03:00 web1 sshd[812]: Failed password",
                 Seviye::Info,
                 "sshd: Failed password",
@@ -863,6 +933,11 @@ mod testler {
             // Uygulamaların kendi biçimleri
             "2026-12-29T10:00:01Z INFO modul: a",
             "2026-12-29T10:00:01Z web1 iki kelime",
+            "2026-12-29T10:00:01Z [magaza]: a",
+            "Tue 2026-12-29 10:00:01",
+            "Tue 2026-12-29 10:00:01 +03",
+            "Dec 29 10:00:01.123456",
+            "Dec 29 10:00:01.a web1 a: b",
             "2026-12-29 10:00:01+03:00 web1 app: a",
             "2026-12-29T10:00:01 web1 app: a",
             "<34>1 - web1 su 812 ID47 - a",
@@ -878,6 +953,9 @@ mod testler {
         for satir in [
             "Dec 29 10:00:01 şweb sshd[812]: ş",
             "2026-12-29T10:00:01.1+03:00 web1 ş[8]: <ş> a",
+            "Dec 29 10:00:01.12 ş ş[8]: ş",
+            "Tue 2026-12-29 10:00:01 +03 ş ş[8]: ş",
+            "2026-12-29T10:00:01.1+00:00 ş[ş.1]: at=ş ş",
             r#"<34>1 2026-12-29T10:00:01Z ş su 812 ID47 [ş a="\ş"] ş"#,
         ] {
             for (yer, _) in satir.char_indices() {
