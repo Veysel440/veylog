@@ -108,6 +108,9 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
   PostgreSQL, MySQL, systemd, Docker, cloud-init) log yazdırır, sıkıştırma araçlarıyla ve tar'la dosya hazırlar ve raporu
   bilinen sayılarla karşılaştırır (`gercek.py`). Hiçbir şey indirilmez; makineden yalnızca denetimlerin adı ve
   kalma nedeni çıkar.
+- `laravel` profili kurgusal bir mağazayı gerçek Laravel ile, SQLite, MySQL ve PostgreSQL üstünde çalıştırır ve
+  raporu bilinen cevapla karşılaştırır (`magaza.py`, [`laravel/`](../scripts/bulut/laravel/README.md)). Paketler
+  yalnızca geçici makineye, sabit sürümle kurulur; dış servislerin yerinde aynı makinedeki sahte bir sunucu vardır.
 - `benzerler` profili veylog'u aynı makinede ve aynı logla başka araçların yanında ölçer (`benzerler.py`):
   GoAccess, lnav, angle-grinder, Drain3 ve alt sınır olarak `wc -l`. Araçlar yalnızca geçici makineye, sabit
   sürümle ve özeti denetlenerek kurulur. Her aracın kaç kayıt okuduğu kendi raporundan alınır; hepsini

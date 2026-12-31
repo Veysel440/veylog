@@ -1015,7 +1015,8 @@ Sınıf ve konum iki durumda yetmez; kimliğe birer şey daha katılır:
   olmasa bütün işlerinki tek satırda toplanırdı.
 
 Etiketli Laravel hatalarındaki etkisi:
-[tests/data/laravel_lab](../tests/data/laravel_lab/README.md).
+[tests/data/laravel_lab](../tests/data/laravel_lab/README.md). Gerçek Laravel'in yazdığı loglarda ölçülen sonuç:
+[doğruluk raporu](DOGRULUK-RAPORU.md#6-gerçek-laravel).
 
 Parmak izi Drain'in kalıplarını yalnızca **böler**: aynı kalıptaki kayıtlar farklı yerlerden
 geliyorsa ayrı satırlarda görünür. Aynı yerden gelen farklı kalıplar ise birleştirilmez,
