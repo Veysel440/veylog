@@ -79,7 +79,7 @@ class Magaza:
         for set_ in SETLER:
             cikti = f"{KOK}/gunluk/{set_}-{tur}"
             os.makedirs(f"{cikti}/depo")
-            for bos in ("magaza.sqlite", "depo/arsiv-dosyasi"):
+            for bos in ("magaza.sqlite", "depo/arsiv-dosyasi", "gizli.txt"):
                 open(f"{cikti}/{bos}", "w").close()
             ortam = {**os.environ, **ORTAM, "LAB_CIKTI": cikti, "LAB_VT": tur, "LAB_YALNIZ": "",
                      "LAB_VT_AD": f"magaza_{set_}"}
