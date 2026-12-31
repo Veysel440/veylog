@@ -380,6 +380,15 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   parantezler sayıldığı için her satıra bir kez bakılır. Yarım kalmış bir nesne ardındaki kayıtları yutmaz:
   JSON'da metin satır sonunu aşamaz, bir nesnenin içinde `{` yalnızca `:`'dan sonra gelir. Buna uymayan ilk
   satırda birikenler bırakılır, satır kendi başına okunur. Bir nesne en fazla 1 MB'tır.
+- **Laravel'in komutları** (`src/artisan.rs`). `queue:work`, `schedule:run` ve `serve` bir servis olarak çalışınca
+  terminale yazdıkları bir dosyada birikir (`worker.log`). Satır başındaki zamandan ve sonundaki durumdan tanınır:
+  `  2026-12-29 10:00:01 App\Jobs\OdemeAl .... 812.34ms FAIL`. Laravel 8'in `[2026-12-29 10:00:01][812] Failed: ...`
+  yazılışı da okunur.
+  - Mesaj durum ve işin adıdır, bitişik: `FAIL:App\Jobs\OdemeAl`. Ayrı yazılsa Drain farklı işleri `FAIL <*>` diye
+    birleştirirdi. `FAIL` ve `Failed` ERROR'dur, gerisi INFO. Süre ve `-v`nin eklediği iş numarası okunmaz.
+  - Hatanın nedeni bu satırlarda yazmaz, `laravel.log`dadır. Aynı dosyada Laravel'in kayıtları da varsa
+    (`LOG_CHANNEL=stderr`) onlardan sonraki komut satırları kayıt sayılmaz; log bir komut
+    satırıyla başlıyorsa veylog bunun için uyarır.
 - **syslog** (`src/syslog.rs`) üç yazılışıyla okunur: geleneksel (RFC 3164, `Dec 29 10:00:01`), rsyslog'un
   ISO 8601 zamanlısı ve RFC 5424. Mesaj programın adı ve metnidir; makinenin adı ve sürecin numarası
   okunmaz. Seviye `<34>` gibi bir önekten ya da mesajın başındaki seviye adından (`error: `, `<warn> `)

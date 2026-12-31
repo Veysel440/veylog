@@ -6,6 +6,7 @@ mod accuracy_parity;
 mod accuracy_source_formats;
 mod acici;
 mod ani_artis;
+mod artisan;
 mod butce;
 mod columns;
 mod datetime;

@@ -46,6 +46,7 @@
 use std::borrow::Cow;
 use std::iter;
 
+use crate::artisan;
 use crate::datetime::{self, DateTime};
 use crate::genel_log::{self, GenelKayit, istek_kaydi};
 use crate::istek_logu;
@@ -166,6 +167,10 @@ fn kayit<'a>(
     }
     if yigin_satiri_mi(metin) || istisna_sonu_mu(metin) {
         return None;
+    }
+    // systemd'nin çalıştırdığı bir `queue:work`
+    if let Some(kayit) = artisan::iki_uclu(metin) {
+        return Some(GenelKayit { zaman, ..kayit });
     }
     if let Some((seviye, mesaj, kalan)) = php_metni(metin) {
         // Kaydın kendi seviyesi syslog'un önceliğinden kesindir
