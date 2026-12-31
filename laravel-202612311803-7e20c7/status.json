@@ -1,8 +1,15 @@
 {
  "basladi": "2026-12-31T18:03:57Z",
  "betik_sha": "6511fe95e98b89de0298df203a6f48d2aa55b3c6",
+ "bitti": "2026-12-31T18:06:24Z",
  "depo": "Veysel440/veylog",
- "durum": "RUNNING",
+ "dosyalar": {
+  "environment.json": "c505d046be8084d296bb25235c8b2d876b6dd4d68021ca6cfc361bd8dadd12ea",
+  "results.json": "07dce04bdb9f47487f7905417baec163ae957f636bf4b0c76fbfab1dcdac6cbc",
+  "summary.md": "85b2655bb28b3f6cac988a21ba73cda2d464b91ad55092fd6851a9b3e59bcf0e"
+ },
+ "durum": "FAILED",
+ "hata": "RuntimeError: ayar sqlite: wn() #10 [internal function]: Illuminate\\Foundation\\Bootstrap\\HandleExceptions->Illuminate\\Foundation\\Bootstrap\\{closure}() #11 {main} thrown in /srv/magaza/releases/41/laboratuvar/Saat.php on line 18",
  "kosu": "53013519374",
  "profil": "laravel",
  "run_id": "laravel-202612311803-7e20c7",
