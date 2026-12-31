@@ -253,10 +253,20 @@ impl<'a> Kayit<'a> {
 
     /// Bağlamda (`userId`, `user_id`) ya da Monolog'un `extra`sında yazan kullanıcı numarasının
     /// özeti (`distinct::hash`). Kayıt Laravel'in değilse None.
+    #[inline]
     pub fn kullanici(&self) -> Option<u64> {
         if self.json {
-            return self.json_kullanici;
+            self.json_kullanici
+        } else if self.baglam.is_empty() {
+            // Kayıtların çoğu
+            None
+        } else {
+            self.metindeki_kullanici()
         }
+    }
+
+    #[inline(never)]
+    fn metindeki_kullanici(&self) -> Option<u64> {
         // Yığın izi alt satırlardaysa `extra` sonuncusunun sonundadır: `"} {"user_id":7}`
         let ek = || self.devam_satirlari.last()?.strip_prefix("\"} ");
         json_okuyucu::metindeki_kullanici(self.baglam)

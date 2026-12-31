@@ -139,7 +139,10 @@ pub fn kullanici<'a>(nesne: &Deger<'a>) -> Option<&'a str> {
 /// Metnin başındaki bir ya da iki nesnenin (bağlam ve `extra`) ilkinden kullanıcı numarası. Nesne
 /// metnin ötesinde sürebilir (istisnanın yığın izi alt satırlardadır): ondan önceki alanlara bakılır.
 pub fn metindeki_kullanici(metin: &str) -> Option<&str> {
-    if !metin.contains("\"user") {
+    // Çoğu bağlam yalnızca istisnadır ve satırın sonunda bitmez: metni içinde kullanıcı aranmaz
+    if metin.starts_with("{\"exception\":") && !metin.trim_ascii_end().ends_with(['}', ']'])
+        || !metin.contains("\"user")
+    {
         return None;
     }
     let mut okuyucu = Okuyucu {
@@ -887,6 +890,12 @@ mod testler {
             (r#"{"user_id":""}"#, None),
             (r#"{"user_id":[1]}"#, None),
             (r#"{"userId":22"#, None),
+            (
+                r#"{"exception":"[object] (A(code: 0): \"userId\":5 at /a.php:7)"#,
+                None,
+            ),
+            (r#"{"exception":"x","userId":5} "#, Some("5")),
+            (r#"{"exception":"x"} {"user_id":5}"#, Some("5")),
             ("userId", None),
             ("", None),
         ] {
