@@ -122,7 +122,8 @@ grows with the number of records.
 - Secrets of known shapes become `<SECRET>` in patterns, values and samples, in every format and
   without an option: passwords in URLs, values after names such as `password`, `token` or `api_key`,
   `Bearer` and `Basic`, keys with a known prefix (`sk_live_`, `ghp_`, `AKIA`...), long random texts, 32 and more
-  hexadecimal digits, also inside a longer key (`shpat_<SECRET>`), and the addresses of Slack webhooks; in
+  hexadecimal digits, also inside a longer key (`shpat_<SECRET>`), the addresses of Slack webhooks, the text of XML elements
+  such as `<wsse:Password>`, what `var_dump` writes, and the values of `otp`, `pin` and `card_number`; in
   samples also IBANs and card numbers. A list of shapes misses the secret that looks like nothing:
   for a report that leaves your company use `--safe`.
 - More of these shapes are found: `pass=` and `DB_PASS=`, `PHPSESSID=`, `_csrf=`, `password[]=`,

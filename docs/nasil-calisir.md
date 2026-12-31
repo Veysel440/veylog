@@ -509,7 +509,8 @@ okunur ve şunlar aranır:
 - URL'deki kullanıcı bilgisi: `mysql://app:parola@db/shop` (tamamı zaten `<URL>` değilse).
 - Gizli bir adın değeri: `password=`, `"api_key":"…"`, `'token' => '…'`, `DB_PASSWORD=`, `DB_PASS=`,
   `laravel_session=`, `PHPSESSID=`, `_csrf=`; adın sonuna bakılır. `password[]=`, URL'de kodlanmış
-  `password%3D` ve komut satırındaki `--password …` da bulunur. İki noktadan, `Bearer` ve `Basic`ten sonra tırnaksız
+  `password%3D` ve komut satırındaki `--password …` da bulunur; XML öğesinin metni
+  (`<wsse:Password>…</wsse:Password>`, CDATA ile de) ve `var_dump` çıktısı da. İki noktadan, `Bearer` ve `Basic`ten sonra tırnaksız
   bir metin ancak anahtara benziyorsa (rakam, karışık harf) gizlenir: `Invalid token: expected
   string` ve `Bearer token missing` birer cümledir. `şifre: kiraz` bu yüzden kalır.
   `--password`ten sonraki kelime de böyledir; tırnaktaysa ya da ardından başka bir seçenek geliyorsa her
@@ -517,6 +518,8 @@ okunur ve şunlar aranır:
 - `Authorization:` satırında şemadan (`Token`, `ApiKey`, `Bearer`…) sonraki anahtar.
 - `code=` değeri, yalnızca rastgele görünüyorsa (en az 16 karakter, harf ve rakam sık sık yer değiştirir):
   OAuth dönüşündeki kod gizlenir, `code=404`, `code=E_CONN` ve `code=Oauth2TokenExpiredException` kalır.
+- Tek kullanımlık kod, PIN ve kart bilgisi: `otp=`, `pin=`, `cvc=`, `card_number=`, `verification_code=`. Yalnızca
+  rakamsa kalıpta zaten `<SAYI>` olur, örnekte gizlenir.
 - Bilinen bir önekle başlayan anahtarlar (`sk_live_`, `ghp_`, `AKIA`…), harfi ve rakamı karışık uzun
   metinler, SendGrid'in anahtarı, Slack webhook adresinin yolu, Laravel'in `base64:` anahtarı.
 - En az 32 onaltılık rakam, daha uzun bir metnin içindeyse de. Yanındaki metin kalır, çünkü yalnızca anahtarın

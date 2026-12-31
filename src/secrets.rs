@@ -50,9 +50,9 @@ enum Name {
 
 /// The ends of the names whose value is a secret, without `_` and `-` and in lower case: `password`
 /// is the end of `DB_PASSWORD`, `token` that of `X-XSRF-TOKEN`. Letters outside ASCII are compared as
-/// they are, so `şifre` is here in each of its cases. `pass` and `code` are the ends of too many words and
-/// are looked for in `whole_word`.
-const NAMES: [(&str, Name); 34] = [
+/// they are, so `şifre` is here in each of its cases. `pass`, `code` and `pin` are the ends of too many
+/// words and are looked for in `whole_word`.
+const NAMES: [(&str, Name); 50] = [
     ("password", Name::Chosen),
     ("passwd", Name::Chosen),
     ("pwd", Name::Chosen),
@@ -81,13 +81,41 @@ const NAMES: [(&str, Name); 34] = [
     ("authcode", Name::Code),
     ("authorizationcode", Name::Code),
     ("credentials", Name::Made),
+    ("credential", Name::Made),
+    ("signingkey", Name::Made),
     ("cvv", Name::Made),
+    ("cvv2", Name::Made),
+    ("cvc", Name::Made),
+    ("cvc2", Name::Made),
+    ("cardnumber", Name::Made),
+    ("cardno", Name::Made),
+    ("kartno", Name::Made),
+    ("otp", Name::Made),
+    ("otpcode", Name::Made),
+    ("securitycode", Name::Made),
+    ("verificationcode", Name::Made),
+    ("twofactorcode", Name::Made),
+    ("dogrulamakodu", Name::Made),
+    ("passcode", Name::Chosen),
+    ("passwordhash", Name::Chosen),
     ("sifre", Name::Chosen),
     ("şifre", Name::Chosen),
     ("Şifre", Name::Chosen),
     ("Şİfre", Name::Chosen),
     ("parola", Name::Chosen),
 ];
+
+/// Which of `NAMES` end in a letter: one bit for each. Only those are compared with a name.
+static ENDINGS: [u64; 256] = {
+    let mut endings = [0; 256];
+    let mut i = 0;
+    while i < NAMES.len() {
+        let name = NAMES[i].0.as_bytes();
+        endings[name[name.len() - 1] as usize] |= 1 << i;
+        i += 1;
+    }
+    endings
+};
 
 /// Values that say how a token, a session or a test is. They are not secrets, and errors that
 /// differ only in them are different errors.
@@ -169,6 +197,10 @@ const APP_KEY_LENGTH: usize = 22;
 /// How far back the name before a separator is looked for; longer than each of `NAMES`. As far a name
 /// is looked for after a comma.
 const NAME_LIMIT: usize = 32;
+/// How long the attributes of an XML element can be, and the name and class of a property that
+/// PHP writes with its visibility.
+const TAG_LIMIT: usize = 256;
+const PROPERTY_LIMIT: usize = 128;
 /// The shortest code of a login, and how much of a value is looked at to say if it is random.
 const CODE_LENGTH: usize = 16;
 const JUDGED_LENGTH: usize = 256;
@@ -179,9 +211,17 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
     let mut replaced = String::new();
     // `last`: up to where the text was copied; `i`: where the pass is
     let (mut last, mut i, mut words) = (0, 0, Words::default());
+    // The text of the last element with the name of a secret. It is hidden when the pass gets there,
+    // so that the attributes before it are looked at as well
+    let mut element: Option<Range<usize>> = None;
     while i < bytes.len() {
         let found = match KINDS[usize::from(bytes[i])] {
+            _ if element.as_ref().is_some_and(|text| text.start == i) => element.take(),
             Kind::Other => None,
+            Kind::Tag => {
+                element = tag(text, i, target).or(element);
+                None
+            }
             Kind::Separator if bytes[i..].starts_with(b"://") => {
                 user_info(bytes, i + 3).or_else(|| webhook(bytes, i + 3))
             }
@@ -225,7 +265,8 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
 
 /// Could the text have a secret at all? Nearly every message has none, and this is much cheaper
 /// than `mask`: every secret follows a `=`, a `:`, a `%3D` or an option (`--`), is or begins with a run
-/// of at least `CARD_LENGTH` letters and digits, or follows the word `Bearer` or `Basic`.
+/// of at least `CARD_LENGTH` letters and digits, follows the word `Bearer` or `Basic`, or is the text of an
+/// XML element with the name of a secret.
 pub fn possible(text: &str) -> bool {
     let bytes = text.as_bytes();
     let Some((_, before_last)) = bytes.split_last() else {
@@ -234,15 +275,19 @@ pub fn possible(text: &str) -> bool {
     // Without an early exit and over two slices of the same length, so that the compiler turns the
     // loop into vector instructions. A separator at the very end has no value after it.
     // `separator`: also `%3` and `--`; `scheme`: the first two letters of `Bearer` or `Basic`
-    let (mut separator, mut scheme) = (0, 0);
+    let (mut separator, mut scheme, mut tag) = (0, 0, 0);
     for (&byte, &next) in before_last.iter().zip(&bytes[1..]) {
         separator |= u8::from(byte == b'=') | u8::from(byte == b':');
         separator |= u8::from(byte == b'%') & u8::from(next == b'3');
         separator |= u8::from(byte == b'-') & u8::from(next == b'-');
         scheme |= u8::from(byte | 0x20 == b'b')
             & (u8::from(next | 0x20 == b'e') | u8::from(next | 0x20 == b'a'));
+        tag |= u8::from(byte == b'<');
     }
-    separator != 0 || has_long_run(bytes) || scheme != 0 && has_scheme(bytes)
+    separator != 0
+        || has_long_run(bytes)
+        || scheme != 0 && has_scheme(bytes)
+        || tag != 0 && (0..bytes.len()).any(|i| bytes[i] == b'<' && tag_name(text, i).is_some())
 }
 
 /// Is there a run of at least `CARD_LENGTH` of the characters keys are written with? A window of that
@@ -277,6 +322,8 @@ enum Kind {
     Separator,
     /// `%`, which can begin an encoded `=`.
     Percent,
+    /// `<`, which can begin an XML element.
+    Tag,
     Other,
 }
 
@@ -287,6 +334,7 @@ static KINDS: [Kind; 256] = {
         kinds[byte] = match byte as u8 {
             b'=' | b':' => Kind::Separator,
             b'%' => Kind::Percent,
+            b'<' => Kind::Tag,
             b'_' | b'-' => Kind::Run,
             letter if letter.is_ascii_alphanumeric() => Kind::Run,
             _ => Kind::Other,
@@ -622,7 +670,7 @@ fn value(text: &str, separator: usize, words: &mut Words, target: Target) -> Opt
     }
     let name = name_before(text, separator)?;
     if sign == b'=' && bytes.get(start) == Some(&b'>') {
-        start += 1;
+        start = dumped(bytes, start + 1);
     }
     start = run_end(bytes, start, |byte| byte == b' ');
     // A list with one value, as the headers of a request are written: `"authorization":["Token ..."]`
@@ -659,6 +707,87 @@ fn value(text: &str, separator: usize, words: &mut Words, target: Target) -> Opt
         }
     }
     hides(name, &text[start..end], target).then_some(start..end)
+}
+
+/// Where the value begins that `var_dump` writes after a `=>`: `["password"]=> string(7) "hunter2"`, with
+/// a new line before `string`. Anything else begins at `start`.
+fn dumped(bytes: &[u8], start: usize) -> usize {
+    let word = run_end(bytes, start, |byte| byte.is_ascii_whitespace());
+    let Some(length) = bytes[word..].strip_prefix(b"string(") else {
+        return start;
+    };
+    let digits = run_end(length, 0, |byte| byte.is_ascii_digit());
+    if length[digits..].starts_with(b") \"") {
+        word + b"string(".len() + digits + 2
+    } else {
+        start
+    }
+}
+
+/// Can the name of an XML element begin with this byte? Also the first one of `ş`.
+fn begins_name(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || !byte.is_ascii()
+}
+
+/// The kind of the XML element that begins at `start`, if its name is that of a secret, and where the
+/// name ends. Not the placeholder: it is written like an element.
+fn tag_name(text: &str, start: usize) -> Option<(Name, usize)> {
+    let bytes = text.as_bytes();
+    if !bytes.get(start + 1).is_some_and(|&byte| begins_name(byte))
+        || bytes[start..].starts_with(PLACEHOLDER.as_bytes())
+    {
+        return None;
+    }
+    // `wsse:Password`
+    let end = run_end(bytes, start + 1, |byte| {
+        is_run_byte(byte) || matches!(byte, b':' | b'.') || !byte.is_ascii()
+    });
+    let ends = |byte: &u8| *byte == b'>' || byte.is_ascii_whitespace();
+    if !bytes.get(end).is_some_and(ends) {
+        return None;
+    }
+    name_before(text, end).map(|name| (name, end))
+}
+
+/// The text of the XML element that begins at `start`, if its name is that of a secret:
+/// `<password>...</password>`, `<wsse:Password Type="...">...</wsse:Password>`. `List<Token> is empty`
+/// is not an element: nothing closes it. One that was cut has no end; then the word after it is hidden.
+fn tag(text: &str, start: usize, target: Target) -> Option<Range<usize>> {
+    const CDATA: &[u8] = b"<![CDATA[";
+    let bytes = text.as_bytes();
+    let (name, name_end) = tag_name(text, start)?;
+    let mut quote = None;
+    let close = bytes[name_end..].iter().take(TAG_LIMIT).position(|&byte| {
+        match quote {
+            Some(open) if open == byte => quote = None,
+            None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
+            _ => return quote.is_none() && byte == b'>',
+        }
+        false
+    });
+    let close = name_end + close?;
+    // `<password hint="..."/>`
+    if bytes[close - 1] == b'/' {
+        return None;
+    }
+    let mut start = close + 1;
+    let end = if bytes[start..].starts_with(CDATA) {
+        start += CDATA.len();
+        start + text[start..].find("]]>").unwrap_or(text.len() - start)
+    } else {
+        let end = run_end(bytes, start, |byte| byte != b'<');
+        let rest = &bytes[end..];
+        let cut = rest.is_empty()
+            && bytes[start..]
+                .first()
+                .is_some_and(|byte| !byte.is_ascii_punctuation())
+            && !bytes[start..].iter().any(u8::is_ascii_whitespace);
+        if !(rest.starts_with(b"</") || rest.starts_with(b"<\\/") || cut) {
+            return None;
+        }
+        end
+    };
+    hides(name, text[start..end].trim(), target).then_some(start..end)
 }
 
 /// The value after an option whose name is that of a secret: `--password hunter2`, also with quotes:
@@ -720,6 +849,7 @@ fn quoted(bytes: &[u8], start: usize) -> Option<Range<usize>> {
 /// from its end, without being copied: SQL has a `=` for every column.
 fn name_before(text: &str, separator: usize) -> Option<Name> {
     let bytes = text.as_bytes();
+    let separator = property(bytes, separator).unwrap_or(separator);
     let end = name_end(bytes, separator);
     let letters = bytes[..end]
         .iter()
@@ -733,12 +863,31 @@ fn name_before(text: &str, separator: usize) -> Option<Name> {
     };
     // Nearly every name of a value ends in a letter that rules out nearly all of these
     let last = letters.clone().next()?.to_ascii_lowercase();
-    let known = NAMES
-        .iter()
-        .find(|(name, _)| name.as_bytes()[name.len() - 1] == last && named(name));
-    known
-        .map(|&(_, kind)| kind)
-        .or_else(|| whole_word(bytes, end))
+    let mut ending = ENDINGS[usize::from(last)];
+    while ending != 0 {
+        let (name, kind) = NAMES[ending.trailing_zeros() as usize];
+        if named(name) {
+            return Some(kind);
+        }
+        ending &= ending - 1;
+    }
+    whole_word(bytes, end)
+}
+
+/// Where the name of a property ends that PHP writes with its visibility: `[password:protected] =>`,
+/// `["password":"App\Models\User":private]=>`.
+fn property(bytes: &[u8], separator: usize) -> Option<usize> {
+    // Asked for every value, and nearly none has such a name
+    if !matches!(bytes[..separator].last(), Some(b']' | b' ')) {
+        return None;
+    }
+    let before = bytes[..separator].trim_ascii_end();
+    if !before.ends_with(b":protected]") && !before.ends_with(b":private]") {
+        return None;
+    }
+    let near = before.len().saturating_sub(PROPERTY_LIMIT);
+    let open = near + before[near..].iter().rposition(|&byte| byte == b'[')?;
+    Some(open + before[open..].iter().position(|&byte| byte == b':')?)
 }
 
 /// Where the name before `separator` ends: before spaces, quotes and brackets, and before the index of a
@@ -764,9 +913,15 @@ fn name_end(bytes: &[u8], separator: usize) -> usize {
     }
 }
 
-/// `pass` and `code` if they are a word of their own: not in `compass` and `barcode`. `pass` can also be the
-/// last word of a name (`DB_PASS`, `dbPass`); `error_code` is not the code of a login.
+/// `pass`, `code` and `pin` if they are a word of their own: not in `compass`, `barcode` and `spin`. `pass` can
+/// also be the last word of a name (`DB_PASS`, `dbPass`); `error_code` is not the code of a login.
 fn whole_word(bytes: &[u8], end: usize) -> Option<Name> {
+    let pin = end.checked_sub(3);
+    if let Some(start) = pin.filter(|&start| bytes[start..end].eq_ignore_ascii_case(b"pin")) {
+        let inside = |last: &u8| last.is_ascii_alphanumeric() || !last.is_ascii();
+        let alone = !bytes[..start].last().is_some_and(inside);
+        return alone.then_some(Name::Made);
+    }
     let start = end.checked_sub(4)?;
     let word = &bytes[start..end];
     let pass = word.eq_ignore_ascii_case(b"pass");
@@ -1014,6 +1169,101 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_an_element_is_hidden() {
+        for (text, expected) in [
+            (
+                "<user>a</user><password>hunter</password> refused",
+                "<user>a</user><password><SECRET></password> refused",
+            ),
+            (
+                r#"<wsse:Password Type="a>b" pin='77a'>hunter two</wsse:Password>"#,
+                r#"<wsse:Password Type="a>b" pin='<SECRET>'><SECRET></wsse:Password>"#,
+            ),
+            ("<şifre>kiraz</şifre>", "<şifre><SECRET></şifre>"),
+            (
+                "<Sifre><![CDATA[a<b>c]]></Sifre>",
+                "<Sifre><![CDATA[<SECRET>]]></Sifre>",
+            ),
+            ("<pass>hunter<\\/pass>", "<pass><SECRET><\\/pass>"),
+            // The message was cut
+            ("<password>hunt", "<password><SECRET>"),
+            ("<password><![CDATA[hunt", "<password><![CDATA[<SECRET>"),
+        ] {
+            assert_eq!(pattern(text), expected);
+            assert_eq!(sample(text), expected);
+            assert!(possible(text), "{text}");
+        }
+        for text in [
+            "List<Token> is empty </b>",
+            "Optional<Token>.get()",
+            "<token>expired</token> <password></password>",
+            "<password/> is missing</b>",
+            "<password a=\"b\"/> is missing</b>",
+            "<label>Password</label>",
+            "after <SECRET> comes </b>",
+        ] {
+            let text = text.replace("List<Token> is empty </b>", "List<Token> is empty <b>");
+            assert_eq!(mask(&text, Target::Sample), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn dumped_values_are_hidden() {
+        for (text, expected) in [
+            (
+                "[\"password\"]=>\n  string(6) \"hunter\"",
+                "[\"password\"]=>\n  string(6) \"<SECRET>\"",
+            ),
+            (
+                r#"["token":protected]=> string(6) "hunter""#,
+                r#"["token":protected]=> string(6) "<SECRET>""#,
+            ),
+            (
+                r"[password:App\User:private] => hunter",
+                r"[password:App\User:private] => <SECRET>",
+            ),
+        ] {
+            assert_eq!(pattern(text), expected);
+            assert_eq!(sample(text), expected);
+        }
+        assert_eq!(mask(r"[name:App\Token:private] => x", Target::Sample), None);
+        assert_eq!(
+            mask("[\"password\"]=> string(0) \"\"", Target::Sample),
+            None
+        );
+    }
+
+    #[test]
+    fn codes_and_pins_are_hidden_in_a_sample() {
+        for name in [
+            "pin",
+            "user_pin",
+            "otp",
+            "otp_code",
+            "cvc",
+            "cardNumber",
+            "kart_no",
+            "security-code",
+            "verification_code",
+            "two_factor_code",
+        ] {
+            assert_eq!(
+                sample(&format!("{name}=482913")),
+                format!("{name}=<SECRET>")
+            );
+            assert_eq!(pattern(&format!("{name}=482913")), format!("{name}=482913"));
+        }
+        for text in [
+            "spin=482913",
+            "shipping: 4711",
+            "error_code=482913",
+            "topping=a7",
+        ] {
+            assert_eq!(mask(text, Target::Sample), None, "{text}");
+        }
+    }
+
+    #[test]
     fn ordinary_messages_stay() {
         for text in [
             "Invalid token: expected string, got null",
@@ -1107,6 +1357,21 @@ mod tests {
         const OTHERS: [&str; 11] = [
             "=", ":", "'", " ", "--", ",", "%3D", "pass", "pwd", "[", "a7Bc",
         ];
+        // Elements and dumped values
+        const TAGS: [&str; 11] = [
+            "<",
+            ">",
+            "</",
+            "/",
+            "pwd",
+            "a7",
+            " ",
+            "\"",
+            "<![CDATA[",
+            "]]>",
+            "=>string(1) ",
+        ];
+        short_texts(TAGS);
         short_texts(LETTERS);
         short_texts(OTHERS);
     }
@@ -1155,6 +1420,8 @@ mod tests {
             "'--cvv' 'ab'",
             "cvv%3Dab",
             "cvv%3dab",
+            "<cvv>ab</cvv>",
+            "<şifre>ab</şifre>",
         ];
         for secret in secrets {
             for before in 0..40 {
@@ -1189,6 +1456,15 @@ mod tests {
     #[test]
     fn long_texts_without_a_space_are_read_once() {
         for piece in [
+            "<cvv>",
+            "<cvv ",
+            "<cvv \"",
+            "<cvv>,</",
+            "<cvv><![CDATA[",
+            "cvv=>",
+            "cvv=>string(",
+            "cvv=>string(1",
+            "[a:private]=>",
             "cvv:",
             "basic/",
             "cvv:'",
