@@ -30,6 +30,7 @@ mod json_okuyucu;
 mod karsilastirma;
 mod kayit;
 mod komut_satiri;
+mod kullanici;
 mod lang;
 #[cfg(test)]
 mod laravel_lab;

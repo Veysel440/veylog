@@ -96,7 +96,7 @@ pub fn oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
 }
 
 /// Monolog'un bir JSON satırını okur: yalnızca bir kaydın gerektirdiği alanlar (`message`,
-/// `level_name`, `datetime` ve `context` içindeki `exception`) kurulur. Ötekiler `oku`daki gibi
+/// `level_name`, `datetime`, `context` içindeki `exception` ve kullanıcı) kurulur. Ötekiler `oku`daki gibi
 /// denetlenir ama bellekte kurulmaz: bağlamında dev bir dizi taşıyan satır, ağacının
 /// kurulması için satırın kendisinin on katı bellek istemez. Satır `oku`nun okuyabildiği her
 /// satırı okur, okuyamadığını okumaz.
@@ -105,13 +105,61 @@ pub fn kayit_oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
     tamamini_oku(metin, Secim::Alanlar(KAYIT_ALANLARI)).map(|deger| deger.unwrap_or(Deger::Yok))
 }
 
-/// Bir Monolog kaydının okunan alanları ve bağlamın okunan alanı.
+/// Bir Monolog kaydının okunan alanları ve bağlamın okunan alanları.
 const KAYIT_ALANLARI: &[(&str, Secim)] = &[
     ("message", Secim::Hepsi),
     ("level_name", Secim::Hepsi),
     ("datetime", Secim::Hepsi),
-    ("context", Secim::Alanlar(&[("exception", Secim::Hepsi)])),
+    (
+        "context",
+        Secim::Alanlar(&[
+            ("exception", Secim::Hepsi),
+            ("userId", Secim::Hepsi),
+            ("user_id", Secim::Hepsi),
+        ]),
+    ),
+    ("extra", Secim::Alanlar(KULLANICI_ALANLARI)),
 ];
+
+/// Kullanıcının numarası: Laravel'in istisna kayıtlarına yazdığı ad ve uygulamaların yazdığı.
+const KULLANICI_ALANLARI: &[(&str, Secim)] = &[("userId", Secim::Hepsi), ("user_id", Secim::Hepsi)];
+
+/// Nesnedeki kullanıcı numarasının yazılışı, tırnaksız: `2210`. Sayı ya da metin değilse, boşsa
+/// None.
+pub fn kullanici<'a>(nesne: &Deger<'a>) -> Option<&'a str> {
+    let deger = nesne.alan("userId").or_else(|| nesne.alan("user_id"))?;
+    match deger {
+        Deger::Sayi(metin) | Deger::Metin(metin) => {
+            Some(*metin).filter(|metin| !matches!(*metin, "" | "0"))
+        }
+        _ => None,
+    }
+}
+
+/// Metnin başındaki bir ya da iki nesnenin (bağlam ve `extra`) ilkinden kullanıcı numarası. Nesne
+/// metnin ötesinde sürebilir (istisnanın yığın izi alt satırlardadır): ondan önceki alanlara bakılır.
+pub fn metindeki_kullanici(metin: &str) -> Option<&str> {
+    if !metin.contains("\"user") {
+        return None;
+    }
+    let mut okuyucu = Okuyucu {
+        kaynak: metin,
+        konum: 0,
+    };
+    for _ in 0..2 {
+        okuyucu.bosluk_atla();
+        if okuyucu.siradaki() != Some(b'{') {
+            return None;
+        }
+        let mut alanlar = Vec::new();
+        let sonuc = okuyucu.alanlari_oku(1, Secim::Alanlar(KULLANICI_ALANLARI), &mut alanlar);
+        let bulunan = kullanici(&Deger::Nesne(alanlar));
+        if bulunan.is_some() || sonuc.is_err() {
+            return bulunan;
+        }
+    }
+    None
+}
 
 /// `kayit_oku` gibi, başka kütüphanelerin yazdığı bir kayıt için (`genel_log`).
 pub fn genel_oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
@@ -803,12 +851,15 @@ mod testler {
         }
         assert_eq!(istisna(&secilen), istisna(&tam));
         assert!(istisna(&secilen).is_some());
-        for ad in ["level", "channel", "extra"] {
+        for ad in ["level", "channel"] {
             assert_eq!(secilen.alan(ad), None, "{ad}");
         }
         assert_eq!(
             secilen.alan("context"),
-            Some(&Deger::Nesne(vec![("exception", istisna(&tam).unwrap())]))
+            Some(&Deger::Nesne(vec![
+                ("userId", Deger::Sayi("2210")),
+                ("exception", istisna(&tam).unwrap())
+            ]))
         );
         // Nesne olmayan bir kayıt: seçilecek alan yok
         assert_eq!(kayit_oku("[1,2]"), Ok(Deger::Yok));
@@ -816,6 +867,31 @@ mod testler {
         // Bağlam nesne değilse içinden alan seçilmez
         let satir = r#"{"message":"m","context":[{"exception":1}]}"#;
         assert_eq!(kayit_oku(satir).unwrap().alan("context"), None);
+    }
+
+    #[test]
+    fn metindeki_kullanici_baglamdan_ya_da_ekten_okunur() {
+        for (metin, beklenen) in [
+            (
+                r#"{"userId":2210,"exception":"[object] (A(code: 0): x"#,
+                Some("2210"),
+            ),
+            (r#"{"sepet":{"user_id":9},"userId":"a-7"}"#, Some("a-7")),
+            (r#"{"user_id":5,"userId":6}"#, Some("6")),
+            (r#"{"ip":"x"} {"user_id":7}"#, Some("7")),
+            // İç içe bir nesnedeki numara başka birinin olabilir; mesajdaki metin kullanıcı değildir
+            (r#"{"sepet":{"user_id":9}}"#, None),
+            (r#"{"not":"\"userId\":5"}"#, None),
+            (r#"{"userId":null}"#, None),
+            (r#"{"userId":0}"#, None),
+            (r#"{"user_id":""}"#, None),
+            (r#"{"user_id":[1]}"#, None),
+            (r#"{"userId":22"#, None),
+            ("userId", None),
+            ("", None),
+        ] {
+            assert_eq!(metindeki_kullanici(metin), beklenen, "{metin}");
+        }
     }
 
     /// Dizinden aramak listeden aramakla aynı sonucu verir.

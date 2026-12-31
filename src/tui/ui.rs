@@ -23,7 +23,8 @@ use crate::izle::aralik_yaz;
 use crate::kayit::Seviye;
 use crate::lang;
 use crate::rapor::{
-    KalipSatiri, Siralama, degerler_metni, gorunur, karisik_notu, tanik_notu, zaman_goster,
+    KalipSatiri, Siralama, degerler_metni, gorunur, karisik_notu, kullanici_metni, tanik_notu,
+    zaman_goster,
 };
 
 /// From this width on the details are beside the list.
@@ -190,6 +191,7 @@ fn title(frame: &mut Frame, area: Rect, app: &App) {
         match app.sort {
             // The option's name has no Turkish letters; a word on the screen does
             Siralama::Onem => lang::pick("önem", "severity"),
+            Siralama::Kullanici => lang::pick("kullanıcı", "users"),
             other => other.gosterilen_ad(),
         }
     );
@@ -614,6 +616,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         lang::pick("Kalıp", "Pattern"),
         lang::pick("Örnek", "Sample"),
         lang::pick("Değerler", "Values"),
+        lang::pick("Kullanıcı", "Users"),
         lang::pick("İçinde", "Includes"),
     ];
     let [
@@ -628,6 +631,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         pattern,
         sample,
         values,
+        users,
         includes,
     ] = labels;
     let column = labels.iter().map(|label| cells(label)).max().unwrap_or(0) + 2;
@@ -707,6 +711,9 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
             ),
             Style::new(),
         ),
+    }
+    if let Some(text) = kullanici_metni(row) {
+        field(users, &text, Style::new());
     }
     let zone = app
         .summary
@@ -822,8 +829,8 @@ fn help(frame: &mut Frame, mut area: Rect, app: &mut App, from_detail: bool) {
             ),
             (
                 "s",
-                "Sırayı değiştir: önem, adet, yeni",
-                "Change the order: severity, count, newest",
+                "Sırayı değiştir: önem, adet, yeni, kullanıcı",
+                "Change the order: severity, count, newest, users",
             ),
             ("q, Ctrl+C", "Çık", "Quit"),
         ]

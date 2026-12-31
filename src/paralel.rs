@@ -119,6 +119,8 @@ pub struct Islenmis {
     /// Onların zaman sınırlarına uyup yalnızca seviyesiyle elenenlerinden en eskisi ve en yenisi,
     /// logdaki sırayla. Ötekiler raporun baktığı süreyi (`depo::Aralik`) değiştiremez.
     pub elenenler: Vec<Elenen>,
+    /// Kullanıcısı yazan kayıtlar: (`kayitlar`daki sırası, `Kayit::kullanici`).
+    pub kullanicilar: Vec<(u32, u64)>,
     /// Bozuk JSON kayıtlarının zamanları: (`kayitlar`daki sırası, zaman).
     bozuk_zamanlari: Vec<(u32, String)>,
     metin: Vec<u8>,
@@ -660,6 +662,7 @@ impl Isci {
             maskeliler: String::new(),
             elenen_en_yeni: None,
             elenen_uclar: None,
+            kullanicilar: Vec::new(),
             bozuk_zamanlari: Vec::new(),
             konum: is.konum,
             cevirici: is.cevirici,
@@ -677,6 +680,7 @@ impl Isci {
             maskeliler,
             elenen_en_yeni,
             elenen_uclar,
+            kullanicilar,
             bozuk_zamanlari,
             ..
         } = isleyen;
@@ -693,6 +697,7 @@ impl Isci {
                 maskeliler,
                 elenen_en_yeni,
                 elenenler,
+                kullanicilar,
                 bozuk_zamanlari,
                 metin: is.metin,
                 konum: is.konum,
@@ -721,6 +726,7 @@ struct Isleyen<'i> {
     elenen_en_yeni: Option<DateTime>,
     /// Yalnızca seviyesiyle elenenlerin en eskisi ve en yenisi: aynı andakilerin ilki ve sonuncusu.
     elenen_uclar: Option<(Elenen, Elenen)>,
+    kullanicilar: Vec<(u32, u64)>,
     bozuk_zamanlari: Vec<(u32, String)>,
     konum: u64,
     cevirici: ZoneConverter,
@@ -766,6 +772,12 @@ impl KayitAlici for Isleyen<'_> {
             matches!(maskeli, Cow::Owned(_)),
             istisna.as_ref(),
         );
+        if !self.isci.maskeleyici.safe
+            && let Some(kullanici) = kayit.kullanici()
+        {
+            let sira = kucuk(self.kayitlar.len());
+            self.kullanicilar.push((sira, kullanici));
+        }
         if kayit.bozuk() {
             let sira = kucuk(self.kayitlar.len());
             self.bozuk_zamanlari.push((sira, kayit.zaman().to_owned()));
@@ -940,7 +952,7 @@ mod testler {
             depo.seviye_sayilari(),
             (depo.zaman_araligi(), depo.okunan_en_yeni(), depo.aralik()),
             (depo.saat_dilimi(), depo.dilim_sayilari()),
-            (depo.eksikler(), depo.taniklar()),
+            (depo.eksikler(), depo.taniklar(), depo.kullanicilar()),
             (depo.alt_gruplar().iter())
                 .map(|alt| depo.istisna_metni(alt))
                 .collect::<Vec<_>>(),
@@ -1000,16 +1012,16 @@ mod testler {
         "[2026-10-24 10:$S] production.CRITICAL: Kuyruk durdu",
         "[2026-10-24T10:$S.123456+03:00] production.WARNING: Yavaş sorgu $N ms",
         "[2026-10-24T10:$S+00:00] production.DEBUG: Önbellek $K",
-        "[2026-10-24 10:$S] production.ERROR: Undefined index $N {\"exception\":\"[object] (ErrorException(code: 0): Undefined index at /var/www/magaza/app/Sepet.php:$N)\n[stacktrace]\n#0 /var/www/magaza/app/Http/Odeme.php($N): App\\\\Sepet->toplam()\n#1 /var/www/magaza/vendor/laravel/framework/src/Kernel.php(12): handle()\n#2 {main}\n\"} ",
+        "[2026-10-24 10:$S] production.ERROR: Undefined index $N {\"userId\":$N,\"exception\":\"[object] (ErrorException(code: 0): Undefined index at /var/www/magaza/app/Sepet.php:$N)\n[stacktrace]\n#0 /var/www/magaza/app/Http/Odeme.php($N): App\\\\Sepet->toplam()\n#1 /var/www/magaza/vendor/laravel/framework/src/Kernel.php(12): handle()\n#2 {main}\n\"} ",
         "[2026-10-24 10:$S] production.ERROR: RuntimeException: bitti $N in /srv/app/Is.php:$N\nStack trace:\n#0 {main}",
         "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $K reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} ",
-        "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $N reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} ",
+        "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $N reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} {\"user_id\":\"$K\"}",
         "devam satırı $K",
         "",
     ];
     const JSON: &[&str] = &[
-        r#"{"message":"Kullanıcı $N giriş yaptı","context":{},"level":200,"level_name":"INFO","channel":"local","datetime":"2026-10-24T10:$S.000000+03:00","extra":{}}"#,
-        r#"{"message":"Ödeme $K reddedildi","context":{"exception":{"class":"PDOException","message":"x","code":0,"file":"/var/www/app/Db.php:$N"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
+        r#"{"message":"Kullanıcı $N giriş yaptı","context":{},"level":200,"level_name":"INFO","channel":"local","datetime":"2026-10-24T10:$S.000000+03:00","extra":{"user_id":$N}}"#,
+        r#"{"message":"Ödeme $K reddedildi","context":{"userId":$N,"exception":{"class":"PDOException","message":"x","code":0,"file":"/var/www/app/Db.php:$N"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
         r#"{"message":"Ödeme alınamadı","context":{"exception":{"class":"PDOException","message":"bağlantı $K koptu","code":0,"file":"/var/www/app/Db.php:9"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
         r#"{"message":"yarım kalan $K","context":{},"level":400,"level_name":"ERR"#,
         r#"{"message":"bir{"message":"Yapışık $N","context":{},"level":300,"level_name":"WARNING","channel":"local","datetime":"2026-10-24T10:$S+03:00","extra":{}}"#,

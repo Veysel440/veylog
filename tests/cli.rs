@@ -1228,7 +1228,7 @@ fn json_satirlari_ve_windows_yollari() {
     // yığın izinde çağrılar yok; satırın fonksiyonu metin kaydının yığın izinden öğrenilir.
     assert!(
         stdout.contains(
-            "     2  ERROR      09:20:11  10:15:30  Undefined array key \"kargo_ucreti\"\n                                       konum: app/Services/SepetHesaplayici.php:10, kargoUcreti() (ErrorException)\n"
+            "     2  ERROR      09:20:11  10:15:30  Undefined array key \"kargo_ucreti\"\n                                       kullanıcı: 2\n                                       konum: app/Services/SepetHesaplayici.php:10, kargoUcreti() (ErrorException)\n"
         ),
         "{stdout}"
     );
@@ -3426,6 +3426,65 @@ fn paylari_cikar(deger: &mut serde_json::Value) {
         }
         _ => {}
     }
+}
+
+/// Aynı adette iki hatadan biri tek kullanıcınındır, öteki herkesin.
+#[test]
+fn etkilenen_kullanicilar_sayilir_ve_siralanir() {
+    let mut log = String::new();
+    let mut hata = |sn: u32, mesaj: &str, baglam: &str, ek: &str| {
+        log += &format!(
+            "[2026-12-29 10:{:02}:{:02}] production.ERROR: {mesaj} {{{baglam}\"exception\":\"[object] \
+             (App\\\\{mesaj}(code: 0): {mesaj} at /srv/app/{mesaj}.php:7)\n[stacktrace]\n#0 {{main}}\n\"}}{ek}\n",
+            sn / 60,
+            sn % 60
+        );
+    };
+    for sn in 0..60 {
+        hata(sn, "Dongu", "\"userId\":77,", " ");
+        // Son yirmisinde oturum yok
+        let kullanici = format!("\"userId\":{},", sn + 1);
+        hata(sn, "Kart", if sn < 40 { &kullanici } else { "" }, " ");
+    }
+    for sn in 0..3 {
+        // Laravel'in `Context`iyle yazılan kullanıcı
+        hata(sn, "Kargo", "", &format!(" {{\"user_id\":\"k-{sn}\"}}"));
+        hata(sn, "Kimsesiz", "", " ");
+    }
+    let yol = gecici_dosya("kullanicilar.log", log.as_bytes());
+    let rapor = |secenekler: &[&str]| {
+        let cikti = veylog(&[secenekler, &[yol.to_str().unwrap()]].concat());
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        metin(&cikti.stdout)
+    };
+    let duz = rapor(&[]);
+    for beklenen in [
+        "kullanıcı: 1\n",
+        "kullanıcı: 40 (yazan kayıt: 40/60)\n",
+        "kullanıcı: 3\n",
+    ] {
+        assert!(duz.contains(beklenen), "{duz}");
+    }
+    assert_eq!(duz.matches("kullanıcı:").count(), 3, "{duz}");
+
+    let json: serde_json::Value =
+        serde_json::from_str(&rapor(&["-b", "json", "--siralama", "kullanici"])).unwrap();
+    assert_eq!(json["patterns"]["sort"], "users");
+    let satirlar = json["patterns"]["rows"].as_array().unwrap();
+    let kalipler: Vec<_> = satirlar.iter().map(|satir| &satir["pattern"]).collect();
+    assert_eq!(kalipler, ["Kart", "Kargo", "Dongu", "Kimsesiz"]);
+    assert_eq!(
+        satirlar[0]["users"],
+        serde_json::json!({"count": 40, "estimated": false, "records": 40})
+    );
+    assert!(satirlar[3].get("users").is_none());
+
+    assert!(rapor(&["-b", "markdown"]).contains("*kullanıcı:* 40 (yazan kayıt: 40/60)"));
+    assert!(rapor(&["-b", "html"]).contains("<p class=\"inside\">kullanıcı: 1</p>"));
+    // Numaralar hiçbir biçimde yazılmaz; güvenli raporda sayıları da
+    assert!(!rapor(&["-b", "json"]).contains("k-0"));
+    assert!(!rapor(&["--guvenli"]).contains("kullanıcı:"));
+    fs::remove_file(yol).unwrap();
 }
 
 /// Bir hata sunucuların hangilerinde? Aynı adlı dosyalar klasörlerinden ayırt edilir; klasör

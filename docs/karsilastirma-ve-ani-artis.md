@@ -32,6 +32,7 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
      1      5  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
                                               artış: saatte 0,1 → 2,1 (15,4 kat)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
+                                              kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 ```
 

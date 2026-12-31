@@ -12,6 +12,10 @@ grows with the number of records.
 
 ### Added
 
+- Each row says how many different users it happened to: `users: 90 (in records: 100/120)`. 300 records can be
+  one user in a loop or 300 users. The number of the user is read from the context, where Laravel writes it with
+  every exception (`userId`), or from `user_id` there or in `extra`; only the count is shown. `--sort users`
+  puts the errors that reach the most users first, and in JSON the rows have a `users` object.
 - With several files, each row says which of them its records come from: `log: web2/laravel.log ×5,
   web1/laravel.log ×2`. An error on one server is told from an error on all of them. In JSON the rows have a
   `files` array; a report of one file does not change.

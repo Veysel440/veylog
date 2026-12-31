@@ -31,8 +31,9 @@ use crate::rapor::{
     DosyaAdlari, KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi,
     ani_artis_basligi, artis_yaz, bellek_aciklamasi, degerler_metni, dosya_adi,
     genel_artis_cumlesi, guven_metni, guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi,
-    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, ondalik,
-    ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
+    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri,
+    kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu,
+    zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -43,7 +44,7 @@ const SCRIPT: &str = include_str!("report.js");
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
 const STYLE_HASH: &str = "XBWEA0XoxYCx3RVe8mIIXIH8yxLUEawdV8G0Z2LSYOQ=";
-const SCRIPT_HASH: &str = "OkD4PInV4gRdU7XoI4mveKU4hlYUJl+UPm+IYl+umNg=";
+const SCRIPT_HASH: &str = "6tGPRVuZJr5bBS6gBfQBlYAiwPW6DNTP6JgT3XDe4HE=";
 
 /// Groups named at the top of the page.
 const FIRST: usize = 3;
@@ -339,6 +340,7 @@ fn write_first(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         Siralama::Onem => pick("Önce bunlara bakın", "Start here"),
         Siralama::Adet => pick("En sık görülenler", "Most frequent"),
         Siralama::Yeni => pick("En yeniler", "Newest"),
+        Siralama::Kullanici => pick("En çok kullanıcının gördükleri", "Seen by the most users"),
     };
     let severe = |level: &Seviye| *level >= Seviye::Error;
     let levels = ozet.seviyeler.iter().filter(|(level, _)| severe(level));
@@ -461,6 +463,8 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Resul
         Siralama::Onem => "level",
         Siralama::Adet => "count",
         Siralama::Yeni => "first",
+        // Not a column of the table
+        Siralama::Kullanici => "users",
     };
     for (key, class, name) in [
         ("count", " class=\"n\"", pick("Adet", "Count")),
@@ -966,6 +970,10 @@ fn write_cells(
     }
     // Of the whole row, so not where the cells are those of a spike
     if count == row.adet {
+        if let Some(users) = kullanici_metni(row) {
+            let label = kullanici_etiketi();
+            write!(cikti, "<p class=\"inside\">{label}: {}</p>", text(&users))?;
+        }
         let logs = row.dosyalar.yalin();
         if !logs.is_empty() {
             let names = degerler_metni(&logs, |name| {

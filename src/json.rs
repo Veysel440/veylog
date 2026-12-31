@@ -523,6 +523,15 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
     if satir.karisik {
         alanlar.push(("mixed", Json::Mantiksal(true)));
     }
+    // Yalnızca kayıtlarında kullanıcı yazıyorsa
+    if let Some(sayi) = satir.kullanicilar {
+        let sayi = vec![
+            ("count", Json::Sayi(sayi.adet)),
+            ("estimated", Json::Mantiksal(sayi.yaklasik)),
+            ("records", Json::Sayi(sayi.kayit)),
+        ];
+        alanlar.push(("users", Json::Nesne(sayi)));
+    }
     // Yalnızca birden çok dosya okunduysa; adlar raporun başındaki "files"dakilerdir
     let dosyalar = satir.dosyalar.tam();
     if dosyalar.len() > 0 {

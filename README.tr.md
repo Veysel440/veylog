@@ -46,8 +46,10 @@ Kalıplar: 45 farklı mesaj → maskeleyince 27 → Drain ile 23 kalıp (eşik 0
                                        konum: app/Http/Middleware/HizSiniri.php:22, handle() (RedisException)
      6  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
                                        örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
+                                       kullanıcı: 5
                                        konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
      4  ERROR      15:02:11  16:58:12  Undefined array key "kargo_ucreti"
+                                       kullanıcı: 4
                                        konum: app/Services/SepetHesaplayici.php:88, toplam() (ErrorException)
      3  ERROR      09:14:20  17:55:03  SQLSTATE[<SAYI>]: Integrity constraint violation: <SAYI> Duplicate entry '<EPOS…
                                        örnek: SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry 'a…
@@ -98,6 +100,10 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   olmadığını söyler. İstisnanın kendi metni satırın altında, mesajlar gibi maskelenmiş olarak
   yazılır; birden çoksa adetleriyle: `istisna: Kart limiti yetersiz ×3`. Mesajda zaten geçen bir
   metin yinelenmez.
+- **Kaç kişinin başına geldi.** Satırın altındaki `kullanıcı: 90`, kayıtlarındaki farklı kullanıcıların sayısıdır:
+  300 hata döngüye girmiş tek bir kullanıcı da olabilir 300 kullanıcı da. Laravel her istisnayla `userId` yazar,
+  ayar gerekmez; `--siralama kullanici` en çok kişinin karşılaştığı hataları başa alır. Kullanıcı numaraları
+  yazılmaz.
 - **Dağıtımlara dayanıklı.** Hata satırla değil fonksiyonla tanınır: bir dağıtım dosyanın
   üstüne satır eklese de aynı hata aynı kalır. Closure'lar tanımlandıkları fonksiyonla ayrılır
   (`{closure:olustur()}`). Proje kökü yollardan silinir: sıfır kesintili dağıtımlarda (Forge,
@@ -251,7 +257,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--konum <tür>` | Bir hatanın yeri neyle belirlensin: `metot` (dosya ve fonksiyon; satırlar kaysa da hata aynı kalır) ya da `satir` (dosya ve satır, 0.1'deki gibi). | `metot` |
 | `-n`, `--ilk <sayı>` | Tabloda gösterilecek satır sayısı. | 10 |
 | `--hepsi` | Tablonun tamamını göster. | |
-| `-s`, `--siralama <ölçüt>` | Tablonun sırası: `onem`, `adet` ya da `yeni`. | `onem` |
+| `-s`, `--siralama <ölçüt>` | Tablonun sırası: `onem`, `adet`, `yeni` ya da `kullanici`. | `onem` |
 | `-b`, `--bicim <ad>` | Çıktının biçimi: `metin`, `json`, `markdown` ya da `html`. | `metin` |
 | `-k`, `--karsilastir <zaman>` | Logu bu anda ikiye böl ve iki yarıyı karşılaştır. Zaman: `15:00`, `15:00:30`, `2026-10-24` ya da `"2026-10-24 15:00"`. | |
 | `-a`, `--ani-artis <dakika>` | Logu bu uzunlukta dilimlere böl; her kalıbın WARNING ve üstündeki kayıtlarının olağan seviyesinden sıçradığı anları bul (1–1440). | |
@@ -374,7 +380,7 @@ seçili dildeki adları gösterir:
 | `--konum metot`, `satir` | `--location method`, `line` | `--bitis` | `--until` |
 | `--ilk` | `--top` | `--son 2sa` | `--last 2h` |
 | `--hepsi` | `--all` | `--saat-dilimi` | `--timezone` |
-| `--siralama onem`, `adet`, `yeni` | `--sort severity`, `count`, `newest` | `--desen` | `--pattern` |
+| `--siralama onem`, `adet`, `yeni`, `kullanici` | `--sort severity`, `count`, `newest`, `users` | `--desen` | `--pattern` |
 | `--bicim metin` | `--format text` | `--zaman-bicimi` | `--time-format` |
 | `--karsilastir` | `--compare` | `--izle` | `--watch` |
 | `--ani-artis` | `--spikes` | `--aralik` | `--interval` |
@@ -512,7 +518,7 @@ ayırıyor:
 | `Enter` | Ayrıntıya geç: 110 sütundan başlayarak listenin yanında, 60×20'den başlayarak altında, değilse tam ekran |
 | `Tab` | İkisi de ekrandaysa liste ile ayrıntı arasında geç |
 | `o` | Ayrıntıda: maskelenmemiş örneği ve değişkenlerin değerlerini göster ya da gizle |
-| `s` | Sırayı değiştir: önem, adet, yeni |
+| `s` | Sırayı değiştir: önem, adet, yeni, kullanıcı |
 | `Esc` | Listeye dön ya da uygulanmış aramayı temizle |
 | `Boşluk` | `--izle` ile: ekranı duraklat ya da sürdür |
 | `?` | Klavye yardımı |
@@ -581,6 +587,7 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
      1      5  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
                                               artış: saatte 0,1 → 2,1 (15,4 kat)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
+                                              kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 ```
 
@@ -957,6 +964,7 @@ Türkçedir.
 src/
 ├── main.rs          girişi açar (dosya ya da standart girdi), özeti istenen biçimde yazar
 ├── komut_satiri.rs  seçenekler, yardım metni, hata mesajları, yazım hatasına öneri
+├── kullanici.rs     bir satır kaç farklı kullanıcının başına geldi: 1024'e kadar kesin, sonrası tahmin
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
 ├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
 ├── acici.rs         gzip ve zip dosyalarını okur: kütüphanesiz DEFLATE, CRC-32 ile denetlenir

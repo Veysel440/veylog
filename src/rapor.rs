@@ -34,6 +34,7 @@ use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, Karsilastirma, KarsilastirmaHatasi, Pencere,
 };
 use crate::kayit::{SatirSayilari, Seviye};
+use crate::kullanici::KullaniciSayisi;
 use crate::lang::{self, Lang};
 use crate::mask::CustomMask;
 use crate::okuyucu::OrnekKaynagi;
@@ -59,11 +60,18 @@ pub enum Siralama {
     Adet,
     /// İlk görülme zamanı en yeni olan en üstte: en son ortaya çıkan sorunlar.
     Yeni,
+    /// Önce farklı kullanıcı sayısı: en çok kişinin karşılaştığı en üstte.
+    Kullanici,
 }
 
 impl Siralama {
     /// Bütün sıralamalar. Yardım metni ve hata mesajları bu listeden üretilir.
-    pub const HEPSI: [Siralama; 3] = [Siralama::Onem, Siralama::Adet, Siralama::Yeni];
+    pub const HEPSI: [Siralama; 4] = [
+        Siralama::Onem,
+        Siralama::Adet,
+        Siralama::Yeni,
+        Siralama::Kullanici,
+    ];
 
     /// Komut satırındaki Türkçe adı.
     pub fn ad(self) -> &'static str {
@@ -71,6 +79,7 @@ impl Siralama {
             Siralama::Onem => "onem",
             Siralama::Adet => "adet",
             Siralama::Yeni => "yeni",
+            Siralama::Kullanici => "kullanici",
         }
     }
 
@@ -80,6 +89,7 @@ impl Siralama {
             Siralama::Onem => "severity",
             Siralama::Adet => "count",
             Siralama::Yeni => "newest",
+            Siralama::Kullanici => "users",
         }
     }
 
@@ -96,6 +106,10 @@ impl Siralama {
             Siralama::Yeni => lang::pick(
                 "ilk görülme zamanı en yeni olan önce",
                 "most recently first seen first",
+            ),
+            Siralama::Kullanici => lang::pick(
+                "en çok kullanıcının karşılaştığı önce",
+                "seen by the most users first",
             ),
         }
     }
@@ -115,7 +129,8 @@ impl Siralama {
         match self {
             Siralama::Onem => Siralama::Adet,
             Siralama::Adet => Siralama::Yeni,
-            Siralama::Yeni => Siralama::Onem,
+            Siralama::Yeni => Siralama::Kullanici,
+            Siralama::Kullanici => Siralama::Onem,
         }
     }
 
@@ -135,6 +150,11 @@ impl Siralama {
             Siralama::Yeni => sira.sort_by_key(|numara| {
                 let satir = satir(numara);
                 Reverse((satir.ilk, satir.seviye))
+            }),
+            Siralama::Kullanici => sira.sort_by_key(|numara| {
+                let satir = satir(numara);
+                let kullanici = satir.kullanicilar.map_or(0, |sayi| sayi.adet);
+                Reverse((kullanici, satir.seviye, satir.adet))
             }),
         }
     }
@@ -216,6 +236,9 @@ pub struct KalipSatiri {
     /// Bellek sınırından sonra hiçbir yere sığmayan kayıtların satırıysa (`depo::DIGER`) içindeki
     /// mesaj türlerinden birkaçı, çok görülenden aza. Öteki satırlarda boş.
     pub taniklar: Vec<Tanik>,
+    /// Kayıtlarında yazan farklı kullanıcılar; hiçbirinde yazmıyorsa, bilinmiyorsa ya da rapor
+    /// güvenliyse None.
+    pub kullanicilar: Option<KullaniciSayisi>,
     /// Birden çok dosya okunduysa kayıtların hangilerinden geldiği.
     pub dosyalar: SatirDosyalari,
 }
@@ -653,6 +676,10 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
         alt_grup_grubu.push(sira);
     }
 
+    let kullanicilar = depo
+        .kullanicilar()
+        .satirlara(&alt_grup_grubu, gruplar.len());
+
     // Kalıp metni yeni mesajlar geldikçe değiştiği için bütün mesajlar kümelendikten sonra alınır
     let satirlar: Vec<KalipSatiri> = gruplar
         .iter()
@@ -687,6 +714,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                     true => depo.taniklar().sec(),
                     false => Vec::new(),
                 },
+                kullanicilar: kullanicilar[no],
                 dosyalar: SatirDosyalari::default(),
             }
         })
@@ -1749,6 +1777,8 @@ pub struct Hucreler<'s> {
     /// Kayıtların geldiği dosyalar, `SatirDosyalari::kisa` gibi. Ani artışta boş: satırın payları
     /// artışınkiler değildir.
     pub dosyalar: Vec<DegiskenKonum>,
+    /// `kullanici_metni`; ani artışta aynı nedenle None.
+    pub kullanicilar: Option<String>,
 }
 
 impl<'s> Hucreler<'s> {
@@ -1760,6 +1790,7 @@ impl<'s> Hucreler<'s> {
             son: satir.son,
             ornek: &satir.ornek,
             dosyalar: satir.dosyalar.kisa(),
+            kullanicilar: kullanici_metni(satir),
         }
     }
 
@@ -1771,6 +1802,7 @@ impl<'s> Hucreler<'s> {
             son: artis.son,
             ornek: &artis.ornek,
             dosyalar: Vec::new(),
+            kullanicilar: None,
         }
     }
 }
@@ -1838,6 +1870,9 @@ fn satir_yaz(
     // genişliğine sığmıyorsa değerler bölünmeden alt satırlara taşar; taşan satırlar etiketin
     // genişliği kadar içeriden başlar.
     let degerler = (lang::pick("değerler: ", "values: "), &satir.degiskenler);
+    if let Some(metin) = &hucreler.kullanicilar {
+        writeln!(cikti, "{girinti}{}: {metin}", kullanici_etiketi())?;
+    }
     // Hangi sunucunun, hangi günün logunda
     for (etiket, liste) in [degerler, ("log: ", &hucreler.dosyalar)] {
         let etiket_genisligi = etiket.chars().count();
@@ -1874,6 +1909,28 @@ fn satir_yaz(
         writeln!(cikti, "{girinti}{bas:etiket_genisligi$}{parca}")?;
     }
     Ok(())
+}
+
+/// Satırın farklı kullanıcıları: `37`, tahminse `≈4212`. Kayıtların hepsinde kullanıcı yazmıyorsa kaçında
+/// yazdığı da: `37 (yazan kayıt: 120/500)`. Tek kayıtlık satırda None: sayı bir şey söylemez.
+pub fn kullanici_metni(satir: &KalipSatiri) -> Option<String> {
+    let sayi = satir.kullanicilar.filter(|_| satir.adet > 1)?;
+    let isaret = if sayi.yaklasik { "≈" } else { "" };
+    let mut metin = format!("{isaret}{}", sayi.adet);
+    if sayi.kayit < satir.adet {
+        metin += &format!(
+            " ({} {}/{})",
+            lang::pick("yazan kayıt:", "in records:"),
+            sayi.kayit,
+            satir.adet
+        );
+    }
+    Some(metin)
+}
+
+/// `kullanici_metni`nin etiketi.
+pub fn kullanici_etiketi() -> &'static str {
+    lang::pick("kullanıcı", "users")
 }
 
 /// `<*>` konumlarının değerleri tek satırda: `giriş ×6, çıkış ×3, +2 başka`. Kalıpta birden
@@ -2529,6 +2586,7 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
      1      5  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
                                               artış: saatte 0,1 → 2,1 (15,4 kat)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
+                                              kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 "#;
         assert!(metin.ends_with(beklenen), "{metin}");
@@ -2850,6 +2908,7 @@ Increased (after ≥ 2× as frequent, chance < 1%): 1
        1      5  ERROR      16:10:02  16:16:02  cURL error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes…
                                                 increase: 0.1 → 2.1 per hour (15.4×)
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
+                                                users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 "#;
         assert!(metin.ends_with(beklenen), "{metin}");
