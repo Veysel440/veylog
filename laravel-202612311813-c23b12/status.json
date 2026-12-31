@@ -1,8 +1,15 @@
 {
  "basladi": "2026-12-31T18:13:40Z",
  "betik_sha": "5e351efd7c51b6731fd6c43582856f3462d6fea1",
+ "bitti": "2026-12-31T18:18:22Z",
  "depo": "Veysel440/veylog",
- "durum": "RUNNING",
+ "dosyalar": {
+  "environment.json": "4dd03bc24aa0089f49bda6f27d7716084c2ea346d5971a5118d34da9db4959c4",
+  "results.json": "c6ba351b11dd0c4360b93f7f8cf03e1907d7c9f45273a60da391c6b00b477f59",
+  "summary.md": "c015253c9c1181d65fee5ba5e6891bac42cf00abbbe00370ae6d756d18a03eac"
+ },
+ "durum": "FAILED",
+ "hata": "RuntimeError: ayar sqlite: zaman-stok-sorgu: 0 kayıt, 1 bekleniyordu",
  "kosu": "53014926232",
  "profil": "laravel",
  "run_id": "laravel-202612311813-c23b12",
