@@ -1,0 +1,12 @@
+{
+ "basladi": "2026-12-31T18:13:40Z",
+ "betik_sha": "5e351efd7c51b6731fd6c43582856f3462d6fea1",
+ "depo": "Veysel440/veylog",
+ "durum": "RUNNING",
+ "kosu": "53014926232",
+ "profil": "laravel",
+ "run_id": "laravel-202612311813-c23b12",
+ "sema": 1,
+ "taban_sha": "ae6f6454a3335bb6dbc5e6c8f120dd4bd98c8c16",
+ "test_sha": "5e351efd7c51b6731fd6c43582856f3462d6fea1"
+}
