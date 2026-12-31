@@ -130,7 +130,7 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     for (const d of plan.dogruluk) for (const s of d.senaryo) for (const n of d.nadir) for (const b of d.bicim) beklenen.add(["d", surum, s, n, b].join("|"));
   }
   for (const b of plan.benzer ?? []) for (const a of b.araclar) for (let t = 1; t <= b.tekrar; t++) beklenen.add(["b", a, b.tur, b.mb, t].join("|"));
-  for (const v of plan.laravel ?? []) for (const s of ["ayar", "son"]) for (const b of ["satir", "json"]) beklenen.add(["l", `${s}-${v}`, b].join("|"));
+  for (const v of plan.laravel ?? []) for (const s of plan.laravel_setleri ?? ["ayar", "son"]) for (const b of ["satir", "json"]) beklenen.add(["l", `${s}-${v}`, b].join("|"));
   for (const t of plan.testler) beklenen.add(`t|${t}`);
   const gelen = [
     ...sonuc.hacim.map((h) => ["h", h?.surum, h?.tur, h?.mb, h?.kaynak, h?.tekrar].join("|")),
