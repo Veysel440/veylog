@@ -59,7 +59,7 @@ bir iştir.
   en az altı rakamsa maskelenir (`is_1537864556`), kısaysa kalır (`siparis_42`).
 - Bir listedeki IP adresleri tek bir `<IP>` olur; kalıptan kaç adres olduğu görülmez, örnek
   mesajda görülür. Bir sorgunun `in (...)` listesi de böyledir. Değerleri metin olan ve sorguya
-  yazılmış liste (`in ('RAF-A', 'RAF-B')`) kısalmaz: her uzunluğu ayrı kalıptır.
+  yazılmış liste (`in ('RAF-A', 'RAF-B')`, `in (RAF-17, RAF-4)`) kısalmaz: her uzunluğu ayrı kalıptır.
 - Mesajın kendisi ` {"` ile başlayan ve ardından kelime gelmeyen bir JSON içeriyorsa
   (`Yanıt: {"durum":"ok"}`) o JSON bağlam sayılır ve kalıba girmez.
 - Liste biçimindeki bağlam (`Log::info('Giriş', ['ali'])`) yalnızca ardından bir ek
