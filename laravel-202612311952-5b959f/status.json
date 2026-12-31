@@ -1,8 +1,15 @@
 {
  "basladi": "2026-12-31T19:52:27Z",
  "betik_sha": "b5d88e7fc61147294ced6073d94e14ee7c927712",
+ "bitti": "2026-12-31T19:56:44Z",
  "depo": "Veysel440/veylog",
- "durum": "RUNNING",
+ "dosyalar": {
+  "environment.json": "db071c93ff7378bcf3a62ce8c2da5e4067a27aae0e78174498d28cfbc14d34d6",
+  "results.json": "93ebfc580b2775a01d427b462acf132de12d5bb0513e77bc3a7bfb83fbdc7e18",
+  "summary.md": "f8590c5f3ac18e315ab0a194c3f9e3d9d5eefb1683e12ebfaefc184b7204d97a"
+ },
+ "durum": "FAILED",
+ "hata": "FileNotFoundError: [Errno 2] No such file or directory: '/srv/magaza/gunluk/kapali-mysql/gizli.txt'",
  "kosu": "53028612443",
  "profil": "laravel",
  "run_id": "laravel-202612311952-5b959f",
