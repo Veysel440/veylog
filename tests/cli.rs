@@ -4148,6 +4148,40 @@ fn nginx_ve_fpm_logundaki_php_kayitlari_kendi_loglarindaki_gibi_okunur() {
     );
 }
 
+/// `Log::error($yanit->body())`: mesajın kendisi JSON'dur, bağlam sanılıp atılmaz. İçindeki gizli
+/// değerler başka mesajlardaki gibi maskelenir. syslog'da da öyledir.
+#[test]
+fn mesajin_kendisi_json_olabilir() {
+    for onek in ["", "2026-12-29T10:00:01+03:00 web1 laravel[812]: "] {
+        let zaman = if onek.is_empty() {
+            "[2026-12-29 10:00:01] "
+        } else {
+            ""
+        };
+        let log: String = (0..4)
+            .map(|i| {
+                format!(
+                    "{onek}{zaman}production.ERROR: {{\"error\":\"card declined\",\"code\":{i},\"password\":\"gizli-{i}\"}}  \n"
+                )
+            })
+            .collect();
+        let yol = gecici_dosya("json-mesaj", log.as_bytes());
+        let sonuc = veylog(&["--bicim", "json", yol.to_str().unwrap()]);
+        fs::remove_file(&yol).ok();
+        assert!(sonuc.status.success(), "{}", metin(&sonuc.stderr));
+        let cikti = metin(&sonuc.stdout);
+        assert!(!cikti.contains("gizli-"), "{cikti}");
+        let json: serde_json::Value = serde_json::from_str(&cikti).unwrap();
+        let satirlar = json["patterns"]["rows"].as_array().unwrap();
+        assert_eq!(satirlar.len(), 1, "{cikti}");
+        let kalip = satirlar[0]["pattern"].as_str().unwrap();
+        assert!(
+            kalip.ends_with(r#"{"error":"card declined","code":<NUM>,"password":"<SECRET>"}"#),
+            "{kalip}"
+        );
+    }
+}
+
 /// supervisor'ın, systemd'nin ya da Docker'ın topladığı `queue:work` çıktısı: başarısız her iş kendi
 /// satırındadır.
 #[test]
