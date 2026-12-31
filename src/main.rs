@@ -12,6 +12,7 @@ mod columns;
 mod datetime;
 mod depo;
 mod distinct;
+mod dosya_payi;
 mod drain;
 mod filtre;
 mod gate;
@@ -185,9 +186,14 @@ fn main() {
     };
     // Paylaşılacak raporda dosyanın klasörleri (kullanıcı adı, müşteri) yazılmaz
     let adlar = if secenekler.rapor.guvenli {
-        for dosya in &mut ozet.dosyalar {
-            dosya.ad = yalin_ad(Path::new(&dosya.ad));
+        let mut yalinlar: Vec<String> = (ozet.dosyalar.iter())
+            .map(|dosya| yalin_ad(Path::new(&dosya.ad)))
+            .collect();
+        rapor::numarala(&mut yalinlar);
+        for (dosya, ad) in ozet.dosyalar.iter_mut().zip(yalinlar) {
+            dosya.ad = ad;
         }
+        ozet.dosya_adlari_degisti();
         let adlar: Vec<PathBuf> = adlar.iter().map(|ad| yalin_ad(ad).into()).collect();
         ozet.dosya = if cok_dosya {
             girdiler::basligi(&adlar, dosyalar.len(), lang::current())
@@ -219,6 +225,7 @@ fn main() {
                 dosya.ad = STANDART_GIRDI_JSON.to_owned();
             }
         }
+        ozet.dosya_adlari_degisti();
     }
 
     let mut cikti = BufWriter::new(io::stdout().lock());
@@ -654,7 +661,7 @@ fn coklu_ozet_cikar(
     if kaynak.degisti() {
         degisti_uyarisi(gosterilen_yol);
     }
-    ozet.dosyalar = paylar;
+    ozet.dosyalari_koy(paylar, depo.dosya_paylari());
     Ok(ozet)
 }
 

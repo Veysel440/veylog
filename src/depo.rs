@@ -62,6 +62,7 @@ use crate::butce::{self, BELLEK_SINIRI, Butce};
 use crate::columns::{Detail, RecordColumns, Summary};
 use crate::datetime::{self, DateTime, RecordZone, TimeZone, ZoneConverter};
 use crate::distinct::DistinctCounter;
+use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{self, Cluster, Clusterer, Share};
 use crate::filtre::{CozulmusFiltre, LogunSonu};
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
@@ -317,6 +318,7 @@ pub struct Depo {
     yeni_girdi: bool,
     /// Okunmakta olan dosya, okunma sırasıyla kaçıncı.
     dosya: usize,
+    dosya_paylari: DosyaPaylari,
     /// `Seviye`nin sırasıyla her seviyenin kayıt sayısı.
     seviye_sayilari: [usize; 8],
     /// Logun en eski ve en yeni kaydının zamanı.
@@ -903,6 +905,7 @@ impl Depo {
             dizin: SeyrekDizin::default(),
             yeni_girdi: false,
             dosya: 0,
+            dosya_paylari: DosyaPaylari::default(),
             seviye_sayilari: [0; 8],
             en_eski: None,
             en_yeni: None,
@@ -964,6 +967,10 @@ impl Depo {
     /// Okuma bitince satır sayılarını ve geçersiz UTF-8 bilgisini kaydeder. Drain ilk turda
     /// değişken bir konum bulduysa kayıtları ikinci kez kümeler.
     pub fn okuma_bitti(&mut self, sonuc: OkumaSonucu) {
+        // Tek dosyada paylar gerekmez
+        if self.dosya > 0 {
+            self.dosyayi_say();
+        }
         self.ara_durum(sonuc);
         // Yalnızca okunurken gerekir
         self.alt_grup_sirasi = HashMap::new();
@@ -1073,6 +1080,8 @@ impl Depo {
             dizin: SeyrekDizin::default(),
             yeni_girdi: false,
             dosya: 0,
+            // Canlı izlemede tek dosya okunur
+            dosya_paylari: DosyaPaylari::default(),
             seviye_sayilari,
             en_eski,
             en_yeni,
@@ -1190,6 +1199,7 @@ impl Depo {
         let mut kumeleyici = kaldigi.kumeleyici;
         let mut alt_gruplar: Vec<AltGrup> = Vec::new();
         let mut sirasi: HashMap<AltGrupAnahtari, u32> = HashMap::new();
+        let mut bolme = self.dosya_paylari.bol();
         let columns = mem::take(&mut self.columns).renumber(|kayitlar| {
             let eski_no = kayitlar.subgroup;
             let eski = &self.alt_gruplar[eski_no as usize];
@@ -1213,7 +1223,7 @@ impl Depo {
                 kume,
                 ..eski.anahtar
             };
-            match sirasi.get(&anahtar) {
+            let no = match sirasi.get(&anahtar) {
                 Some(&no) => {
                     alt_gruplar[no as usize].kat(kayitlar);
                     no
@@ -1233,8 +1243,15 @@ impl Depo {
                     sirasi.insert(anahtar, no);
                     no
                 }
+            };
+            if let Some(bolme) = &mut bolme {
+                bolme.kayit(eski_no, no, kayitlar.first, kayitlar.count);
             }
+            no
         });
+        if let Some(bolme) = bolme {
+            self.dosya_paylari = bolme.bitir();
+        }
         self.kumeleyici = kumeleyici;
         self.alt_gruplar = alt_gruplar;
         self.columns = columns;
@@ -1650,8 +1667,21 @@ impl Depo {
     /// Birden çok dosya okunurken sıradaki dosya başlıyor. `yeni_girdi`den farkı: önceki
     /// dosyalar da yeniden okunabilir, dizin hangi kaydın hangi dosyada olduğunu saklar.
     pub fn yeni_dosya(&mut self) {
+        self.dosyayi_say();
         self.yeni_girdi();
         self.dosya += 1;
+    }
+
+    /// Biten dosyanın alt gruplardaki payları.
+    fn dosyayi_say(&mut self) {
+        let adetler = self.alt_gruplar.iter().map(AltGrup::adet);
+        self.dosya_paylari
+            .dosya_bitti(self.dosya, adetler, self.columns.len());
+    }
+
+    /// Birden çok dosya okunduysa alt grupların dosyalardaki payları.
+    pub fn dosya_paylari(&self) -> &DosyaPaylari {
+        &self.dosya_paylari
     }
 
     /// Kaydı alt grubunda sayar. Alt grup yoksa açılır. Kaydın saklanması gereken bir parçası

@@ -2084,6 +2084,7 @@ fn arsivin_icindeki_dosyalar_tek_tek_okunur() {
             for dosya in json["files"].as_array_mut().unwrap() {
                 dosya.as_object_mut().unwrap().remove("file");
             }
+            paylari_cikar(json);
         }
         assert_eq!(zipten, tek_tek, "{arsiv} {argumanlar:?}");
     }
@@ -3408,6 +3409,92 @@ fn hafiza_mesajda_yazili_jokere_kanmaz() {
     }
 }
 
+/// Kalıp satırlarından "files" alanını çıkarır; payların toplamı satırın kayıt sayısıdır.
+fn paylari_cikar(deger: &mut serde_json::Value) {
+    match deger {
+        serde_json::Value::Array(ogeler) => ogeler.iter_mut().for_each(paylari_cikar),
+        serde_json::Value::Object(alanlar) => {
+            if alanlar.contains_key("pattern")
+                && let Some(dosyalar) = alanlar.remove("files")
+            {
+                let paylar = dosyalar.as_array().unwrap().iter();
+                let toplam: u64 = paylar.map(|pay| pay["count"].as_u64().unwrap()).sum();
+                // Ani artışta "count" yalnızca artışınkidir
+                assert!(toplam >= alanlar["count"].as_u64().unwrap_or(0));
+            }
+            alanlar.values_mut().for_each(paylari_cikar);
+        }
+        _ => {}
+    }
+}
+
+/// Bir hata sunucuların hangilerinde? Aynı adlı dosyalar klasörlerinden ayırt edilir; klasör
+/// yazmayan çıktılarda numaralanır.
+#[test]
+fn hatanin_geldigi_dosyalar_gosterilir() {
+    let klasor = std::env::temp_dir().join(format!("veylog-{}-sunucular", process::id()));
+    let _ = fs::remove_dir_all(&klasor);
+    let mut yollar = Vec::new();
+    for (sunucu, redis) in [("web1", 2), ("web2", 5), ("web3", 0)] {
+        fs::create_dir_all(klasor.join(sunucu)).unwrap();
+        let bas = "production.ERROR: Redis koptu";
+        let mut log = format!("[2026-12-29 10:0{redis}:00] production.INFO: Hazır\n");
+        log.extend((0..redis).map(|sn| format!("[2026-12-29 10:10:0{sn}] {bas}\n")));
+        if sunucu == "web2" {
+            log += "[2026-12-29 10:11:00] production.CRITICAL: Disk dolu\n";
+        }
+        let yol = klasor.join(sunucu).join("laravel.log");
+        fs::write(&yol, log).unwrap();
+        yollar.push(yol.to_str().unwrap().to_owned());
+    }
+    let rapor = |secenekler: &[&str], dosya_sayisi: usize| {
+        let mut argumanlar = secenekler.to_vec();
+        argumanlar.extend(yollar[..dosya_sayisi].iter().map(String::as_str));
+        let cikti = veylog(&argumanlar);
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        metin(&cikti.stdout)
+    };
+    let ayrac = std::path::MAIN_SEPARATOR;
+    let duz = rapor(&[], 3);
+    for beklenen in [
+        format!("Disk dolu\n{:39}log: web2{ayrac}laravel.log ×1\n", ""),
+        format!(
+            "Redis koptu\n{:39}log: web2{ayrac}laravel.log ×5, web1{ayrac}laravel.log ×2\n",
+            ""
+        ),
+    ] {
+        assert!(duz.contains(&beklenen), "{duz}");
+    }
+    assert!(!rapor(&[], 1).contains("  log: "));
+
+    let json: serde_json::Value = serde_json::from_str(&rapor(&["-b", "json"], 3)).unwrap();
+    let disk = &json["patterns"]["rows"][0];
+    assert_eq!(
+        disk["files"],
+        serde_json::json!([{"file": yollar[1], "count": 1}])
+    );
+    let tek: serde_json::Value = serde_json::from_str(&rapor(&["-b", "json"], 1)).unwrap();
+    assert!(tek["patterns"]["rows"][0].get("files").is_none());
+
+    let markdown = rapor(&["-b", "markdown"], 3);
+    let hucre = format!("*log:* `web2{ayrac}laravel.log` ×1");
+    assert!(markdown.contains(&hucre), "{markdown}");
+    // Klasörler sunucunun ya da kullanıcının adını taşıyabilir
+    for secenekler in [
+        &["-b", "html"][..],
+        &["--guvenli"],
+        &["--guvenli", "-b", "json"],
+    ] {
+        let cikti = rapor(secenekler, 3);
+        assert!(!cikti.contains("web2"), "{cikti}");
+        assert!(
+            cikti.contains("laravel.log (2)") || cikti.contains("laravel.log (3)"),
+            "{cikti}"
+        );
+    }
+    fs::remove_dir_all(&klasor).unwrap();
+}
+
 /// Günlük loglar: birkaç dosya tek bir log gibi özetlenir. Sonuç, kayıtların hepsi tek dosyada
 /// olduğunda çıkanla aynıdır.
 #[test]
@@ -3468,6 +3555,9 @@ fn birden_cok_dosya_tek_log_gibi_ozetlenir() {
             let rapor = rapor.as_object_mut().unwrap();
             rapor.remove("file");
             rapor.remove("files");
+        }
+        for rapor in [&mut tek, &mut desenle, &mut adlarla] {
+            paylari_cikar(rapor);
         }
         assert_eq!(desenle, tek, "{secenekler:?}");
         assert_eq!(adlarla, tek, "{secenekler:?}");

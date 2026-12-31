@@ -28,10 +28,11 @@ use crate::kayit::Seviye;
 use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
-    KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi, ani_artis_basligi,
-    artis_yaz, bellek_aciklamasi, genel_artis_cumlesi, guven_metni, guvenli_aciklamasi,
-    istisna_etiketi, karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
-    karsilastirma_bolumleri, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
+    DosyaAdlari, KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi,
+    ani_artis_basligi, artis_yaz, bellek_aciklamasi, degerler_metni, dosya_adi,
+    genel_artis_cumlesi, guven_metni, guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi,
+    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, ondalik,
+    ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -49,7 +50,7 @@ const FIRST: usize = 3;
 
 /// Writes the report as an HTML document. `--top` and `--sort` apply here too.
 pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
-    let source = source_name(&ozet.dosya);
+    let source = dosya_adi(&ozet.dosya);
     write!(
         cikti,
         r#"<!DOCTYPE html>
@@ -86,13 +87,6 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     writeln!(cikti, "</main>")?;
     write_footer(cikti, ozet)?;
     writeln!(cikti, "<script>{SCRIPT}</script>\n</body>\n</html>")
-}
-
-/// The name of a file without its directories: they can name the user or the server.
-fn source_name(path: &str) -> &str {
-    path.rsplit(['/', '\\'])
-        .find(|part| !part.is_empty())
-        .unwrap_or(path)
 }
 
 fn write_header(
@@ -778,7 +772,7 @@ fn write_memory(
     scale: &Scale,
 ) -> io::Result<()> {
     let groups = &ozet.analiz.satirlar;
-    let title = memory.basligi(source_name(&memory.dosya));
+    let title = memory.basligi(dosya_adi(&memory.dosya));
     writeln!(
         cikti,
         "<section class=\"section\" id=\"memory\" aria-labelledby=\"memory-title\">\n<h2 id=\"memory-title\">{}</h2>",
@@ -827,13 +821,15 @@ fn write_files(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         text(records),
         text(file)
     )?;
-    for one in ozet.sinirla(&ozet.dosyalar) {
+    // Numbered where two files have the same name, as in the rows
+    let names = DosyaAdlari::yeni(&ozet.dosyalar).yalin;
+    for (one, name) in ozet.sinirla(&ozet.dosyalar).iter().zip(&names) {
         writeln!(
             cikti,
             "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td><th scope=\"row\" class=\"pattern\"><code>{}</code></th></tr>",
             one.sayilar.satir,
             one.sayilar.kayit,
-            untrusted(source_name(&one.ad))
+            untrusted(name)
         )?;
     }
     writeln!(cikti, "</tbody></table></div>\n</section>")
@@ -968,6 +964,16 @@ fn write_cells(
         // `marked` has escaped the log's text; the rest is the program's own
         write!(cikti, "<p class=\"inside\">{}{part}</p>", text(&label))?;
     }
+    // Of the whole row, so not where the cells are those of a spike
+    if count == row.adet {
+        let logs = row.dosyalar.yalin();
+        if !logs.is_empty() {
+            let names = degerler_metni(&logs, |name| {
+                format!("<code class=\"find\">{}</code>", untrusted(name))
+            });
+            write!(cikti, "<p class=\"inside\">log: {names}</p>")?;
+        }
+    }
     match &file {
         Some(file) => write!(cikti, "<p class=\"place\">{}</p>", breakable(file))?,
         None => write!(cikti, "<p class=\"place none\">{}</p>", text(no_place))?,
@@ -1038,7 +1044,7 @@ fn shown_file(fingerprint: &ParmakIzi) -> Option<String> {
     // `C:\…`, and wrappers such as `phar:///…`
     let absolute = file.starts_with(['/', '\\']) || file.contains(':');
     let mut shown = if absolute {
-        format!("…/{}", source_name(&file))
+        format!("…/{}", dosya_adi(&file))
     } else {
         file.into_owned()
     };
@@ -1106,7 +1112,7 @@ mod tests {
             ("/", "/"),
             ("", ""),
         ] {
-            assert_eq!(source_name(path), name);
+            assert_eq!(dosya_adi(path), name);
         }
     }
 

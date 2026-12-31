@@ -344,7 +344,12 @@ fn satir_yaz(
         )),
         ornek(hucreler.ornek, &satir.kalip),
         degerler(satir),
-        format!("{}{}", konum(satir), istisna_metinleri(satir)),
+        format!(
+            "{}{}{}",
+            konum(satir),
+            istisna_metinleri(satir),
+            dosyalar(hucreler)
+        ),
     ];
     // Her hücre aynı kuraldan geçer; sonradan eklenen bir sütun da unutulmaz
     let tum_hucreler: Vec<String> = sayilar
@@ -412,6 +417,15 @@ fn degerler(satir: &KalipSatiri) -> String {
     } else {
         degerler
     }
+}
+
+/// Birden çok dosya okunduysa kayıtların geldikleri, konum hücresinin sonunda.
+fn dosyalar(hucreler: &Hucreler<'_>) -> String {
+    if hucreler.dosyalar.is_empty() {
+        return String::new();
+    }
+    let adlar = degerler_metni(&hucreler.dosyalar, |ad| kod(&gorunur(ad)));
+    format!(" *log:* {adlar}")
 }
 
 /// Konum hücresi, yer ve kısa sınıf adı ayrı birer kod olarak:

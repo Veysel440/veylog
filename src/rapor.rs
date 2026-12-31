@@ -25,6 +25,7 @@ use std::sync::Arc;
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_duration_full};
 use crate::depo::{AltGrup, DIGER, Depo, DilimSayilari, EksikKayitlar};
+use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{Cluster, Settings, Wildcard};
 use crate::filtre::Filtre;
 use crate::guven::Guven;
@@ -215,6 +216,107 @@ pub struct KalipSatiri {
     /// Bellek sınırından sonra hiçbir yere sığmayan kayıtların satırıysa (`depo::DIGER`) içindeki
     /// mesaj türlerinden birkaçı, çok görülenden aza. Öteki satırlarda boş.
     pub taniklar: Vec<Tanik>,
+    /// Birden çok dosya okunduysa kayıtların hangilerinden geldiği.
+    pub dosyalar: SatirDosyalari,
+}
+
+/// Bir satırın kayıtlarının geldiği dosyalar. Tek dosya okunduysa, ya da paylar bilinmiyorsa
+/// (`dosya_payi`) boştur.
+#[derive(Debug, Clone, Default)]
+pub struct SatirDosyalari {
+    /// Dosyanın `Ozet::dosyalar` listesindeki yeri ve oradaki kayıt sayısı, liste sırasıyla.
+    paylar: Vec<(usize, usize)>,
+    adlar: Arc<DosyaAdlari>,
+}
+
+impl SatirDosyalari {
+    /// `Ozet::dosyalar`da yazılan adlar ve kayıt sayıları.
+    pub fn tam(&self) -> impl ExactSizeIterator<Item = (&str, usize)> {
+        let ad = |&(dosya, adet): &(usize, usize)| (self.adlar.tam[dosya].as_str(), adet);
+        self.paylar.iter().map(ad)
+    }
+
+    /// En çok kaydı olan dosyalar, ortak klasörleri atılmış adlarıyla; `degerler_metni` için.
+    pub fn kisa(&self) -> Vec<DegiskenKonum> {
+        self.en_cok(&self.adlar.kisa)
+    }
+
+    /// `kisa` gibi, hiç klasörsüz.
+    pub fn yalin(&self) -> Vec<DegiskenKonum> {
+        self.en_cok(&self.adlar.yalin)
+    }
+
+    fn en_cok(&self, adlar: &[String]) -> Vec<DegiskenKonum> {
+        if self.paylar.is_empty() {
+            return Vec::new();
+        }
+        let mut paylar = self.paylar.clone();
+        paylar.sort_by_key(|&(_, adet)| Reverse(adet));
+        let degerler = (paylar.iter().take(EN_COK_DEGER))
+            .map(|&(dosya, adet)| (adlar[dosya].clone(), adet))
+            .collect();
+        vec![DegiskenKonum {
+            konum: 0,
+            degerler,
+            baska: paylar.len().saturating_sub(EN_COK_DEGER),
+        }]
+    }
+}
+
+/// Okunan dosyaların raporda yazılan adları, okundukları sırada.
+#[derive(Debug, Default)]
+pub struct DosyaAdlari {
+    pub tam: Vec<String>,
+    /// Hepsinin içinde olduğu klasör atılmış: `web1/laravel.log`, `web2/laravel.log`.
+    pub kisa: Vec<String>,
+    /// Klasörsüz; aynı olanlar numaralı: `laravel.log`, `laravel.log (2)`.
+    pub yalin: Vec<String>,
+}
+
+impl DosyaAdlari {
+    pub fn yeni(dosyalar: &[DosyaOzeti]) -> DosyaAdlari {
+        let tam: Vec<String> = dosyalar.iter().map(|dosya| dosya.ad.clone()).collect();
+        let ortak = ortak_klasor(&tam);
+        let mut yalin: Vec<String> = tam.iter().map(|ad| dosya_adi(ad).to_owned()).collect();
+        numarala(&mut yalin);
+        DosyaAdlari {
+            kisa: tam.iter().map(|ad| ad[ortak..].to_owned()).collect(),
+            yalin,
+            tam,
+        }
+    }
+}
+
+/// Yolun klasörsüz hali: klasörler kullanıcının ya da sunucunun adını taşıyabilir.
+pub fn dosya_adi(yol: &str) -> &str {
+    yol.rsplit(['/', '\\'])
+        .find(|parca| !parca.is_empty())
+        .unwrap_or(yol)
+}
+
+/// Bütün yolların başındaki ortak klasörün boyu, sonundaki ayraçla.
+fn ortak_klasor(yollar: &[String]) -> usize {
+    let Some(ilk) = yollar.first() else { return 0 };
+    let ortak = yollar.iter().fold(ilk.len(), |ortak, yol| {
+        let ayni = ilk.bytes().zip(yol.bytes()).take_while(|(a, b)| a == b);
+        ortak.min(ayni.count())
+    });
+    let ayrac = ilk.as_bytes()[..ortak]
+        .iter()
+        .rposition(|bayt| b"/\\".contains(bayt));
+    ayrac.map_or(0, |yer| yer + 1)
+}
+
+/// Yinelenen adların ikincisinden sonrakilere sırasını ekler.
+pub fn numarala(adlar: &mut [String]) {
+    let mut gorulen: HashMap<String, usize> = HashMap::new();
+    for ad in adlar {
+        let sira = gorulen.entry(ad.clone()).or_insert(0);
+        *sira += 1;
+        if *sira > 1 {
+            *ad = format!("{ad} ({sira})");
+        }
+    }
 }
 
 /// Bir satırdaki istisnaların kendi metinleri: `Log::error('Siparis tamamlanamadi', ['exception' =>
@@ -585,6 +687,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                     true => depo.taniklar().sec(),
                     false => Vec::new(),
                 },
+                dosyalar: SatirDosyalari::default(),
             }
         })
         .collect();
@@ -875,6 +978,25 @@ impl Ozet {
             hafiza: None,
             ayarlar: ayarlar.clone(),
         })
+    }
+
+    /// Okunan dosyaları ve her satırın kayıtlarının hangilerinden geldiğini koyar.
+    pub fn dosyalari_koy(&mut self, dosyalar: Vec<DosyaOzeti>, paylar: &DosyaPaylari) {
+        let analiz = &mut self.analiz;
+        let paylar = paylar.satirlara(&analiz.alt_grup_satiri, analiz.satirlar.len());
+        for (satir, paylar) in analiz.satirlar.iter_mut().zip(paylar) {
+            satir.dosyalar.paylar = paylar;
+        }
+        self.dosyalar = dosyalar;
+        self.dosya_adlari_degisti();
+    }
+
+    /// `dosyalar`daki adlar değişti: satırlar da yenilerini yazsın.
+    pub fn dosya_adlari_degisti(&mut self) {
+        let adlar = Arc::new(DosyaAdlari::yeni(&self.dosyalar));
+        for satir in &mut self.analiz.satirlar {
+            satir.dosyalar.adlar = Arc::clone(&adlar);
+        }
     }
 
     /// Tabloda zamanların nasıl gösterileceği: bütün kayıtlar aynı gündeyse saat yeter, aynı
@@ -1624,6 +1746,9 @@ pub struct Hucreler<'s> {
     pub son: DateTime,
     /// Maskelenmemiş bir mesaj: "Kullanıcı 381 giriş yaptı"
     pub ornek: &'s str,
+    /// Kayıtların geldiği dosyalar, `SatirDosyalari::kisa` gibi. Ani artışta boş: satırın payları
+    /// artışınkiler değildir.
+    pub dosyalar: Vec<DegiskenKonum>,
 }
 
 impl<'s> Hucreler<'s> {
@@ -1634,6 +1759,7 @@ impl<'s> Hucreler<'s> {
             ilk: satir.ilk,
             son: satir.son,
             ornek: &satir.ornek,
+            dosyalar: satir.dosyalar.kisa(),
         }
     }
 
@@ -1644,6 +1770,7 @@ impl<'s> Hucreler<'s> {
             ilk: artis.ilk,
             son: artis.son,
             ornek: &artis.ornek,
+            dosyalar: Vec::new(),
         }
     }
 }
@@ -1710,14 +1837,14 @@ fn satir_yaz(
     // <*> konumlarının en sık değerleri: hangi işler, olaylar, kullanıcılar. Liste kalıp
     // genişliğine sığmıyorsa değerler bölünmeden alt satırlara taşar; taşan satırlar etiketin
     // genişliği kadar içeriden başlar.
-    let etiket = lang::pick("değerler: ", "values: ");
-    let etiket_genisligi = etiket.chars().count();
-    let satirlar = degerler_satirlari(&satir.degiskenler, KALIP_GENISLIGI - etiket_genisligi);
-    for (sira, parca) in satirlar.iter().enumerate() {
-        if sira == 0 {
-            writeln!(cikti, "{girinti}{etiket}{parca}")?;
-        } else {
-            writeln!(cikti, "{girinti}{:etiket_genisligi$}{parca}", "")?;
+    let degerler = (lang::pick("değerler: ", "values: "), &satir.degiskenler);
+    // Hangi sunucunun, hangi günün logunda
+    for (etiket, liste) in [degerler, ("log: ", &hucreler.dosyalar)] {
+        let etiket_genisligi = etiket.chars().count();
+        let satirlar = degerler_satirlari(liste, KALIP_GENISLIGI - etiket_genisligi);
+        for (sira, parca) in satirlar.iter().enumerate() {
+            let bas = if sira == 0 { etiket } else { "" };
+            writeln!(cikti, "{girinti}{bas:etiket_genisligi$}{parca}")?;
         }
     }
     // Kayıtlar bir istisnadan geliyorsa nerede oluştuğunu göster. Dosya yolu kısaltılmaz:

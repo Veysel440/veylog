@@ -151,7 +151,7 @@ in Turkish; the report around them is in English.
   extracting them to the disk, and without a library. Each file in a `.zip` or a `.tar.gz` counts as a log of
   its own; plain and compressed files can be mixed.
 - **Several files, one report.** `veylog "laravel-*.log"` reads daily logs in the order of their
-  records.
+  records. Each row says which files it comes from: `log: web2/laravel.log ×5` is an error of one server.
 - **Large logs.** A synthetic log of 100 GB is summarized in 6.5 to 9.5 minutes on four cores, depending on
   the processor, with 110 MB of memory ([performance](#performance)).
 - **Four output formats.** A table for the terminal, JSON for scripts and CI steps, Markdown
@@ -1032,6 +1032,7 @@ src/
 ├── depo.rs          what the summary needs from each record, collected while reading: subgroups, columns, roots
 ├── butce.rs         the memory limit: an estimate of the size of everything the store keeps
 ├── columns.rs       record times and subgroups, compressed with delta and LEB128 encoding
+├── dosya_payi.rs    which files the records of a row come from
 ├── distinct.rs      distinct message counter: exact, HyperLogLog for many distinct values
 ├── json_okuyucu.rs  dependency-free JSON reader for Monolog's JSON lines
 ├── metin.rs         fast splitting of text at a short separator

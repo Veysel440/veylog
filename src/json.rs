@@ -523,6 +523,12 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
     if satir.karisik {
         alanlar.push(("mixed", Json::Mantiksal(true)));
     }
+    // Yalnızca birden çok dosya okunduysa; adlar raporun başındaki "files"dakilerdir
+    let dosyalar = satir.dosyalar.tam();
+    if dosyalar.len() > 0 {
+        let pay = |(ad, adet)| Json::Nesne(vec![("file", metin(ad)), ("count", Json::Sayi(adet))]);
+        alanlar.push(("files", Json::Dizi(dosyalar.map(pay).collect())));
+    }
     // Yalnızca `<OTHER>` satırında
     if !satir.taniklar.is_empty() {
         let turler = satir.taniklar.iter().map(|tanik| {
