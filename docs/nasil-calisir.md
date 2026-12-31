@@ -1429,17 +1429,35 @@ Her satıra şu bilgiler eklenir:
 Tablo varsayılan olarak önem sırasına göre dizilir: önce seviye, aynı seviyede adet. İlk 10
 satır gösterilir; gösterilmeyen satır sayısı tablonun altında (JSON'da `gosterilmeyen`
 alanında) yazar. Sayı sütunları en uzun sayıya göre genişler; 12 345 kayıtlı bir kalıp tabloyu
-kaydırmaz. Üç sıralama vardır (`--siralama`):
+kaydırmaz. Dört sıralama vardır (`--siralama`):
 
 | Sıralama | Ölçüt | Ne zaman işe yarar? |
 |---|---|---|
 | `onem` | Seviye, aynı seviyede adet | Önce neyi düzeltmeli? |
 | `adet` | Adet, aynı adette seviye | Logu en çok ne dolduruyor? |
 | `yeni` | İlk görülme zamanı (en yeni önce), aynı anda seviye | Son dağıtımdan sonra ne çıktı? |
+| `kullanici` | Farklı kullanıcı sayısı, sonra seviye ve adet | Hangi hata en çok kişinin başına geldi? |
 
 Bütün sıralamalar kararlıdır: ölçütleri eşit olan satırlar logda ilk görüldükleri sırada
 kalır. Örnek logda `--siralama yeni` günü sondan başa anlatır: 17:07'de toparlanan Redis,
 17:05'teki çöküşü, 16:10'daki ödeme zaman aşımları...
+
+### Kaç kullanıcının başına geldi?
+
+Adet, döngüye girmiş tek bir kullanıcıyı 300 kullanıcıdan ayırmaz. Laravel istisna kayıtlarına oturumdaki
+kullanıcının numarasını kendiliğinden yazar (`{"userId":2210,"exception":...`); satırın altındaki `kullanıcı: 90`
+bunların farklı olanlarını sayar (`src/kullanici.rs`). Numara sırasıyla bağlamın `userId` ve `user_id` alanlarında,
+sonra Monolog'un `extra`sında (Laravel'in `Context`i oraya yazar) aranır; iç içe nesnelere bakılmaz. Kayıtların
+hepsinde yoksa kaçında olduğu da yazar: `kullanıcı: 90 (yazan kayıt: 100/120)`.
+
+Numaralar saklanmaz ve yazılmaz; her alt grupta 64 bitlik özetlerinin en küçük 1024 tanesi tutulur ("bottom-k").
+1024 kullanıcıya kadar sayı kesindir. Fazlasında `≈` ile işaretli bir tahmindir: en büyük saklanan özet, [0, 1)
+aralığında `x` ise sayı yaklaşık `(k - 1) / x`'tir ve standart hatası `1 / √(k - 2)`, yaklaşık %3'tür. Bütün
+özetler 8 MB'ı aşarsa `k` yarılanır (en az 16): çok kullanıcılı satırların tahmini kabalaşır.
+
+Sayı şu durumlarda yazılmaz: tek kayıtlık satırda (JSON'da yazar), güvenli raporda (gizlenen değerlere bağlıdır), canlı izlemede bir filtre varken, ani
+artış satırlarında (sayı bütün satırındır) ve ikinci kümeleme turu bir alt grubu iki satıra böldüyse. Laravel'in
+yazmadığı loglarda kullanıcı aranmaz.
 
 ## Akışlı okuma ve bellek
 

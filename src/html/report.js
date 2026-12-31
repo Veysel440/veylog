@@ -386,7 +386,9 @@
     reset.addEventListener("click", () => {
       clear();
       arrange(rows);
-      mark(initial, "descending");
+      // No column shows the order by users
+      if (initial) mark(initial, "descending");
+      else for (const header of headers) header.removeAttribute("aria-sort");
       // The button is off now and would lose the keyboard
       search.focus();
     });

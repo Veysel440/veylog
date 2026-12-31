@@ -141,7 +141,10 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 - `response` yalnızca bir erişim logundaki hatalarda vardır: sunucunun yanıtı, `HTTP 500` (güvenli
   raporda `HTTP 5xx`). O satırlarda `exception` `null`'dır.
 - `location`: konumun neyle belirlendiği (`--konum`): `method` ya da `line`. `sort`:
-  tablonun sırası (`--siralama`): `severity`, `count` ya da `newest`.
+  tablonun sırası (`--siralama`): `severity`, `count`, `newest` ya da `users`.
+- `users`: satırın farklı kullanıcıları, yalnızca kayıtlarında kullanıcı yazıyorsa. `count` sayıları, `records`
+  kullanıcı yazan kayıt sayısıdır; `estimated` doğruysa `count` bir tahmindir
+  ([nasıl sayılır](nasil-calisir.md#kaç-kullanıcının-başına-geldi)). Kullanıcı numaraları yazılmaz.
 - `levels` yalnızca logda geçen seviyeleri, en önemlisi başta olacak şekilde içerir.
 - `distinct_messages` farklı ham mesaj sayısıdır; `masked_messages` maskelemeden sonraki,
   `drain_patterns` Drain'in kalıp, `groups` parmak iziyle bölünmüş satır sayısıdır.
@@ -413,7 +416,7 @@ adlarla yazılmış bir betiği güncellemek için:
 | `patterns` | `ham_mesaj_sayisi`, `ham_mesaj_yaklasik`, `maskeli_mesaj_sayisi` | `distinct_messages`, `distinct_messages_estimated`, `masked_messages` |
 | `patterns` | `kalip_sayisi`, `grup_sayisi`, `esik` | `drain_patterns`, `groups`, `threshold` |
 | `patterns` | `konum` (`metot`, `satir`) | `location` (`method`, `line`) |
-| `patterns` | `siralama` (`onem`, `adet`, `yeni`) | `sort` (`severity`, `count`, `newest`) |
+| `patterns` | `siralama` (`onem`, `adet`, `yeni`, `kullanici`) | `sort` (`severity`, `count`, `newest`, `users`) |
 | her bölüm | `gosterilmeyen`, `satirlar` | `omitted`, `rows` |
 | satır | `adet`, `seviye`, `ilk`, `son`, `kalip`, `ornek` | `count`, `level`, `first`, `last`, `pattern`, `sample` |
 | satır | `degiskenler` (`konum`, `degerler`, `deger`, `adet`, `baska`) | `variables` (`position`, `values`, `value`, `count`, `others`) |
@@ -468,7 +471,7 @@ $ veylog --bicim markdown --ilk 2 ornekler/laravel.log
 | Adet | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---|---|---|---|---|---|---|
 | 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` `RedisException` |
-| 6 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` |
+| 6 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` *kullanıcı:* 5 |
 
 … 22 satır daha; tümünü görmek için `--hepsi`
 ```
@@ -525,7 +528,7 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
   aynıdır ve bir kez yazılır.
 - `Önce bunlara bakın` kartı, ERROR ve üstü kayıtların kaç grupta toplandığını ve raporun ilk üç
   grubunu yazar. Sıra komut satırındaki sıradır; `--siralama adet` ile kartın adı `En sık görülenler`,
-  `--siralama yeni` ile `En yeniler` olur.
+  `--siralama yeni` ile `En yeniler`, `--siralama kullanici` ile `En çok kullanıcının gördükleri` olur.
 - Zaman çizelgesinde her seviyenin bir şeridi vardır; kayıt sayısı ve bütün kayıtlardaki payı adının
   yanında ve altındadır. Şeritteki her sayı, en yüksek seviyesi o olan bir grubun kayıt sayısıdır:
   grubun ilk görüldüğü anda durur, çizgi son kayda uzanır ve aradaki dağılımı göstermez. Bir şeritte

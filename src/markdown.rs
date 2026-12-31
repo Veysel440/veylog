@@ -20,8 +20,8 @@ use crate::rapor::{
     Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
     bellek_aciklamasi, degerler_metni, dilim_araligi, genel_artis_cumlesi, gorunur,
     guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi, karisik_etiketi, karisik_notu,
-    karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt, ondalik, ondalik_kisa,
-    tanik_etiketi, tanik_notu, zaman_goster,
+    karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt, kullanici_etiketi, ondalik,
+    ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
 };
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
@@ -345,9 +345,10 @@ fn satir_yaz(
         ornek(hucreler.ornek, &satir.kalip),
         degerler(satir),
         format!(
-            "{}{}{}",
+            "{}{}{}{}",
             konum(satir),
             istisna_metinleri(satir),
+            kullanicilar(hucreler),
             dosyalar(hucreler)
         ),
     ];
@@ -417,6 +418,14 @@ fn degerler(satir: &KalipSatiri) -> String {
     } else {
         degerler
     }
+}
+
+/// Kayıtların farklı kullanıcıları, konum hücresinde.
+fn kullanicilar(hucreler: &Hucreler<'_>) -> String {
+    let metin = hucreler.kullanicilar.as_ref();
+    metin.map_or(String::new(), |metin| {
+        format!(" *{}:* {metin}", kullanici_etiketi())
+    })
 }
 
 /// Birden çok dosya okunduysa kayıtların geldikleri, konum hücresinin sonunda.
@@ -563,7 +572,7 @@ mod testler {
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 1 | 5 (15,4 kat) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` |
+| 1 | 5 (15,4 kat) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` *kullanıcı:* 5 |
 "#;
         let metin = karsilastirmali("16:11");
         assert!(metin.ends_with(beklenen), "{metin}");
@@ -730,7 +739,7 @@ mod testler {
         ));
         // Kalıp ham mesajla aynıysa örnek hücresi boş
         assert!(metin.contains(
-            "| 4 | ERROR | 15:02:11 | 16:58:12 | `Undefined array key \"kargo_ucreti\"` |  |  | `app/Services/SepetHesaplayici.php:88, toplam()` `ErrorException` |\n"
+            "| 4 | ERROR | 15:02:11 | 16:58:12 | `Undefined array key \"kargo_ucreti\"` |  |  | `app/Services/SepetHesaplayici.php:88, toplam()` `ErrorException` *kullanıcı:* 4 |\n"
         ));
         // SQL'deki ters tırnaklar yüzünden çift çerçeve
         assert!(metin.contains("| `` Yavaş sorgu (<SAYI> ms): select * from `siparisler`"));

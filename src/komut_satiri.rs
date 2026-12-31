@@ -2323,7 +2323,7 @@ mod testler {
         );
         assert_eq!(
             hata(&["--siralama", "x", "a.log"]).to_string(),
-            "--siralama için geçersiz değer \"x\": şunlardan biri olmalı: onem, adet, yeni"
+            "--siralama için geçersiz değer \"x\": şunlardan biri olmalı: onem, adet, yeni, kullanici"
         );
         assert_eq!(
             hata(&["--esk", "a.log"]).to_string(),
@@ -2587,7 +2587,7 @@ mod testler {
             ),
             (
                 &["--sort", "x", "a.log"],
-                "invalid value \"x\" for --sort: must be one of: severity, count, newest",
+                "invalid value \"x\" for --sort: must be one of: severity, count, newest, users",
             ),
             (
                 &["--format", "xml", "a.log"],

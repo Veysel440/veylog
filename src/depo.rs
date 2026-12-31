@@ -66,6 +66,7 @@ use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{self, Cluster, Clusterer, Share};
 use crate::filtre::{CozulmusFiltre, LogunSonu};
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
+use crate::kullanici::Kullanicilar;
 use crate::mask::{CustomMask, Masker};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::paralel::{self, Islenmis};
@@ -319,6 +320,8 @@ pub struct Depo {
     /// Okunmakta olan dosya, okunma sırasıyla kaçıncı.
     dosya: usize,
     dosya_paylari: DosyaPaylari,
+    /// Güvenli raporda boştur: sayıları gizlenen değerlere bağlıdır.
+    kullanicilar: Kullanicilar,
     /// `Seviye`nin sırasıyla her seviyenin kayıt sayısı.
     seviye_sayilari: [usize; 8],
     /// Logun en eski ve en yeni kaydının zamanı.
@@ -395,6 +398,11 @@ impl KayitAlici for Depo {
         };
         let (no, _) = self.yaz(&hazir, sira, zaman);
         self.columns.push(zaman.epoch_seconds(), no);
+        if !self.maskeleyici.safe
+            && let Some(kullanici) = kayit.kullanici()
+        {
+            self.kullanicilar.ekle(no, kullanici);
+        }
         if self.dizine_girer(sira) {
             let bozuk_zamani = if kayit.bozuk() { kayit.zaman() } else { "" };
             self.dizine_yaz(sira, bozuk_zamani, bilgi);
@@ -535,10 +543,12 @@ impl Depo {
         let mut istisna_yerleri: Vec<Option<(Seviye, IstisnaYeri)>> = vec![None; istisnalar.len()];
         // İşçinin elediği kayıtlar da logdaki yerlerinde aralığı genişletir
         let mut elenenler = parca.elenenler.iter().peekable();
+        let mut kullanicilar = parca.kullanicilar.iter().peekable();
         for (yer, kayit) in parca.kayitlar.iter().enumerate() {
             while let Some(elenen) = elenenler.next_if(|elenen| elenen.yer as usize <= yer) {
                 self.aralik = Some(Aralik::genislet(self.aralik, elenen.zaman, None));
             }
+            let kullanici = kullanicilar.next_if(|(sira, _)| *sira as usize == yer);
             let cesit = &parca.cesitler[kayit.cesit as usize];
             let Some((sira, zaman)) = self.kaydi_al(kayit.zaman, kayit.dilim, cesit.seviye) else {
                 continue;
@@ -582,6 +592,9 @@ impl Depo {
                 no
             };
             self.columns.push(zaman.epoch_seconds(), no);
+            if let Some(&(_, kullanici)) = kullanici {
+                self.kullanicilar.ekle(no, kullanici);
+            }
             if self.dizine_girer(sira) {
                 let (bilgi, bozuk_zamani) = parca.yeri(yer);
                 self.dizine_yaz(sira, bozuk_zamani, bilgi);
@@ -906,6 +919,7 @@ impl Depo {
             yeni_girdi: false,
             dosya: 0,
             dosya_paylari: DosyaPaylari::default(),
+            kullanicilar: Kullanicilar::default(),
             seviye_sayilari: [0; 8],
             en_eski: None,
             en_yeni: None,
@@ -1082,6 +1096,8 @@ impl Depo {
             dosya: 0,
             // Canlı izlemede tek dosya okunur
             dosya_paylari: DosyaPaylari::default(),
+            // Hangi kullanıcının pencerede kaldığı bilinmez
+            kullanicilar: Kullanicilar::default(),
             seviye_sayilari,
             en_eski,
             en_yeni,
@@ -1246,6 +1262,9 @@ impl Depo {
             };
             if let Some(bolme) = &mut bolme {
                 bolme.kayit(eski_no, no, kayitlar.first, kayitlar.count);
+            }
+            if !self.kullanicilar.bos() {
+                self.kullanicilar.tasi(eski_no, no);
             }
             no
         });
@@ -1682,6 +1701,11 @@ impl Depo {
     /// Birden çok dosya okunduysa alt grupların dosyalardaki payları.
     pub fn dosya_paylari(&self) -> &DosyaPaylari {
         &self.dosya_paylari
+    }
+
+    /// Alt grupların kullanıcıları.
+    pub fn kullanicilar(&self) -> &Kullanicilar {
+        &self.kullanicilar
     }
 
     /// Kaydı alt grubunda sayar. Alt grup yoksa açılır. Kaydın saklanması gereken bir parçası

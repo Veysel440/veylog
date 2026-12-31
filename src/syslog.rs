@@ -206,13 +206,14 @@ fn json_kaydi<'a>(metin: &'a str, zaman: &Cow<'a, str>) -> Option<GenelKayit<'a>
     let metin = metin.strip_suffix(SATIR_SONU).unwrap_or(metin);
     let monolog = kayit::monolog_jsonu(metin).or_else(|| {
         let (seviye, bas) = kayit::yarim_monolog_jsonu(metin)?;
-        Some((seviye, Cow::Borrowed(bas), None))
+        Some((seviye, Cow::Borrowed(bas), None, None))
     });
     match monolog {
-        Some((seviye, mesaj, json_istisna)) => Some(GenelKayit {
+        Some((seviye, mesaj, json_istisna, json_kullanici)) => Some(GenelKayit {
             seviye,
             mesaj,
             json_istisna,
+            json_kullanici,
             ..GenelKayit::yeni(zaman.clone())
         }),
         None => genel_log::syslogdaki_json(metin, zaman),

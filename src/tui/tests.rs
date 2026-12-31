@@ -189,7 +189,12 @@ fn the_same_row_stays_selected() {
     press(&mut app, &[Key::Down, Key::Down]);
     let selected = app.selected;
     assert!(app.selected_row().unwrap().kalip.contains("Undefined"));
-    for sort in [Siralama::Adet, Siralama::Yeni, Siralama::Onem] {
+    for sort in [
+        Siralama::Adet,
+        Siralama::Yeni,
+        Siralama::Kullanici,
+        Siralama::Onem,
+    ] {
         press(&mut app, &[Key::Char('s')]);
         assert_eq!(app.sort, sort);
         assert_eq!(app.selected, selected, "{sort:?}");

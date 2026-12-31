@@ -36,6 +36,7 @@ use std::mem;
 use std::sync::Arc;
 
 use crate::datetime::{self, DateTime};
+use crate::distinct;
 use crate::genel_log::{self, GenelKayit};
 use crate::istisna_metni::{self, IstisnaMetni};
 use crate::json_blok::{self, Durum, JsonBlok};
@@ -141,6 +142,8 @@ pub struct Kayit<'a> {
     json: bool,
     /// Kayıt bir JSON satırıysa bağlamdaki istisna: `{"class":"...","file":"/yol/X.php:26",...}`
     json_istisna: Option<Deger<'a>>,
+    /// Kayıt bir JSON satırıysa kullanıcısının özeti (`Kayit::kullanici`).
+    json_kullanici: Option<u64>,
     /// Mesaj PHP'nin istisna metni mi (`Log::error($e)`)?
     istisna_metni: bool,
     /// Kayıt bozuk bir JSON satırı mı? Zamanı kendisinden önceki kaydınkidir.
@@ -173,6 +176,7 @@ impl<'a> Kayit<'a> {
             devam_satirlari: Vec::new(),
             json: false,
             json_istisna: None,
+            json_kullanici: None,
             istisna_metni: false,
             bozuk: false,
             hata_durumu: None,
@@ -192,6 +196,7 @@ impl<'a> Kayit<'a> {
             devam_satirlari: Vec::new(),
             json: true,
             json_istisna: genel.json_istisna,
+            json_kullanici: genel.json_kullanici,
             istisna_metni: false,
             bozuk: false,
             hata_durumu: genel.hata_durumu,
@@ -244,6 +249,29 @@ impl<'a> Kayit<'a> {
     /// nesne olarak yazar (`class`, `message`, `file`, belki `trace` ve `previous`).
     pub fn json_istisna(&self) -> Option<&Deger<'a>> {
         self.json_istisna.as_ref()
+    }
+
+    /// Bağlamda (`userId`, `user_id`) ya da Monolog'un `extra`sında yazan kullanıcı numarasının
+    /// özeti (`distinct::hash`). Kayıt Laravel'in değilse None.
+    #[inline]
+    pub fn kullanici(&self) -> Option<u64> {
+        if self.json {
+            self.json_kullanici
+        } else if self.baglam.is_empty() {
+            // Kayıtların çoğu
+            None
+        } else {
+            self.metindeki_kullanici()
+        }
+    }
+
+    #[inline(never)]
+    fn metindeki_kullanici(&self) -> Option<u64> {
+        // Yığın izi alt satırlardaysa `extra` sonuncusunun sonundadır: `"} {"user_id":7}`
+        let ek = || self.devam_satirlari.last()?.strip_prefix("\"} ");
+        json_okuyucu::metindeki_kullanici(self.baglam)
+            .or_else(|| json_okuyucu::metindeki_kullanici(ek()?))
+            .map(distinct::hash)
     }
 
     /// Kayıt bir erişim logundansa ve sunucunun yanıtı bir hataysa durumu: 404, 500.
@@ -533,7 +561,8 @@ enum Bekleyen {
     Metin(KayitBilgisi, BaslikYeri),
     /// İstisnası olmayan bir JSON kaydı; alanları `json_*`'da. Devam satırları beklenir:
     /// istisna onlarda olabilir.
-    Json(KayitBilgisi, Seviye),
+    /// Sonuncusu kullanıcısının özeti.
+    Json(KayitBilgisi, Seviye, Option<u64>),
     /// Laravel'in yazmadığı, yığın izi devam satırlarında olabilen bir kayıt; alanları
     /// `genel_*`'da.
     Genel(KayitBilgisi, Seviye),
@@ -789,7 +818,7 @@ impl KayitToplayici {
         } else {
             self.json_govde.clear();
             self.json_govde.push_str(&kayit.govde);
-            self.bekleyen = Bekleyen::Json(bilgi, kayit.seviye);
+            self.bekleyen = Bekleyen::Json(bilgi, kayit.seviye, kayit.json_kullanici);
         }
     }
 
@@ -869,7 +898,7 @@ impl KayitToplayici {
                 kayit.istisna_metnine_bak();
                 alici.kayit(&kayit, bilgi);
             }
-            Bekleyen::Json(bilgi, seviye) => {
+            Bekleyen::Json(bilgi, seviye, json_kullanici) => {
                 let mut kayit = Kayit {
                     zaman: Cow::Borrowed(&self.json_zaman),
                     seviye,
@@ -879,6 +908,7 @@ impl KayitToplayici {
                     devam_satirlari: devam_satirlari(),
                     json: true,
                     json_istisna: None,
+                    json_kullanici,
                     istisna_metni: false,
                     bozuk: false,
                     hata_durumu: None,
@@ -912,6 +942,7 @@ impl KayitToplayici {
                     devam_satirlari,
                     json: false,
                     json_istisna: None,
+                    json_kullanici: None,
                     istisna_metni: false,
                     bozuk: false,
                     hata_durumu: None,
@@ -1438,6 +1469,10 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
         .alan("context")
         .and_then(|baglam| baglam.alan("exception"))
         .cloned();
+    let json_kullanici = ["context", "extra"]
+        .iter()
+        .find_map(|ad| json_okuyucu::kullanici(deger.alan(ad)?))
+        .map(distinct::hash);
 
     let mut kayit = Kayit {
         zaman: Cow::Borrowed(zaman),
@@ -1448,6 +1483,7 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
         devam_satirlari: Vec::new(),
         json: true,
         json_istisna,
+        json_kullanici,
         istisna_metni: false,
         bozuk: false,
         hata_durumu: None,
@@ -1457,9 +1493,14 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
     Some(kayit)
 }
 
-/// Metnin tamamı Laravel'in JSON kaydıysa seviyesi, mesajı ve istisnası (`syslog`).
-pub fn monolog_jsonu(metin: &str) -> Option<(Seviye, Cow<'_, str>, Option<Deger<'_>>)> {
-    json_satiri_ayristir(metin).map(|kayit| (kayit.seviye, kayit.govde, kayit.json_istisna))
+/// Seviye, mesaj, istisna ve kullanıcının özeti.
+type MonologKaydi<'a> = (Seviye, Cow<'a, str>, Option<Deger<'a>>, Option<u64>);
+
+/// Metnin tamamı Laravel'in JSON kaydıysa alanları (`syslog`).
+pub fn monolog_jsonu(metin: &str) -> Option<MonologKaydi<'_>> {
+    let kayit = json_satiri_ayristir(metin)?;
+    let kullanici = kayit.json_kullanici;
+    Some((kayit.seviye, kayit.govde, kayit.json_istisna, kullanici))
 }
 
 /// Metin Laravel'in yarım kalmış bir JSON kaydıysa seviyesi ve mesajı: syslog uzun satırları
@@ -1539,6 +1580,7 @@ fn bozuk_kayit<'a>(satir: &'a str, zaman: &'a str, seviye: Seviye) -> Kayit<'a> 
         devam_satirlari: Vec::new(),
         json: true,
         json_istisna: None,
+        json_kullanici: None,
         istisna_metni: false,
         bozuk: true,
         hata_durumu: None,
@@ -1647,6 +1689,7 @@ mod testler {
                 devam_satirlari: vec![],
                 json: false,
                 json_istisna: None,
+                json_kullanici: None,
                 istisna_metni: false,
                 bozuk: false,
                 hata_durumu: None,

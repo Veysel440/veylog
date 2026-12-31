@@ -57,6 +57,8 @@ pub struct GenelKayit<'a> {
     pub syslog: Option<syslog::Ek<'a>>,
     /// Laravel'in syslog'a JSON olarak yazdığı kaydın istisnası.
     pub json_istisna: Option<Deger<'a>>,
+    /// Onun kullanıcısının özeti (`Kayit::kullanici`).
+    pub json_kullanici: Option<u64>,
 }
 
 impl<'a> GenelKayit<'a> {
@@ -73,6 +75,7 @@ impl<'a> GenelKayit<'a> {
             yigin: None,
             syslog: None,
             json_istisna: None,
+            json_kullanici: None,
         }
     }
 
@@ -89,6 +92,7 @@ impl<'a> GenelKayit<'a> {
             metin_altta: self.metin_altta,
             syslog: None,
             json_istisna: None,
+            json_kullanici: None,
         }
     }
 }

@@ -46,8 +46,10 @@ Patterns: 45 distinct messages → 27 after masking → 23 Drain patterns (thres
                                         location: app/Http/Middleware/HizSiniri.php:22, handle() (RedisException)
       6  ERROR      16:10:02  16:16:02  cURL error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes…
                                         sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
+                                        users: 5
                                         location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
       4  ERROR      15:02:11  16:58:12  Undefined array key "kargo_ucreti"
+                                        users: 4
                                         location: app/Services/SepetHesaplayici.php:88, toplam() (ErrorException)
       3  ERROR      09:14:20  17:55:03  SQLSTATE[<NUM>]: Integrity constraint violation: <NUM> Duplicate entry '<EMAIL>…
                                         sample: SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry '…
@@ -99,6 +101,9 @@ in Turkish; the report around them is in English.
   text of the exception is listed below the row, masked like messages, with a count when there are
   several: `exception: Card limit exceeded ×3`. A text that the message already contains is not
   repeated.
+- **Who it happens to.** `users: 90` below a row is the number of different users in its records: 300 errors can
+  be one user in a loop or 300 users. Laravel writes `userId` with every exception, so there is nothing to set
+  up; `--sort users` puts the errors that reach the most users first. The numbers of the users are not shown.
 - **Stable across deploys.** Errors are identified by function, not by line number: when a
   deploy adds lines at the top of a file, the same error stays the same. Closures are told apart
   by the function that defines them (`{closure:store()}`), and the project root is stripped from
@@ -256,7 +261,7 @@ veylog [OPTIONS] <log-file>...
 | `--location <kind>` | What identifies where an error happened: `method` (file and function; an error keeps its identity when line numbers shift) or `line` (file and line, as in 0.1). | `method` |
 | `-n`, `--top <num>` | Number of rows in the table. | 10 |
 | `--all` | Show the whole table. | |
-| `-s`, `--sort <key>` | Order of the table: `severity`, `count` or `newest`. | `severity` |
+| `-s`, `--sort <key>` | Order of the table: `severity`, `count`, `newest` or `users`. | `severity` |
 | `-b`, `--format <name>` | Output format: `text`, `json`, `markdown` or `html`. | `text` |
 | `-k`, `--compare <time>` | Split the log at this moment and compare the two halves. Time: `15:00`, `15:00:30`, `2026-10-24` or `"2026-10-24 15:00"`. | |
 | `-a`, `--spikes <minutes>` | Split the log into slices of this length and find the moments when a pattern's WARNING and above records jump above their usual level (1–1440). | |
@@ -382,7 +387,7 @@ these names:
 | `--location method`, `line` | `--konum metot`, `satir` | `--until` | `--bitis` |
 | `--top` | `--ilk` | `--last 2h` | `--son 2sa` |
 | `--all` | `--hepsi` | `--timezone` | `--saat-dilimi` |
-| `--sort severity`, `count`, `newest` | `--siralama onem`, `adet`, `yeni` | `--pattern` | `--desen` |
+| `--sort severity`, `count`, `newest`, `users` | `--siralama onem`, `adet`, `yeni`, `kullanici` | `--pattern` | `--desen` |
 | `--format text` | `--bicim metin` | `--time-format` | `--zaman-bicimi` |
 | `--compare` | `--karsilastir` | `--watch` | `--izle` |
 | `--spikes` | `--ani-artis` | `--interval` | `--aralik` |
@@ -439,7 +444,7 @@ same message comes from two places; a search finds both, and the details tell th
 | `Enter` | Go to the details: beside the list from 110 columns on, below it from 60×20 on, otherwise on the whole screen |
 | `Tab` | Switch between the list and the details when both are on the screen |
 | `o` | In the details: show or hide the unmasked sample and the values of the variables |
-| `s` | Change the order: severity, count, newest |
+| `s` | Change the order: severity, count, newest, users |
 | `Esc` | Back to the list, or clear the applied search |
 | `Space` | With `--watch`: pause or resume the screen |
 | `?` | Keyboard help |
@@ -594,6 +599,7 @@ Increased (after ≥ 2× as frequent, chance < 1%): 1
        1      5  ERROR      16:10:02  16:16:02  cURL error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes…
                                                 increase: 0.1 → 2.1 per hour (15.4×)
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
+                                                users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
 ```
 
@@ -991,6 +997,7 @@ and comments are still in Turkish.
 src/
 ├── main.rs          opens the input (file or standard input), writes the summary in the requested format
 ├── komut_satiri.rs  command line: options, help text, error messages, typo suggestions
+├── kullanici.rs     how many different users a row happened to: exact up to 1024, then an estimate
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── girdiler.rs      several files: * and ? in names, the order of the files
 ├── acici.rs         reads gzip and zip files: DEFLATE without a library, checked with CRC-32
