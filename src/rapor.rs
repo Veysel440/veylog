@@ -30,6 +30,7 @@ use crate::drain::{Cluster, Settings, Wildcard};
 use crate::filtre::Filtre;
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
+use crate::hafiza::isaret::SatirIsareti;
 use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, Karsilastirma, KarsilastirmaHatasi, Pencere,
 };
@@ -241,6 +242,8 @@ pub struct KalipSatiri {
     pub kullanicilar: Option<KullaniciSayisi>,
     /// Birden çok dosya okunduysa kayıtların hangilerinden geldiği.
     pub dosyalar: SatirDosyalari,
+    /// Hafızadaki işareti (`Ozet::isaretle`).
+    pub isaret: Option<SatirIsareti>,
 }
 
 /// Bir satırın kayıtlarının geldiği dosyalar. Tek dosya okunduysa, ya da paylar bilinmiyorsa
@@ -715,6 +718,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                     false => Vec::new(),
                 },
                 kullanicilar: kullanicilar[no],
+                isaret: None,
                 dosyalar: SatirDosyalari::default(),
             }
         })
@@ -1024,6 +1028,43 @@ impl Ozet {
         let adlar = Arc::new(DosyaAdlari::yeni(&self.dosyalar));
         for satir in &mut self.analiz.satirlar {
             satir.dosyalar.adlar = Arc::clone(&adlar);
+        }
+    }
+
+    /// Satırlara hafızadaki işaretlerini koyar. Bilinenler ve düzeltilenler, kendi aralarındaki
+    /// sıraları bozulmadan tablonun sonuna geçer.
+    pub fn isaretle(&mut self, isaretler: Vec<Option<SatirIsareti>>) {
+        let sona = |isaret: &Option<SatirIsareti>| isaret.is_some_and(SatirIsareti::sona);
+        let (sonda, basta): (Vec<usize>, Vec<usize>) =
+            (0..isaretler.len()).partition(|&sira| sona(&isaretler[sira]));
+        // Satırın eski sırası → yenisi
+        let mut yeri = vec![0; isaretler.len()];
+        for (yeni, eski) in basta.into_iter().chain(sonda).enumerate() {
+            yeri[eski] = yeni;
+        }
+        let satirlar = std::mem::take(&mut self.analiz.satirlar);
+        let mut sirali: Vec<(usize, KalipSatiri)> = (yeri.iter().copied().zip(satirlar))
+            .zip(isaretler)
+            .map(|((yer, satir), isaret)| (yer, KalipSatiri { isaret, ..satir }))
+            .collect();
+        sirali.sort_by_key(|&(yer, _)| yer);
+        self.analiz.satirlar = sirali.into_iter().map(|(_, satir)| satir).collect();
+        for satir in &mut self.analiz.alt_grup_satiri {
+            *satir = yeri[*satir];
+        }
+        if let Some(Karsilastirma {
+            yeni,
+            kaybolan,
+            artan,
+            ..
+        }) = &mut self.karsilastirma
+        {
+            for degisim in [yeni, kaybolan, artan].into_iter().flatten() {
+                degisim.satir = yeri[degisim.satir];
+            }
+        }
+        for artis in (self.ani_artislar.iter_mut()).flat_map(|artislar| &mut artislar.artislar) {
+            artis.satir = yeri[artis.satir];
         }
     }
 
@@ -1339,17 +1380,30 @@ fn hafiza_yaz(
 ) -> io::Result<()> {
     writeln!(cikti)?;
     writeln!(cikti, "{}", hafiza.basligi(&gorunur(&hafiza.dosya)))?;
-    if hafiza.yeni_dosya {
-        return Ok(());
+    if let Some(cumle) = hafiza.isaret_cumlesi() {
+        writeln!(cikti, "{cumle}")?;
     }
-    writeln!(cikti)?;
-    let baslik = HafizaOzeti::liste_basligi();
-    if hafiza.ilk_kez.is_empty() {
+    for (baslik, liste) in hafiza.listeler() {
+        writeln!(cikti)?;
+        hafiza_listesi_yaz(cikti, ozet, baslik, liste, gosterim)?;
+    }
+    Ok(())
+}
+
+/// Hafıza bölümünün bir listesi: başlığı ve satırları.
+fn hafiza_listesi_yaz(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    baslik: &str,
+    liste: &[usize],
+    gosterim: ZamanGosterimi,
+) -> io::Result<()> {
+    if liste.is_empty() {
         return writeln!(cikti, "{baslik}: {}", lang::pick("yok", "none"));
     }
-    writeln!(cikti, "{baslik}: {}", hafiza.ilk_kez.len())?;
+    writeln!(cikti, "{baslik}: {}", liste.len())?;
     let satirlar: Vec<&KalipSatiri> = ozet
-        .sinirla(&hafiza.ilk_kez)
+        .sinirla(liste)
         .iter()
         .map(|&sira| &ozet.analiz.satirlar[sira])
         .collect();
@@ -1363,7 +1417,7 @@ fn hafiza_yaz(
         let hucreler = Hucreler::satirdan(satir);
         satir_yaz(cikti, sayilar, satir, &hucreler, None, gosterim)?;
     }
-    gizlenen_yaz(cikti, ozet.disarida_kalan(&hafiza.ilk_kez))
+    gizlenen_yaz(cikti, ozet.disarida_kalan(liste))
 }
 
 /// Karşılaştırma bölümü: iki yarının özeti, sonra yeni çıkan, kaybolan ve artan kalıplar.
@@ -1835,6 +1889,14 @@ fn satir_yaz(
     )?;
     if let Some(aciklama) = aciklama {
         writeln!(cikti, "{girinti}{aciklama}")?;
+    }
+    if let Some(isaret) = satir.isaret {
+        writeln!(
+            cikti,
+            "{girinti}{}: {}",
+            SatirIsareti::etiketi(),
+            isaret.metni()
+        )?;
     }
     if satir.karisik {
         writeln!(cikti, "{girinti}{}: {}", karisik_etiketi(), karisik_notu())?;

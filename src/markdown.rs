@@ -14,6 +14,7 @@ use std::io::{self, Write};
 use crate::ani_artis::AniArtislar;
 use crate::datetime::format_duration;
 use crate::hafiza::HafizaOzeti;
+use crate::hafiza::isaret::SatirIsareti;
 use crate::karsilastirma::Karsilastirma;
 use crate::lang::{self, Lang};
 use crate::rapor::{
@@ -178,25 +179,38 @@ fn hafiza_yaz(
     let dosya = kod(&gorunur(&hafiza.dosya));
     writeln!(cikti)?;
     writeln!(cikti, "### {}", hafiza.basligi(&dosya))?;
-    if hafiza.yeni_dosya {
-        return Ok(());
+    if let Some(cumle) = hafiza.isaret_cumlesi() {
+        writeln!(cikti, "\n{cumle}")?;
     }
-    writeln!(cikti)?;
-    let baslik = HafizaOzeti::liste_basligi();
-    if hafiza.ilk_kez.is_empty() {
+    for (baslik, liste) in hafiza.listeler() {
+        writeln!(cikti)?;
+        hafiza_listesi_yaz(cikti, ozet, baslik, liste, gosterim)?;
+    }
+    Ok(())
+}
+
+/// Hafıza bölümünün bir listesi: başlığı ve tablosu.
+fn hafiza_listesi_yaz(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    baslik: &str,
+    liste: &[usize],
+    gosterim: ZamanGosterimi,
+) -> io::Result<()> {
+    if liste.is_empty() {
         return writeln!(cikti, "#### {baslik}: {}", lang::pick("yok", "none"));
     }
-    writeln!(cikti, "#### {baslik}: {}", hafiza.ilk_kez.len())?;
+    writeln!(cikti, "#### {baslik}: {}", liste.len())?;
     writeln!(cikti)?;
     let adet = lang::pick("Adet", "Count");
     writeln!(cikti, "| {adet} | {} |", kalip_basliklari())?;
     writeln!(cikti, "|---:|---|---|---|---|---|---|---|")?;
-    for &sira in ozet.sinirla(&hafiza.ilk_kez) {
+    for &sira in ozet.sinirla(liste) {
         let satir = &ozet.analiz.satirlar[sira];
         let sayilar = [satir.adet.to_string()];
         satir_yaz(cikti, &sayilar, satir, &Hucreler::satirdan(satir), gosterim)?;
     }
-    gizlenen_yaz(cikti, ozet.disarida_kalan(&hafiza.ilk_kez))
+    gizlenen_yaz(cikti, ozet.disarida_kalan(liste))
 }
 
 /// Kalıp tablolarının sayılardan sonraki sütun başlıkları: Seviye, İlk, Son, Kalıp, Örnek,
@@ -345,9 +359,10 @@ fn satir_yaz(
         ornek(hucreler.ornek, &satir.kalip),
         degerler(satir),
         format!(
-            "{}{}{}{}",
+            "{}{}{}{}{}",
             konum(satir),
             istisna_metinleri(satir),
+            isaret(satir),
             kullanicilar(hucreler),
             dosyalar(hucreler)
         ),
@@ -418,6 +433,13 @@ fn degerler(satir: &KalipSatiri) -> String {
     } else {
         degerler
     }
+}
+
+/// Satırın hafızadaki işareti, konum hücresinde.
+fn isaret(satir: &KalipSatiri) -> String {
+    satir.isaret.map_or(String::new(), |isaret| {
+        format!(" *{}:* {}", SatirIsareti::etiketi(), isaret.metni())
+    })
 }
 
 /// Kayıtların farklı kullanıcıları, konum hücresinde.

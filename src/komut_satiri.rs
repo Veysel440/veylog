@@ -38,6 +38,7 @@ use crate::datetime::{TimePoint, TimeZone};
 use crate::filtre::{milisaniye_ayristir, sure_ayristir};
 use crate::gate::{self, Condition};
 use crate::hafiza::HafizaSecenegi;
+use crate::hafiza::isaret::{Islem, Karar};
 use crate::izle::{EN_KISA_ARALIK, EN_UZUN_ARALIK, VARSAYILAN_ARALIK, aralik_yaz};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, OPTION_NAMES};
@@ -385,6 +386,7 @@ where
     let mut maskeler: Vec<CustomMask> = Vec::new();
     let mut hafiza: Option<PathBuf> = None;
     let mut hafiza_salt_okunur = false;
+    let mut islemler: Vec<(&'static str, Islem)> = Vec::new();
     let mut secenekler_bitti = false;
     let mut argumanlar = argumanlar.into_iter();
 
@@ -429,6 +431,7 @@ where
                 maskeler: &mut maskeler,
                 hafiza: &mut hafiza,
                 hafiza_salt_okunur: &mut hafiza_salt_okunur,
+                islemler: &mut islemler,
             },
         );
         match sonuc {
@@ -575,6 +578,15 @@ where
             "--hafiza",
         ));
     }
+    if let Some(&(secenek, _)) = islemler.first() {
+        if hafiza.is_none() {
+            return Err(SecenekHatasi::Gerektirir(secenek, "--hafiza"));
+        }
+        // İşaret kaydedilmeyecekse konmuş gibi görünmesin
+        if hafiza_salt_okunur {
+            return Err(SecenekHatasi::Celisen(secenek, "--hafiza-salt-okunur"));
+        }
+    }
     // `yeni` ve `artan` karşılaştırmanın, `ani-artis` ani artışların, `ilk-kez` hafızanın
     // satırlarıdır: o bölüm yoksa koşul hiç tutmaz, seçenek sessizce işe yaramazdı
     let hata_ver = match hata_ver {
@@ -618,6 +630,7 @@ where
         hafiza: hafiza.map(|dosya| HafizaSecenegi {
             dosya,
             salt_okunur: hafiza_salt_okunur,
+            islemler: islemler.into_iter().map(|(_, islem)| islem).collect(),
         }),
     })))
 }
@@ -639,6 +652,8 @@ struct Durum<'a> {
     maskeler: &'a mut Vec<CustomMask>,
     hafiza: &'a mut Option<PathBuf>,
     hafiza_salt_okunur: &'a mut bool,
+    /// İşaretlemeler, Türkçe seçenek adlarıyla.
+    islemler: &'a mut Vec<(&'static str, Islem)>,
 }
 
 /// Bir seçeneği işler: `ad` seçeneğin adı, `bitisik` bitişik yazılmış değeri, `secenek`
@@ -748,6 +763,18 @@ fn secenek_isle(
         "--hafiza-salt-okunur" | "--memory-read-only" => {
             deger_almaz(ad, bitisik)?;
             *durum.hafiza_salt_okunur = true;
+        }
+        "--biliniyor" | "--known" => {
+            let islem = Islem::Isaretle(Karar::Biliniyor, grup_metni(ad, bitisik, argumanlar)?);
+            durum.islemler.push(("--biliniyor", islem));
+        }
+        "--duzeltildi" | "--fixed" => {
+            let islem = Islem::Isaretle(Karar::Duzeltildi, grup_metni(ad, bitisik, argumanlar)?);
+            durum.islemler.push(("--duzeltildi", islem));
+        }
+        "--isareti-kaldir" | "--unmark" => {
+            let islem = Islem::Kaldir(grup_metni(ad, bitisik, argumanlar)?);
+            durum.islemler.push(("--isareti-kaldir", islem));
         }
         // Dil, ayrıştırmadan önce seçilir (`dil_bul`); burada yalnızca denetlenir
         "--dil" | "--lang" => {
@@ -910,9 +937,9 @@ Filters (the report uses only matching records; line and record counts are the f
 Exit code for CI (the report is written as usual):
       --fail-on <cond>    Exit with code {cikis} if any of these comma-separated conditions
                           holds: a level ({seviye}: any record at that level or above),
-                          or {kosullar} (these need
-                          --compare, --spikes or --memory). The conditions that held are
-                          written to standard error.
+                          or {kosullar} (these
+                          need --compare, --spikes or --memory). The conditions that held
+                          are written to standard error.
 
 Memory (errors seen in earlier reports; a file you keep between runs):
       --memory <file>     Compare the report with the errors saved in this file, list the
@@ -920,6 +947,13 @@ Memory (errors seen in earlier reports; a file you keep between runs):
                           The first run creates it. The file holds patterns, exception
                           classes and places, levels and times; no sample messages.
       --memory-read-only  Compare with the file but do not change it. The file must exist.
+      --known <text>      Mark the group that has this text in its pattern or location as
+                          known: later reports show it at the end of the table. Can be
+                          repeated.
+      --fixed <text>      Mark the group as fixed: it goes to the end too, and is listed
+                          as come back if it is seen after what is now the end of the log.
+                          Can be repeated.
+      --unmark <text>     Remove the mark of the group. Can be repeated.
 
 Live watching (text format only; cannot be used with --compare, --memory or --fail-on):
       --watch             Read the log to its end, write the report, then keep reading new
@@ -1050,9 +1084,9 @@ Filtreler (raporu yalnızca uyan kayıtlarla çıkarır; satır ve kayıt sayıl
 CI için çıkış kodu (rapor her zamanki gibi yazılır):
       --hata-ver <koşul>  Virgülle ayrılmış bu koşullardan biri tutarsa {cikis} koduyla çık:
                           bir seviye ({seviye}: o seviyede ya da üstünde bir kayıt),
-                          {kosullar} (bunlar için --karsilastir,
-                          --ani-artis ya da --hafiza gerekir). Tutan koşullar standart
-                          hataya yazılır.
+                          {kosullar} (bunlar için
+                          --karsilastir, --ani-artis ya da --hafiza gerekir). Tutan koşullar
+                          standart hataya yazılır.
 
 Hafıza (önceki raporlarda görülen hatalar; çalıştırmalar arasında sakladığınız bir dosya):
       --hafiza <dosya>    Raporu bu dosyadaki hatalarla karşılaştır, ilk kez görülen
@@ -1061,6 +1095,16 @@ Hafıza (önceki raporlarda görülen hatalar; çalıştırmalar arasında sakla
                           seviyeler ve zamanlar durur; örnek mesaj yoktur.
       --hafiza-salt-okunur
                           Dosyayla karşılaştır ama dosyayı değiştirme. Dosya var olmalı.
+      --biliniyor <metin>
+                          Kalıbında ya da yerinde bu metin geçen grubu bilinen diye
+                          işaretle: sonraki raporlarda tablonun sonunda durur.
+                          Yinelenebilir.
+      --duzeltildi <metin>
+                          Grubu düzeltildi diye işaretle: o da sona alınır; logun bugünkü
+                          sonundan sonra yine görülürse geri gelenler listesine girer.
+                          Yinelenebilir.
+      --isareti-kaldir <metin>
+                          Grubun işaretini kaldır. Yinelenebilir.
 
 Canlı izleme (yalnızca metin biçiminde; --karsilastir, --hafiza ve --hata-ver ile
 kullanılamaz):
@@ -1195,6 +1239,23 @@ fn maske_hatasi(hata: &MaskError) -> String {
                 .to_owned()
         }
     }
+}
+
+/// Değeri bir grubu anlatan metin olan seçenek. Boş metin her grupta geçerdi.
+fn grup_metni(
+    ad: &str,
+    bitisik: Option<&str>,
+    argumanlar: &mut impl Iterator<Item = OsString>,
+) -> Result<String, SecenekHatasi> {
+    let deger = deger_al(ad, bitisik, argumanlar)?;
+    if deger.trim().trim_end_matches('…').is_empty() {
+        let beklenen = lang::pick(
+            "grubun mesajından ya da yerinden bir parça olmalı",
+            "must be a part of the message or the location of the group",
+        );
+        return Err(gecersiz(ad, &deger, beklenen));
+    }
+    Ok(deger)
 }
 
 /// Değeri bir dosya yolu olan seçenek: `deger_al` gibi, ama geçerli UTF-8 olmayan bir ad da
@@ -1625,6 +1686,7 @@ mod testler {
             let beklenen = HafizaSecenegi {
                 dosya: PathBuf::from("h.json"),
                 salt_okunur,
+                islemler: Vec::new(),
             };
             assert_eq!(ozet(argumanlar).hafiza, Some(beklenen), "{argumanlar:?}");
         }
@@ -1657,6 +1719,78 @@ mod testler {
         assert_eq!(
             ozet(&["--fail-on", "first-seen", "--memory", "h.json", "a.log"]).hata_ver,
             [Condition::FirstSeen]
+        );
+    }
+
+    #[test]
+    fn isaretleme_secenekleri_okunur() {
+        let isaretle = |karar, metin: &str| Islem::Isaretle(karar, metin.to_owned());
+        // Komut satırındaki sırayla, iki dilde, hafızadan önce de yazılabilir
+        for argumanlar in [
+            &[
+                "--biliniyor",
+                "a b",
+                "--duzeltildi=c",
+                "--isareti-kaldir",
+                "-d",
+                "--biliniyor",
+                "e",
+                "--hafiza",
+                "h.json",
+                "a.log",
+            ][..],
+            &[
+                "--memory",
+                "h.json",
+                "--known=a b",
+                "--fixed",
+                "c",
+                "--unmark=-d",
+                "--known",
+                "e",
+                "a.log",
+            ],
+        ] {
+            assert_eq!(
+                ozet(argumanlar).hafiza.unwrap().islemler,
+                [
+                    isaretle(Karar::Biliniyor, "a b"),
+                    isaretle(Karar::Duzeltildi, "c"),
+                    Islem::Kaldir("-d".to_owned()),
+                    isaretle(Karar::Biliniyor, "e"),
+                ]
+            );
+        }
+        for (turkce, ingilizce) in [
+            ("--biliniyor", "--known"),
+            ("--duzeltildi", "--fixed"),
+            ("--isareti-kaldir", "--unmark"),
+        ] {
+            for ad in [turkce, ingilizce] {
+                assert_eq!(
+                    hata(&[ad, "x", "a.log"]),
+                    SecenekHatasi::Gerektirir(turkce, "--hafiza")
+                );
+                assert_eq!(
+                    hata(&[
+                        ad,
+                        "x",
+                        "--hafiza",
+                        "h.json",
+                        "--hafiza-salt-okunur",
+                        "a.log"
+                    ]),
+                    SecenekHatasi::Celisen(turkce, "--hafiza-salt-okunur")
+                );
+                for bos in ["", "  ", "…"] {
+                    let hata = hata(&["--hafiza", "h.json", ad, bos, "a.log"]).to_string();
+                    assert!(hata.ends_with("yerinden bir parça olmalı"), "{hata}");
+                }
+            }
+        }
+        assert_eq!(
+            hata(&["--hata-ver", "geri-geldi", "a.log"]).to_string(),
+            "--hata-ver için geçersiz değer \"geri-geldi\": --hafiza ile birlikte verilmeli"
         );
     }
 

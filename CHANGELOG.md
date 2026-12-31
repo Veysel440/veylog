@@ -12,6 +12,13 @@ grows with the number of records.
 
 ### Added
 
+- Errors you have decided about: `--known <text>` and `--fixed <text>` mark a group in the file of `--memory`
+  by a part of its message or location, `--unmark <text>` removes the mark. Marked groups are still counted
+  and shown, with a `status:` line, but at the end of the table. A group marked as fixed that is seen after the
+  last record of the report it was marked in is listed under "Came back", and `--fail-on came-back` stops a CI
+  step on it. A known error that comes at a more severe level stands out again. In JSON such rows have a `mark`
+  object, and `memory` has `marks` and `came_back`. A file with marks has format version 2, which older
+  versions refuse to read instead of losing the marks; a file without them does not change.
 - Each row says how many different users it happened to: `users: 90 (in records: 100/120)`. 300 records can be
   one user in a loop or 300 users. The number of the user is read from the context, where Laravel writes it with
   every exception (`userId`), or from `user_id` there or in `extra`; only the count is shown. `--sort users`

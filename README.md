@@ -126,6 +126,8 @@ in Turkish; the report around them is in English.
   for hours without a single slice standing out are found as well.
 - **Errors never seen before.** `--memory <file>` remembers the error groups of earlier runs and
   lists the ones seen for the first time; `--fail-on first-seen` makes a CI step stop on them.
+- **Known and fixed errors.** `--known` and `--fixed` move an error you have decided about to the end of
+  the table; a fixed one that is seen again is reported as come back.
 - **Live watching.** `--watch` prints the report, then keeps reading new records and redraws it
   as they arrive; with `--last 1h` it always shows the last hour. Rotated logs are picked up from
   the start, and a `tail -f` stream can be watched too.
@@ -275,9 +277,12 @@ veylog [OPTIONS] <log-file>...
 | `--safe` | A report to share: only the words on the program's own list are written from the log, everything else becomes `<*>`; files and the application's classes are numbered. Cannot be combined with `--memory`, `--watch` or `--tui`. | |
 | `--time-format <format>` | Format of the timestamp, as a PHP `date()` string: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` or ISO 8601 |
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
-| `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`), `spike` (needs `--spikes`) or `first-seen` (needs `--memory`). Cannot be combined with `--watch`. | |
+| `--fail-on <conditions>` | Exit with code `3` after writing the report if any of these comma-separated conditions holds: a level (`error`: any record at that level or above), `new`, `increased` (need `--compare`), `spike` (needs `--spikes`) or `first-seen`, `came-back` (need `--memory`). Cannot be combined with `--watch`. | |
 | `--memory <file>` | Compare the report with the errors saved in this file, list the groups seen for the first time, then add this report to the file. The first run creates it. Cannot be combined with `--watch` or `--tui`. | |
 | `--memory-read-only` | With `--memory`: compare with the file but do not change it. | |
+| `--known <text>` | With `--memory`: mark the group that has this text in its pattern or location as known. Later reports show it at the end of the table. Can be repeated. | |
+| `--fixed <text>` | With `--memory`: mark the group as fixed. It goes to the end too, and is listed as come back if it is seen after what is now the end of the log. Can be repeated. | |
+| `--unmark <text>` | With `--memory`: remove the mark of the group. Can be repeated. | |
 | `--interval <duration>` | In watch mode, check the input this often and redraw at most this often. Durations as for `--last`, plus `ms` (`500ms`); between 100 ms and 1 h. | `2s` |
 | `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json`, `markdown` or `html`, `--fail-on`, `--compare`, `--spikes` or `--memory`. With `--watch` the screen follows a regular file. | |
 | `--lang <language>` | Interface language: `en` or `tr`. Also set by the `VEYLOG_LANG` environment variable (or its Turkish name, `VEYLOG_DIL`). | `en` |
@@ -392,8 +397,10 @@ these names:
 | `--compare` | `--karsilastir` | `--watch` | `--izle` |
 | `--spikes` | `--ani-artis` | `--interval` | `--aralik` |
 | `--level` | `--seviye` | `--lang` | `--dil` |
-| `--fail-on new`, `increased`, `spike`, `first-seen` | `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez` | `--tui` | `--arayuz` |
+| `--fail-on new`, `increased`, `spike`, `first-seen`, `came-back` | `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez`, `geri-geldi` | `--tui` | `--arayuz` |
 | `--memory` | `--hafiza` | `--memory-read-only` | `--hafiza-salt-okunur` |
+| `--known` | `--biliniyor` | `--fixed` | `--duzeltildi` |
+| `--unmark` | `--isareti-kaldir` | | |
 | `--mask` | `--maskele` | `--safe` | `--guvenli` |
 
 ### Filters
@@ -739,6 +746,25 @@ An error is only known if it was an error before: a message known as INFO is lis
 ERROR, one known as ERROR when it comes as CRITICAL. Nor does a very general pattern
 (`Import <*> <*> <*>`) make every message that fits it known.
 
+### Known and fixed errors
+
+An error you have already decided about should not stand at the top of every report. Name it by a part of
+its message or its location, once:
+
+```bash
+veylog --memory veylog-memory.json --known "cURL error" laravel.log
+veylog --memory veylog-memory.json --fixed "SepetHesaplayici.php" laravel.log
+
+# CI step: fail if an error marked as fixed is seen again
+veylog --memory veylog-memory.json --fail-on came-back laravel.log
+```
+
+Nothing is hidden: marked groups are counted and shown with their status, at the end of the table. A group
+marked as fixed that has a record after the last one of the report it was marked in is back in its place, says
+`status: came back` and is listed under "Came back". Mark an error after the fix is deployed: records the old
+code writes later count as its return. A known error that comes at a more severe level (ERROR, then CRITICAL)
+stands out again. If the text fits several groups, veylog lists them and changes nothing.
+
 ### A report to share
 
 Known secrets are masked in every report, but a name or a password that looks like an ordinary word is
@@ -1022,6 +1048,7 @@ src/
 ├── filtre.rs        --level, --since, --until, --last: resolves bounds relative to the end of the log
 ├── gate.rs          --fail-on: conditions checked after the report, exit code 3
 ├── hafiza.rs        --memory: the groups of earlier reports, in a file; the ones seen first
+├── hafiza/          marks in that file: known and fixed errors, the ones that came back (isaret.rs)
 ├── kayit.rs         gathers lines into records: header or JSON line, level, message
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
 ├── genel_log.rs     lines Laravel does not write: access logs, the nginx error log, other JSON logs

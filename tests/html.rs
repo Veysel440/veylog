@@ -971,6 +971,45 @@ fn the_memory_marks_the_groups_seen_for_the_first_time() {
     assert_eq!(texts(&all, "p", "change"), ["Gone", "New · First seen"]);
 }
 
+/// Marked groups say so; a fixed one that is back has a mark of its own and a number at the top.
+#[test]
+fn a_fixed_group_that_came_back_is_marked() {
+    let first = "[2026-10-24 10:00:00] local.ERROR: Disk full\n[2026-10-24 10:00:01] local.ERROR: No card\n";
+    let log = Log::new("marks", first);
+    let path = log.path();
+    let memory = log.0.join("memory.json");
+    let memory = memory.to_str().unwrap();
+    let marked = veylog(&[
+        "--memory", memory, "--fixed", "Disk", "--known", "card", &path,
+    ]);
+    assert!(marked.status.success());
+    fs::write(
+        &path,
+        format!("{first}[2026-10-24 11:00:00] local.ERROR: Disk full\n"),
+    )
+    .unwrap();
+    let page = html(&["--memory", memory, &path]);
+    let all = elements(&page);
+    assert_eq!(texts(&all, "p", "change"), ["Came back"]);
+    let inside = texts(&all, "p", "inside");
+    for status in [
+        "status: came back, was fixed as of 2026-10-24 10:00:01",
+        "status: known",
+    ] {
+        assert!(inside.iter().any(|one| one == status), "{inside:?}");
+    }
+    let button = all
+        .iter()
+        .find(|one| one.name == "button" && one.attribute("data-change").is_some());
+    assert_eq!(button.unwrap().text, "Came back 1");
+    assert!(
+        texts(&all, "h3", "")
+            .iter()
+            .any(|one| one == "Came back: 1")
+    );
+    assert!(texts(&all, "dt", "").iter().any(|one| one == "Came back"));
+}
+
 /// Several files: their names, without directories, are in a section of their own.
 #[test]
 fn several_files_are_listed() {

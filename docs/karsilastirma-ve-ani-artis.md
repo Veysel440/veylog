@@ -260,6 +260,30 @@ veylog --hafiza veylog-hafiza.json --hafiza-salt-okunur laravel.log
 
 CI'da dosyanın çalıştırmalar arasında saklanması gerekir (önbellek, yapıt ya da depo).
 
+### Bilinen ve düzeltilen hatalar
+
+`--biliniyor <metin>` ve `--duzeltildi <metin>` bir gruba kullanıcının kararını yazar,
+`--isareti-kaldir <metin>` onu siler. Üçü de yinelenebilir, `--hafiza` ister ve `--hafiza-salt-okunur`
+ile kullanılamaz.
+
+- **Hangi grup:** metin, grubun kalıbında ya da yerinde (`dosya:satır, fonksiyon() (Sınıf)`) aranır; büyük
+  ve küçük harf ayrıdır. Önce rapordaki satırlara, hiçbiri uymazsa hafızadaki gruplara bakılır. Metin bir
+  grubun kalıbının tamamıysa o grup seçilir, başkalarında da geçse bile. Birden çok grup uyarsa veylog
+  onları listeler; uyan yoksa bunu söyler. İkisinde de rapor yazılmaz, dosya değişmez, kod 1'dir.
+- **Yeri:** işaretli grup sayılmaya devam eder, tablonun sonuna geçer ve durumu yazılır. `--hata-ver error`
+  gibi seviye koşulları işaretlere bakmaz.
+- **Geri geldi:** işaret, konduğu raporun son kaydının zamanını taşır; bilgisayarın saatine bakılmaz. Grubun
+  ondan sonraki bir kaydı, hatanın döndüğünü gösterir. Hata düzeltildikten ama yayına alınmadan önce
+  işaretlenirse eski kodun kayıtları da dönüş sayılır. Aynı metinle yeniden `--duzeltildi` vermek zamanı
+  yeniler.
+- **Emin olunmayan durumda hata öne çıkar.** İşaret bir satırı ancak bütünüyle anlatıyorsa sona alır:
+  `Kuyruk durdu: emails` bilinirken gelen `Kuyruk durdu: <*>` satırında başka kuyruklar da vardır, satır
+  yerinde kalır. Düzeltilmiş bir hatanın döndüğünü söylemek için ise eşleşmeleri yeter. ERROR olarak
+  bilinen bir grup CRITICAL olarak gelirse artık bilinen sayılmaz.
+- **Dosya:** işaretler gruplardan ayrı, `marks` alanındadır; gruplar genelleşse de işaret konduğu kalıpta
+  kalır. İşaretli dosyanın biçim sürümü 2'dir: daha eski bir veylog onu okumayı reddeder, yoksa yazarken
+  işaretleri silerdi. Son işaret kaldırılınca sürüm yine 1 olur.
+
 ## Ani artışlar
 
 Karşılaştırma için bakılacak anı bilmek gerekir. Ani artışlarda log tek bir anda bölünmez:
