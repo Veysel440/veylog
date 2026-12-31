@@ -2,9 +2,9 @@
 
 Bu belge veylog'un bir log dosyasını adım adım nasıl özetlediğini, her adımın gerekçesini
 ve gerçek loglarda nasıl sınandığını anlatır. Örnekler depodaki kurgusal loglardandır
-(`ornekler/`). Karşılaştırma ve ani artışların istatistiği ayrı bir belgede:
-[karşılaştırma ve ani artışlar](karsilastirma-ve-ani-artis.md). Örneklerdeki çıktılar Türkçe
-arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--dil tr` ya da
+(`ornekler/`). Karşılaştırmanın, ani artışların ve düzenli hataların istatistiği ayrı bir belgede:
+[karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md). Örneklerdeki çıktılar
+Türkçe arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--dil tr` ya da
 `VEYLOG_LANG=tr` ile alınır.
 
 ```text
@@ -17,6 +17,7 @@ laravel.log
   → parmak izi        24 grup
   → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
+  → düzenler          isteğe bağlı (--duzenli): hep aynı saatlerde gelen hatalar
   → hafıza            isteğe bağlı (--hafiza): önceki çalıştırmalarda hiç görülmemiş gruplar,
                       işaretli olanlar (--biliniyor, --duzeltildi) tablonun sonuna
   → özet              metin, JSON, Markdown ya da HTML olarak yazılır
@@ -1474,7 +1475,7 @@ Her kayıttan özet için gerekenler bir depoya alınır:
 | Alt gruplar: maskeli mesajı, Drain kümesi, istisnası (konumun gösterilen satırıyla), istisnasının metni ve seviyesi aynı olan kayıtlar; her birinin kayıt sayısı, ilk kaydının mesajı, ilk ve son zamanı, en geç kaydının sırası | farklı alt grup başına | Kalıp tablosu |
 | Her farklı maskeli mesaj, bir kez; Drain'in o mesaj için son bulduğu küme | farklı mesaj başına | Drain |
 | Drain'in kalıpları: kümeyi açan maskeli mesajın metni (yukarıdakiyle paylaşılır) ve belirteçlerinin yerleri | kalıbın belirteci başına 8 bayt | Kalıp tablosu |
-| Kayıt sütunları: kayıtların zamanı ve alt grubu | kayıt başına 1–3 bayt, 64 MB'tan sonra özetlenir | İkinci tur, karşılaştırma, ani artışlar |
+| Kayıt sütunları: kayıtların zamanı ve alt grubu | kayıt başına 1–3 bayt, 64 MB'tan sonra özetlenir | İkinci tur, karşılaştırma, ani artışlar, düzenler |
 | Seyrek dizin: her 1024 kayıtta bir (çok uzun loglarda daha seyrek) kaydın dosyadaki yeri | en fazla birkaç MB | Bir kaydın mesajını yeniden okumak |
 | Parmak izleri, proje kökleri, kökü bekleyen istisnalar | farklı istisna başına | Konum sütunu |
 | İstisnaların mesajda yazmayan metinleri, maskelenmiş | mesaj ve istisna başına en çok 32 farklı metin | `istisna:` satırı |
@@ -1543,7 +1544,7 @@ aynı maskeli mesajlı ilk kaydın mesajı olur.
 0.1.0'la karşılaştırmada (60 log ve sıraya bağlılığı, ikinci turu ve bölünmeyi sınayan 228
 rastgele log; dosyadan, standart girdiden ve süreç ikamesiyle) bütün tablolar aynı çıktı.
 
-**Kayıt sütunları.** İkinci tur, karşılaştırma ve ani artışlar her kaydın zamanını ve hangi
+**Kayıt sütunları.** İkinci tur, karşılaştırma, ani artışlar ve düzenler her kaydın zamanını ve hangi
 alt gruba düştüğünü bilmelidir: kayıt başına iki sayı. Düz tutulsalar 12 bayt ederdi; sütunlar
 onları değişken uzunluklu tamsayılar (LEB128) olarak yazar. Zaman bir önceki kaydın
 zamanından farkı olarak yazılır (delta kodlaması): kayıtlar çoğunlukla zaman sırasıyla
@@ -1575,6 +1576,9 @@ birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir
   ikiye katlanır: alt grup başına en çok yüz kadar özet kalır (nokta yalnızca bir saatse her gün için bir tane
   daha). Uzun bir dilim kısalarının tam katıdır, hiçbir özet bir sınırı aşmaz. Zamanlar geri gidebilir: saatleri
   bir saat farklı iki sunucu aynı dosyaya yazıyorsa her kayıt kendi diliminin özetine eklenir, yeni bir özet açılmaz.
+- **Düzenler** (`--duzenli`) için özetler dakika dakikadır. Bir dakikanın ilk ve son kaydının zamanı tamdır; arasındaki
+  bir dakikadan kısa duraklar görünmez. Bu yüzden, yalnızca bu kadar büyük loglarda, dakikada bir ya da daha sık gelen
+  bir düzen kaçabilir.
 - **İkinci tur** kayıtların sırasını ister, özet ise sırayı yalnızca ilk kaydına kadar bilir. Parçadaki
   kayıtlar kümeleri değiştirmiyorsa sonuç yine birebir aynıdır (bir mesajın tekrarı o zaman ilk kaydının
   kümesine düşer). Değiştiriyorsa sonuç, kayıtları o parçanın içinde yer değiştirmiş bir logun kesin

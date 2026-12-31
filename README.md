@@ -124,6 +124,9 @@ in Turkish; the report around them is in English.
   median and the spread is the MAD, so the burst being searched for cannot distort its own
   baseline. Each spike is marked strong or weak, with the reason. Problems that rise slowly or go on
   for hours without a single slice standing out are found as well.
+- **Periodic errors.** `--periodic` finds the errors that come at the same minute of every hour,
+  every night at 03:00 or every 90 seconds, and writes when: `every day, 03:00; 7 of 7 times`. What to look
+  at is the job that runs then, not what the users did.
 - **Errors never seen before.** `--memory <file>` remembers the error groups of earlier runs and
   lists the ones seen for the first time; `--fail-on first-seen` makes a CI step stop on them.
 - **Known and fixed errors.** `--known` and `--fixed` move an error you have decided about to the end of
@@ -267,6 +270,7 @@ veylog [OPTIONS] <log-file>...
 | `-b`, `--format <name>` | Output format: `text`, `json`, `markdown` or `html`. | `text` |
 | `-k`, `--compare <time>` | Split the log at this moment and compare the two halves. Time: `15:00`, `15:00:30`, `2026-10-24` or `"2026-10-24 15:00"`. | |
 | `-a`, `--spikes <minutes>` | Split the log into slices of this length and find the moments when a pattern's WARNING and above records jump above their usual level (1–1440). | |
+| `--periodic` | Find the errors that repeat on a schedule, as those of a scheduled job do: patterns whose WARNING and above records come at the same times (every hour, :07; every day, 03:02; every 5 minutes) or at a fixed interval. Needs at least 3 repeats. | |
 | `--level <level>` | Only records at this level and above: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`. | |
 | `--since <time>` | Only records from this moment on (inclusive). Times are written as for `--compare`. | |
 | `--until <time>` | Only records before this moment (exclusive). | |
@@ -284,7 +288,7 @@ veylog [OPTIONS] <log-file>...
 | `--fixed <text>` | With `--memory`: mark the group as fixed. It goes to the end too, and is listed as come back if it is seen after what is now the end of the log. Can be repeated. | |
 | `--unmark <text>` | With `--memory`: remove the mark of the group. Can be repeated. | |
 | `--interval <duration>` | In watch mode, check the input this often and redraw at most this often. Durations as for `--last`, plus `ms` (`500ms`); between 100 ms and 1 h. | `2s` |
-| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json`, `markdown` or `html`, `--fail-on`, `--compare`, `--spikes` or `--memory`. With `--watch` the screen follows a regular file. | |
+| `--tui` | Browse the report with the keyboard instead of printing it. Shows every pattern unless `--top` is given. Needs a terminal; cannot be combined with `-`, `--format json`, `markdown` or `html`, `--fail-on`, `--compare`, `--spikes`, `--periodic` or `--memory`. With `--watch` the screen follows a regular file. | |
 | `--lang <language>` | Interface language: `en` or `tr`. Also set by the `VEYLOG_LANG` environment variable (or its Turkish name, `VEYLOG_DIL`). | `en` |
 | `-h`, `--help` | Show the help. | |
 | `-V`, `--version` | Show the version. | |
@@ -304,6 +308,9 @@ veylog --location line storage/logs/laravel.log
 
 # Errors that jump above their usual level in five-minute slices
 veylog --spikes 5 storage/logs/laravel.log
+
+# Errors that come at the same time every hour or every night
+veylog --periodic storage/logs/laravel.log
 
 # Errors from the last two hours; or only yesterday between 14:00 and 16:00
 veylog --level error --last 2h storage/logs/laravel.log
@@ -400,13 +407,13 @@ these names:
 | `--fail-on new`, `increased`, `spike`, `first-seen`, `came-back` | `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez`, `geri-geldi` | `--tui` | `--arayuz` |
 | `--memory` | `--hafiza` | `--memory-read-only` | `--hafiza-salt-okunur` |
 | `--known` | `--biliniyor` | `--fixed` | `--duzeltildi` |
-| `--unmark` | `--isareti-kaldir` | | |
+| `--unmark` | `--isareti-kaldir` | `--periodic` | `--duzenli` |
 | `--mask` | `--maskele` | `--safe` | `--guvenli` |
 
 ### Filters
 
 Filters (`--level`, `--since`, `--until`, `--last`) build the report from matching records
-only: patterns, levels, the time range, the comparison and spikes all come from them. Line and
+only: patterns, levels, the time range, the comparison, spikes and schedules all come from them. Line and
 record counts still describe the whole file; the number of matching records appears on the
 `Filter` line. A bound given as a time of day only (`--since 15:00`) applies to the log's last
 day, as with `--compare`. `--last` and time-only bounds need to know where the log ends, so
@@ -483,9 +490,9 @@ shows the newest report. The selected row stays selected while counts and order 
 disappears, because it left the time window or its pattern became more general, the row that took
 its place is selected and its details and sample are closed.
 
-The interface does not show `--compare`, `--spikes`, full stack traces or charts. It reads a
-file, not standard input, and follows only a regular file. Warnings about the log can be read on
-the normal screen after it closes; while watching, a new one also appears above the keys.
+The interface does not show `--compare`, `--spikes`, `--periodic`, full stack traces or charts. It
+reads a file, not standard input, and follows only a regular file. Warnings about the log can be read
+on the normal screen after it closes; while watching, a new one also appears above the keys.
 
 ### Live watching
 
@@ -656,6 +663,30 @@ several slices are compared with the time just before them, and the report says 
 ended or that it was `still going at the end of the log`. For a pattern whose records come independently at a
 constant rate, the chance of one false sustained rise in the whole log is at most 1%
 ([proof and measurements, in Turkish](docs/karsilastirma-ve-ani-artis.md#süren-artışlar)).
+
+### Periodic errors
+
+A backup that fails every night writes seven records a week. It is far down in the table, and it never jumps above
+its usual level. `--periodic` finds it by its times ([ornekler/zamanlayici.log](ornekler/zamanlayici.log)):
+
+```text
+$ veylog --periodic ornekler/zamanlayici.log
+...
+Periodic errors (WARNING and above, periods up to 1 d): 2
+  count  level      first           last            pattern
+      7  ERROR      10-19 03:00:06  10-25 03:00:04  Yedek diske yazılamadı: No space left on device
+                                                    schedule: every day, 03:00; 7 of 7 times
+                                                    location: app/Console/Commands/GeceYedegi.php:38, handle() (RuntimeException)
+     30  WARNING    10-24 00:07:04  10-25 23:07:02  Stok servisi yanıt vermedi, eski stoklar kullanılıyor
+                                                    schedule: every hour, :07; 30 of 48 times
+```
+
+The nightly backup failed on all seven nights; the stock sync, which runs seven minutes past every hour, failed in 30
+of the last 48 hours. The 16 rejected payments of the same log came at no fixed time and are not listed. Schedules from
+every minute to every week are tried, and jobs that do not follow the clock (`about every 1 min 31 s`) are found too. An
+error that is only frequent when the site is busy, or whose first record of the day comes when the site opens, is not
+taken for a schedule. For a log whose errors come at random, the chance that any of them is listed is meant to be at most
+1% ([proof, measurements and limits, in Turkish](docs/karsilastirma-ve-ani-artis.md#düzenli-tekrarlayan-hatalar)).
 
 ### Categorical positions
 
@@ -835,6 +866,7 @@ laravel.log
   → fingerprint          24 groups
   → comparison           optional (--compare): new, gone, increased
   → spikes               optional (--spikes): moments above the usual level
+  → schedules            optional (--periodic): errors that come at the same times
   → summary              text, JSON, Markdown or HTML
 ```
 
@@ -869,7 +901,8 @@ laravel.log
 5. **Statistics.** For comparisons, a conditional binomial test of two Poisson rates; for
    spikes, the median and MAD of the per-slice counts, then a check against the hour before, the
    traffic and the habits of the pattern that decides between strong and weak; for rises that last, the
-   same binomial test on stretches of up to two hours.
+   same binomial test on stretches of up to two hours. For schedules, a bound on the chance that so many
+   runs would begin in the same part of the hour, day or week.
 6. **Live watching.** With `--watch`, the store keeps its reading state: appended bytes flow
    into lines, lines into records and records into the store, and the report is regenerated
    from the store at every redraw. Because continuation lines may still follow, the last record
@@ -878,7 +911,7 @@ laravel.log
 
 The details of each step, the reasoning behind them and how they were tested on real logs are
 in [How it works](docs/nasil-calisir.md) and
-[Comparison and spikes](docs/karsilastirma-ve-ani-artis.md) (in Turkish).
+[Comparison, spikes and schedules](docs/karsilastirma-ve-ani-artis.md) (in Turkish).
 
 ## Design decisions
 
@@ -994,6 +1027,9 @@ cargo test
 - Spike detection ignores daily cycles, which is why only WARNING and above are considered. In
   synthetic days 2–4% of the spikes marked strong were no real event; for patterns whose records come in
   irregular bursts it was 23–30%.
+- `--periodic` needs three cycles: three days of log for a nightly job, three weeks for a weekly one. It does not
+  know monthly schedules, does not find a nightly job that writes errors for hours without a pause, and a job set in
+  local time moves by an hour in a log written in UTC when the clocks change.
 - veylog shows what happened together, not what caused it: it does not name root causes.
 - Passwords and tokens are recognized by their shape or the name before them; one that looks like an
   ordinary word stays. `--safe` writes only known words instead.
@@ -1008,7 +1044,7 @@ The detailed documents are mostly in Turkish; the full list is in [docs](docs/RE
 | Document | What is in it |
 |---|---|
 | [How it works](docs/nasil-calisir.md) | Every step with its reasoning: reading, masking, Drain, fingerprints, memory |
-| [Comparison and spikes](docs/karsilastirma-ve-ani-artis.md) | The statistics behind `--compare`, `--spikes` and `--memory` |
+| [Comparison, spikes and schedules](docs/karsilastirma-ve-ani-artis.md) | The statistics behind `--compare`, `--spikes`, `--periodic` and `--memory` |
 | [Output formats](docs/cikti-bicimleri.md) | Every JSON field, Markdown, HTML |
 | [Limitations](docs/sinirlamalar.md) | What veylog cannot do, and why |
 | [Benchmark](docs/BENCHMARK-RAPORU.md), [memory](docs/BELLEK-ANALIZI.md), [accuracy](docs/DOGRULUK-RAPORU.md), [stability](docs/KARARLILIK-RAPORU.md) reports | Measured results, with the runs they come from |
@@ -1091,6 +1127,7 @@ src/
 ├── artisan.rs       the output of Laravel's queue:work, schedule:run and serve
 ├── ani_artis.rs     slices, median and MAD, modified z-score, double threshold
 ├── guven.rs         how far to trust a spike: strong or weak, and why
+├── duzenli.rs       errors that come on a schedule: runs, their phases, the opening of the day
 ├── guven/           how high a bursty pattern's own peaks go (tepeler.rs), rises that last (suren.rs)
 ├── stats.rs         binomial and Poisson tails; median and MAD over sparse arrays
 ├── datetime.rs      date and time arithmetic, time zones

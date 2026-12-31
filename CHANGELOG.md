@@ -12,6 +12,13 @@ grows with the number of records.
 
 ### Added
 
+- Errors that come on a schedule: `--periodic` finds the rows whose records of WARNING and above come at the same
+  times, like those of a scheduled job (`schedule: every hour, :07; 30 of 48 times`, `every day, 03:02`, `every 5
+  minutes (:02, :07, :12…)`) or at a fixed interval (`about every 1 min 31 s`). Periods from a minute to a week are
+  tried, at least three cycles are needed. All records of one run of a job count as one event, and errors that only
+  follow the busy hours or the opening hours of a site are not listed. In a log whose errors come at random, the
+  chance that any row is listed is meant to be at most 1%. Markdown and HTML have a section for it, JSON a
+  `periodic` object. Without the option nothing is computed.
 - Errors you have decided about: `--known <text>` and `--fixed <text>` mark a group in the file of `--memory`
   by a part of its message or location, `--unmark <text>` removes the mark. Marked groups are still counted
   and shown, with a `status:` line, but at the end of the table. A group marked as fixed that is seen after the

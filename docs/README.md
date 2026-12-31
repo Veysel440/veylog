@@ -11,7 +11,7 @@ Turkish.*
 | Belge | İçinde ne var |
 |---|---|
 | [Nasıl çalışır](nasil-calisir.md) | Logdan rapora her adım ve gerekçesi |
-| [Karşılaştırma ve ani artışlar](karsilastirma-ve-ani-artis.md) | `--karsilastir`, `--ani-artis`, `--hafiza`: hesaplar ve sınırları |
+| [Karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md) | `--karsilastir`, `--ani-artis`, `--duzenli`, `--hafiza`: hesaplar ve sınırları |
 | [Çıktı biçimleri](cikti-bicimleri.md) | Metin, JSON (bütün alanlar), Markdown, HTML |
 | [Sınırlamalar](sinirlamalar.md) | Neyi yapamaz, neden |
 

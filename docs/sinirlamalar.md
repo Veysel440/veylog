@@ -399,7 +399,7 @@ bir iştir.
     dilimlerde %99 ve %92'si, 10 dakikalıkta yalnızca %2'si bulundu.
 - Kayıtlarını toplu yazan kalıplar her seferinde artış sayılabilir: her çalıştığında 6–8
   uyarı yazan saatlik bir iş, dakikalık dilimlerde günde 24 artış verir. Medyan ve MAD
-  düzenli tekrarı tanımaz.
+  düzenli tekrarı tanımaz; [`--duzenli`](#düzenli-tekrarlayan-hatalar) tanır.
 - Artışların [güçlü ve zayıf](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar) etiketi bir tahmindir,
   yapay loglarla ayarlandı. Kayıtları zaten kümeler hâlinde gelen bir kalıpta, o kümelerin yüksekliğindeki
   gerçek bir olay zayıf yazılır (benzetimde üçte biri, sert dalgalarda yarıdan çoğu); seyrek olarak olağan bir
@@ -418,6 +418,26 @@ bir iştir.
   kayıtla görünür.
 - Arka arkaya iki olay, aradaki dilimlerde sayı olağana inmezse tek bir artış olarak
   görünür.
+
+## Düzenli tekrarlayan hatalar
+
+- `--duzenli` en az üç tur ister: her gece çalışan bir iş için üç günlük, haftada bir çalışan için üç haftalık log. Aylık
+  işler aranmaz.
+- Bir satırın çalışmalarının yarısından azı düzenliyse düzen yazılmaz: çoğu gelişigüzel gelen bir hatanın içindeki iş
+  görünmez. Günde iki ayrı saatte çalışan bir işin yalnızca bir saati yazılır (`kayıtlardaki payı %50`), daha çok ayrı
+  saatte çalışan bir iş bulunmayabilir. Saati eşit bölmeyen aralıklar (`*/7`) sabit aralık olarak görünür: `yaklaşık 7 dk
+  arayla`.
+- Her çalışmasında uzun süre (dönemin onda birinden, her gece çalışan bir işte 2,4 saatten çok) ve sık yazan bir iş
+  bulunmaz: kayıtları, o saatte açılan bir sitedeki sık bir hatanınkine benzer. Yapay loglarda her gece 2.000 kaydı 5–10
+  saniyede bir yazan iş hiç bulunmadı ([ölçümler](karsilastirma-ve-ani-artis.md#yöntem-nasıl-sınandı)).
+- Tersine, yalnızca belli saatlerde gelen her hata düzenli görünebilir: her öğlen aynı kişinin elle yaptığı bir aktarım da
+  bir düzendir. Rapor saati söyler; o saatte neyin çalıştığını log göstermez.
+- Saatler logdakilerdir. Log UTC, iş yerel saatle kuruluysa yaz saati değişince iş bir saat kayar; değişimi içeren bir
+  logda düzenin yalnızca bir yanı görünebilir: `4 turda 4 kez; kayıtlardaki payı %57`.
+- `turda` ve `kez` sayıları bir eksik olabilir: gelişigüzel bir kayıt ilk ya da son çalışmadan hemen önce geldiyse o tur
+  sayılmaz. `kayıtlardaki payı`, işin çalışmaları sürerken gelen gelişigüzel kayıtları da içerir.
+- Kayıt sütunları 64 MB'ı geçen loglarda (on milyonlarca kayıt) sonraki kayıtlar dakika dakika özetlenir. Orada dakikada bir
+  ya da daha sık gelen bir düzen kaçabilir.
 
 ## Arayüz dili
 
