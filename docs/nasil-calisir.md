@@ -17,7 +17,8 @@ laravel.log
   → parmak izi        24 grup
   → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
-  → hafıza            isteğe bağlı (--hafiza): önceki çalıştırmalarda hiç görülmemiş gruplar
+  → hafıza            isteğe bağlı (--hafiza): önceki çalıştırmalarda hiç görülmemiş gruplar,
+                      işaretli olanlar (--biliniyor, --duzeltildi) tablonun sonuna
   → özet              metin, JSON, Markdown ya da HTML olarak yazılır
   → canlı izleme      isteğe bağlı (--izle): eklenen kayıtlar okunur, özet yeniden çizilir
 ```

@@ -9,8 +9,8 @@
 //! ```
 //!
 //! A condition is a level (any record at that level or above), `new` and `increased` (rows of
-//! `--compare`), `spike` (rows of `--spikes`) or `first-seen` (rows that the memory of
-//! `--memory` does not know). Several are separated by commas; the exit
+//! `--compare`), `spike` (rows of `--spikes`), `first-seen` (rows that the memory of
+//! `--memory` does not know) or `came-back` (rows that were marked as fixed in it). Several are separated by commas; the exit
 //! code is [`EXIT_CODE`] if any of them holds. The report is the same as without the option.
 //! The conditions look at what the report covers: with filters (`--level`, `--last`...) only
 //! matching records count.
@@ -35,15 +35,18 @@ pub enum Condition {
     Spike,
     /// A group that no earlier report has seen (`--memory`).
     FirstSeen,
+    /// A group marked as fixed that has a record after the mark (`--fixed`).
+    CameBack,
 }
 
 impl Condition {
     /// The non-level conditions, for parsing and for the help text.
-    pub const OTHERS: [Condition; 4] = [
+    pub const OTHERS: [Condition; 5] = [
         Condition::New,
         Condition::Increased,
         Condition::Spike,
         Condition::FirstSeen,
+        Condition::CameBack,
     ];
 
     /// Turkish name on the command line.
@@ -54,6 +57,7 @@ impl Condition {
             Condition::Increased => "artan",
             Condition::Spike => "ani-artis",
             Condition::FirstSeen => "ilk-kez",
+            Condition::CameBack => "geri-geldi",
         }
     }
 
@@ -65,6 +69,7 @@ impl Condition {
             Condition::Increased => "increased",
             Condition::Spike => "spike",
             Condition::FirstSeen => "first-seen",
+            Condition::CameBack => "came-back",
         }
     }
 
@@ -82,7 +87,7 @@ impl Condition {
             Condition::Level(_) => None,
             Condition::New | Condition::Increased => Some("--karsilastir"),
             Condition::Spike => Some("--ani-artis"),
-            Condition::FirstSeen => Some("--hafiza"),
+            Condition::FirstSeen | Condition::CameBack => Some("--hafiza"),
         }
     }
 
@@ -134,6 +139,7 @@ pub fn evaluate(conditions: &[Condition], summary: &Ozet) -> Vec<Hit> {
                 .as_ref()
                 .map_or(0, |spikes| spikes.artislar.len()),
             Condition::FirstSeen => summary.hafiza.as_ref().map_or(0, |m| m.ilk_kez.len()),
+            Condition::CameBack => summary.hafiza.as_ref().map_or(0, |m| m.geri_gelen.len()),
         };
         if count > 0 {
             hits.push(Hit { condition, count });
@@ -178,6 +184,12 @@ fn describe(Hit { condition, count }: Hit) -> String {
             "group seen for the first time",
             "groups seen for the first time",
         ),
+        Condition::CameBack => lang::counted(
+            count,
+            "geri gelen grup",
+            "fixed group that came back",
+            "fixed groups that came back",
+        ),
     }
 }
 
@@ -216,6 +228,8 @@ mod tests {
         assert_eq!(Condition::parse("ani-artis"), Some(Condition::Spike));
         assert_eq!(Condition::parse("first-seen"), Some(Condition::FirstSeen));
         assert_eq!(Condition::parse("ilk-kez"), Some(Condition::FirstSeen));
+        assert_eq!(Condition::parse("came-back"), Some(Condition::CameBack));
+        assert_eq!(Condition::parse("geri-geldi"), Some(Condition::CameBack));
         assert_eq!(Condition::parse("gone"), None);
         assert_eq!(Condition::parse(""), None);
     }

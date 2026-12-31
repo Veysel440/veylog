@@ -69,6 +69,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use acici::Akis;
 use depo::{Depo, DepoAyarlari};
 use filtre::FiltreHatasi;
+use hafiza::isaret::IsaretHatasi;
 use hafiza::{Hafiza, HafizaHatasi};
 use komut_satiri::{Bicim, DIL_DEGISKENLERI, Komut, SecenekHatasi, Secenekler};
 use lang::Lang;
@@ -166,7 +167,7 @@ fn main() {
     }
 
     // Hafıza logdan önce okunur: bozuksa büyük bir log boşuna özetlenmesin
-    let hafiza = secenekler.hafiza.as_ref().map(|secenek| {
+    let mut hafiza = secenekler.hafiza.as_ref().map(|secenek| {
         Hafiza::ac(secenek).unwrap_or_else(|hata| hafiza_hatasi(&secenek.dosya, &hata))
     });
     if let Some(uyari) = hafiza
@@ -205,6 +206,16 @@ fn main() {
     } else {
         adlar
     };
+    let mut isaretlenenler = Vec::new();
+    if let Some(hafiza) = &mut hafiza {
+        let son = ozet.zaman_araligi.map(|(_, son)| son);
+        isaretlenenler = hafiza
+            .isaretle(&ozet.analiz, son)
+            .unwrap_or_else(|hata| isaret_hatasi(&hata));
+        if let Some(isaretler) = hafiza.satir_isaretleri(&ozet.analiz) {
+            ozet.isaretle(isaretler);
+        }
+    }
     ozet.hafiza = hafiza
         .as_ref()
         .map(|hafiza| hafiza.karsilastir(&ozet.analiz));
@@ -240,11 +251,11 @@ fn main() {
     // `and_then`: yazma başarılıysa flush'ı da dene, ilk hatayı döndür.
     yazma_sonucunu_denetle(yazildi.and_then(|()| cikti.flush()));
 
+    let hafizali = (secenekler.hata_ver.iter()).find(|kosul| kosul.needs() == Some("--hafiza"));
     if ozet.hafiza.as_ref().is_some_and(|hafiza| hafiza.yeni_dosya)
-        && secenekler.hata_ver.contains(&gate::Condition::FirstSeen)
-        && let Some(hafiza) = &hafiza
+        && let (Some(hafiza), Some(&kosul)) = (&hafiza, hafizali)
     {
-        eprintln!("{}", hafiza_yoktu_uyarisi(&hafiza.yolu()));
+        eprintln!("{}", hafiza_yoktu_uyarisi(&hafiza.yolu(), kosul));
     }
     // Hafıza rapordan sonra güncellenir: rapor yazılamadıysa kullanıcı yeni hataları görmemiştir,
     // sonraki çalıştırmada yine ilk kez sayılmalıdırlar
@@ -254,6 +265,10 @@ fn main() {
             Ok(0) => {}
             Ok(atilan) => eprintln!("{}", hafiza_siniri_uyarisi(&yolu, atilan)),
             Err(hata) => hafiza_hatasi(&secenek.dosya, &hata),
+        }
+        // Dosya yazıldıktan sonra: yazılamadıysa hiçbiri işaretlenmemiştir
+        for isaretlenen in isaretlenenler {
+            eprintln!("veylog: {isaretlenen}");
         }
     }
 
@@ -294,10 +309,16 @@ fn hafiza_hatasi(yol: &Path, hata: &HafizaHatasi) -> ! {
     process::exit(1);
 }
 
-/// `--fail-on first-seen` istendi ama hafıza dosyası yoktu: koşul denetlenemedi. CI'da
+/// İşaretlenecek grup bulunamadı: hatayı yazar ve 1 koduyla çıkar. Rapor yazılmaz, dosya değişmez.
+fn isaret_hatasi(hata: &IsaretHatasi) -> ! {
+    eprintln!("veylog: {hata}");
+    process::exit(1);
+}
+
+/// `--fail-on first-seen` ya da `came-back` istendi ama hafıza dosyası yoktu: koşul denetlenemedi. CI'da
 /// önbellekten geri gelmeyen bir dosya sessizce "yeni hata yok" gibi görünmesin.
-fn hafiza_yoktu_uyarisi(gosterilen_yol: &str) -> String {
-    let kosul = gate::Condition::FirstSeen.shown_name();
+fn hafiza_yoktu_uyarisi(gosterilen_yol: &str, kosul: gate::Condition) -> String {
+    let kosul = kosul.shown_name();
     match lang::current() {
         Lang::Tr => format!(
             "Uyarı: {gosterilen_yol} dosyası yoktu, yeni oluşturuluyor; bu çalıştırmada {kosul} koşulu tutmaz."

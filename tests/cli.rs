@@ -3272,6 +3272,118 @@ fn kendi_maskeleme_kurali() {
     fs::remove_file(yol).unwrap();
 }
 
+/// Bilinen ve düzeltilen hatalar tablonun sonundadır; düzeltilen dönerse CI durur.
+#[test]
+fn hafizadaki_isaretler() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-isaret.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let yol = hafiza.to_str().unwrap();
+    let kayit = |saat: &str, seviye: &str, mesaj: &str| {
+        format!("[2026-10-25 {saat}] local.{seviye}: {mesaj}\n")
+    };
+    let ilk = kayit("09:00:00", "CRITICAL", "Disk dolu")
+        + &kayit("09:00:01", "ERROR", "Kargo servisi kapali")
+        + &kayit("09:00:02", "WARNING", "Yavas sorgu");
+    let log = gecici_dosya("isaret.log", ilk.as_bytes());
+    let log = log.to_str().unwrap();
+    let calistir = |secenekler: &[&str]| {
+        veylog(
+            &[
+                &["--hafiza", yol, "--hata-ver", "geri-geldi"],
+                secenekler,
+                &[log],
+            ]
+            .concat(),
+        )
+    };
+    // Kalıpların tablodaki sırası
+    let sirasi = |cikti: &str| {
+        let mut kaliplar = ["Disk dolu", "Kargo servisi", "Yavas sorgu"];
+        kaliplar.sort_by_key(|kalip| cikti.find(kalip));
+        kaliplar.map(|kalip| kalip.split(' ').next().unwrap())
+    };
+
+    let cikti = calistir(&[]);
+    assert!(metin(&cikti.stderr).contains("geri-geldi koşulu tutmaz"));
+    let isaretsiz = fs::read(&hafiza).unwrap();
+    // Bulunamayan ya da belirsiz bir metin: rapor yazılmaz, dosya değişmez
+    for (aranan, neden) in [("yok", "geçen bir grup yok"), ("s", "3 grupta geçiyor")] {
+        let cikti = calistir(&["--duzeltildi", "Disk", "--biliniyor", aranan]);
+        assert_eq!(cikti.status.code(), Some(1));
+        assert!(cikti.stdout.is_empty());
+        let hata = metin(&cikti.stderr);
+        assert!(
+            hata.contains(neden) && !hata.contains("düzeltildi:"),
+            "{hata}"
+        );
+        assert_eq!(fs::read(&hafiza).unwrap(), isaretsiz);
+    }
+
+    let cikti = calistir(&["--duzeltildi", "Disk", "--biliniyor", "Kargo servisi"]);
+    assert_eq!(
+        metin(&cikti.stderr),
+        "veylog: düzeltildi: Disk dolu\nveylog: biliniyor: Kargo servisi kapali\n"
+    );
+    let yazi = metin(&cikti.stdout);
+    assert_eq!(sirasi(&yazi), ["Yavas", "Disk", "Kargo"], "{yazi}");
+    for beklenen in [
+        "durum: düzeltildi, 2026-10-25 09:00:02 sonrasında görülmedi\n",
+        "durum: biliniyor\n",
+        "İşaretler: 1 bilinen, 1 düzeltilen grup;",
+        "Geri gelenler: yok\n",
+    ] {
+        assert!(yazi.contains(beklenen), "{yazi}");
+    }
+    // Yeniden çalıştırmak işaretleri korur
+    let isaretli = fs::read(&hafiza).unwrap();
+    assert!(calistir(&[]).status.success());
+    assert_eq!(fs::read(&hafiza).unwrap(), isaretli);
+
+    // İkisi de yeniden görülür: bilinen susar, düzeltilen döner
+    let yeni = ilk
+        + &kayit("10:00:00", "CRITICAL", "Disk dolu")
+        + &kayit("10:00:01", "ERROR", "Kargo servisi kapali");
+    fs::write(log, yeni).unwrap();
+    let cikti = calistir(&["--karsilastir", "09:30"]);
+    assert_eq!(cikti.status.code(), Some(3));
+    assert_eq!(
+        metin(&cikti.stderr),
+        "veylog: --hata-ver: 1 geri gelen grup\n"
+    );
+    let yazi = metin(&cikti.stdout);
+    assert_eq!(sirasi(&yazi), ["Disk", "Yavas", "Kargo"], "{yazi}");
+    assert!(yazi.contains("durum: geri geldi, 2026-10-25 09:00:02 itibarıyla düzeltilmişti\n"));
+    assert!(yazi.contains("Geri gelenler: 1\n"), "{yazi}");
+    // Satırların yeri değişince karşılaştırma da doğru satırı göstermeli
+    let kaybolan = &yazi[yazi.find("Kaybolan").expect("kaybolan")..];
+    let kaybolan = &kaybolan[..kaybolan.find("Hafıza").unwrap()];
+    assert!(
+        kaybolan.contains("Yavas") && !kaybolan.contains("Disk"),
+        "{yazi}"
+    );
+
+    let json = metin(&calistir(&["--bicim", "json"]).stdout);
+    for beklenen in [
+        "\"state\": \"came_back\"",
+        "\"state\": \"known\"",
+        "\"came_back\": {",
+    ] {
+        assert!(json.contains(beklenen), "{json}");
+    }
+    let markdown = metin(&calistir(&["--bicim", "markdown"]).stdout);
+    assert!(markdown.contains(" *durum:* biliniyor") && markdown.contains("#### Geri gelenler: 1"));
+
+    // İşaretler kaldırılınca dosya, hiç konmamış gibidir
+    let cikti = calistir(&["--isareti-kaldir", "Disk", "--isareti-kaldir", "Kargo"]);
+    assert!(cikti.status.success());
+    let yazi = metin(&cikti.stdout);
+    assert_eq!(sirasi(&yazi), ["Disk", "Kargo", "Yavas"]);
+    assert!(!yazi.contains("durum:") && !yazi.contains("İşaretler"));
+    assert!(!fs::read_to_string(&hafiza).unwrap().contains("marks"));
+    fs::remove_file(hafiza).unwrap();
+    fs::remove_file(log).unwrap();
+}
+
 /// Hafıza ilk çalıştırmada oluşur; sonrakiler yalnızca daha önce görülmeyenleri bildirir.
 #[test]
 fn hafiza_ilk_kez_gorulenleri_bildirir() {

@@ -238,13 +238,19 @@ Yalnızca `--hafiza` ile vardır.
   [seviyesi yükseldiği için](karsilastirma-ve-ani-artis.md#hafıza-ilk-kez-görülenler) listelendiyse
   grubu görülenlerde sayılır, satırı da `first_seen` içindedir.
 - `first_seen.rows` tablo satırlarıyla aynı alanları taşır; `--ilk` onlara da uygulanır.
+- Dosyada [işaret](karsilastirma-ve-ani-artis.md#bilinen-ve-düzeltilen-hatalar) varsa iki alan daha yazılır:
+  `marks` (`{"known": 1, "fixed": 2}`, dosyadaki işaretlerin sayısı) ve `came_back` (`first_seen` gibi;
+  düzeltilmişken yeniden görülenler).
+- İşaretli bir tablo satırında `mark` vardır: `{"state": "fixed", "as_of": "2026-10-24 18:31:07"}`. `state`
+  `known`, `fixed` ya da `came_back`tir; `as_of` işaretin konduğu raporun son kaydının zamanıdır.
 
 Hafıza dosyasının kendisi de JSON'dur. `groups` içindeki `pattern` kalıbın metni, `wildcards`
 kalıptaki jokerlerin başladıkları baytlardır (0'dan, UTF-8). Listede olmayan bir `<*>` mesajda
 yazılıdır ve yalnızca kendisiyle eşleşir; joker yoksa alan da yoktur. Alanın hiç olmadığı eski
 dosyalar okunur, ama `<*>`ları düz metin sayılır: aynı kalıp bilinir, özel bir hali
 (`Kuyruk durdu: <*>` biliniyorken `Kuyruk durdu: emails`) kalıp yeniden kaydedilene kadar ilk kez
-görülmüş sayılabilir.
+görülmüş sayılabilir. İşaretler `marks` içindedir: `mark` (`known` ya da `fixed`), `as_of` ve grubun
+alanları.
 
 ### Saat dilimi
 
@@ -537,7 +543,7 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
 - Karttaki bir gruba ya da çizelgedeki bir sayıya basmak o grubu listede gösterir; grup arama ya da
   bir filtre yüzünden gizliyse hepsi sıfırlanır.
 - `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar;
-  `--hafiza` ile ilk kez görülen gruplar da işaretlenir ve kendi düğmeleri olur.
+  `--hafiza` ile ilk kez görülen ve geri gelen gruplar da işaretlenir ve kendi düğmeleri olur.
 - Birden çok dosya okunduysa dosyalar satır ve kayıt sayılarıyla bir tabloda durur; her grupta hangilerinden
   geldiği yazar. Klasörler yazılmadığı için aynı adlı dosyalar numaralanır: `laravel.log (2)`.
 - 1200 piksel ve üstünde seçili grubun ayrıntısı listenin sağında sabit durur. Daha dar ekranda,

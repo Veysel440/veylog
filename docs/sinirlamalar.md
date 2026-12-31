@@ -83,6 +83,9 @@ bir iştir.
 - `--guvenli` raporda HTTP durumu ve kuyruk işinin sınıfı gizlidir; yalnızca onlarla ayrılan hatalar orada tek
   satırdadır.
 - `--hafiza` HTTP durumunu ve konuyu hatırlamaz: 404'ü bilinen bir hatanın 500'ü ilk kez görülmüş sayılmaz.
+  `--biliniyor` ve `--duzeltildi` de yalnızca bunlarla ayrılan satırların hepsini birden işaretler.
+- Geri gelen hata zamanla anlaşılır, uygulamanın sürümüyle değil: düzeltildi
+  denen hatayı hâlâ eski kodu çalıştıran bir sunucu yazarsa hata geri gelmiş sayılır.
 - Konum, satırın içinde bulunduğu fonksiyondur
   ([satır değil fonksiyon](nasil-calisir.md#satır-değil-fonksiyon)): aynı fonksiyonda aynı
   istisna sınıfı ve aynı kalıpla oluşan iki hata tek satırda birleşir; gösterilen satır en yeni

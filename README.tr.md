@@ -124,6 +124,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   göze çarpmadan saatlerce süren sorunlar da bulunur.
 - **Daha önce hiç görülmemiş hatalar.** `--hafiza <dosya>` önceki çalıştırmaların hata gruplarını
   hatırlar ve ilk kez görülenleri listeler; `--hata-ver ilk-kez` bir CI adımını onlarda durdurur.
+- **Bilinen ve düzeltilen hatalar.** `--biliniyor` ve `--duzeltildi` hakkında karar verdiğiniz hatayı
+  tablonun sonuna alır; düzeltildi denen hata yeniden görülürse geri geldiği yazılır.
 - **Canlı izleme.** `--izle` raporu yazar, sonra eklenen kayıtları okumaya devam eder ve yeni kayıt
   geldikçe raporu yeniden çizer; `--son 1sa` ile hep son bir saat görünür. Döndürülen log baştan
   okunur, `tail -f` ile gelen bir akış da izlenebilir.
@@ -271,9 +273,12 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--guvenli` | Paylaşılabilir rapor: logdan yalnızca programın listesindeki kelimeler yazılır, öteki her şey `<*>` olur; dosyalar ve uygulamanın sınıfları numaralanır. `--hafiza`, `--izle` ve `--arayuz` ile kullanılamaz. | |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
-| `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir), `ani-artis` (`--ani-artis` gerekir) ya da `ilk-kez` (`--hafiza` gerekir). `--izle` ile kullanılamaz. | |
+| `--hata-ver <koşullar>` | Rapor yazıldıktan sonra virgülle ayrılmış bu koşullardan biri tutarsa `3` koduyla çık: bir seviye (`error`: o seviyede ya da üstünde bir kayıt), `yeni`, `artan` (`--karsilastir` gerekir), `ani-artis` (`--ani-artis` gerekir) ya da `ilk-kez`, `geri-geldi` (`--hafiza` gerekir). `--izle` ile kullanılamaz. | |
 | `--hafiza <dosya>` | Raporu bu dosyadaki hatalarla karşılaştır, ilk kez görülen grupları listele, sonra bu raporu dosyaya ekle. İlk çalıştırma dosyayı oluşturur. `--izle` ve `--arayuz` ile kullanılamaz. | |
 | `--hafiza-salt-okunur` | `--hafiza` ile: dosyayla karşılaştır ama dosyayı değiştirme. | |
+| `--biliniyor <metin>` | `--hafiza` ile: kalıbında ya da yerinde bu metin geçen grubu bilinen diye işaretle. Sonraki raporlarda tablonun sonunda durur. Yinelenebilir. | |
+| `--duzeltildi <metin>` | `--hafiza` ile: grubu düzeltildi diye işaretle. O da sona alınır; logun bugünkü sonundan sonra yine görülürse geri gelenler listesine girer. Yinelenebilir. | |
+| `--isareti-kaldir <metin>` | `--hafiza` ile: grubun işaretini kaldır. Yinelenebilir. | |
 | `--aralik <süre>` | İzlemede girdiye bu sıklıkla bak; raporu en sık bu kadarda bir çiz. Süre `--son` gibi, `ms` de olur (`500ms`); 100 ms ile 1 sa arası. | `2sn` |
 | `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json`, `markdown` ya da `html`, `--hata-ver`, `--karsilastir`, `--ani-artis` ve `--hafiza` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
 | `--dil <dil>` | Arayüzün dili: `en` ya da `tr`. `VEYLOG_LANG` (ya da `VEYLOG_DIL`) ortam değişkeniyle de seçilir. | `en` |
@@ -385,8 +390,10 @@ seçili dildeki adları gösterir:
 | `--karsilastir` | `--compare` | `--izle` | `--watch` |
 | `--ani-artis` | `--spikes` | `--aralik` | `--interval` |
 | `--seviye` | `--level` | `--dil` | `--lang` |
-| `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez` | `--fail-on new`, `increased`, `spike`, `first-seen` | `--arayuz` | `--tui` |
+| `--hata-ver yeni`, `artan`, `ani-artis`, `ilk-kez`, `geri-geldi` | `--fail-on new`, `increased`, `spike`, `first-seen`, `came-back` | `--arayuz` | `--tui` |
 | `--hafiza` | `--memory` | `--hafiza-salt-okunur` | `--memory-read-only` |
+| `--biliniyor` | `--known` | `--duzeltildi` | `--fixed` |
+| `--isareti-kaldir` | `--unmark` | | |
 | `--maskele` | `--mask` | `--guvenli` | `--safe` |
 
 ### Filtreler
@@ -721,6 +728,26 @@ Bir hata ancak daha önce de hataysa bilinir: INFO bilinen bir mesaj ERROR olara
 CRITICAL olarak gelirse listelenir. Çok genel bir kalıp da (`Aktarım <*> <*> <*>`) ona uyan her mesajı
 bilinen yapmaz.
 
+### Bilinen ve düzeltilen hatalar
+
+Hakkında karar verdiğiniz bir hata her raporun başında durmasın. Mesajından ya da yerinden bir parçayla bir
+kez işaretleyin:
+
+```bash
+veylog --hafiza veylog-hafiza.json --biliniyor "cURL error" laravel.log
+veylog --hafiza veylog-hafiza.json --duzeltildi "SepetHesaplayici.php" laravel.log
+
+# CI adımı: düzeltildi denen bir hata yeniden görülürse başarısız ol
+veylog --hafiza veylog-hafiza.json --hata-ver geri-geldi laravel.log
+```
+
+Hiçbir şey gizlenmez: işaretli gruplar sayılır ve durumlarıyla, tablonun sonunda yazılır. Düzeltildi denen bir
+grubun, işaretlendiği raporun son kaydından sonra bir kaydı görülürse grup yerine döner, altında
+`durum: geri geldi` yazar ve "Geri gelenler" listesine girer. Hatayı düzeltme yayına alındıktan sonra
+işaretleyin: eski kodun daha sonra yazdığı kayıtlar da dönüş sayılır. Bilinen bir hata daha önemli bir
+seviyede gelirse (ERROR iken CRITICAL) yeniden öne çıkar. Metin birden çok gruba uyarsa veylog onları
+listeler ve hiçbir şeyi değiştirmez.
+
 ### Paylaşılacak rapor
 
 Bilinen gizli veriler her raporda maskelenir, ama sıradan bir kelimeye benzeyen bir ad ya da parola
@@ -989,6 +1016,7 @@ src/
 ├── filtre.rs        --seviye, --baslangic, --bitis, --son: sınırların logun sonuna göre çözülmesi
 ├── gate.rs          --hata-ver: rapordan sonra denetlenen koşullar, 3 çıkış kodu
 ├── hafiza.rs        --hafiza: önceki raporların grupları bir dosyada; ilk kez görülenler
+├── hafiza/          o dosyadaki işaretler: bilinen, düzeltilen ve geri gelen hatalar (isaret.rs)
 ├── kayit.rs         satırları kayıtlara toplar: başlık ya da JSON satırı, seviye, mesaj
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
 ├── genel_log.rs     Laravel'in yazmadığı satırlar: erişim logları, nginx'in hata logu, başka JSON logları

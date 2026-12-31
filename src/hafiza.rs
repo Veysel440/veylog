@@ -59,12 +59,20 @@ use crate::mask::CustomMask;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::rapor::{KalipAnalizi, RaporAyarlari, gorunur, ondalik};
 
+pub mod isaret;
+
+use isaret::{Durum, Isaret, IsaretHatasi, Islem, Karar, SatirIsareti};
+
 /// Dosyanın türü: `"format"` alanı. Başka bir JSON dosyası yanlışlıkla verilirse üzerine
 /// yazılmaz.
 const TUR: &str = "veylog-memory";
 
 /// Dosya biçiminin sürümü. Yalnızca eski bir veylog'un yanlış okuyacağı bir değişiklikte artar.
 const BICIM_SURUMU: u32 = 1;
+
+/// İçinde işaret olan dosyanın sürümü: işaretleri tanımayan bir veylog dosyayı yeniden yazarken
+/// onları silerdi.
+const ISARETLI_SURUM: u32 = 2;
 
 /// Hafızada en fazla bu kadar grup tutulur; aşılırsa en uzun süredir görülmeyenler atılır.
 /// Olağan bir uygulamanın grubu yüzlercedir; sınır, her mesajı farklı bir logun dosyayı
@@ -88,6 +96,8 @@ pub struct HafizaSecenegi {
     pub dosya: PathBuf,
     /// Dosya yalnızca okunur: rapor onunla karşılaştırılır, hafıza değişmez.
     pub salt_okunur: bool,
+    /// `--biliniyor`, `--duzeltildi` ve `--isareti-kaldir`, komut satırındaki sırayla.
+    pub islemler: Vec<Islem>,
 }
 
 /// Bir istisnanın raporlar arasında değişmeyen kimliği.
@@ -179,6 +189,8 @@ pub struct Hafiza {
     metin: Option<String>,
     ayarlar: Option<Ayarlar>,
     gruplar: Vec<Grup>,
+    /// Kullanıcının kararları, gruplarının sırasıyla.
+    isaretler: Vec<Isaret>,
 }
 
 /// Raporun hafızayla karşılaştırması: çıktıların yazdığı özet.
@@ -194,6 +206,10 @@ pub struct HafizaOzeti {
     /// Hafızadaki grupların bu raporda da görülenleri ve görülmeyenleri.
     pub gorulen: usize,
     pub gorulmeyen: usize,
+    /// Dosyadaki işaretlerin sayısı: bilinenler ve düzeltilenler. Hiç işaret yoksa None.
+    pub isaretler: Option<[usize; 2]>,
+    /// Düzeltilmişken yeniden görülen satırlar, `ilk_kez` gibi.
+    pub geri_gelen: Vec<usize>,
     /// Dosya yeniyse içine yazılacak gruplar: raporun birkaç satırı tek bir grup olabilir.
     kaydedilen: usize,
 }
@@ -225,9 +241,32 @@ impl HafizaOzeti {
         }
     }
 
-    /// İlk kez görülenler listesinin başlığı.
-    pub fn liste_basligi() -> &'static str {
-        lang::pick("İlk kez görülenler", "First seen")
+    /// İşaretlerin özeti; işaret yoksa None.
+    pub fn isaret_cumlesi(&self) -> Option<String> {
+        let [bilinen, duzeltilen] = self.isaretler?;
+        Some(match lang::current() {
+            Lang::Tr => format!(
+                "İşaretler: {bilinen} bilinen, {duzeltilen} düzeltilen grup; bu raporda görülenler tablonun sonunda"
+            ),
+            Lang::En => format!(
+                "Marks: {} known, {duzeltilen} fixed; those seen in this report are at the end of the table",
+                lang::counted(bilinen, "", "group", "groups")
+            ),
+        })
+    }
+
+    /// Yazılacak satır listeleri, başlıklarıyla: geri gelenler (düzeltilmiş bir grup varsa) ve
+    /// ilk kez görülenler (karşılaştırılacak bir hafıza varsa).
+    pub fn listeler(&self) -> impl Iterator<Item = (&'static str, &[usize])> {
+        let duzeltilen = self.isaretler.is_some_and(|[_, duzeltilen]| duzeltilen > 0);
+        let geri = lang::pick("Geri gelenler", "Came back");
+        let ilk = lang::pick("İlk kez görülenler", "First seen");
+        [
+            (duzeltilen, geri, &self.geri_gelen[..]),
+            (!self.yeni_dosya, ilk, &self.ilk_kez[..]),
+        ]
+        .into_iter()
+        .filter_map(|(var, baslik, liste)| var.then_some((baslik, liste)))
     }
 }
 
@@ -290,6 +329,7 @@ impl Hafiza {
             metin: None,
             ayarlar: None,
             gruplar: Vec::new(),
+            isaretler: Vec::new(),
         };
         if secenek.dosya.is_dir() {
             return Err(HafizaHatasi::Okuma(io::ErrorKind::IsADirectory.into()));
@@ -312,9 +352,10 @@ impl Hafiza {
         }
         let metin =
             String::from_utf8(baytlar).map_err(|_| bozuk("UTF-8 değil", "it is not UTF-8"))?;
-        let (ayarlar, gruplar) = coz(&metin)?;
+        let (ayarlar, gruplar, isaretler) = coz(&metin)?;
         hafiza.ayarlar = Some(ayarlar);
         hafiza.gruplar = gruplar;
+        hafiza.isaretler = isaretler;
         hafiza.metin = Some(metin);
         Ok(hafiza)
     }
@@ -387,7 +428,27 @@ impl Hafiza {
         gorunur(&self.secenek.dosya.display().to_string()).into_owned()
     }
 
-    /// Rapordaki satırları hafızayla karşılaştırır. `--ilk` sınırına bakılmaz: gösterilmeyen
+    /// Komut satırındaki işaretlemeleri uygular; `guncelle` dosyaya yazar. Dönen: her birinin
+    /// ne yaptığı. `son`: okunan son kaydın zamanı.
+    pub fn isaretle(
+        &mut self,
+        analiz: &KalipAnalizi,
+        son: Option<DateTime>,
+    ) -> Result<Vec<String>, IsaretHatasi> {
+        let (isaretler, gruplar) = (&mut self.isaretler, &self.gruplar);
+        let islemler = self.secenek.islemler.iter();
+        islemler
+            .map(|islem| isaret::uygula(isaretler, islem, analiz, gruplar, son))
+            .collect()
+    }
+
+    /// Raporun her satırının işareti, satırların sırasıyla; hiç işaret yoksa None.
+    pub fn satir_isaretleri(&self, analiz: &KalipAnalizi) -> Option<Vec<Option<SatirIsareti>>> {
+        (!self.isaretler.is_empty()).then(|| isaret::satir_isaretleri(&self.isaretler, analiz))
+    }
+
+    /// Rapordaki satırları hafızayla karşılaştırır; satırlar işaretlerini almış olmalıdır
+    /// (`Ozet::isaretle`). `--ilk` sınırına bakılmaz: gösterilmeyen
     /// satırlar da karşılaştırılır ve hatırlanır.
     pub fn karsilastir(&self, analiz: &KalipAnalizi) -> HafizaOzeti {
         let mut dizin = Dizin::new(&self.gruplar);
@@ -418,6 +479,19 @@ impl Hafiza {
             ilk_kez,
             gorulen: gorulen.len(),
             gorulmeyen: self.gruplar.len() - gorulen.len(),
+            isaretler: (!self.isaretler.is_empty()).then(|| {
+                Karar::HEPSI.map(|karar| {
+                    let bunlar = |isaret: &&Isaret| isaret.karar == karar;
+                    self.isaretler.iter().filter(bunlar).count()
+                })
+            }),
+            geri_gelen: (analiz.satirlar.iter().enumerate())
+                .filter(|(_, satir)| {
+                    let isaret = satir.isaret;
+                    isaret.is_some_and(|isaret| isaret.durum == Durum::GeriGeldi)
+                })
+                .map(|(sira, _)| sira)
+                .collect(),
             kaydedilen: match yeni_dosya {
                 true => katistir(&[], hatirlanan(analiz)).len().min(EN_COK_GRUP),
                 false => 0,
@@ -442,7 +516,7 @@ impl Hafiza {
         }
         let gruplar = katistir(&self.gruplar, hatirlanan(analiz));
         let (gruplar, atilan) = sinirla(gruplar, EN_COK_GRUP);
-        let yeni = yaz(&ayarlar, &gruplar);
+        let yeni = yaz(&ayarlar, &gruplar, &self.isaretler);
         // Değişmeyen dosyaya dokunulmaz
         if self.metin.as_deref() != Some(yeni.as_str()) {
             dosyayi_yaz(&self.secenek.dosya, yeni.as_bytes()).map_err(HafizaHatasi::Yazma)?;
@@ -957,42 +1031,43 @@ fn kapsar(genis: &Grup, dar: &Grup) -> bool {
 }
 
 /// Hafıza dosyasının metni.
-fn yaz(ayarlar: &Ayarlar, gruplar: &[Grup]) -> String {
+fn yaz(ayarlar: &Ayarlar, gruplar: &[Grup], isaretler: &[Isaret]) -> String {
     let metin = |metin: &str| Json::Metin(metin.to_owned());
     let varsa = |deger: Option<&str>| deger.map_or(Json::Yok, metin);
-    let gruplar = gruplar
-        .iter()
-        .map(|grup| {
-            let istisna = grup.istisna.as_ref().map_or(Json::Yok, |istisna| {
-                Json::Nesne(vec![
-                    ("class", metin(&istisna.sinif)),
-                    ("file", varsa(istisna.dosya.as_deref())),
-                    ("function", varsa(istisna.uye.as_deref())),
-                    (
-                        "line",
-                        istisna
-                            .satir
-                            .map_or(Json::Yok, |satir| Json::Sayi(satir as usize)),
-                    ),
-                ])
-            });
-            let mut alanlar = vec![("pattern", metin(&grup.kalip))];
-            if !grup.jokerler.is_empty() {
-                let yerler = grup.jokerler.iter().map(|&yer| Json::Sayi(yer));
-                alanlar.push(("wildcards", Json::Dizi(yerler.collect())));
-            }
-            alanlar.extend([
-                ("exception", istisna),
-                ("level", metin(grup.seviye.ad())),
-                ("first", Json::Metin(grup.ilk.to_string())),
-                ("last", Json::Metin(grup.son.to_string())),
-            ]);
-            Json::Nesne(alanlar)
-        })
-        .collect();
-    let belge = Json::Nesne(vec![
+    let grup_alanlari = |grup: &Grup| {
+        let istisna = grup.istisna.as_ref().map_or(Json::Yok, |istisna| {
+            Json::Nesne(vec![
+                ("class", metin(&istisna.sinif)),
+                ("file", varsa(istisna.dosya.as_deref())),
+                ("function", varsa(istisna.uye.as_deref())),
+                (
+                    "line",
+                    istisna
+                        .satir
+                        .map_or(Json::Yok, |satir| Json::Sayi(satir as usize)),
+                ),
+            ])
+        });
+        let mut alanlar = vec![("pattern", metin(&grup.kalip))];
+        if !grup.jokerler.is_empty() {
+            let yerler = grup.jokerler.iter().map(|&yer| Json::Sayi(yer));
+            alanlar.push(("wildcards", Json::Dizi(yerler.collect())));
+        }
+        alanlar.extend([
+            ("exception", istisna),
+            ("level", metin(grup.seviye.ad())),
+            ("first", Json::Metin(grup.ilk.to_string())),
+            ("last", Json::Metin(grup.son.to_string())),
+        ]);
+        alanlar
+    };
+    let surum = match isaretler {
+        [] => BICIM_SURUMU,
+        _ => ISARETLI_SURUM,
+    };
+    let mut belge = vec![
         ("format", metin(TUR)),
-        ("format_version", Json::Sayi(BICIM_SURUMU as usize)),
+        ("format_version", Json::Sayi(surum as usize)),
         (
             "settings",
             Json::Nesne(vec![
@@ -1005,8 +1080,21 @@ fn yaz(ayarlar: &Ayarlar, gruplar: &[Grup]) -> String {
                 ),
             ]),
         ),
-        ("groups", Json::Dizi(gruplar)),
-    ]);
+    ];
+    if !isaretler.is_empty() {
+        let isaretler = isaretler.iter().map(|isaret| {
+            let mut alanlar = vec![
+                ("mark", metin(isaret.karar.dosyadaki_ad())),
+                ("as_of", Json::Metin(isaret.zaman.to_string())),
+            ];
+            alanlar.extend(grup_alanlari(&isaret.grup));
+            Json::Nesne(alanlar)
+        });
+        belge.push(("marks", Json::Dizi(isaretler.collect())));
+    }
+    let gruplar = gruplar.iter().map(|grup| Json::Nesne(grup_alanlari(grup)));
+    belge.push(("groups", Json::Dizi(gruplar.collect())));
+    let belge = Json::Nesne(belge);
     let mut cikti = Vec::new();
     belge.yaz(&mut cikti, 0).expect("belleğe yazma");
     cikti.push(b'\n');
@@ -1015,7 +1103,7 @@ fn yaz(ayarlar: &Ayarlar, gruplar: &[Grup]) -> String {
 
 /// Hafıza dosyasını okur. Tanınmayan alanlar yok sayılır; eksik ya da yanlış türde bir alan
 /// hatadır: yarım okunan bir hafıza sonraki yazmada geri kalanını silerdi.
-fn coz(metin: &str) -> Result<(Ayarlar, Vec<Grup>), HafizaHatasi> {
+fn coz(metin: &str) -> Result<(Ayarlar, Vec<Grup>, Vec<Isaret>), HafizaHatasi> {
     // Bazı düzenleyiciler dosyanın başına BOM koyar
     let metin = metin.strip_prefix('\u{feff}').unwrap_or(metin);
     let belge = oku(metin).map_err(|hata| {
@@ -1032,8 +1120,8 @@ fn coz(metin: &str) -> Result<(Ayarlar, Vec<Grup>), HafizaHatasi> {
     }
     let surum = belge.alan("format_version").and_then(sayi);
     match surum {
-        Some(BICIM_SURUMU) => {}
-        Some(surum) if surum > BICIM_SURUMU => return Err(HafizaHatasi::YeniSurum),
+        Some(BICIM_SURUMU | ISARETLI_SURUM) => {}
+        Some(surum) if surum > ISARETLI_SURUM => return Err(HafizaHatasi::YeniSurum),
         _ => return Err(eksik("format_version")),
     }
     let ayarlar = belge.alan("settings").ok_or_else(|| eksik("settings"))?;
@@ -1074,7 +1162,37 @@ fn coz(metin: &str) -> Result<(Ayarlar, Vec<Grup>), HafizaHatasi> {
             )
         })
     });
-    Ok((ayarlar, gruplar.collect::<Result<_, _>>()?))
+    let gruplar = gruplar.collect::<Result<_, _>>()?;
+    let isaretler = match belge.alan("marks") {
+        None => Vec::new(),
+        Some(isaretler) => {
+            let isaretler = isaretler.ogeler().ok_or_else(|| eksik("marks"))?;
+            let isaretler = isaretler.iter().enumerate().map(|(sira, isaret)| {
+                isaret_coz(isaret).ok_or_else(|| {
+                    bozuk(
+                        format!("{}. işaret okunamadı", sira + 1),
+                        format!("mark {} cannot be read", sira + 1),
+                    )
+                })
+            });
+            isaretler.collect::<Result<_, _>>()?
+        }
+    };
+    Ok((ayarlar, gruplar, isaretler))
+}
+
+fn isaret_coz(isaret: &Deger<'_>) -> Option<Isaret> {
+    let ad = isaret.alan("mark")?.ham_metin()?;
+    Some(Isaret {
+        karar: (Karar::HEPSI.into_iter()).find(|karar| karar.dosyadaki_ad() == ad)?,
+        zaman: zaman(isaret.alan("as_of"))?,
+        grup: grup_coz(isaret)?,
+    })
+}
+
+fn zaman(deger: Option<&Deger<'_>>) -> Option<DateTime> {
+    let yazi = deger?.ham_metin()?;
+    is_record_time(yazi).then(|| DateTime::from_record(yazi))
 }
 
 fn eksik(alan: &str) -> HafizaHatasi {
@@ -1102,10 +1220,6 @@ fn grup_coz(grup: &Deger<'_>) -> Option<Grup> {
     let varsa = |deger: Option<&Deger<'_>>| match deger? {
         Deger::Yok => Some(None),
         deger => Some(Some(deger.metin()?.into_owned())),
-    };
-    let zaman = |deger: Option<&Deger<'_>>| {
-        let yazi = deger?.ham_metin()?;
-        is_record_time(yazi).then(|| DateTime::from_record(yazi))
     };
     let istisna = match grup.alan("exception")? {
         Deger::Yok => None,
@@ -1211,16 +1325,20 @@ mod testler {
 
     /// Bellekteki bir hafıza: `metin` None ise dosya henüz yoktur.
     fn hafiza(metin: Option<&str>) -> Hafiza {
-        let cozulen = metin.map(|metin| coz(metin).unwrap());
-        let (ayarlar, gruplar) = cozulen.unzip();
+        let (ayarlar, gruplar, isaretler) = match metin.map(|metin| coz(metin).unwrap()) {
+            Some((ayarlar, gruplar, isaretler)) => (Some(ayarlar), gruplar, isaretler),
+            None => (None, Vec::new(), Vec::new()),
+        };
         Hafiza {
             secenek: HafizaSecenegi {
                 dosya: PathBuf::from("hafiza.json"),
                 salt_okunur: false,
+                islemler: Vec::new(),
             },
             metin: metin.map(str::to_owned),
             ayarlar,
-            gruplar: gruplar.unwrap_or_default(),
+            gruplar,
+            isaretler,
         }
     }
 
@@ -1234,7 +1352,7 @@ mod testler {
                 katistir(&eski.gruplar, hatirlanan(&ozet.analiz)),
                 EN_COK_GRUP,
             );
-            metin = Some(yaz(&Ayarlar::rapordan(&ozet.ayarlar), &gruplar));
+            metin = Some(yaz(&Ayarlar::rapordan(&ozet.ayarlar), &gruplar, &[]));
         }
         metin.unwrap()
     }
@@ -1326,7 +1444,31 @@ mod testler {
                 "B#15ac4219b0725cf0".to_owned(),
             ],
         };
-        assert_eq!(coz(&yaz(&ayarlar, &gruplar)).unwrap(), (ayarlar, gruplar));
+        let isaretsiz = yaz(&ayarlar, &gruplar, &[]);
+        assert!(isaretsiz.contains("\"format_version\": 1") && !isaretsiz.contains("marks"));
+        // İşaretli dosyanın sürümü başkadır: eski bir veylog onu okuyup işaretleri silmez
+        let zaman = DateTime::from_record("2026-10-02 03:04:05");
+        let isaretler: Vec<Isaret> = (gruplar.iter().zip(Karar::HEPSI.into_iter().cycle()))
+            .map(|(grup, karar)| Isaret {
+                karar,
+                zaman,
+                grup: grup.clone(),
+            })
+            .collect();
+        let isaretli = yaz(&ayarlar, &gruplar, &isaretler);
+        assert!(isaretli.contains("\"format_version\": 2"));
+        for bozuk in [
+            isaretli.replacen("\"mark\": \"known\"", "\"mark\": \"yok\"", 1),
+            isaretli.replacen("\"as_of\": \"2026-10", "\"as_of\": \"2026-13", 1),
+            isaretli.replacen("\"marks\": [", "\"marks\": 1, \"x\": [", 1),
+        ] {
+            assert!(matches!(coz(&bozuk), Err(HafizaHatasi::Bozuk(_))));
+        }
+        assert_eq!(
+            coz(&isaretsiz).unwrap(),
+            (ayarlar.clone(), gruplar.clone(), Vec::new())
+        );
+        assert_eq!(coz(&isaretli).unwrap(), (ayarlar, gruplar, isaretler));
         // Çıktı geçerli JSON'dur
         let json: serde_json::Value = serde_json::from_str(&doldur(&[&log])).unwrap();
         assert_eq!(json["format"], "veylog-memory");
@@ -1987,7 +2129,7 @@ mod testler {
                 &bozuk[..bozuk.len().min(300)]
             );
         }
-        let yeni = gecerli.replace("\"format_version\": 1", "\"format_version\": 2");
+        let yeni = gecerli.replace("\"format_version\": 1", "\"format_version\": 3");
         assert!(matches!(coz(&yeni), Err(HafizaHatasi::YeniSurum)));
         // Tanınmayan bir alan ve BOM sorun değildir
         let ek = gecerli.replace("\"groups\"", "\"note\": \"x\",\n  \"groups\"");
@@ -2040,6 +2182,7 @@ mod testler {
         let secenek = |salt_okunur| HafizaSecenegi {
             dosya: yol.clone(),
             salt_okunur,
+            islemler: Vec::new(),
         };
         let ozet = ozet(ORNEK_LOG);
         // Olmayan dosya: salt okunurda hata, yoksa oluşturulur
@@ -2077,7 +2220,8 @@ mod testler {
         assert!(matches!(
             Hafiza::ac(&HafizaSecenegi {
                 dosya: klasor.clone(),
-                salt_okunur: false
+                salt_okunur: false,
+                islemler: Vec::new(),
             }),
             Err(HafizaHatasi::Okuma(_))
         ));
@@ -2092,6 +2236,7 @@ mod testler {
         let secenek = HafizaSecenegi {
             dosya: klasor.join("h.json"),
             salt_okunur: false,
+            islemler: Vec::new(),
         };
         let mut ayarlar = RaporAyarlari::default();
         let mut kapsam = Vec::new();

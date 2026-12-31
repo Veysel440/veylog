@@ -258,27 +258,34 @@ fn ozet_json(ozet: &Ozet) -> Json {
 
 /// Hafızanın JSON'u: "seen_groups" ve "unseen_groups" hafızadaki grupların bu raporda
 /// görülenleri ve görülmeyenleridir. Dosya bu çalıştırmada oluşturulduysa "new_file" true'dur
-/// ve "first_seen" boştur: karşılaştırılacak bir şey yoktur.
+/// ve "first_seen" boştur: karşılaştırılacak bir şey yoktur. "marks" ve "came_back" yalnızca
+/// dosyada işaret varsa yazılır.
 fn hafiza_json(ozet: &Ozet, hafiza: &HafizaOzeti) -> Json {
-    let satirlar = ozet
-        .sinirla(&hafiza.ilk_kez)
-        .iter()
-        .map(|&sira| satir_json(&ozet.analiz.satirlar[sira]))
-        .collect();
-    Json::Nesne(vec![
+    let liste = |siralar: &[usize]| {
+        let satirlar = ozet.sinirla(siralar).iter();
+        let satirlar = satirlar.map(|&sira| satir_json(&ozet.analiz.satirlar[sira]));
+        Json::Nesne(vec![
+            ("count", Json::Sayi(siralar.len())),
+            ("omitted", Json::Sayi(ozet.disarida_kalan(siralar))),
+            ("rows", Json::Dizi(satirlar.collect())),
+        ])
+    };
+    let mut alanlar = vec![
         ("file", metin(&hafiza.dosya)),
         ("new_file", Json::Mantiksal(hafiza.yeni_dosya)),
         ("seen_groups", Json::Sayi(hafiza.gorulen)),
         ("unseen_groups", Json::Sayi(hafiza.gorulmeyen)),
-        (
-            "first_seen",
-            Json::Nesne(vec![
-                ("count", Json::Sayi(hafiza.ilk_kez.len())),
-                ("omitted", Json::Sayi(ozet.disarida_kalan(&hafiza.ilk_kez))),
-                ("rows", Json::Dizi(satirlar)),
-            ]),
-        ),
-    ])
+        ("first_seen", liste(&hafiza.ilk_kez)),
+    ];
+    if let Some([bilinen, duzeltilen]) = hafiza.isaretler {
+        let sayilar = vec![
+            ("known", Json::Sayi(bilinen)),
+            ("fixed", Json::Sayi(duzeltilen)),
+        ];
+        alanlar.push(("marks", Json::Nesne(sayilar)));
+        alanlar.push(("came_back", liste(&hafiza.geri_gelen)));
+    }
+    Json::Nesne(alanlar)
 }
 
 /// Filtrenin JSON'u: verilmeyen sınırlar null'dır. `records` filtreye uyan kayıtlardır;
@@ -524,6 +531,13 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
         alanlar.push(("mixed", Json::Mantiksal(true)));
     }
     // Yalnızca kayıtlarında kullanıcı yazıyorsa
+    if let Some(isaret) = satir.isaret {
+        let isaret = vec![
+            ("state", metin(isaret.json_adi())),
+            ("as_of", zaman(isaret.zaman)),
+        ];
+        alanlar.push(("mark", Json::Nesne(isaret)));
+    }
     if let Some(sayi) = satir.kullanicilar {
         let sayi = vec![
             ("count", Json::Sayi(sayi.adet)),
