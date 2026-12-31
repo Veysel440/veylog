@@ -105,6 +105,18 @@ const NAMES: [(&str, Name); 50] = [
     ("parola", Name::Chosen),
 ];
 
+/// Which of `NAMES` end in a letter: one bit for each. Only those are compared with a name.
+static ENDINGS: [u64; 256] = {
+    let mut endings = [0; 256];
+    let mut i = 0;
+    while i < NAMES.len() {
+        let name = NAMES[i].0.as_bytes();
+        endings[name[name.len() - 1] as usize] |= 1 << i;
+        i += 1;
+    }
+    endings
+};
+
 /// Values that say how a token, a session or a test is. They are not secrets, and errors that
 /// differ only in them are different errors.
 const STATES: &str = "\
@@ -270,7 +282,7 @@ pub fn possible(text: &str) -> bool {
         separator |= u8::from(byte == b'-') & u8::from(next == b'-');
         scheme |= u8::from(byte | 0x20 == b'b')
             & (u8::from(next | 0x20 == b'e') | u8::from(next | 0x20 == b'a'));
-        tag |= u8::from(byte == b'<') & u8::from(begins_name(next));
+        tag |= u8::from(byte == b'<');
     }
     separator != 0
         || has_long_run(bytes)
@@ -851,17 +863,24 @@ fn name_before(text: &str, separator: usize) -> Option<Name> {
     };
     // Nearly every name of a value ends in a letter that rules out nearly all of these
     let last = letters.clone().next()?.to_ascii_lowercase();
-    let known = NAMES
-        .iter()
-        .find(|(name, _)| name.as_bytes()[name.len() - 1] == last && named(name));
-    known
-        .map(|&(_, kind)| kind)
-        .or_else(|| whole_word(bytes, end))
+    let mut ending = ENDINGS[usize::from(last)];
+    while ending != 0 {
+        let (name, kind) = NAMES[ending.trailing_zeros() as usize];
+        if named(name) {
+            return Some(kind);
+        }
+        ending &= ending - 1;
+    }
+    whole_word(bytes, end)
 }
 
 /// Where the name of a property ends that PHP writes with its visibility: `[password:protected] =>`,
 /// `["password":"App\Models\User":private]=>`.
 fn property(bytes: &[u8], separator: usize) -> Option<usize> {
+    // Asked for every value, and nearly none has such a name
+    if !matches!(bytes[..separator].last(), Some(b']' | b' ')) {
+        return None;
+    }
     let before = bytes[..separator].trim_ascii_end();
     if !before.ends_with(b":protected]") && !before.ends_with(b":private]") {
         return None;
@@ -897,7 +916,7 @@ fn name_end(bytes: &[u8], separator: usize) -> usize {
 /// `pass`, `code` and `pin` if they are a word of their own: not in `compass`, `barcode` and `spin`. `pass` can
 /// also be the last word of a name (`DB_PASS`, `dbPass`); `error_code` is not the code of a login.
 fn whole_word(bytes: &[u8], end: usize) -> Option<Name> {
-    let pin = bytes[..end].len().checked_sub(3);
+    let pin = end.checked_sub(3);
     if let Some(start) = pin.filter(|&start| bytes[start..end].eq_ignore_ascii_case(b"pin")) {
         let inside = |last: &u8| last.is_ascii_alphanumeric() || !last.is_ascii();
         let alone = !bytes[..start].last().is_some_and(inside);
