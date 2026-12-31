@@ -1,0 +1,17 @@
+{
+ "cekirdek": 4,
+ "dagitim": "Ubuntu 24.04.5 LTS",
+ "derleme_sn": {
+  "taban": 90.4,
+  "test": 92.6
+ },
+ "islemci": "INTEL(R) XEON(R) PLATINUM 8573C",
+ "mantiksal_butce_mb": 536.87,
+ "ram_mb": 16759,
+ "run_id": "laravel-202612311952-cc7bd5",
+ "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+ "sema": 1,
+ "sistem": "Linux x86_64",
+ "tohum": 20261227,
+ "yer": "github-actions"
+}
