@@ -37,6 +37,9 @@
 //! (`yigin_satiri_mi`): karar önceki satırlara bağlı değildir, logun ortasından okumak da aynı
 //! kayıtları verir.
 //!
+//! nginx (`FastCGI sent in stderr: "PHP message: ..."`) ve PHP-FPM (`child 12 said into stderr:
+//! "..."`) aynı kayıtları kendi satırlarına sarar; onlar da böyle okunur (`fastcgi`, `fpm`).
+//!
 //! **JSON.** Mesajın tamamı seviyesi yazan bir JSON nesnesiyse o okunur, Laravel'inki istisnasıyla.
 //! Laravel'in syslog'un kestiği JSON'u, kendi dosyasındaki bozuk bir satır gibi, JSON'un başıdır.
 
@@ -164,7 +167,7 @@ fn kayit<'a>(
     if yigin_satiri_mi(metin) || istisna_sonu_mu(metin) {
         return None;
     }
-    if let Some((seviye, mesaj, kalan)) = laravel_kaydi(metin).or_else(|| php_kaydi(metin)) {
+    if let Some((seviye, mesaj, kalan)) = php_metni(metin) {
         // Kaydın kendi seviyesi syslog'un önceliğinden kesindir
         return Some(GenelKayit {
             seviye,
@@ -209,6 +212,45 @@ fn json_kaydi<'a>(metin: &'a str, zaman: &Cow<'a, str>) -> Option<GenelKayit<'a>
         }),
         None => genel_log::syslogdaki_json(metin, zaman),
     }
+}
+
+/// nginx'in `FastCGI sent in stderr: "`den sonra yazdığı metin: PHP'nin bir isteğin sonunda
+/// biriken mesajları, `PHP message: ...; PHP message: ..." while reading ...`. En ağır olanı okunur,
+/// eşitlerde ilki. Devam satırları olduğu gibi gelir.
+pub fn fastcgi(metin: &str) -> Option<(Seviye, Cow<'_, str>, Ek<'_>)> {
+    let metin = metin.rsplit_once("\" while ").map_or(metin, |(ic, _)| ic);
+    metin
+        .split("PHP message: ")
+        .filter_map(|parca| php_metni(parca.trim_end().trim_end_matches(';')))
+        .reduce(|agir, parca| if parca.0 > agir.0 { parca } else { agir })
+        .map(|(seviye, mesaj, kalan)| (seviye, mesaj, Ek { etiket: "", kalan }))
+}
+
+/// PHP-FPM'in `catch_workers_output` ile kendi loguna yazdığı bir satır, zamanından ve
+/// seviyesinden sonrası: `[pool www] child 12 said into stderr: "..."`.
+pub enum FpmSatiri<'a> {
+    Kayit(Seviye, Cow<'a, str>, Ek<'a>),
+    /// Bir yığın izinin satırı.
+    Devam,
+}
+
+pub fn fpm(metin: &str) -> Option<FpmSatiri<'_>> {
+    let bas = metin.strip_prefix("[pool ")?.find(FPM_SONU)?;
+    let (etiket, ic) = metin.split_at("[pool ".len() + bas + FPM_SONU.len());
+    let ic = ic.strip_suffix('"').unwrap_or(ic).trim();
+    if yigin_satiri_mi(ic) || istisna_sonu_mu(ic) {
+        return Some(FpmSatiri::Devam);
+    }
+    let ic = ic.strip_prefix("NOTICE: ").unwrap_or(ic);
+    let (seviye, mesaj, kalan) = php_metni(ic.strip_prefix("PHP message: ").unwrap_or(ic))?;
+    Some(FpmSatiri::Kayit(seviye, mesaj, Ek { etiket, kalan }))
+}
+
+const FPM_SONU: &str = " said into stderr: \"";
+
+/// Laravel'in ya da PHP'nin bir kaydıysa seviyesi, mesajı ve ondan sonrası.
+fn php_metni(metin: &str) -> Option<(Seviye, Cow<'_, str>, &str)> {
+    laravel_kaydi(metin).or_else(|| php_kaydi(metin))
 }
 
 /// Monolog'un satırı, `[2026-12-29 10:00:01] production.ERROR: ...` ya da `app.ERROR: ...`:
@@ -308,6 +350,9 @@ pub fn devami<'a>(satir: &'a str, etiket: &str) -> Option<&'a str> {
     if etiket.ends_with(": ") {
         return Some(kalan);
     }
+    if etiket.ends_with(FPM_SONU) {
+        return Some(kalan.strip_suffix('"').unwrap_or(kalan));
+    }
     // RFC 5424: `KİMLİK [veri...] metin`
     let (_, kalan) = kalan.split_once(' ')?;
     Some(isaretsiz(veriyi_atla(kalan)?))
@@ -317,6 +362,8 @@ pub fn devami<'a>(satir: &'a str, etiket: &str) -> Option<&'a str> {
 fn baslikli(satir: &str) -> bool {
     match satir.as_bytes() {
         [b'<', b'0'..=b'9', ..] => true,
+        // PHP-FPM: `[29-Dec-2026 10:00:01] `
+        [b'[', b'0'..=b'9', b'0'..=b'9', b'-', ..] => true,
         [b'0'..=b'9', ..] => satir
             .split_once(' ')
             .is_some_and(|(zaman, _)| datetime::is_record_time(zaman)),

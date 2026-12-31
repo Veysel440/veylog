@@ -4060,6 +4060,94 @@ fn laravelin_syslog_kayitlari_laravel_log_gibi_okunur() {
     }
 }
 
+/// nginx ve PHP-FPM, PHP'nin yazdığını kendi satırlarının içine sarar: kayıt içindekidir.
+#[test]
+fn nginx_ve_fpm_logundaki_php_kayitlari_kendi_loglarindaki_gibi_okunur() {
+    let satirlar = |log: &str| -> Vec<(String, String, String)> {
+        let yol = gecici_dosya("php-sarmali", log.as_bytes());
+        let cikti = veylog(&["--bicim", "json", yol.to_str().unwrap()]);
+        fs::remove_file(&yol).ok();
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        let satirlar = json["patterns"]["rows"].as_array().unwrap();
+        satirlar
+            .iter()
+            .map(|satir| {
+                let istisna = &satir["exception"];
+                let yer = match istisna["class"].as_str() {
+                    Some(ad) => format!("{ad} {}:{}", istisna["file"], istisna["line"]),
+                    None => String::new(),
+                };
+                let alan = |ad: &str| satir[ad].as_str().unwrap().to_owned();
+                (alan("level"), alan("pattern"), yer.replace('"', ""))
+            })
+            .collect()
+    };
+    let hata = "PHP Fatal error:  Uncaught RuntimeException: Bağlantı yok in /var/www/app/Db.php:12\nStack trace:\n#0 /var/www/app/A.php(9): App\\Db->ac()\n#1 {main}\n  thrown in /var/www/app/Db.php on line 12";
+    let laravel = "[2026-12-29 10:00:02] production.ERROR: Odeme alinamadi {\"exception\":\"[object] (App\\\\OdemeHatasi(code: 0): kart at /var/www/vendor/a/b/Z.php:88)\n[stacktrace]\n#0 /var/www/vendor/a/b/A.php(12): foo()\n#1 /var/www/app/Odeme.php(37): ode()\n#2 {main}\n\"} ";
+    let nginx = |metin: &str| {
+        format!(
+            "2026/12/29 10:00:01 [error] 12#12: *3 FastCGI sent in stderr: \"PHP message: {metin}\" while reading response header from upstream, client: 203.0.113.7, server: a, request: \"GET / HTTP/1.1\"\n"
+        )
+    };
+    let fpm = |isci: u32, metin: &str| {
+        format!(
+            "[29-Dec-2026 10:00:01] WARNING: [pool www] child {isci} said into stderr: \"{metin}\"\n"
+        )
+    };
+    let fpm_kaydi = |metin: &str| -> String { metin.lines().map(|satir| fpm(12, satir)).collect() };
+    // PHP'nin ve Laravel'in kendi logları
+    let beklenen = satirlar(&format!("[29-Dec-2026 10:00:01 UTC] {hata}\n{laravel}\n"));
+    let yerler: Vec<&str> = beklenen.iter().map(|satir| satir.2.as_str()).collect();
+    assert_eq!(
+        yerler,
+        [
+            "RuntimeException app/Db.php:12",
+            "App\\OdemeHatasi app/Odeme.php:37"
+        ]
+    );
+    for log in [
+        nginx(hata) + &nginx(laravel),
+        fpm_kaydi(&format!("NOTICE: PHP message: {hata}")) + &fpm_kaydi(laravel),
+    ] {
+        assert_eq!(satirlar(&log), beklenen, "{log}");
+    }
+
+    // Bir isteğin birden çok mesajından en ağırı
+    let log = nginx(
+        "PHP Warning:  a in /a.php on line 3; PHP message: PHP Fatal error:  b in /b.php on line 4; PHP message: PHP Notice:  c in /c.php on line 1",
+    );
+    let okunan = satirlar(&log);
+    assert_eq!(okunan.len(), 1);
+    assert_eq!(okunan[0].0, "CRITICAL");
+    assert_eq!(okunan[0].1, "Fatal error: b in /b.php on line <NUM>");
+
+    // Başka bir işçinin satırı yığın izine karışmaz
+    let kendi = fpm_kaydi(laravel);
+    let yer = kendi
+        .find("[29-Dec-2026 10:00:01] WARNING: [pool www] child 12 said into stderr: \"#1")
+        .unwrap();
+    let log = [
+        &kendi[..yer],
+        &fpm(13, "#1 /var/www/app/Baska.php(5): a()"),
+        &kendi[yer..],
+    ]
+    .concat();
+    assert_eq!(satirlar(&log), beklenen[1..], "{log}");
+
+    // PHP'nin olmayan metinler ve uygulamanın düz notları sunucunun kaydı olarak kalır
+    let log = nginx("elle yazılan not")
+        + "2026/12/29 10:00:02 [error] 12#12: *3 FastCGI sent in stderr: \"Primary script unknown\" while reading response header from upstream, client: 203.0.113.7\n"
+        + &fpm(12, "not");
+    let okunan = satirlar(&log);
+    assert_eq!(okunan.len(), 3, "{okunan:?}");
+    assert!(
+        okunan
+            .iter()
+            .all(|(_, kalip, _)| kalip.contains("stderr: \""))
+    );
+}
+
 /// Laravel'in `JsonFormatter`la syslog'a yazdıkları da JSON logundakiyle aynı satırları verir.
 #[test]
 fn laravelin_syslogdaki_jsonu_json_logu_gibi_okunur() {

@@ -398,6 +398,12 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   seviyesi yazan bir JSON nesnesiyse (Laravel'in `JsonFormatter`ı, pino) o okunur. syslog'un kestiği bir Laravel
   JSON'u, JSON logundaki bozuk bir satır gibi sayılır.
 
+  nginx'in hata logundaki `FastCGI sent in stderr: "PHP message: ..."` ve PHP-FPM'in `catch_workers_output` ile
+  yazdığı `[pool www] child 12 said into stderr: "..."` satırlarının içindeki Laravel ve PHP kayıtları da böyle
+  okunur. Seviye sunucununki değil kaydınkidir: bir PHP uyarısı nginx'te `[error]` olsa da WARNING'dir. nginx bir
+  isteğin bütün mesajlarını tek satıra yazar, en ağırı okunur. Uygulamanın düz notları (`error_log("...")`) ve
+  PHP'nin olmayan metinler sunucunun kaydı olarak kalır.
+
   **Yazmayan yıl.** Dosyanın son değiştiği an (standart girdide ve canlı izlemede şimdi) logun sonudur.
   Kaydın yılı, onu bu andan en fazla bir gün sonraya koyan en büyük yıldır; bir gün, saat dilimlerinin
   payıdır. Dosya 3 Ocak 2027'de yazıldıysa `Jan  2` 2027'dir, `Dec 30` 2026. Sonuç dosyanın son bir yılındaki

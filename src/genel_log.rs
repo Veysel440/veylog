@@ -234,6 +234,17 @@ fn nginx_hatasi(satir: &str) -> Option<GenelKayit<'_>> {
         return None;
     }
     let mesaj = mesaj.split(", client: ").next().unwrap_or(mesaj);
+    if let Some(metin) = mesaj.strip_prefix("FastCGI sent in stderr: \"")
+        && let Some((seviye, mesaj, ek)) = syslog::fastcgi(metin)
+    {
+        return Some(GenelKayit {
+            seviye,
+            mesaj,
+            devamli: true,
+            syslog: Some(ek),
+            ..GenelKayit::yeni(Cow::Owned(zaman))
+        });
+    }
     Some(GenelKayit {
         seviye,
         mesaj: Cow::Borrowed(mesaj.trim()),

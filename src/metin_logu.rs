@@ -38,7 +38,7 @@ use crate::datetime;
 use crate::genel_log::GenelKayit;
 use crate::kayit::Seviye;
 use crate::satir_bicimi::seviye_oku;
-use crate::syslog::{ay_no, bastaki_seviye};
+use crate::syslog::{self, FpmSatiri, ay_no, bastaki_seviye};
 use crate::yigin_izi::etiketsiz;
 
 /// Seviyeden önce ve modül adından önce en fazla bu kadar başlık alanına bakılır.
@@ -47,6 +47,7 @@ const ALAN_SINIRI: usize = 6;
 /// Satır bu loglardan birinin kaydıysa kayıt.
 pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
     match satir.as_bytes().first()? {
+        b'[' if fpm_devami(satir) => None,
         b'[' => php(satir)
             .or_else(|| apache(satir))
             .or_else(|| php_sunucusu(satir))
@@ -668,6 +669,15 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
     if !dilim.is_empty() {
         return None;
     }
+    if let Some(FpmSatiri::Kayit(seviye, mesaj, ek)) = fpm_satiri(metin) {
+        return Some(GenelKayit {
+            seviye,
+            mesaj,
+            devamli: true,
+            syslog: Some(ek),
+            ..GenelKayit::yeni(an)
+        });
+    }
     let (seviye, metin) = php_mesaji(metin)?;
     let bos = matches!(&metin, Cow::Borrowed(metin) if metin.is_empty());
     (!bos).then_some(GenelKayit {
@@ -676,6 +686,19 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
         devamli: true,
         ..GenelKayit::yeni(an)
     })
+}
+
+/// PHP-FPM'in bir yığın izinin satırını taşıyan satırı kayıt değildir.
+fn fpm_devami(satir: &str) -> bool {
+    satir.as_bytes().get(3) == Some(&b'-')
+        && satir
+            .split_once("] ")
+            .is_some_and(|(_, metin)| matches!(fpm_satiri(metin), Some(FpmSatiri::Devam)))
+}
+
+/// Bir işçinin yazdığını taşıyan satır: `WARNING: [pool www] child 12 said into stderr: "..."`.
+fn fpm_satiri(metin: &str) -> Option<FpmSatiri<'_>> {
+    syslog::fpm(metin.strip_prefix("WARNING: ")?)
 }
 
 /// PHP'nin kendi sunucusunun (`php -S`, `artisan serve`) hataları: `[Tue Dec 29 10:00:01 2026] PHP

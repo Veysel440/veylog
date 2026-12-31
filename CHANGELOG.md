@@ -31,6 +31,10 @@ grows with the number of records.
   level, context, exception and place, so an error gives the same row as in `laravel.log`. Before, such a record was
   INFO, its context was a part of the message, and each line of a stack trace was a record of its own. The same goes
   for records written as JSON, of Laravel's `JsonFormatter` and of any program that writes its level (`{"level":50,"msg":...}`).
+- The records of Laravel and PHP that nginx (`FastCGI sent in stderr: "PHP message: ..."`) and PHP-FPM (`child 12 said
+  into stderr: "..."`) wrap in their own lines are read as in their own files, with exception, place and level. A PHP
+  warning in the error log of nginx is now a WARNING, not an ERROR, and a fatal error is CRITICAL; with PHP-FPM each
+  line of a stack trace was a record of its own. Of several messages of a request the most severe one is read.
 - More programs are read without any option: klog and `logcat` (their year is found as for syslog), Redis,
   ClickHouse, SQL Server, Django's recommended format, CodeIgniter, PM2 with `--time`, AWS Lambda, Rust's
   `env_logger`, and the JSON of systemd (`journalctl -o json`), MongoDB, GELF, OpenTelemetry and Google Cloud.
