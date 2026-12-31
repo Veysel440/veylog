@@ -1,0 +1,59 @@
+# set | alan | grup | seviye | önem | kayıt | zaman
+ayar | veritabanı | vt-tablo-yok | ERROR | orta | 14 | dagilmis 14
+ayar | veritabanı | vt-eposta-tekil | ERROR | düşük | 46 | dagilmis 46
+ayar | veritabanı | vt-musteri-yok | ERROR | yüksek | 9 | dagilmis 9
+ayar | veritabanı | vt-telefon-bos | ERROR | orta | 21 | dagilmis 21
+ayar | redis | redis-oturum | ERROR | yüksek | 64 | dagilmis 4, artis 60 2g11:20 5dk
+ayar | redis | redis-dolu | ERROR | yüksek | 30 | artis 30 5g20:10 10dk
+ayar | kuyruk | kuyruk-fatura | ERROR | orta | 36 | dagilmis 12
+ayar | kuyruk | kuyruk-asildi | ERROR | orta | 5 | dagilmis 5
+ayar | http | http-tip | ERROR | yüksek | 18 | once 18
+ayar | api | api-kargo-500 | ERROR | yüksek | 90 | dagilmis 10, artis 80 1g16:00 8dk
+ayar | api | api-kargo-baglanti | ERROR | yüksek | 13 | dagilmis 13
+ayar | php | php-sifir | ERROR | orta | 7 | dagilmis 7
+ayar | php | php-anahtar | ERROR | orta | 33 | dagilmis 33
+ayar | php | php-bellek | ERROR | kritik | 3 | dagilmis 3
+ayar | mail | posta-baglanti | ERROR | yüksek | 26 | dagilmis 26
+ayar | dosya sistemi | dosya-makbuz-yok | ERROR | orta | 11 | dagilmis 11
+ayar | zamanlayıcı | zaman-stok-sorgu | ERROR | orta | 168 | her 60dk 7dk
+ayar | zamanlayıcı | zaman-stok-komut | ERROR | orta | 168 | ile zaman-stok-sorgu
+ayar | dağıtım | dagitim-sinif | ERROR | kritik | 40 | sonra 40
+ayar | dağıtım | dagitim-kolon | ERROR | yüksek | 17 | sonra 17
+ayar | log çağrısı | log-odeme-ret | ERROR | düşük | 75 | dagilmis 75
+ayar | log çağrısı | log-istisna-metni | ERROR | orta | 25 | dagilmis 25
+ayar | log çağrısı | log-nesne | ERROR | orta | 8 | dagilmis 8
+ayar | log çağrısı | log-dizi | WARNING | düşük | 12 | dagilmis 12
+ayar | log çağrısı | log-stok-az | WARNING | düşük | 140 | dagilmis 140
+ayar | log çağrısı | log-stok-eksi | CRITICAL | kritik | 1 | dagilmis 1
+ayar | olağan akış | bilgi-giris | INFO | düşük | 2600 | dagilmis 2600
+ayar | olağan akış | bilgi-odeme | INFO | düşük | 1400 | dagilmis 1400
+ayar | olağan akış | bilgi-siparis | INFO | düşük | 1200 | dagilmis 1200
+son | veritabanı | vt-kolon-yok | ERROR | orta | 11 | dagilmis 11
+son | veritabanı | vt-sku-tekil | ERROR | düşük | 15 | dagilmis 15
+son | veritabanı | vt-kilitli | ERROR | yüksek | 22 | dagilmis 2, artis 20 4g10:05 3dk
+son | veritabanı | vt-in-listesi | ERROR | orta | 19 | dagilmis 19
+son | veritabanı | vt-rapor-baglanti | ERROR | yüksek | 48 | dagilmis 3, artis 45 3g09:30 4dk
+son | redis | redis-onbellek | ERROR | yüksek | 35 | dagilmis 35
+son | redis | redis-salt-okunur | ERROR | yüksek | 12 | dagilmis 12
+son | kuyruk | kuyruk-adres | ERROR | düşük | 16 | dagilmis 16
+son | kuyruk | kuyruk-sinif-yok | ERROR | yüksek | 6 | sonra 6
+son | http | http-null | ERROR | yüksek | 23 | once 23
+son | http | http-url | ERROR | orta | 13 | dagilmis 13
+son | api | api-odeme-401 | ERROR | kritik | 27 | dagilmis 27
+son | api | api-odeme-502 | ERROR | yüksek | 31 | dagilmis 6, artis 25 6g13:40 5dk
+son | api | api-kur-zaman | ERROR | orta | 9 | dagilmis 9
+son | api | api-json | ERROR | orta | 4 | dagilmis 4
+son | php | php-enum | ERROR | orta | 20 | dagilmis 20
+son | php | php-sure | ERROR | kritik | 2 | dagilmis 2
+son | mail | posta-alici | ERROR | düşük | 29 | dagilmis 29
+son | dosya sistemi | dosya-gece-raporu | ERROR | orta | 7 | her 1440dk 182dk
+son | zamanlayıcı | zaman-nabiz | ERROR | yüksek | 260 | her 5dk 0dk 5g00:00 6g00:00
+son | dağıtım | dagitim-gorunum | ERROR | yüksek | 8 | sonra 8
+son | dağıtım | dagitim-baglama | ERROR | kritik | 14 | sonra 14
+son | log çağrısı | log-sablon | WARNING | düşük | 60 | dagilmis 60
+son | log çağrısı | log-json | ERROR | orta | 18 | dagilmis 18
+son | log çağrısı | log-iz | ERROR | orta | 6 | dagilmis 6
+son | log çağrısı | log-acil | EMERGENCY | kritik | 1 | dagilmis 1
+son | olağan akış | bilgi-sorgu | DEBUG | düşük | 2400 | dagilmis 2400
+son | olağan akış | bilgi-cikis | INFO | düşük | 1500 | dagilmis 1500
+son | olağan akış | bilgi-kargo | INFO | düşük | 1300 | dagilmis 1300

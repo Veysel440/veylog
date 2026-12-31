@@ -1,0 +1,40 @@
+<?php
+
+use App\Jobs\StokDus;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schedule;
+use Illuminate\Support\Facades\Storage;
+
+Artisan::command('stok:esitle', function () {
+    DB::table('urunler')->where('depo_kodu', 'D1')->update(['stok' => 0]);
+});
+
+Artisan::command('rapor:buyuk', function () {
+    ini_set('memory_limit', '96M');
+    $satirlar = [];
+    while (true) {
+        $satirlar[] = str_repeat('x', (int) env('LAB_BOY', 1_000_000));
+    }
+});
+
+Artisan::command('rapor:uzun', function () {
+    set_time_limit(1);
+    while (true) {
+        hash('sha256', 'rapor');
+    }
+});
+
+// Üç zamanlanmış iş: saatlik komut, gece raporu, beş dakikalık yoklama
+if (env('LAB_SET') === 'ayar') {
+    Schedule::command('stok:esitle')->hourlyAt(7);
+}
+if (env('LAB_SET') === 'son') {
+    Schedule::call(function () {
+        Storage::disk('arsiv')->writeStream('gunluk/'.now()->toDateString().'.csv', fopen('php://temp', 'r'));
+    })->name('gunluk-rapor')->dailyAt('03:02');
+    Schedule::call(function () {
+        Http::get('http://127.0.0.1:6393/nabiz')->throw();
+    })->name('nabiz')->everyFiveMinutes();
+}
