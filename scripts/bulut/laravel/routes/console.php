@@ -27,7 +27,11 @@ Artisan::command('rapor:uzun', function () {
     }
 });
 
-// Üç zamanlanmış iş: saatlik komut, gece raporu, beş dakikalık yoklama
+Artisan::command('sepet:temizle', function () {
+    DB::delete('delete from eski_sepetler where gun < ?', [30]);
+});
+
+// Zamanlanmış işler: saatlik komut, gece raporu, beş dakikalık yoklama, sepet temizliği
 if (env('LAB_SET') === 'ayar') {
     Schedule::command('stok:esitle')->hourlyAt(7);
 }
@@ -38,4 +42,7 @@ if (env('LAB_SET') === 'son') {
     Schedule::call(function () {
         Http::get('http://127.0.0.1:6393/nabiz')->throw();
     })->name('nabiz')->everyFiveMinutes();
+}
+if (env('LAB_SET') === 'kapali') {
+    Schedule::command('sepet:temizle')->everySixHours(20);
 }

@@ -11,7 +11,7 @@ import subprocess
 import time
 
 KOK = "/srv/magaza"
-SETLER = ("ayar", "son")
+SETLER = ("ayar", "son", "kapali")
 ORTAM = {
     "APP_ENV": "production", "APP_DEBUG": "false", "CACHE_STORE": "array", "SESSION_DRIVER": "array",
     "QUEUE_CONNECTION": "database", "APP_KEY": "base64:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",

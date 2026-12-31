@@ -57,3 +57,30 @@ son | log çağrısı | log-acil | EMERGENCY | kritik | 1 | dagilmis 1
 son | olağan akış | bilgi-sorgu | DEBUG | düşük | 2400 | dagilmis 2400
 son | olağan akış | bilgi-cikis | INFO | düşük | 1500 | dagilmis 1500
 son | olağan akış | bilgi-kargo | INFO | düşük | 1300 | dagilmis 1300
+kapali | veritabanı | kv-sayim | ERROR | orta | 31 | dagilmis 31
+kapali | veritabanı | kv-koli | ERROR | orta | 18 | dagilmis 18
+kapali | veritabanı | kv-etiket | ERROR | orta | 14 | dagilmis 14
+kapali | veritabanı | kv-kupon | ERROR | orta | 22 | dagilmis 22
+kapali | veritabanı | kv-puan | ERROR | orta | 16 | dagilmis 16
+kapali | veritabanı | kv-dogum-gunu | ERROR | orta | 19 | dagilmis 19
+kapali | veritabanı | kv-dil | ERROR | orta | 13 | dagilmis 13
+kapali | dağıtım | kd-raf | ERROR | orta | 34 | dagilmis 34
+kapali | dağıtım | kd-hacim | ERROR | orta | 26 | dagilmis 26
+kapali | dağıtım | kd-teslim-alan | ERROR | yüksek | 24 | dagilmis 24
+kapali | dağıtım | kd-sayan | ERROR | orta | 28 | dagilmis 28
+kapali | dağıtım | kd-koli-sifir | ERROR | orta | 11 | once 11
+kapali | dağıtım | kd-palet-sifir | ERROR | orta | 15 | sonra 15
+kapali | php | kd-seviye | ERROR | orta | 20 | dagilmis 20
+kapali | api | ka-takip | ERROR | yüksek | 37 | dagilmis 7, artis 30 3g17:00 6dk
+kapali | zamanlayıcı | kz-sepet-is | ERROR | orta | 28 | ile kz-sepet
+kapali | zamanlayıcı | kz-sepet | ERROR | orta | 28 | her 360dk 20dk
+kapali | log çağrısı | kl-tukendi | WARNING | düşük | 90 | dagilmis 90
+kapali | log çağrısı | kl-sehir | ERROR | yüksek | 48 | dagilmis 48
+kapali | log çağrısı | kl-iade | INFO | düşük | 160 | dagilmis 160
+kapali | log çağrısı | kl-indirim | INFO | düşük | 110 | dagilmis 110
+kapali | log çağrısı | kl-iptal | INFO | düşük | 130 | dagilmis 130
+kapali | log çağrısı | kl-kota | CRITICAL | kritik | 2 | dagilmis 2
+kapali | log çağrısı | kl-bakiye | NOTICE | düşük | 45 | dagilmis 45
+kapali | olağan akış | kb-sepet | INFO | düşük | 1700 | dagilmis 1700
+kapali | olağan akış | kb-toplu-sorgu | DEBUG | düşük | 1200 | dagilmis 1200
+kapali | olağan akış | kb-fatura | INFO | düşük | 900 | dagilmis 900

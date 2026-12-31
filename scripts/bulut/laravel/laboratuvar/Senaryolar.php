@@ -116,6 +116,33 @@ final class Senaryolar
                 fn (Throwable $hata) => Log::error($hata->getMessage(), $hata->getTrace()),
             ),
             'log-acil' => fn () => Log::emergency('Ödeme altyapısı kapalı, satış durduruldu'),
+            // Kapalı set: depo ve üyelik
+            'kv-sayim' => fn () => $this->iste('POST', '/depo/sayimda', ['girdi' => [array_map(fn () => (int) $this->no(), range(1, mt_rand(2, 12)))]]),
+            'kv-koli' => fn () => $this->iste('POST', '/depo/koliKapat', ['girdi' => [array_map(fn () => $this->uuid(), range(1, mt_rand(1, 6)))]]),
+            'kv-etiket' => fn () => $this->iste('POST', '/depo/etiketler', ['girdi' => [array_map(fn () => Durum::degisken('RAF-'.mt_rand(100, 999)), range(1, mt_rand(2, 5)))]]),
+            'kv-kupon' => fn () => $this->iste('POST', '/uyelik/kupon', ['girdi' => [$this->kod()]]),
+            'kv-puan' => fn () => $this->iste('POST', '/uyelik/puan', ['girdi' => [$this->kod()]]),
+            'kv-dogum-gunu' => fn () => $this->iste('POST', '/uyelik/dogumGunu', ['girdi' => [(int) $this->no()]]),
+            'kv-dil' => fn () => $this->iste('POST', '/uyelik/dilTercihi', ['girdi' => [(int) $this->no()]]),
+            'kd-raf' => fn () => $this->iste('POST', '/depo/rafaKoy', ['girdi' => [(int) $this->no(), (int) $this->no()]]),
+            'kd-hacim' => fn () => $this->iste('POST', '/depo/hacim', ['girdi' => [['en' => 3, 'boy' => mt_rand(4, 90)]]]),
+            'kd-teslim-alan' => fn () => $this->iste('POST', '/depo/teslimAlan', ['girdi' => [null]]),
+            'kd-sayan' => fn () => $this->iste('POST', '/depo/sayimYapan', ['girdi' => [null]]),
+            'kd-koli-sifir' => fn () => $this->iste('POST', '/depo/koliAgirligi', ['girdi' => [mt_rand(10, 900), 0]]),
+            'kd-palet-sifir' => fn () => $this->iste('POST', '/depo/paletYuksekligi', ['girdi' => [mt_rand(10, 900), 0]]),
+            'kd-seviye' => fn () => $this->iste('POST', '/uyelik/seviye', ['girdi' => [mt_rand(10, 900)]]),
+            'ka-takip' => fn () => $this->iste('POST', '/depo/takip', ['girdi' => [(int) $this->no()]]),
+            'kz-sepet' => fn () => $this->zamanlayici('kz-sepet-is', 'kz-sepet'),
+            'kl-tukendi' => fn () => Log::warning(Durum::degisken($this->birinden(['Keten Gömlek', 'Bambu Havlu', 'Cam Sürahi', 'Bakır Cezve', 'Ceviz Sehpa', 'Pamuklu Uzun Kollu Tişört', 'Sabun'])).' tükendi, tedarikçiye haber verildi', ['urun_id' => mt_rand(1, 400)]),
+            'kl-sehir' => fn () => Log::error(Durum::degisken($this->birinden(['İzmir', 'Ankara', 'Bursa', 'Adana', 'Konya', 'Samsun', 'Van', 'Trabzon']))." deposu {$this->kucuk()} dakikadır yanıt vermiyor"),
+            'kl-iade' => fn () => Log::info("İade talebi onaylandı: sipariş {$this->no()}"),
+            'kl-indirim' => fn () => Log::info("İndirim talebi onaylandı: sipariş {$this->no()}"),
+            'kl-iptal' => fn () => Log::info("İptal talebi onaylandı: sipariş {$this->no()}"),
+            'kl-kota' => fn () => Log::critical('SMS kotası bitti, doğrulama kodları gönderilemiyor'),
+            'kl-bakiye' => fn () => Log::notice("Müşteri {$this->no()} için bakiye {$this->tutar()} TL olarak düzeltildi"),
+            'kb-sepet' => fn () => Log::info("Sepet {$this->no()} güncellendi", ['adet' => mt_rand(1, 9)]),
+            'kb-toplu-sorgu' => fn () => Log::debug('select * from "urunler" where "id" in ('.implode(', ', array_map(fn () => $this->no(), range(1, mt_rand(1, 15)))).')', ['sure_ms' => mt_rand(1, 90) / 10]),
+            'kb-fatura' => fn () => Log::info("Fatura {$this->no()} kesildi, tutar {$this->tutar()} TL"),
             // Olağan akış
             'bilgi-giris' => fn () => Log::info("Kullanıcı {$this->no()} giriş yaptı", ['ip' => $this->ip()]),
             'bilgi-cikis' => fn () => Log::info("Kullanıcı {$this->no()} çıkış yaptı"),
@@ -286,6 +313,17 @@ final class Senaryolar
     private function kod(): string
     {
         return Durum::degisken('YAZ'.mt_rand(10, 99));
+    }
+
+    /** @param non-empty-list<string> $secenekler */
+    private function birinden(array $secenekler): string
+    {
+        return $secenekler[mt_rand(0, count($secenekler) - 1)];
+    }
+
+    private function uuid(): string
+    {
+        return Durum::degisken(sprintf('%08x-%04x-4%03x-a%03x-%012x', mt_rand(), mt_rand(0, 65535), mt_rand(0, 4095), mt_rand(0, 4095), mt_rand()));
     }
 
     private function ad(): string

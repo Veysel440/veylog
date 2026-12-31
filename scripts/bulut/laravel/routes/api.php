@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\DepoController;
 use App\Http\Controllers\KampanyaController;
 use App\Http\Controllers\MusteriController;
 use App\Http\Controllers\OdemeController;
@@ -30,3 +31,5 @@ Route::get('/kur/{birim}', [OdemeController::class, 'kur']);
 Route::get('/rapor/{ay}', [RaporController::class, 'aylik']);
 Route::get('/rapor/{ay}/arsiv', [RaporController::class, 'arsiv']);
 Route::get('/rapor/{ay}/teslim', [RaporController::class, 'teslim']);
+Route::post('/depo/{is}', [DepoController::class, 'depo']);
+Route::post('/uyelik/{is}', [DepoController::class, 'uyelik']);
