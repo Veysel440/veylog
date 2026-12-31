@@ -3384,6 +3384,39 @@ fn hafizadaki_isaretler() {
     fs::remove_file(log).unwrap();
 }
 
+/// İşaretli satır sona geçince ani artış, sıçrayan kalıbı göstermeyi sürdürür.
+#[test]
+fn isaretler_ani_artisin_satirini_kaydirmaz() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-sicrama.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let kayit = |dakika: u32, seviye: &str, mesaj: &str| {
+        let (saat, dakika) = (9 + dakika / 60, dakika % 60);
+        format!("[2026-10-25 {saat:02}:{dakika:02}:00] local.{seviye}: {mesaj}\n")
+    };
+    let mut log = kayit(0, "CRITICAL", "Disk dolu");
+    for dakika in 0..120 {
+        log += &kayit(dakika, "INFO", "Nabiz");
+        if dakika == 60 {
+            log += &kayit(dakika, "ERROR", "Kargo servisi kapali").repeat(40);
+        }
+    }
+    let log = gecici_dosya("sicrama.log", log.as_bytes());
+    let artislar = |secenekler: &[&str]| {
+        let dosyalar = ["--hafiza", hafiza.to_str().unwrap(), log.to_str().unwrap()];
+        let cikti = veylog(&[&["--ani-artis", "5"], secenekler, &dosyalar].concat());
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        let yazi = metin(&cikti.stdout);
+        let bolum = &yazi[yazi.find("\nAni artışlar").unwrap()..yazi.find("\nHafıza").unwrap()];
+        bolum.to_owned()
+    };
+    let isaretsiz = artislar(&[]);
+    assert!(isaretsiz.contains("Kargo servisi kapali"), "{isaretsiz}");
+    // "Disk dolu" ilk satırdı; sona geçince sıçrayan satır onun yerine kayar
+    assert_eq!(artislar(&["--biliniyor", "Disk"]), isaretsiz);
+    fs::remove_file(hafiza).unwrap();
+    fs::remove_file(log).unwrap();
+}
+
 /// Hafıza ilk çalıştırmada oluşur; sonrakiler yalnızca daha önce görülmeyenleri bildirir.
 #[test]
 fn hafiza_ilk_kez_gorulenleri_bildirir() {
