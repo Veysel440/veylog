@@ -1146,6 +1146,26 @@ mod testler {
         }
     }
 
+    /// Laravel'in syslog'a yazdığı bir yığın izinin satırları kaydın devamıdır; parça sınırı onların
+    /// arasına düşse de.
+    #[test]
+    fn syslogdaki_yigin_izi_parcalarda_da_ayni() {
+        let sablonlar: &[&str] = &[
+            "2026-10-24T10:$SZ web1 laravel[1]: a.ERROR: Odeme $N {\"exception\":\"[object] (A\\\\B(code: 0): x at /srv/vendor/a/Z.php:8)",
+            "2026-10-24T10:$SZ web1 laravel[2]: a.ERROR: Kargo $K {\"exception\":\"[object] (A\\\\C(code: 0): x at /srv/vendor/a/Z.php:8)",
+            "2026-10-24T10:$SZ web1 laravel[1]: [stacktrace]",
+            "2026-10-24T10:$SZ web1 laravel[2]: [stacktrace]",
+            "2026-10-24T10:$SZ web1 laravel[1]: #1 /srv/app/K$N.php(3): a()",
+            "2026-10-24T10:$SZ web1 laravel[2]: #1 /srv/app/L$N.php(3): a()",
+            "2026-10-24T10:$SZ web1 sshd[7]: error: kex $N",
+            "#2 /srv/app/M$N.php(3): a()",
+        ];
+        for tohum in 0..20 {
+            let log = log(sablonlar, 400, tohum);
+            ayni_mi(&log, &DepoAyarlari::default(), "syslog");
+        }
+    }
+
     /// Birbirine benzeyen cümlelerde kalıplar okundukça genişler: aynı mesaj bir parçanın içinde
     /// bir kümeden ötekine geçer, yeni alt grubunun örneği o kaydın kendi mesajıdır.
     #[test]

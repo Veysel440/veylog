@@ -4007,6 +4007,59 @@ fn syslog_kendiliginden_okunur() {
     fs::remove_file(&yol).ok();
 }
 
+/// Laravel'in `syslog` sürücüsünün yazdığı kayıtlar `laravel.log`dakiyle aynı satırları verir:
+/// aynı kalıp, seviye, istisna ve yer. Yığın izinin satırlarını PHP ayrı ayrı gönderir, rsyslog tek
+/// satıra `#012` ile yazar, syslog-ng olduğu gibi.
+#[test]
+fn laravelin_syslog_kayitlari_laravel_log_gibi_okunur() {
+    let kayitlar: Vec<String> = (0..30)
+        .map(|no| match no % 3 {
+            0 => format!(
+                "[2026-12-29 10:00:{no:02}] production.ERROR: Odeme {no} alinamadi {{\"userId\":{no},\"exception\":\"[object] (App\\\\OdemeHatasi(code: 0): kart at /var/www/vendor/a/b/Z.php:88)\n[stacktrace]\n#0 /var/www/vendor/a/b/A.php(12): foo()\n#1 /var/www/app/Odeme.php(37): ode()\n#2 {{main}}\n\"}} "
+            ),
+            1 => format!("[2026-12-29 10:00:{no:02}] production.WARNING: Stok az {{\"urun\":{no}}} "),
+            _ => format!("[2026-12-29 10:00:{no:02}] production.INFO: Giris yapildi"),
+        })
+        .collect();
+    let satirlar = |log: &str| -> serde_json::Value {
+        let yol = gecici_dosya("laravel-syslog", log.as_bytes());
+        let cikti = veylog(&["--bicim", "json", yol.to_str().unwrap()]);
+        fs::remove_file(&yol).ok();
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        assert_eq!(metin(&cikti.stderr), "", "{log}");
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        let mut satirlar = json["patterns"]["rows"].clone();
+        for satir in satirlar.as_array_mut().unwrap() {
+            // Zamanı syslog'un başlığındandır
+            for alan in ["first", "last"] {
+                satir.as_object_mut().unwrap().remove(alan);
+            }
+        }
+        satirlar
+    };
+    let beklenen = satirlar(&(kayitlar.join("\n") + "\n"));
+    assert_eq!(beklenen[0]["exception"]["file"], "app/Odeme.php");
+    assert_eq!(beklenen[0]["count"], 10);
+    for bas in [
+        "2026-12-29T10:00:00.123456+03:00 web1 laravel[3]: ",
+        "<11>1 2026-12-29T10:00:00Z web1 laravel 3 - - ",
+    ] {
+        let mut satir_satir = String::new();
+        let mut tek_satirda = String::new();
+        let mut oldugu_gibi = String::new();
+        for kayit in &kayitlar {
+            for satir in kayit.lines() {
+                satir_satir += &format!("{bas}{satir}\n");
+            }
+            tek_satirda += &format!("{bas}{}\n", kayit.replace('\n', "#012"));
+            oldugu_gibi += &format!("{bas}{kayit}\n");
+        }
+        for log in [satir_satir, tek_satirda, oldugu_gibi] {
+            assert_eq!(satirlar(&log), beklenen, "{log}");
+        }
+    }
+}
+
 /// Girintili JSON ve JSON dizisi, satır başına bir nesneyle aynı raporu verir.
 #[test]
 fn satirlara_yayilmis_json_okunur() {

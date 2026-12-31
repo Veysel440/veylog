@@ -379,6 +379,13 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   okunmaz. Seviye `<34>` gibi bir önekten ya da mesajın başındaki seviye adından (`error: `, `<warn> `)
   gelir, yoksa INFO'dur: "failed" gibi kelimelerden seviye çıkarılmaz.
 
+  **Laravel ve PHP.** Laravel'in `syslog` sürücüsünün (`laravel[3]: [2026-12-29 10:00:01] production.ERROR: ...`),
+  Monolog'un ve Symfony'nin zamansız yazdığı (`app.ERROR: ...`) ve PHP'nin (`php-fpm[12]: PHP Fatal error: ...`)
+  kayıtları kendi dosyalarındaki gibi okunur: seviyesi, bağlamı ve istisnasıyla. Mesajın önüne programın adı
+  yazılmaz, aynı hata `laravel.log`dakiyle aynı satırı verir. Zaman syslog'unkidir. PHP yığın izinin her satırını
+  ayrı bir syslog satırı olarak gönderir; rsyslog satır sonunu olduğu gibi alırsa `#012` diye yazar. İkisi de
+  kaydın devamıdır, ayrı gelenler yalnızca programın adı ve süreç numarası kaydınkiyle aynıysa.
+
   **Yazmayan yıl.** Dosyanın son değiştiği an (standart girdide ve canlı izlemede şimdi) logun sonudur.
   Kaydın yılı, onu bu andan en fazla bir gün sonraya koyan en büyük yıldır; bir gün, saat dilimlerinin
   payıdır. Dosya 3 Ocak 2027'de yazıldıysa `Jan  2` 2027'dir, `Dec 30` 2026. Sonuç dosyanın son bir yılındaki

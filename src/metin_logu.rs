@@ -705,7 +705,7 @@ fn php_sunucusu(satir: &str) -> Option<GenelKayit<'_>> {
 }
 
 /// `PHP Warning:  ...`, `WARNING: ...` (FPM) ya da uygulamanın `error_log()` ile yazdığı.
-fn php_mesaji(metin: &str) -> Option<(Seviye, Cow<'_, str>)> {
+pub fn php_mesaji(metin: &str) -> Option<(Seviye, Cow<'_, str>)> {
     if let Some(geri) = metin.strip_prefix("PHP ") {
         // `PHP Stack trace:` ve `PHP   1. {main}()` bir önceki hatanın devamıdır
         let (tur, geri) = geri.split_once(": ")?;

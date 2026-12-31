@@ -52,6 +52,8 @@ pub struct GenelKayit<'a> {
     pub metin_altta: bool,
     /// Kaydın bir alanında yazan yığın izi (JSON).
     pub yigin: Option<Cow<'a, str>>,
+    /// Laravel'in ya da PHP'nin syslog'a yazdığı bir kaydın geri kalanı.
+    pub syslog: Option<syslog::Ek<'a>>,
 }
 
 impl<'a> GenelKayit<'a> {
@@ -66,10 +68,11 @@ impl<'a> GenelKayit<'a> {
             devamli: false,
             metin_altta: false,
             yigin: None,
+            syslog: None,
         }
     }
 
-    /// Satırdan ödünç almayan kopyası.
+    /// Satırdan ödünç almayan, ardından gelecekler atılmış kopyası.
     pub fn sahiplen(self) -> GenelKayit<'static> {
         GenelKayit {
             zaman: Cow::Owned(self.zaman.into_owned()),
@@ -80,6 +83,7 @@ impl<'a> GenelKayit<'a> {
             taninmayan_seviye: self.taninmayan_seviye,
             devamli: self.devamli,
             metin_altta: self.metin_altta,
+            syslog: None,
         }
     }
 }

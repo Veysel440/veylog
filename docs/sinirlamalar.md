@@ -171,6 +171,10 @@ bir iştir.
   Aynısı klog ve `logcat` için de geçerlidir.
 - syslog'da seviye çoğu zaman yazmaz: böyle bir kayıt, bir hata bile olsa INFO sayılır. systemd'nin günlüğünde
   seviye vardır ama yalnızca `journalctl -o json` yazar.
+- Laravel'in syslog'a yazdığı çok satırlı bir mesajı PHP satır satır gönderir: ilk satırından sonrası ayrı INFO
+  kayıtları olur (yığın izinin satırları olmaz). İstisnanın mesajı ikiden çok satırlıysa hatanın yeri bulunmaz,
+  sınıfı bulunur. İki sürecin satırları iç içeyse yalnızca sonuncusunun yığın izi okunur. rsyslog'un tek satıra
+  `#012` ile yazdığı kayıtlarda bunların hiçbiri olmaz.
 - Redis'in en ağır seviyesi `#` (uyarı) WARNING'dir: Redis hataları ayrı bir seviyeyle yazmaz. SQL Server hatanın
   numarasını ve metnini ayrı kayıtlara yazar: ERROR ya da CRITICAL olan ilkidir, metni INFO görünür.
 - Oracle'ın `alert` logu (zaman ayrı bir satırdadır) okunmaz.
