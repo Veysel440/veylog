@@ -144,8 +144,9 @@ in Turkish; the report around them is in English.
   lines and invalid UTF-8. The logs of nginx, Apache, PHP and PHP-FPM, syslog, and the text and JSON
   logs of Java, Python and other programs are read without any option; a different format can be given with `--pattern` and
   `--time-format`.
-- **Container logs.** The files of Docker, Kubernetes and Podman and the output of `docker compose logs` are
-  read as the logs inside them, also while watching. UTF-16 files written by PowerShell are read too.
+- **Container logs.** The files of Docker, Kubernetes and Podman and the output of `docker compose logs`,
+  `docker service logs`, `aws logs tail` and `grep` are read as the logs inside them, also while watching. UTF-16
+  files written by PowerShell are read too.
 - **Compressed logs.** `.gz`, `.xz`, `.zst`, `.bz2`, `.lz4`, `.zip` and `.tar` files are read without
   extracting them to the disk, and without a library. Each file in a `.zip` or a `.tar.gz` counts as a log of
   its own; plain and compressed files can be mixed.
@@ -527,7 +528,7 @@ The logs around the application need no option either
 | Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, the console logger), Go (zap, slog, `log`), Ruby (`Logger`, Rails), Rust (`tracing`, `env_logger`), PostgreSQL, MySQL, MariaDB, Redis, ClickHouse, SQL Server, Kafka, RabbitMQ, Elasticsearch, Supervisor, PM2 (`--time`), AWS Lambda, cloud-init... | The level, the name of the module and the message: `shop.payment: connection lost`. Java's `java.util.logging`, which writes a record on two lines, is read too. The class of the exception and its place in the application come from the stack trace (Java, Python, .NET, Node.js, Ruby, Go). Only fields like `[main]`, a number or ` - name - ` may stand between the time and the level. Lines without a level, such as stack traces, belong to the record before them. |
 | The same logs with a time of day only: Logback's default (`10:00:01.123 [main] ERROR ...`), Serilog's console (`[10:00:01 ERR] ...`) | The dates are counted back from when the file was last changed; a note on standard error says so. A silence longer than 23 hours cannot be seen in such a log. |
 | `key=value` lines, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | A time (`time`, `ts`, `t`...), the message (`msg`, `message`, otherwise `err`; without them the other pairs) and the level (`level`, `lvl`...). |
-| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424) | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`<34>`, `error:`), otherwise INFO. The records of Laravel (`syslog` driver), Monolog and PHP are read as in their own files, with their exceptions. |
+| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424), `journalctl`, `heroku logs` | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`<34>`, `error:`), otherwise INFO. The records of Laravel (`syslog` driver), Monolog and PHP are read as in their own files, with their exceptions. |
 | klog and glog (Kubernetes, Google's libraries: `E1229 10:00:01.123456 1 file.go:138] ...`), Android's `logcat` | The file or the tag and the message. The year is found as for syslog. |
 | JSON objects, one per line, indented over several lines or in an array (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash, `journalctl -o json`, MongoDB, GELF, OpenTelemetry, Google Cloud...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
 

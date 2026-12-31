@@ -141,8 +141,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   standart girdi, bozuk JSON satırları ve geçersiz UTF-8. nginx, Apache, PHP ve PHP-FPM
   logları, syslog, Java, Python ve başka programların metin ve JSON logları da seçeneksiz okunur; başka bir biçim `--desen` ve
   `--zaman-bicimi` ile verilir.
-- **Kapsayıcı logları.** Docker'ın, Kubernetes'in ve Podman'ın dosyaları ve `docker compose logs`un çıktısı,
-  canlı izlenirken de, içlerindeki log gibi okunur. PowerShell'in UTF-16 yazdığı dosyalar da okunur.
+- **Kapsayıcı logları.** Docker'ın, Kubernetes'in ve Podman'ın dosyaları ve `docker compose logs`,
+  `docker service logs`, `aws logs tail` ve `grep` çıktıları, canlı izlenirken de, içlerindeki log gibi okunur.
+  PowerShell'in UTF-16 yazdığı dosyalar da okunur.
 - **Sıkıştırılmış loglar.** `.gz`, `.xz`, `.zst`, `.bz2`, `.lz4`, `.zip` ve `.tar` dosyaları diske açılmadan,
   kütüphanesiz okunur. Bir `.zip`'in ya da `.tar.gz`'nin içindeki her dosya ayrı bir logdur; düz ve sıkıştırılmış
   dosyalar birlikte verilebilir.
@@ -442,7 +443,7 @@ Uygulamanın çevresindeki loglar da seçenek istemez
 | Zamanı ve seviyesi yazan metin logları: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, terminal günlüğü), Go (zap, slog, `log`), Ruby (`Logger`, Rails), Rust (`tracing`, `env_logger`), PostgreSQL, MySQL, MariaDB, Redis, ClickHouse, SQL Server, Kafka, RabbitMQ, Elasticsearch, Supervisor, PM2 (`--time`), AWS Lambda, cloud-init... | Seviye, modülün adı ve mesaj: `magaza.odeme: baglanti koptu`. Kaydı iki satıra yazan `java.util.logging` de okunur. İstisnanın sınıfı ve uygulamadaki yeri yığın izinden gelir (Java, Python, .NET, Node.js, Ruby, Go). Zamanla seviye arasında yalnızca `[main]`, bir sayı ya da ` - ad - ` gibi alanlar bulunabilir. Seviyesi yazmayan satırlar (yığın izleri) bir önceki kaydındır. |
 | Aynı loglar, yalnızca saatle: Logback'in varsayılanı (`10:00:01.123 [main] ERROR ...`), Serilog'un terminal biçimi (`[10:00:01 ERR] ...`) | Günler dosyanın son değiştiği andan geriye sayılarak bulunur; standart hataya bir not yazılır. 23 saatten uzun bir sessizlik böyle bir logda görülemez. |
 | `anahtar=değer` satırları, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | Bir zaman (`time`, `ts`, `t`...), mesaj (`msg`, `message`, yoksa `err`; hiçbiri yoksa öteki çiftler) ve seviye (`level`, `lvl`...). |
-| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 ve 5424) | Program ve mesajı: `sshd: Failed password for root`. Geleneksel biçimde yıl yazmaz: dosyanın tarihinden bulunur, logun son bir yılı için doğrudur. Seviye satırda yazıyorsa (`<34>`, `error:`) okunur, yoksa INFO'dur. Laravel'in (`syslog` sürücüsü), Monolog'un ve PHP'nin kayıtları kendi dosyalarındaki gibi, istisnalarıyla okunur. |
+| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 ve 5424), `journalctl`, `heroku logs` | Program ve mesajı: `sshd: Failed password for root`. Geleneksel biçimde yıl yazmaz: dosyanın tarihinden bulunur, logun son bir yılı için doğrudur. Seviye satırda yazıyorsa (`<34>`, `error:`) okunur, yoksa INFO'dur. Laravel'in (`syslog` sürücüsü), Monolog'un ve PHP'nin kayıtları kendi dosyalarındaki gibi, istisnalarıyla okunur. |
 | klog ve glog (Kubernetes, Google'ın kütüphaneleri: `E1229 10:00:01.123456 1 file.go:138] ...`), Android'in `logcat`'i | Dosya ya da etiket, ve mesaj. Yıl syslog'daki gibi bulunur. |
 | JSON nesneleri: satır başına bir tane, birden çok satıra yayılmış ya da bir dizide (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash, `journalctl -o json`, MongoDB, GELF, OpenTelemetry, Google Cloud...) | Bir zaman (`time`, `timestamp`, `@timestamp`, `ts`...), bir mesaj (`message`, `msg`, `event`...) ve varsa seviye (`level`, `severity`, `levelname`...). Seviyesi yazmayan kayıt INFO'dur. |
 

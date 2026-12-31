@@ -79,6 +79,9 @@ gider: başlık, devam ya da yetim.
   | Kubernetes'in düğümdeki logları, Podman (CRI) | `2026-12-29T10:00:01.123456789Z stderr F ...` |
   | `docker logs -t`, `kubectl logs --timestamps` | `2026-12-29T10:00:01.123456789Z ...` |
   | `docker compose logs`, `kubectl logs --prefix` | `app-1  \| ...`, `[pod/web-5d/app] ...` |
+  | `docker service logs` (Swarm) | `app_web.1.x7k2j4h5g6@node1    \| ...` |
+  | `aws logs tail` | `2026-12-29T10:00:01.123000+00:00 web/3f2a [2026-12-29 10:00:01] ...` |
+  | `grep -H`, `grep -n`, `findstr`, `Select-String` | `laravel.log:12:[2026-12-29 10:00:01] ...` |
   | UTF-16 (PowerShell'in `>`'ı) | ilk iki baytı `ff fe` ya da `fe ff` |
   | Terminal renkleri | `ESC[31mERROR ESC[0m` |
 
@@ -90,6 +93,9 @@ gider: başlık, devam ya da yetim.
     programın başlangıç metni olsa da olur. Başka türlü yazılmış bir zaman ancak ardında ikinci bir zaman ya
     da JSON varsa zarftır. Bir program da dokuz hane yazabilir: orada satır yalnızca o zamanla okunuyorsa
     zaman satırda kalır.
+  - `grep`in çıktısı ilk satırın başındaki dosya adından (içinde `.log` geçen, boşluksuz bir yol) ya da
+    ardında bir kaydın zamanı olan satır numarasından tanınır. `-C`nin çevre satırlarındaki `-` ayracı da
+    okunur (`laravel.log-13-#0 ...`).
   - Docker ve Kubernetes uzun satırları böler (16 KB). Parçalar birleştirilir; `stdout` ile `stderr`in
     parçaları karışmaz.
   - Python, .NET ve Node varsayılan olarak zaman yazmaz (`ERROR:root:...`, `fail: Magaza[0]`, `Error: ...`).
@@ -378,6 +384,10 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   ISO 8601 zamanlısı ve RFC 5424. Mesaj programın adı ve metnidir; makinenin adı ve sürecin numarası
   okunmaz. Seviye `<34>` gibi bir önekten ya da mesajın başındaki seviye adından (`error: `, `<warn> `)
   gelir, yoksa INFO'dur: "failed" gibi kelimelerden seviye çıkarılmaz.
+
+  `journalctl`in öteki yazılışları da okunur: `-o short-precise` (`Dec 29 10:00:01.123456`) ve `-o short-full`
+  (`Tue 2026-12-29 10:00:01 +03`). Heroku'nun logu (`2026-12-29T10:00:01.123456+00:00 app[web.1]: ...`) makinenin
+  adı olmayan bir syslog satırıdır; yönlendiricisinin seviyesi `at=error`dan gelir.
 
   **Laravel ve PHP.** Laravel'in `syslog` sürücüsünün (`laravel[3]: [2026-12-29 10:00:01] production.ERROR: ...`),
   Monolog'un ve Symfony'nin zamansız yazdığı (`app.ERROR: ...`) ve PHP'nin (`php-fpm[12]: PHP Fatal error: ...`)

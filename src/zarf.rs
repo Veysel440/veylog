@@ -7,6 +7,9 @@
 //! app-1  | [2026-12-29 10:00:01] production.ERROR: ...                                      docker compose logs
 //! [pod/web-5d/app] [2026-12-29 10:00:01] production.ERROR: ...                              kubectl logs --prefix
 //! 2026-12-29T10:00:01.123456789Z [2026-12-29 10:00:01] production.ERROR: ...                docker logs -t
+//! app.1.x7k2j4h5g6@node1    | [2026-12-29 10:00:01] production.ERROR: ...                   docker service logs
+//! 2026-12-29T10:00:01.123000+00:00 web/3f2a [2026-12-29 10:00:01] production.ERROR: ...     aws logs tail
+//! storage/logs/laravel.log:12:[2026-12-29 10:00:01] production.ERROR: ...                   grep -Hn
 //! ```
 //!
 //! **Ne zaman.** Bir kez, girdinin başına bakılarak karar verilir (`bul`); sonrasında zarfı olmayan
@@ -59,8 +62,12 @@ pub enum Zarf {
     Docker,
     /// Kubernetes'in düğümdeki logları (CRI) ve Podman.
     Cri,
-    /// `docker compose logs`, `kubectl logs --prefix`: yazanın adı.
+    /// `docker compose logs`, `docker service logs`, `kubectl logs --prefix`: yazanın adı.
     Onek,
+    /// `aws logs tail`: zaman ve akışın adı.
+    Aws,
+    /// `grep`: dosyanın adı (`ad`) ve satırın numarası (`no`), ya da ikisinden biri.
+    Grep { ad: bool, no: bool },
     /// `docker logs -t`, `kubectl logs --timestamps`: kapsayıcınınki gibi yazılmış bir zaman ya da
     /// ardında kendi zamanı olan bir satır.
     Zaman,
@@ -71,7 +78,7 @@ pub enum Zarf {
 impl Zarf {
     /// Kapsayıcının zamanını taşıyor mu?
     fn zamani_var(self) -> bool {
-        matches!(self, Zarf::Docker | Zarf::Cri | Zarf::Zaman)
+        matches!(self, Zarf::Docker | Zarf::Cri | Zarf::Zaman | Zarf::Aws)
     }
 }
 
@@ -110,8 +117,11 @@ fn bul(bas: &[u8], desenli: bool, zamani_soyuldu: bool) -> Karar {
             _ if bas.len() < 6 && bas[1..].iter().all(u8::is_ascii_digit) => Karar::Bekle,
             _ => Karar::Yok,
         },
-        [b'0'..=b'9', ..] => zamanla_baslayan(bas, zamani_soyuldu),
-        _ => compose(bas),
+        _ => match grep(bas) {
+            Karar::Yok if bas[0].is_ascii_digit() => zamanla_baslayan(bas, zamani_soyuldu),
+            Karar::Yok => compose(bas),
+            karar => karar,
+        },
     };
     if karar == Karar::Yok && renkli_olabilir(bas) && renkli_mi(bas) {
         return Karar::Var(Zarf::Renk);
@@ -164,13 +174,100 @@ fn zamanla_baslayan(bas: &[u8], zamani_soyuldu: bool) -> Karar {
     if diger != Karar::Yok {
         return diger;
     }
-    let ic = kalan.strip_prefix(b"[").unwrap_or(kalan);
-    match ic {
+    match kayit_basi(kalan) {
+        Karar::Yok if aws_zamani(&bas[..bosluk]) => match kelime(kalan) {
+            // Akışın adında `:` olamaz: `app[web.1]:` Heroku'dur (`syslog`)
+            Some(akis) if !akis.contains(&b':') && !seviye_mi(&akis.to_ascii_lowercase()) => {
+                match kayit_basi(kalan[akis.len()..].strip_prefix(b" ").unwrap_or(b"-")) {
+                    Karar::Var(_) => Karar::Var(Zarf::Aws),
+                    karar => karar,
+                }
+            }
+            None if kalan.len() < EN_UZUN_AD => Karar::Bekle,
+            _ => Karar::Yok,
+        },
+        karar => karar,
+    }
+}
+
+/// Zamanın ardında zamanını kendi yazan bir kayıt ya da JSON mu var?
+fn kayit_basi(metin: &[u8]) -> Karar {
+    match metin.strip_prefix(b"[").unwrap_or(metin) {
         [b'{', ..] => Karar::Var(Zarf::Zaman),
-        _ if yil_mi(ic) => Karar::Var(Zarf::Zaman),
-        _ if ic.len() < 5 && ic.iter().all(u8::is_ascii_digit) => Karar::Bekle,
+        ic if yil_mi(ic) => Karar::Var(Zarf::Zaman),
+        ic if ic.len() < 5 && ic.iter().all(u8::is_ascii_digit) => Karar::Bekle,
         _ => Karar::Yok,
     }
+}
+
+/// `aws logs tail` zamanı hep UTC'yle ve altı haneli kesirle yazar.
+fn aws_zamani(zaman: &[u8]) -> bool {
+    zaman.len() == 32 && zaman[19] == b'.' && zaman.ends_with(b"+00:00")
+}
+
+/// Bir akışın adı ya da bir dosyanın yolu en fazla bu kadar uzundur.
+const EN_UZUN_AD: usize = 600;
+
+/// Metnin ilk boşluğuna kadar olan başı; boşluk yoksa ya da çok uzaktaysa None.
+fn kelime(metin: &[u8]) -> Option<&[u8]> {
+    let son = metin
+        .iter()
+        .take(EN_UZUN_AD)
+        .position(u8::is_ascii_whitespace)?;
+    Some(&metin[..son])
+}
+
+/// `grep`in, `findstr`ün ve `Select-String`in yazdığı gibi: `laravel.log:[2026-...`,
+/// `laravel.log:12:[2026-...`, `12:[2026-...`.
+fn grep(bas: &[u8]) -> Karar {
+    let Some(ilk) = kelime(bas) else {
+        return match bas.len() < EN_UZUN_AD {
+            true => Karar::Bekle,
+            false => Karar::Yok,
+        };
+    };
+    let ad = dosya_adi(ilk).filter(|&son| ilk[son - 1] == b':' && son < ilk.len());
+    let kalan = &ilk[ad.unwrap_or(0)..];
+    let no = satir_no(kalan).is_some_and(|son| {
+        let ic = &kalan[son..];
+        let kayit = yil_mi(ic.strip_prefix(b"[").unwrap_or(ic));
+        // `access.log:2001:db8::1` bir IPv6 adresidir
+        let adli = ad.is_some() && matches!(ic, [b'{' | b'A'..=b'Z', ..]);
+        kalan[son - 1] == b':' && (kayit || adli)
+    });
+    match (ad.is_some(), no) {
+        (false, false) => Karar::Yok,
+        (ad, no) => Karar::Var(Zarf::Grep { ad, no }),
+    }
+}
+
+/// `storage/logs/laravel-2026-12-29.log:` ya da döndürülmüş `laravel.log.1:`in boyu. Eşleşen
+/// satırın çevresindekilerde (`grep -C`) iki noktanın yerinde `-` vardır.
+fn dosya_adi(satir: &[u8]) -> Option<usize> {
+    const UZANTI: &[u8] = b".log";
+    let ilk = kelime(satir).unwrap_or(&satir[..satir.len().min(EN_UZUN_AD)]);
+    let yer = ilk.windows(UZANTI.len()).position(|ic| ic == UZANTI)?;
+    let baska = |bayt: &u8| matches!(bayt, b'"' | b'=' | b'(' | b'[' | b'{');
+    if yer == 0 || ilk[..yer].iter().any(baska) {
+        return None;
+    }
+    let mut son = yer + UZANTI.len();
+    if let Some([ayrac @ (b'.' | b'-'), kalan @ ..]) = ilk.get(son..) {
+        let rakam = kalan.iter().take_while(|b| b.is_ascii_digit()).count();
+        // `.1`, `-20261229`
+        if (*ayrac == b'.' && rakam > 0) || rakam == 8 {
+            son += 1 + rakam;
+        }
+    }
+    matches!(ilk.get(son), Some(b':' | b'-')).then_some(son + 1)
+}
+
+/// `12:` ya da `13-`nin boyu. `10:00:01` bir saattir.
+fn satir_no(metin: &[u8]) -> Option<usize> {
+    let rakam = metin.iter().take_while(|b| b.is_ascii_digit()).count();
+    let saat = matches!(metin, [_, _, b':', b'0'..=b'9', b'0'..=b'9', b':', ..]);
+    let ayrac = matches!(metin.get(rakam), Some(b':' | b'-'));
+    (ayrac && !saat && (1..=12).contains(&rakam)).then_some(rakam + 1)
 }
 
 /// `2026-` ya da `2026/`
@@ -218,7 +315,10 @@ fn compose(bas: &[u8]) -> Karar {
 /// adı (`error | ...`) servis adı sayılmaz.
 fn onek_sonu(satir: &[u8]) -> Option<Result<usize, ()>> {
     let ad_mi = |bayt: &u8| {
-        bayt.is_ascii_lowercase() || bayt.is_ascii_digit() || matches!(bayt, b'-' | b'_' | b'.')
+        // `docker service logs`: `app.1.x7k2j4h5g6@node1`
+        bayt.is_ascii_lowercase()
+            || bayt.is_ascii_digit()
+            || matches!(bayt, b'-' | b'_' | b'.' | b'@')
     };
     let ad = satir
         .iter()
@@ -380,6 +480,8 @@ impl Soyucu {
             Zarf::Cri => cri(satir),
             Zarf::Onek => onekli(satir),
             Zarf::Zaman => zaman_onekli(satir),
+            Zarf::Aws => aws(satir),
+            Zarf::Grep { ad, no } => grepli(satir, ad, no),
             Zarf::Renk | Zarf::Utf16 { .. } => None,
         }
         .unwrap_or(Ic::tam(satir));
@@ -553,6 +655,32 @@ fn zaman_onekli(satir: &[u8]) -> Option<Ic<'_>> {
         zaman: str::from_utf8(zaman).ok(),
         ..Ic::tam(metin.strip_prefix(b" ").unwrap_or(metin))
     })
+}
+
+/// Çok satırlı bir mesajın sonraki satırlarında önek yoktur.
+fn aws(satir: &[u8]) -> Option<Ic<'_>> {
+    let ic = zaman_onekli(satir).filter(|ic| ic.zaman.is_some_and(|z| aws_zamani(z.as_bytes())))?;
+    let Cow::Borrowed(metin) = ic.metin else {
+        return None;
+    };
+    // Boş bir satırda akışın adından sonrası olmayabilir
+    let akis = kelime(metin).unwrap_or(metin).len();
+    let metin = &metin[akis..];
+    Some(Ic {
+        metin: Cow::Borrowed(metin.strip_prefix(b" ").unwrap_or(metin)),
+        ..ic
+    })
+}
+
+fn grepli(satir: &[u8], ad: bool, no: bool) -> Option<Ic<'_>> {
+    let mut kalan = satir;
+    if ad {
+        kalan = &kalan[dosya_adi(kalan)?..];
+    }
+    if no {
+        kalan = &kalan[satir_no(kalan)?..];
+    }
+    Some(Ic::tam(kalan))
 }
 
 /// Soyulmuş bir konumun ham karşılığı.
@@ -955,14 +1083,46 @@ mod testler {
             "2026-12-29T07:00:01.123456789Z stderr F ",
             "2026-12-29T10:00:01.123456789+03:00 stdout F ",
             "app-1  | ",
+            "app_web.1.x7k2j4h5g6@node1    | ",
             "[pod/web-5d9/app] ",
             "2026-12-29T07:00:01.123456789Z ",
+            "2026-12-29T07:00:01.123000+00:00 web/3f2a ",
+            "laravel.log:",
+            "./storage/logs/laravel-2026-12-29.log:",
+            "/var/log/app/laravel.log.1:",
+            r"C:\\srv\\laravel.log-20261229:12:",
+            "7:",
         ] {
             let ham: String = satirlar().map(|s| format!("{onek}{s}\n")).collect();
             assert_eq!(soyulmus(ham.as_bytes()), beklenen, "{onek}");
         }
         // Boş satırda boşluk da yazılmayabilir
         assert_eq!(soyulmus(b"app-1  | a\napp-1  |\nb\n"), "a\n\nb\n");
+    }
+
+    /// Eşleşen satırın çevresindekilerde ayraç `-`dir.
+    #[test]
+    fn grep_ciktisinin_onekleri_atilir() {
+        let beklenen = format!("{LARAVEL}\n#0 /srv/a.php(12): x()\n--\n10:00:01 a\n");
+        for (bir, iki, son) in [
+            ("a/x.log:", "a/x.log-", "a/x.log-"),
+            ("x.log:7:", "x.log-8-", "x.log-30-"),
+            ("7:", "8-", "30-"),
+        ] {
+            let ham = format!("{bir}{LARAVEL}\n{iki}#0 /srv/a.php(12): x()\n--\n{son}10:00:01 a\n");
+            assert_eq!(soyulmus(ham.as_bytes()), beklenen, "{bir}");
+        }
+        // Başka logların satırları da
+        for metin in [
+            "Dec 29 10:00:01 web1 a: b\n",
+            "203.0.113.7 - - [29/Dec/2026:10:00:01 +0300] \"GET / HTTP/1.1\" 500 12\n",
+            "2001:db8::1 - - [29/Dec/2026:10:00:01 +0300] \"GET / HTTP/1.1\" 500 12\n",
+            "10:00:01 ERROR a\n",
+            "2026-12-29 10:00:01 ERROR a\n",
+            "{\"level\":\"error\"}\n",
+        ] {
+            assert_eq!(soyulmus(format!("x.log:{metin}").as_bytes()), metin);
+        }
     }
 
     #[test]
@@ -1001,6 +1161,14 @@ mod testler {
             "2026-12-29T10:00:01Z stdout a\n",
             "2026-12-29 10:00:01 | ERROR | magaza:al:42 - a\n",
             "error | a\nerror | b\n",
+            "/var/log/a.log: yazılamadı\n",
+            "file=/srv/a.log:3 level=error\n",
+            "12:00:01 ERROR a\n",
+            "1:a\n",
+            "2001:db8::1 - - a\n",
+            "2026-12-29T10:00:01.123456+00:00 web1 sshd[812]: a\n",
+            "2026-12-29T10:00:01.123456+00:00 app[web.1]: [2026-12-29 10:00:01] local.INFO: a\n",
+            "2026-12-29T10:00:01.123456+00:00 ERROR {\"a\":1}\n",
             "Dec 29 10:00:01 web1 sshd[812]: a | b\n",
             "time=2026-12-29T10:00:01Z level=error msg=a\n",
             "203.0.113.7 - - [29/Dec/2026:10:00:01 +0300] \"GET / HTTP/1.1\" 500 12\n",
