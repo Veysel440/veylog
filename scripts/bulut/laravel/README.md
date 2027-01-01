@@ -157,7 +157,8 @@ yanlış sayılmaz.
 
 ### Sonuç
 
-1 Ocak 2027, `laravel-202701011921-e8fb2f`, `31b5628`. Üç veritabanında da aynı:
+1 Ocak 2027, `laravel-202701011921-e8fb2f`, `31b5628`; ani artışlar `laravel-202701012044-1c0948`, `371a721`. Üç
+veritabanında da aynı:
 
 | Denetlenen | Satır | JSON |
 |---|---:|---:|
@@ -165,6 +166,8 @@ yanlış sayılmaz.
 | `duzen`: düzenli denen düzensiz hata | 0 / 8 | 0 / 8 |
 | `ayar`, `son`, `kapali`: bulunan düzenli hata | 6 / 6 | 6 / 6 |
 | `ayar`, `son`, `kapali`: düzenli denen başka hata | 0 | 0 |
+| `ayar`, `son`, `kapali`: kendi satırında ve bütün kayıtlarıyla bulunan ani artış | 7 / 7 | 7 / 7 |
+| `ayar`, `son`, `kapali`: başka bir satırda bulunan artış | 0 | 0 |
 | `surum`: geçişin klasörü, sürümleri ve iki anı | doğru | doğru |
 | `surum`: doğru listede ve doğru kanıtla duran değişmiş hata | 10 / 10 | 8 / 10 |
 | `surum`: değişti denen değişmemiş hata | 0 / 8 | 0 / 8 |
