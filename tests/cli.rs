@@ -586,6 +586,230 @@ fn trafik_azalinca_yalnizca_ondan_cok_azalanlar_listelenir() {
     assert!(satir.get("slices_seen").is_none());
 }
 
+/// Sıfır kesintili bir dağıtım: `current` bağlantısı 11:00'de 42'ye çevrildi. Yığın izleri sürümün klasörünü
+/// yazar; 42'nin ilk izi 11:20'dedir. Yeniden başlatılmayan kuyruk işçisi 41'den yazmayı sürdürür.
+fn surum_logu() -> String {
+    let mut log = String::new();
+    let mut yaz = |dakika: u32, seviye: &str, mesaj: &str, yer: Option<(u32, &str)>| {
+        let (saat, dakika) = (8 + dakika / 60, dakika % 60);
+        let bas = format!("[2026-10-24 {saat:02}:{dakika:02}:00] production.{seviye}: {mesaj}");
+        let Some((surum, dosya)) = yer else {
+            log.push_str(&format!("{bas}\n"));
+            return;
+        };
+        let kok = format!("/srv/magaza/releases/{surum}");
+        log.push_str(&format!(
+            "{bas} {{\"exception\":\"[object] (RuntimeException(code: 0): {mesaj} at {kok}/app/{dosya}.php:12)\n[stacktrace]\n#0 {kok}/vendor/laravel/framework/x.php(5): App\\\\{dosya}->handle()\n#1 {{main}}\n\"}}\n"
+        ));
+    };
+    for dakika in 0..360 {
+        let surum = if dakika < 200 { 41 } else { 42 };
+        if dakika % 3 == 0 {
+            yaz(dakika, "INFO", "Sepet kaydedildi", None);
+        }
+        if dakika % 40 == 10 && dakika != 170 {
+            yaz(dakika, "ERROR", "Ödeme reddedildi", Some((surum, "Odeme")));
+        }
+        // Yeni sürümün getirdikleri: biri iz yazmaz ve ilk izden önce başlar
+        if dakika >= 185 && dakika % 20 == 5 {
+            yaz(dakika, "ERROR", "Kargo ücreti bulunamadı", None);
+        }
+        if dakika == 200 || dakika == 290 {
+            yaz(
+                dakika,
+                "ERROR",
+                "Kupon kodu çözülemedi",
+                Some((42, "Kupon")),
+            );
+        }
+        // Yeni sürümle giden
+        if dakika < 180 && dakika % 15 == 7 {
+            yaz(dakika, "WARNING", "Eski şablon eksik", None);
+        }
+        // Yalnızca geçişte
+        if (181..184).contains(&dakika) {
+            yaz(dakika, "WARNING", "Önbellek boşaltılıyor", None);
+        }
+        if dakika % 150 == 20 {
+            yaz(
+                dakika,
+                "ERROR",
+                "Fatura gönderilemedi",
+                Some((41, "Fatura")),
+            );
+        }
+    }
+    log
+}
+
+/// `--karsilastir surum`: log, yığın izlerinde yazan sürüm klasörlerinin değiştiği yerden bölünür.
+#[test]
+fn surum_degisiminden_bolunur() {
+    let yol = gecici_dosya("surum.log", surum_logu().as_bytes());
+    let dosya = yol.to_str().unwrap();
+    let turkce = veylog(&["--karsilastir", "surum", dosya]);
+    let ingilizce = veylog(&["--lang", "en", "--compare", "release", dosya]);
+    let markdown = veylog(&["-b", "markdown", "-k", "sürüm", dosya]);
+    let html = veylog(&["-b", "html", "--karsilastir", "surum", dosya]);
+    let json = veylog(&["-b", "json", "--karsilastir", "surum", dosya]);
+    let aniyla = veylog(&["-b", "json", "--karsilastir", "11:20", dosya]);
+
+    let stdout = metin(&turkce.stdout);
+    for beklenen in [
+        "\nKarşılaştırma: sürüm 41 → 42\n  klasör: /srv/magaza/releases\n  önce  : 08:00:00 → 10:50:00   2 sa 50 dk ",
+        // 42'nin ilk izinden önceki yarım saat: 41'in son izi 10:50'dedir
+        "\n  arada : 15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor\n  sonra : 11:20:00 → ",
+        "\n  Eski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, sonuncusu 2026-10-24 13:20:00). Yeniden başlatılmamış bir kuyruk işçisi ya da eski sürümde kalmış bir sunucu olabilir.\n",
+        "\nYeni çıkanlar (yalnızca sonra): 3 (1 güçlü)\n",
+        "Kargo ücreti bulunamadı\n                                              kanıt: güçlü (11 zaman diliminin 8 tanesinde görüldü; arada 1 kez)\n",
+        "     0      0  WARNING    11:01:00  11:03:00  Önbellek boşaltılıyor\n                                              kanıt: zayıf, tesadüf olabilir (yalnızca arada 3 kez)\n",
+        "\nKaybolanlar (yalnızca önce): 1 (1 güçlü)\n",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let stdout = metin(&ingilizce.stdout);
+    for beklenen in [
+        "\nComparison: release 41 → 42\n  folder: /srv/magaza/releases\n  before: 08:00:00 → 10:50:00 ",
+        "\n  gap   : 15 records not counted; which release wrote them is not known\n  after : 11:20:00 → ",
+        "\n  The old release still wrote after the new one: 41 (1 record, the last at 2026-10-24 13:20:00). A queue worker may not have been restarted, or a server may still run it.\n",
+        " evidence: strong (seen in 8 of 11 time slices; 1 time in the gap)\n",
+        " evidence: weak, may be chance (only 3 times in the gap)\n",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let stdout = metin(&markdown.stdout);
+    for beklenen in [
+        "\n### Karşılaştırma: sürüm 41 → 42\n\n- **Klasör:** `/srv/magaza/releases`\n- **Önce:** ",
+        "\n- **Arada:** 15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor\n- **Sonra:** ",
+        "\n\nEski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, ",
+        "\n| 0 | 8 (güçlü; arada 1 kez) | ERROR |",
+        "\n| 0 | 0 (zayıf; arada 3 kez) | WARNING |",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let stdout = metin(&html.stdout);
+    for beklenen in [
+        "<h2>Karşılaştırma · 41 → 42</h2>",
+        ">Karşılaştırma: sürüm 41 → 42</h2>",
+        "<div><dt>Klasör</dt><dd>/srv/magaza/releases</dd></div>",
+        "<div><dt>Arada</dt><dd>15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor</dd></div>",
+        "<p>Eski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, ",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let karsilastirma = |cikti: &Output| -> serde_json::Value {
+        let rapor: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        rapor["comparison"].clone()
+    };
+    let surumlu = karsilastirma(&json);
+    assert_eq!(
+        surumlu["release"],
+        serde_json::json!({
+            "directory": "/srv/magaza/releases",
+            "from": "41",
+            "to": "42",
+            "uncounted": 15,
+            "still_writing": [{"release": "41", "records": 1, "last": "2026-10-24 13:20:00"}],
+        })
+    );
+    assert_eq!(surumlu["point"], "2026-10-24 11:20:00");
+    assert_eq!(surumlu["before"]["end"], "2026-10-24 10:50:00");
+    let sayilar: Vec<_> = (surumlu["new"]["rows"].as_array().unwrap().iter())
+        .map(|satir| (&satir["before"], &satir["uncounted"], &satir["after"]))
+        .collect();
+    assert_eq!(sayilar.len(), 3);
+    assert!(
+        sayilar.contains(&(&0.into(), &1.into(), &8.into())),
+        "{sayilar:?}"
+    );
+    assert!(
+        sayilar.contains(&(&0.into(), &3.into(), &0.into())),
+        "{sayilar:?}"
+    );
+
+    // Verilen bir anla karşılaştırmanın alanları değişmedi; iz yazmayan yeni hata ona göre yeni değildir
+    let aniyla = karsilastirma(&aniyla);
+    assert!(aniyla.get("release").is_none());
+    assert!(aniyla["new"]["rows"][0].get("uncounted").is_none());
+    assert_eq!(aniyla["new"]["count"], 1);
+
+    // Dosya, boru, parçaları ve arşivi aynı karşılaştırmayı verir; filtreyle ve `--hata-ver` ile de çalışır
+    let log = surum_logu();
+    let borudan = girdiyle(&["-b", "json", "--karsilastir", "surum", "-"], &log, &[]);
+    assert_eq!(karsilastirma(&borudan), surumlu);
+    let (bas, son) = log.split_at(log.find("[2026-10-24 11:09:00]").unwrap());
+    let parcalar = [
+        gecici_dosya("surum-2.log", son.as_bytes()),
+        gecici_dosya("surum-1.log", bas.as_bytes()),
+    ];
+    let yollar: Vec<&str> = parcalar.iter().map(|yol| yol.to_str().unwrap()).collect();
+    let parcali = veylog(&[&["-b", "json", "--karsilastir", "surum"], &yollar[..]].concat());
+    let (mut parcali, mut tek) = (karsilastirma(&parcali), surumlu.clone());
+    for rapor in [&mut parcali, &mut tek] {
+        for liste in ["new", "gone", "increased", "decreased"] {
+            for satir in rapor[liste]["rows"].as_array_mut().unwrap() {
+                satir.as_object_mut().unwrap().remove("files");
+            }
+        }
+    }
+    assert_eq!(parcali, tek);
+    for (argumanlar, kod) in [
+        (&["--hata-ver", "yeni"][..], Some(3)),
+        (&["--hata-ver", "artan"], Some(0)),
+        (&["--hata-ver", "yeni", "--son", "4sa"], Some(3)),
+        // 41'in 42'den önceki kayıtları elendi; işçinin 13:20'deki kaydı yeni bir sürüm değildir
+        (&["--hata-ver", "yeni", "--son", "3sa"], Some(0)),
+        (&["--hata-ver", "yeni", "--baslangic", "11:10"], Some(0)),
+    ] {
+        let cikti = veylog(&[argumanlar, &["--karsilastir", "surum", dosya]].concat());
+        assert_eq!(cikti.status.code(), kod, "{argumanlar:?}");
+    }
+    for yol in parcalar.iter().chain([&yol]) {
+        fs::remove_file(yol).unwrap();
+    }
+}
+
+/// Sürüm bulunamazsa rapor yine yazılır, neden yapılmadığı standart hatada söylenir.
+#[test]
+fn surum_degisimi_yoksa_karsilastirma_yapilmaz() {
+    let dosya = "ornekler/laravel.log";
+    let cikti = veylog(&["--karsilastir", "surum", "--hata-ver", "yeni", dosya]);
+    assert_eq!(cikti.status.code(), Some(0));
+    assert_eq!(
+        metin(&cikti.stderr),
+        "Uyarı: ornekler/laravel.log içinde bir sürüm değişikliği bulunamadı, karşılaştırma yapılmadı: yığın izlerinde bir sürüm klasörü (releases/42/) yazmıyor. Dağıtımın zamanını verebilirsiniz: --karsilastir 15:00.\n"
+    );
+    assert_eq!(cikti.stdout, veylog(&[dosya]).stdout);
+
+    let cikti = veylog(&["--lang", "en", "-b", "json", "--compare", "release", dosya]);
+    assert!(cikti.status.success());
+    assert_eq!(
+        metin(&cikti.stderr),
+        "Warning: no change of release found in ornekler/laravel.log, so nothing was compared: no stack trace names a release folder (releases/42/). You can give the time of the deployment: --compare 15:00.\n"
+    );
+    let rapor: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    assert_eq!(rapor.get("comparison"), Some(&serde_json::Value::Null));
+
+    let log = surum_logu().replace("/releases/41/", "/releases/42/");
+    for bicim in ["metin", "markdown", "html", "json"] {
+        let cikti = girdiyle(&["-b", bicim, "-k", "surum", "-"], &log, &[]);
+        assert!(cikti.status.success());
+        let stderr = metin(&cikti.stderr);
+        assert!(
+            stderr.contains("yığın izlerinde 42 sürümünden önce yazan bir sürüm yok"),
+            "{stderr}"
+        );
+        assert!(!metin(&cikti.stdout).contains("arşılaştırma"), "{bicim}");
+    }
+    let bos = girdiyle(&["-k", "surum", "-"], "", &[]);
+    assert!(bos.status.success());
+    assert!(metin(&bos.stderr).contains("bir sürüm klasörü (releases/42/) yazmıyor"));
+}
+
 #[test]
 fn karsilastirma_noktasi_logun_disindaysa_kullanim_hatasi_verir() {
     let cikti = veylog(&["--karsilastir", "07:00", "ornekler/laravel.log"]);
@@ -3103,6 +3327,7 @@ fn ingilizce_arayuzde_turkce_kalmaz() {
         &["--lang", "en", "--watch", "--format", "json", "-"],
         &["--lang", "en", "--watch", "--interval", "100ms", "-"],
         &["--lang", "en", "--compare", "2027-01-01", "-"],
+        &["--lang", "en", "--compare", "release", "-"],
         &["--lang", "en", "--help"],
     ] {
         let cikti = girdiyle(argumanlar, &log, &[]);

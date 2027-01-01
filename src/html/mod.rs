@@ -32,11 +32,11 @@ use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     DosyaAdlari, KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi,
-    ani_artis_basligi, bellek_aciklamasi, degerler_metni, degisim_sayisi, dosya_adi,
-    genel_degisim_cumlesi, guven_metni, guvenli_aciklamasi, istisna_etiketi, kanit_metni,
+    ani_artis_basligi, arada_metni, bellek_aciklamasi, degerler_metni, degisim_sayisi, dosya_adi,
+    genel_degisim_cumlesi, gorunur, guven_metni, guvenli_aciklamasi, istisna_etiketi, kanit_metni,
     karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
     karsilastirma_bolumleri, kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa,
-    tanik_etiketi, tanik_notu, zaman_goster,
+    suren_cumlesi, tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -294,7 +294,10 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
                 cikti,
                 "<h2>{} · {}</h2>\n<dl class=\"changes\">",
                 text(pick("Karşılaştırma", "Comparison")),
-                comparison.nokta
+                match &comparison.gecis {
+                    Some(change) => text(format!("{} → {}", change.eski, change.yeni)).to_string(),
+                    None => comparison.nokta.to_string(),
+                }
             )?;
             for (_, name, changes) in changes_of(comparison) {
                 writeln!(cikti, "<dt>{}</dt><dd>{}</dd>", text(name), changes.len())?;
@@ -711,8 +714,17 @@ fn write_comparison(
         "<section class=\"section\" id=\"comparison\" aria-labelledby=\"comparison-title\">\n<h2 id=\"comparison-title\">{}</h2>\n<dl class=\"facts\">",
         text(karsilastirma_basligi(comparison))
     )?;
+    let folder = (comparison.gecis.as_ref()).and_then(|change| change.klasor.as_deref());
+    if let Some(folder) = folder {
+        write_fact(cikti, pick("Klasör", "Folder"), gorunur(folder))?;
+    }
     let [before, after] = pick(["Önce", "Sonra"], ["Before", "After"]);
     for (name, window) in [(before, &comparison.once), (after, &comparison.sonra)] {
+        if name == after
+            && let Some(gap) = arada_metni(comparison)
+        {
+            write_fact(cikti, pick("Arada", "Gap"), gap)?;
+        }
         let records = lang::counted(window.kayit_sayisi, "kayıt", "record", "records");
         let hourly = ondalik_kisa(window.saatlik(window.kayit_sayisi));
         let rate = match lang::current() {
@@ -731,8 +743,9 @@ fn write_comparison(
         )?;
     }
     writeln!(cikti, "</dl>")?;
-    if let Some(overall) = genel_degisim_cumlesi(comparison) {
-        writeln!(cikti, "<p>{}</p>", text(&*overall))?;
+    let sentences = [suren_cumlesi(comparison), genel_degisim_cumlesi(comparison)];
+    for sentence in sentences.into_iter().flatten() {
+        writeln!(cikti, "<p>{}</p>", text(&*sentence))?;
     }
     for (title, changes) in karsilastirma_bolumleri(comparison) {
         writeln!(
@@ -1320,7 +1333,8 @@ mod tests {
     #[test]
     fn an_error_of_the_output_is_returned_wherever_it_happens() {
         let settings = RaporAyarlari {
-            karsilastir: crate::datetime::TimePoint::parse("15:00"),
+            karsilastir: crate::datetime::TimePoint::parse("15:00")
+                .map(crate::karsilastirma::Nokta::An),
             ani_artis: Some(10),
             duzenli: true,
             kalite: true,

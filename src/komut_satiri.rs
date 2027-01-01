@@ -40,6 +40,7 @@ use crate::gate::{self, Condition};
 use crate::hafiza::HafizaSecenegi;
 use crate::hafiza::isaret::{Islem, Karar};
 use crate::izle::{EN_KISA_ARALIK, EN_UZUN_ARALIK, VARSAYILAN_ARALIK, aralik_yaz};
+use crate::karsilastirma::Nokta;
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, OPTION_NAMES};
 use crate::mask::{CustomMask, MaskError};
@@ -905,7 +906,8 @@ Options:
 {bicimler}  -k, --compare <time>    Split the log at this moment and compare the two halves: new,
                           gone, increased and decreased patterns. Time: 15:00, 15:00:30,
                           2026-10-24 or \"2026-10-24 15:00\". A time alone means the
-                          log's last day.
+                          log's last day. Or release: the latest change of release that
+                          the stack traces show (releases/41/ → releases/42/).
   -a, --spikes <minutes>  Split the log into slices of this length; find the moments when a
                           pattern's {seviye} and above records jump above their usual
                           level. Slices of 1 to {EN_UZUN_DILIM} minutes; with 1, every
@@ -1025,6 +1027,7 @@ Examples:
   veylog --format html --all --compare 15:00 storage/logs/laravel.log > report.html
   veylog --compare 15:00 storage/logs/laravel.log
   veylog --compare 15:00 --fail-on new,increased storage/logs/laravel.log
+  veylog --compare release storage/logs/laravel.log
   veylog --spikes 1 storage/logs/laravel.log
   veylog --periodic storage/logs/laravel.log
   veylog --quality storage/logs/laravel.log
@@ -1060,7 +1063,8 @@ Seçenekler:
                           Logu bu anda ikiye böl ve iki yarıyı karşılaştır: yeni çıkan,
                           kaybolan, artan ve azalan kalıplar. Zaman: 15:00, 15:00:30,
                           2026-10-24 ya da \"2026-10-24 15:00\". Yalnızca saat verilirse
-                          logun son günü.
+                          logun son günü. Ya da surum: yığın izlerinde görülen son sürüm
+                          değişikliği (releases/41/ → releases/42/).
   -a, --ani-artis <dakika>
                           Logu bu uzunlukta dilimlere böl; her kalıbın
                           {seviye} ve üstündeki kayıtlarının olağan seviyesinden sıçradığı
@@ -1190,6 +1194,7 @@ da), {cikis} bir --hata-ver koşulu tuttu.
   veylog --bicim html --hepsi --karsilastir 15:00 storage/logs/laravel.log > rapor.html
   veylog --karsilastir 15:00 storage/logs/laravel.log
   veylog --karsilastir 15:00 --hata-ver yeni,artan storage/logs/laravel.log
+  veylog --karsilastir surum storage/logs/laravel.log
   veylog --ani-artis 1 storage/logs/laravel.log
   veylog --duzenli storage/logs/laravel.log
   veylog --kalite storage/logs/laravel.log
@@ -1408,16 +1413,20 @@ fn dil_ayristir(ad: &str, deger: &str) -> Result<Lang, SecenekHatasi> {
     })
 }
 
-/// `--karsilastir`: bir zaman. Logun aralığına uyup uymadığı dosya okununca denetlenir.
-fn karsilastir_ayristir(ad: &str, deger: &str) -> Result<TimePoint, SecenekHatasi> {
-    TimePoint::parse(deger).ok_or_else(|| {
+/// `--karsilastir`: bir zaman ya da `surum`. Zamanın logun aralığına uyup uymadığı dosya okununca
+/// denetlenir, sürümler de o zaman aranır.
+fn karsilastir_ayristir(ad: &str, deger: &str) -> Result<Nokta, SecenekHatasi> {
+    if ["surum", "release"].contains(&&*deger_sadelestir(deger)) {
+        return Ok(Nokta::Surum(None));
+    }
+    TimePoint::parse(deger).map(Nokta::An).ok_or_else(|| {
         // Biçimi doğru ama takvimde olmayan bir tarih de (2026-02-29) buraya düşer
         gecersiz(
             ad,
             deger,
             lang::pick(
-                "geçerli bir tarih ya da saat olmalı (ör. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
-                "must be a valid date or time (e.g. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
+                "geçerli bir tarih, saat ya da surum olmalı (ör. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
+                "must be a valid date or time, or release (e.g. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
             ),
         )
     })
@@ -2077,7 +2086,7 @@ mod testler {
 
     #[test]
     fn karsilastirma_noktasi_okunur() {
-        let saat_15 = TimePoint::parse("15:00");
+        let saat_15 = TimePoint::parse("15:00").map(Nokta::An);
         for argumanlar in [
             &["--karsilastir", "15:00", "a.log"][..],
             &["-k", "15:00", "a.log"],
@@ -2094,11 +2103,24 @@ mod testler {
             ozet(&["--karsilastir", "2026-10-24 15:00", "a.log"])
                 .rapor
                 .karsilastir,
-            TimePoint::parse("2026-10-24T15:00")
+            TimePoint::parse("2026-10-24T15:00").map(Nokta::An)
         );
+        // Sürüm değişikliği log okunurken bulunur
+        for argumanlar in [
+            &["--karsilastir", "surum", "a.log"][..],
+            &["-k", "sürüm", "a.log"],
+            &["--compare=release", "a.log"],
+            &["-kSURUM", "a.log"],
+        ] {
+            assert_eq!(
+                ozet(argumanlar).rapor.karsilastir,
+                Some(Nokta::Surum(None)),
+                "{argumanlar:?}"
+            );
+        }
         assert_eq!(
             hata(&["--karsilastir", "25:00", "a.log"]).to_string(),
-            "--karsilastir için geçersiz değer \"25:00\": geçerli bir tarih ya da saat olmalı (ör. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")"
+            "--karsilastir için geçersiz değer \"25:00\": geçerli bir tarih, saat ya da surum olmalı (ör. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")"
         );
         // 2026 artık yıl değil
         assert!(matches!(
@@ -2774,7 +2796,7 @@ mod testler {
             ),
             (
                 &["--compare", "25:00", "a.log"],
-                "invalid value \"25:00\" for --compare: must be a valid date or time (e.g. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
+                "invalid value \"25:00\" for --compare: must be a valid date or time, or release (e.g. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
             ),
             (
                 &["--since", "x", "a.log"],

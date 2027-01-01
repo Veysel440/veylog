@@ -102,6 +102,9 @@ pub struct Slices {
     /// The comparison point. For a time of day the day is known only at the end of the log: the
     /// records are divided at that time of every day.
     pub at: Option<TimePoint>,
+    /// The second from which records belong to neither half, if the first one ends before `at`, a
+    /// full time.
+    pub gap: Option<i64>,
 }
 
 /// The borders that no summary crosses.
@@ -127,7 +130,10 @@ impl Borders {
         let slice = |length: Option<i64>| length.map_or(0, |length| time.div_euclid(length));
         let side = match self.slices.at {
             None => 0,
-            Some(TimePoint::Full(point)) => i64::from(time >= point.epoch_seconds()),
+            Some(TimePoint::Full(point)) => {
+                let past_gap = self.slices.gap.is_some_and(|start| time >= start);
+                i64::from(time >= point.epoch_seconds()) + i64::from(past_gap)
+            }
             Some(TimePoint::TimeOfDay {
                 hour,
                 minute,
@@ -1020,18 +1026,22 @@ mod tests {
         };
         let full = TimePoint::Full(DateTime::from_epoch_seconds(point));
         let mut crossed = [0; 2];
-        for (every, at) in [
-            (None, None),
-            (Some(60), None),
-            (Some(420), Some(full)),
-            (None, Some(of_day)),
+        for (every, at, gap) in [
+            (None, None, None),
+            (Some(60), None, None),
+            (Some(420), Some(full), None),
+            (Some(420), Some(full), Some(point - 5_000)),
+            (None, Some(of_day), None),
         ] {
             for seconds in [0, 100_000, 10_000_000] {
-                let borders = Borders::new(Slices { every, at }, seconds);
+                let borders = Borders::new(Slices { every, at, gap }, seconds);
                 let places = |time: i64| {
                     let day = |time: i64| (time + 2).div_euclid(SECONDS_PER_DAY);
                     let side = match at {
-                        Some(TimePoint::Full(_)) => i64::from(time >= point),
+                        Some(TimePoint::Full(_)) if time >= point => 2,
+                        Some(TimePoint::Full(_)) => {
+                            i64::from(gap.is_some_and(|start| time >= start))
+                        }
                         Some(_) => day(time),
                         None => 0,
                     };
@@ -1069,15 +1079,17 @@ mod tests {
             summaries: 3_000,
         };
         let mut state = 0x1234_5678_9abc_def1;
-        for (every, at) in [
-            (None, None),
-            (Some(60), None),
-            (Some(86_400), Some(time_of_day)),
-            (None, Some(time_of_day)),
-            (None, Some(TimePoint::Full(point))),
+        let full = Some(TimePoint::Full(point));
+        for (every, at, gap) in [
+            (None, None, None),
+            (Some(60), None, None),
+            (Some(86_400), Some(time_of_day), None),
+            (None, Some(time_of_day), None),
+            (None, full, None),
+            (None, full, Some(point.epoch_seconds() - 9_000)),
         ] {
             for (subgroups, pace) in [(1, 5), (7, 400), (90, 2), (90, 9_000), (2_500, 30)] {
-                let slices = Slices { every, at };
+                let slices = Slices { every, at, gap };
                 let mut time = 1_761_300_000;
                 let records: Vec<(i64, u32)> = (0..20_000)
                     .map(|_| {
@@ -1119,7 +1131,7 @@ mod tests {
         };
         let slices = Slices {
             every: Some(60),
-            at: None,
+            ..Slices::default()
         };
         let mut state = 0x0dd_ba11_cafe_f00d;
         let mut columns = RecordColumns::new(Detail::Summaries(slices, sizes));
@@ -1153,10 +1165,10 @@ mod tests {
         };
         for pace in [1, 60, 3_600] {
             let slices = Slices {
-                every: None,
                 at: Some(TimePoint::Full(DateTime::from_epoch_seconds(
                     1_761_300_000 + 100_000 * pace,
                 ))),
+                ..Slices::default()
             };
             let records: Vec<(i64, u32)> = (0..200_000)
                 .map(|i| (1_761_300_000 + i * pace, (i % 20) as u32))
@@ -1184,7 +1196,11 @@ mod tests {
         };
         let point = TimePoint::Full(DateTime::from_epoch_seconds(1_761_305_000));
         for (every, at) in [(None, Some(point)), (Some(60), None)] {
-            let slices = Slices { every, at };
+            let slices = Slices {
+                every,
+                at,
+                gap: None,
+            };
             let most = |back: i64| {
                 let records: Vec<(i64, u32)> = (0..200_000)
                     .map(|i| {
@@ -1386,9 +1402,14 @@ mod proofs {
     /// `of` is equal for two times only if every part of it is. Times of 18 bits: a day and a half
     /// before and after 1970, so every kind of border is crossed. (Divisions of longer numbers take
     /// the solver too long.)
-    fn check_borders(every: Option<i64>, burst: Option<i64>, at: Option<TimePoint>) {
+    fn check_borders(
+        every: Option<i64>,
+        burst: Option<i64>,
+        at: Option<TimePoint>,
+        gap: Option<i64>,
+    ) {
         let borders = Borders {
-            slices: Slices { every, at },
+            slices: Slices { every, at, gap },
             burst,
         };
         let time = i64::from(kani::any::<i32>() >> 14);
@@ -1400,7 +1421,8 @@ mod proofs {
         let same_side = match at {
             None => true,
             Some(TimePoint::Full(point)) => {
-                (time >= point.epoch_seconds()) == (later >= point.epoch_seconds())
+                let apart = |border: i64| time < border && border <= later;
+                !apart(point.epoch_seconds()) && !gap.is_some_and(apart)
             }
             Some(TimePoint::TimeOfDay {
                 hour,
@@ -1420,13 +1442,20 @@ mod proofs {
 
     #[kani::proof]
     fn borders_of_spikes() {
-        check_borders(Some(300), None, None);
+        check_borders(Some(300), None, None, None);
     }
 
     #[kani::proof]
     fn borders_of_a_moment() {
         let point = DateTime::from_parts(1970, 1, 1, 15, 30, 7);
-        check_borders(None, Some(BURST_SLICE), point.map(TimePoint::Full));
+        check_borders(None, Some(BURST_SLICE), point.map(TimePoint::Full), None);
+    }
+
+    #[kani::proof]
+    fn borders_of_a_release() {
+        let point = DateTime::from_parts(1970, 1, 1, 15, 30, 7);
+        let at = point.map(TimePoint::Full);
+        check_borders(None, Some(BURST_SLICE), at, Some(55_000));
     }
 
     #[kani::proof]
@@ -1438,12 +1467,13 @@ mod proofs {
             minute,
             second,
         };
-        check_borders(None, Some(BURST_SLICE), Some(at));
+        check_borders(None, Some(BURST_SLICE), Some(at), None);
     }
 
     #[kani::proof]
     fn borders_of_everything() {
         let point = DateTime::from_parts(1970, 1, 1, 15, 30, 7);
-        check_borders(Some(420), Some(BURST_SLICE), point.map(TimePoint::Full));
+        let at = point.map(TimePoint::Full);
+        check_borders(Some(420), Some(BURST_SLICE), at, Some(55_000));
     }
 }

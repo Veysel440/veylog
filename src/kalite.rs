@@ -641,10 +641,7 @@ mod testler {
                 "{yayilma}: {tam} {beklenen}"
             );
             let ozetli = olculen(Detail::Summaries(
-                Slices {
-                    every: None,
-                    at: None,
-                },
+                Slices::default(),
                 Sizes {
                     chunk: 100,
                     exact: 2,

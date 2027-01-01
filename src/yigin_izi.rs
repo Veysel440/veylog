@@ -40,6 +40,8 @@ pub struct YabanciIstisna<'a> {
     /// oradadır.
     pub mesaj: Option<&'a str>,
     pub yer: Option<YabanciYer<'a>>,
+    /// Yerin yazıldığı yoldan çıkarılan dağıtım klasörü (`dagitim_koku`).
+    pub dagitim: Option<Cow<'a, str>>,
 }
 
 /// Bir istisnanın başlığı: sınıfı ve mesajı.
@@ -135,10 +137,15 @@ pub fn ayristir<'a>(
         && let Some(kok) = dagitim_koku(&yer.dosya)
     {
         let bas = kok.len();
-        yer.dosya = match std::mem::take(&mut yer.dosya) {
-            Cow::Borrowed(dosya) => Cow::Borrowed(&dosya[bas..]),
-            Cow::Owned(dosya) => Cow::Owned(dosya[bas..].to_owned()),
+        let (dagitim, dosya) = match std::mem::take(&mut yer.dosya) {
+            Cow::Borrowed(yol) => (Cow::Borrowed(&yol[..bas]), Cow::Borrowed(&yol[bas..])),
+            Cow::Owned(mut yol) => {
+                let dosya = yol.split_off(bas);
+                (Cow::Owned(yol), Cow::Owned(dosya))
+            }
         };
+        yer.dosya = dosya;
+        istisna.dagitim = Some(dagitim);
     }
     Some(istisna)
 }
@@ -197,6 +204,8 @@ impl<'a> Python<'a> {
 
     fn bitir(self) -> Option<YabanciIstisna<'a>> {
         let ((sinif, mesaj), yer) = self.bulunan?;
+        // Sanal ortam dağıtımın klasöründeyse kök de odur: yerde yazmaz
+        let dagitim = yer.and_then(|yer| dagitim_koku(yer.dosya));
         let koke_gore = |dosya: &'a str| {
             let kisa = self.kok.and_then(|kok| dosya.strip_prefix(kok));
             Cow::Borrowed(kisa.unwrap_or(dosya))
@@ -209,6 +218,7 @@ impl<'a> Python<'a> {
                 satir: Some(yer.satir),
                 metot: yer.metot.map(Cow::Borrowed),
             }),
+            dagitim: dagitim.map(Cow::Borrowed),
         })
     }
 }
@@ -341,7 +351,12 @@ impl<'a> Cerceveli<'a> {
             },
             (_, dosya) => YabanciYer { dosya, ..yer },
         });
-        (self.cerceve_var || istisna_adi_mi(sinif)).then_some(YabanciIstisna { sinif, mesaj, yer })
+        (self.cerceve_var || istisna_adi_mi(sinif)).then_some(YabanciIstisna {
+            sinif,
+            mesaj,
+            yer,
+            dagitim: None,
+        })
     }
 }
 
