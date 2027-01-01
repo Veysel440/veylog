@@ -44,7 +44,7 @@
 //! - **Çağrısız yığın izi.** JSON'un yığın izinde çağrılar yazılmaz; yığın izi kapalıysa
 //!   yalnızca fırlatıldığı yer bilinir. Aynı satır logun başka bir kaydının yığın izinde
 //!   geçiyorsa fonksiyon oradan öğrenilir (`MetotHaritasi`); geçmiyorsa konum satırla
-//!   belirlenir.
+//!   belirlenir. Yolda sürüm yazıyorsa (`releases/42/`) kayan satırlar eşlenir (`kayma` modülü).
 //!
 //! Monolog'un JSON biçiminde istisna bağlamda bir nesnedir. Yığın izi (`trace`) yalnızca
 //! biçimlendiricide `includeStacktraces` açıksa yazılır; kapalıysa yalnızca fırlatıldığı yer
@@ -93,7 +93,8 @@
 //! - **Konu.** Hatanın uygulama kodunda yeri yoksa mesajdaki ilk sınıf adı: `App\Jobs\FaturaGonder has
 //!   been attempted too many times.` Kuyruk hataları hep vendor içinde oluşur; konu olmasa bütün
 //!   işlerinki tek satırda toplanırdı. Yığın izi yazmayan JSON'da `No query results for model
-//!   [App\Models\Siparis]` de böyledir.
+//!   [App\Models\Siparis]` de böyledir. Mesajda sınıf yoksa bir veritabanı hatasında veritabanının
+//!   söylediği kolon, tablo ya da kısıt (`sema_adlari`).
 //!
 //! Derlenmiş şablonlar uygulama kodu sayılmaz. Şablondaki sıradan bir hata `ViewException` olarak
 //! loglanır; derlenmiş şablonda kalan hatalar yalnızca ölümcül hatalardır (`Maximum execution
@@ -113,6 +114,10 @@ use crate::lang;
 use crate::mask::{Masker, safe};
 use crate::metin::{bol, dagitim_koku, konumu, sagdan_konumlar, son_konumu};
 use crate::yigin_izi::YabanciIstisna;
+
+mod kayma;
+
+pub use kayma::satirlari_esle;
 
 /// Her isteğin ya da komutun geçtiği giriş dosyaları. Yığın izinin en dibinde hep bunlar
 /// bulunur; hatanın nerede oluştuğu hakkında bilgi vermezler. `server.php` Laravel 8 ve
@@ -201,6 +206,7 @@ impl Konum<'_> {
             uye: metot.map(|metot| metot_kimligi(metot).to_owned()),
             metot: Gosterilen(metot.map(str::to_owned)),
             satir: Gosterilen(self.satir),
+            surum: None,
         }
     }
 }
@@ -279,6 +285,10 @@ struct Yer {
     /// Gösterilen satır. Fonksiyonla belirlenen bir konumda karşılaştırmaya katılmaz: aynı
     /// fonksiyondaki iki satır aynı yerdir. Özette o konumdaki en yeni kaydınkidir.
     satir: Gosterilen<Option<u32>>,
+    /// Kaydın sürümü: dağıtımının klasörü (`/var/www/magaza/releases/41/`). Yalnızca konum fonksiyon
+    /// bilinmediği için satırla belirlendiyse ve bütün log okunana kadar: `satirlari_esle` onu
+    /// kullanır ve siler.
+    surum: Option<Box<str>>,
 }
 
 /// `app/Services/SepetHesaplayici.php:88, toplam()`
@@ -370,7 +380,8 @@ impl ParmakIzi {
     pub fn boy(&self) -> usize {
         let yer = self.konum.as_ref().map_or(0, |yer| {
             let metot = yer.metot.0.as_ref().map_or(0, String::len);
-            yer.dosya.len() + yer.uye.as_ref().map_or(0, String::len) + metot
+            let surum = yer.surum.as_ref().map_or(0, |surum| surum.len());
+            yer.dosya.len() + yer.uye.as_ref().map_or(0, String::len) + metot + surum
         });
         self.sinif.len() + yer
     }
@@ -433,11 +444,22 @@ impl ParmakIzi {
         }
     }
 
-    /// Konumu olmayan bir hatanın konusunu mesajından bulur.
+    /// Konumu olmayan bir hatanın konusunu mesajından bulur: ilk sınıf adı ya da veritabanının
+    /// söylediği adlar (`sema_adlari`).
     pub fn konuyu_bul(&mut self, mesaj: &str) {
         if self.konum.is_none() {
-            self.konu = ad_alanli_sinif(mesaj).map(str::to_owned);
+            self.konu = (ad_alanli_sinif(mesaj).map(str::to_owned)).or_else(|| sema_adlari(mesaj));
         }
+    }
+
+    /// Konu veritabanının söylediği bir adsa o.
+    pub fn sema_konusu(&self) -> Option<&str> {
+        // Sınıf adlarında hep `\` vardır, bunlarda hiç
+        self.konu.as_deref().filter(|konu| !konu.contains('\\'))
+    }
+
+    pub fn konuyu_unut(&mut self) {
+        self.konu = None;
     }
 
     /// Konumun kimliğe katılan parçaları: dosya, sınıfsız fonksiyon adı ve (konum satırla
@@ -496,6 +518,7 @@ impl Adsizlastirici {
                 metot: Gosterilen(None),
                 kimlik_satiri: None,
                 satir: Gosterilen(None),
+                surum: None,
             }
         });
         ParmakIzi {
@@ -825,11 +848,17 @@ impl<'k> Istisna<'k> {
             .sablon
             .as_deref()
             .and_then(|sablon| sablon_konumu(sablon, kok));
-        let konum = match sablon {
+        let mut konum = match sablon {
             Some(sablon) => Some(sablon.sahiplen(None, tur)),
             None => uygulamadaki_ilk(&self.adaylar, kok)
                 .map(|(konum, metot)| konum.sahiplen(metot, tur)),
         };
+        if tur == KonumTuru::Metot
+            && let Some(konum) = &mut konum
+            && konum.kimlik_satiri.is_some()
+        {
+            konum.surum = kok.and_then(dagitim_koku).map(Box::from);
+        }
         ParmakIzi {
             sinif: self.sinif.to_string(),
             konum,
@@ -1025,6 +1054,7 @@ impl MetotHaritasi {
             konum.uye = Some(metot_kimligi(metot).to_owned());
             konum.metot = Gosterilen(Some(metot.to_owned()));
             konum.kimlik_satiri = None;
+            konum.surum = None;
         }
     }
 }
@@ -1314,6 +1344,55 @@ fn ad_alanli_sinif(mesaj: &str) -> Option<&str> {
                 .all(|parca| parca.starts_with(|harf: char| harf.is_alphabetic() || harf == '_'))
     })
 }
+
+/// Bir veritabanı hatasının hangi tablodan, kolondan ya da kısıttan söz ettiği: `SQLSTATE[...]` ile
+/// başlayan bir mesajda bu sözcüklerden hemen sonraki tırnaklı adlar, boşlukla ayrılmış.
+///
+/// ```text
+/// SQLSTATE[42703]: Undefined column: <NUM> ERROR:  column "kargo_firmasi" does not exist
+/// SQLSTATE[HY000]: General error: <NUM> no such table: kampanyalar (Connection: sqlite, ...
+/// ```
+///
+/// Sorgunun kendisine (`(Connection: `dan sonrası) bakılmaz. İçinde rakam ya da maskelenmiş bir değer
+/// olan ad sayılmaz: `siparisler_2026_10` her ay başka bir tablodur.
+fn sema_adlari(mesaj: &str) -> Option<String> {
+    if !mesaj.starts_with("SQLSTATE[") {
+        return None;
+    }
+    let hata = mesaj.split(" (Connection: ").next().unwrap_or(mesaj);
+    let mut adlar = String::new();
+    let mut onceki = "";
+    for kelime in hata.split_whitespace() {
+        let tur = onceki.trim_start_matches('(');
+        let aday = match tur {
+            // SQLite adı tırnaksız yazar: `no such column: a`, `UNIQUE constraint failed: t.a`
+            "column:" | "table:" | "failed:" => Some(kelime),
+            _ if SEMA_TURLERI.iter().any(|ad| ad.eq_ignore_ascii_case(tur)) => {
+                let kelime = kelime.trim_end_matches([',', ')', ';', '.', ':']);
+                let tirnak = kelime.chars().next().filter(|&harf| "\"'`".contains(harf));
+                tirnak.and_then(|tirnak| kelime[1..].strip_suffix(tirnak))
+            }
+            _ => None,
+        };
+        onceki = kelime;
+        let Some(ad) = aday else { continue };
+        let harfler = |harf: char| harf.is_alphabetic() || matches!(harf, '_' | '.' | '-' | '$');
+        if !ad.is_empty() && ad.chars().all(harfler) {
+            if !adlar.is_empty() {
+                adlar.push(' ');
+            }
+            adlar.push_str(ad);
+        }
+    }
+    (!adlar.is_empty()).then_some(adlar)
+}
+
+/// Veritabanı hatalarında ardından bir ad gelen sözcükler.
+const SEMA_TURLERI: [&str; 6] = ["column", "table", "relation", "constraint", "key", "field"];
+
+/// Aynı kalıpta bundan çok farklı ad görülürse ad bir değişkendir (adresteki `?sirala=...` gibi) ve
+/// hataları ayırmaz: Drain'in değişken konumlarındaki sınır.
+pub const SEMA_ADI_SINIRI: usize = 100;
 
 /// JSON'da yazıldığı gibi verilen sınıf adı, çözülmüş; bir sınıf adı değilse None. Kaçışların
 /// arkasında bir sunucu yanıtı da olabilir (`HTTP\u0020500`): o bir sınıf değildir.
@@ -2083,6 +2162,59 @@ mod testler {
         assert_eq!(yok.konum(), hata.konum());
         assert_eq!(yok.to_string(), "app/Odeme.php:12 (RequestException 404)");
         assert_eq!(siparis.to_string(), "app/Odeme.php:12 (RequestException)");
+    }
+
+    #[test]
+    fn veritabani_hatasinin_konusu_soyledigi_addir() {
+        for (mesaj, adlar) in [
+            (
+                r#"SQLSTATE[42703]: Undefined column: <NUM> ERROR:  column "kargo_firmasi" does not exist"#,
+                Some("kargo_firmasi"),
+            ),
+            (
+                r#"SQLSTATE[<NUM>]: Not null violation: <NUM> ERROR:  null value in column "plan" of relation "abonelikler" violates not-null constraint"#,
+                Some("plan abonelikler"),
+            ),
+            (
+                "SQLSTATE[42S02]: Base table or view not found: <NUM> Table 'magaza.kuponlar' doesn't exist (Connection: mysql, SQL: select 1)",
+                Some("magaza.kuponlar"),
+            ),
+            (
+                r#"SQLSTATE[HY000]: General error: <NUM> no such table: kuponlar (Connection: sqlite, SQL: create table "b")"#,
+                Some("kuponlar"),
+            ),
+            (
+                "SQLSTATE[<NUM>]: Integrity constraint violation: <NUM> UNIQUE constraint failed: urunler.sku (Connection: sqlite)",
+                Some("urunler.sku"),
+            ),
+            (
+                "SQLSTATE[<NUM>]: Integrity constraint violation: <NUM> Duplicate entry 'a' for key 'urunler.sku'",
+                Some("urunler.sku"),
+            ),
+            (
+                "SQLSTATE[<NUM>]: a foreign key constraint fails (`m`.`s`, CONSTRAINT `s_m_foreign` FOREIGN KEY (`m_id`)",
+                Some("s_m_foreign"),
+            ),
+            // Rakamlı ya da maskelenmiş ad bir değişkendir
+            (
+                r#"SQLSTATE[42P01]: relation "siparisler_2026_10" does not exist"#,
+                None,
+            ),
+            (
+                r#"SQLSTATE[42P01]: relation "s_<NUM>" does not exist"#,
+                None,
+            ),
+            ("SQLSTATE[HY000] [<NUM>] Connection refused", None),
+            // Tırnağı kapanmayan, boş ve hiç gelmeyen ad
+            (
+                "SQLSTATE[X]: column 'a b' column ' column '' column ş column",
+                None,
+            ),
+            // Veritabanının mesajı değil
+            (r#"Import: column "fiyat" is missing"#, None),
+        ] {
+            assert_eq!(sema_adlari(mesaj).as_deref(), adlar, "{mesaj}");
+        }
     }
 
     #[test]

@@ -193,6 +193,15 @@ grows with the number of records.
   `--memory` reports such rows as new once.
 - The same error has one row, and is not new to `--memory`, after a deployment to a new `releases/<number>/`
   folder when the log shows no `vendor` path.
+- A query run with lists of different lengths is one pattern: `in (?, ?, ?)` is shown as `in (?)`, and
+  `in (4, 8, 15)` as `in (<NUM>)`. Lists of words written in the query (`in ('new', 'paid')`) stay as they are.
+  `--memory` reports such patterns as new once.
+- In JSON logs, whose traces have no function names, an error whose line moved in a new release keeps one row when
+  the path names the release (`releases/42/`). Lines are paired by their order in the file, and only when it leaves
+  no doubt.
+- Database errors without a place in the application, as in JSON logs without traces, are told apart by the column,
+  table or constraint the database names: `column "a" does not exist` and `column "b" does not exist` shared one
+  row. `--memory` and `--safe` do not use the name.
 - An exception that follows another object in the context (`"user":"[object] (App\\User: ...)"`) is found.
 - `public/frankenphp-worker.php` (Octane) and `bin/console` (Symfony) are not shown as the place of an error.
 - `--since 15:00` in a log whose last record is at 00:10 matches no record, since a time alone means the log's last

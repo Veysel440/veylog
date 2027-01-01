@@ -71,7 +71,8 @@ use crate::mask::{CustomMask, Masker};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::paralel::{self, Islenmis};
 use crate::parmak_izi::{
-    Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi,
+    Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi, SEMA_ADI_SINIRI,
+    satirlari_esle,
 };
 use crate::satir_bicimi::SatirBicimi;
 use crate::tanik::Taniklar;
@@ -1573,7 +1574,7 @@ impl Depo {
             .zip(&taslak_kokleri)
             .map(|(istisna, &kok)| tamamla(istisna.koke_gore(kok, self.konum_turu)))
             .collect();
-        let mut parmak_izleri: Vec<Option<ParmakIzi>> = self
+        let mut kumeli: Vec<(usize, Option<ParmakIzi>)> = self
             .alt_gruplar
             .iter()
             .map(|alt| match alt.anahtar.istisna {
@@ -1585,7 +1586,12 @@ impl Depo {
                 }
                 IstisnaNo::Taslak(no) => Some(taslak_izleri[no as usize].clone()),
             })
+            .zip(self.alt_gruplar.iter().map(AltGrup::kume))
+            .map(|(iz, kume)| (kume, iz))
             .collect();
+        satirlari_esle(&mut kumeli);
+        let mut parmak_izleri: Vec<Option<ParmakIzi>> =
+            kumeli.into_iter().map(|(_, iz)| iz).collect();
         for (iz, alt) in parmak_izleri.iter_mut().zip(&self.alt_gruplar) {
             if let Some(iz) = iz
                 && !alt.eksik()
@@ -1593,6 +1599,7 @@ impl Depo {
                 iz.konuyu_bul(self.maskeli_mesaj(alt.maskeli()));
             }
         }
+        self.degisken_adlari_unut(&mut parmak_izleri);
         if self.maskeleyici.safe {
             // Alt gruplar ilk kayıtlarının sırasındadır: numaralar logda ilk görülme sırasıyladır
             let mut adsiz = Adsizlastirici::default();
@@ -1601,6 +1608,27 @@ impl Depo {
             }
         }
         parmak_izleri
+    }
+
+    /// Bir kümede çok sayıda farklı tablo, kolon ya da kısıt adı varsa ad bir değişkendir: o kümenin
+    /// parmak izlerinden çıkarır (`SEMA_ADI_SINIRI`).
+    fn degisken_adlari_unut(&self, parmak_izleri: &mut [Option<ParmakIzi>]) {
+        let mut adlar: HashMap<usize, HashSet<&str>> = HashMap::new();
+        for (iz, alt) in parmak_izleri.iter().zip(&self.alt_gruplar) {
+            if let Some(ad) = iz.as_ref().and_then(ParmakIzi::sema_konusu) {
+                adlar.entry(alt.kume()).or_default().insert(ad);
+            }
+        }
+        adlar.retain(|_, adlar| adlar.len() > SEMA_ADI_SINIRI);
+        let degiskenler: HashSet<usize> = adlar.into_keys().collect();
+        for (iz, alt) in parmak_izleri.iter_mut().zip(&self.alt_gruplar) {
+            if degiskenler.contains(&alt.kume())
+                && let Some(iz) = iz
+                && iz.sema_konusu().is_some()
+            {
+                iz.konuyu_unut();
+            }
+        }
     }
 
     /// Farklı ham (maskelenmemiş) mesajların sayısı.

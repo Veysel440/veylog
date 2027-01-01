@@ -11,7 +11,7 @@ import subprocess
 import time
 
 KOK = "/srv/magaza"
-SETLER = ("ayar", "son")
+SETLER = ("ayar", "son", "kapali")
 ORTAM = {
     "APP_ENV": "production", "APP_DEBUG": "false", "CACHE_STORE": "array", "SESSION_DRIVER": "array",
     "QUEUE_CONNECTION": "database", "APP_KEY": "base64:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -79,7 +79,7 @@ class Magaza:
         for set_ in SETLER:
             cikti = f"{KOK}/gunluk/{set_}-{tur}"
             os.makedirs(f"{cikti}/depo")
-            for bos in ("magaza.sqlite", "depo/arsiv-dosyasi"):
+            for bos in ("magaza.sqlite", "depo/arsiv-dosyasi", "gizli.txt"):
                 open(f"{cikti}/{bos}", "w").close()
             ortam = {**os.environ, **ORTAM, "LAB_CIKTI": cikti, "LAB_VT": tur, "LAB_YALNIZ": "",
                      "LAB_VT_AD": f"magaza_{set_}"}

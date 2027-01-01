@@ -20,7 +20,12 @@ bir iştir.
   görülürse `Job queue stopped` ile `Job queue paused` da `Job queue <*>` olarak birleşir.
 - Mesajın ilk kelimesi değişkense ve sıradan bir kelimeyse (`ayşe giriş yaptı`) ilk 99 farklı
   kelimenin her biri ayrı kalıp olur. Mesajlar ilk kelimelerine göre ayrıldıktan sonra
-  birbirleriyle karşılaştırılmaz; daha çok değer görülmesi bu ayrımı kaldırmaz.
+  birbirleriyle karşılaştırılmaz; daha çok değer görülmesi bu ayrımı kaldırmaz. Değişen bir adla
+  başlayan `Çelik Termos stoğu azaldı: 3 adet kaldı` da her ürün için ayrı satırdır. Sonu aynı olan
+  mesajları birleştirmek denendi ve alınmadı: etiketli loglarda doğru birleştirdiğinden çok yanlış
+  birleştirdi (`User created successfully` ile `Order created successfully` iki olaydır). Çözümü adı
+  bir kuralla söylemektir: `--maskele 'URUN=^(.+) stoğu azaldı'`; ya da adı mesaja değil bağlama
+  yazmak.
 - Kalıplar kayıtların sırasına bağlıdır. İki farklı mesaja eşit derecede benzeyen bir mesajda
   hangisi önce geldiyse o belirleyicidir: `S3 upload failed for file <yol>` kayıtları loga göre
   olaya (`completed`, `failed`) ya da dosyaya göre gruplanabilir. Aynı log her zaman aynı raporu
@@ -53,7 +58,8 @@ bir iştir.
   maskelenir, ASCII bir harfe yapışık olan (`oauth2`) maskelenmez. Alt çizgiden sonraki numara
   en az altı rakamsa maskelenir (`is_1537864556`), kısaysa kalır (`siparis_42`).
 - Bir listedeki IP adresleri tek bir `<IP>` olur; kalıptan kaç adres olduğu görülmez, örnek
-  mesajda görülür.
+  mesajda görülür. Bir sorgunun `in (...)` listesi de böyledir. Değerleri metin olan ve sorguya
+  yazılmış liste (`in ('RAF-A', 'RAF-B')`, `in (RAF-17, RAF-4)`) kısalmaz: her uzunluğu ayrı kalıptır.
 - Mesajın kendisi ` {"` ile başlayan ve ardından kelime gelmeyen bir JSON içeriyorsa
   (`Yanıt: {"durum":"ok"}`) o JSON bağlam sayılır ve kalıba girmez.
 - Liste biçimindeki bağlam (`Log::info('Giriş', ['ali'])`) yalnızca ardından bir ek
@@ -80,7 +86,7 @@ bir iştir.
 - HTTP durumu yalnızca istisnanın kodundan okunur. İstisnası olmayan bir mesajdaki durum (`HTTP 404 for order 5`)
   maskelenir: 404 ile 500 tek satırda toplanır. PHP'nin istisna metninde (`Log::error($e)`) kod yazmaz, orada
   da böyledir. 400–599 arasındaki bir kodu başka bir anlamda kullanan uygulamanın hataları koda göre ayrılır.
-- `--guvenli` raporda HTTP durumu ve kuyruk işinin sınıfı gizlidir; yalnızca onlarla ayrılan hatalar orada tek
+- `--guvenli` raporda HTTP durumu, kuyruk işinin sınıfı ve veritabanının söylediği ad gizlidir; yalnızca onlarla ayrılan hatalar orada tek
   satırdadır.
 - `--hafiza` HTTP durumunu ve konuyu hatırlamaz: 404'ü bilinen bir hatanın 500'ü ilk kez görülmüş sayılmaz.
   `--biliniyor` ve `--duzeltildi` de yalnızca bunlarla ayrılan satırların hepsini birden işaretler.
@@ -122,8 +128,15 @@ bir iştir.
   sayılabilir.
 - JSON satırlarının yığın izinde çağrılar yazılmaz: middleware'in `$next($request)` satırı
   ayırt edilemez ve konum olarak seçilebilir. Satırın fonksiyonu da ancak logun başka bir
-  kaydının yığın izinde geçiyorsa bilinir; geçmiyorsa konum satırla belirlenir ve bir
-  dağıtımda satırı kayan hata başka bir hata gibi görünür.
+  kaydının yığın izinde geçiyorsa bilinir; geçmiyorsa konum satırla belirlenir. Bir
+  dağıtımda kayan satırlar ancak sürüm yolda yazıyorsa (`releases/42/`) ve sırası kuşku
+  bırakmıyorsa [eşlenir](nasil-calisir.md#satır-değil-fonksiyon); yoksa hata başka bir hata gibi görünür.
+  `--hafiza` hatanın ilk görülen satırını saklar: yalnızca yeni sürümün kayıtlarını içeren bir sonraki
+  logda hata bir kez yeni sayılır.
+- Kayan satırlar sıraya göre eşlenir. Bir sürümde bir hata düzeltilip aynı dosyada aynı sınıf ve kalıptan
+  başka bir hata çıktıysa ve dosyanın öteki hataları bunu ele vermiyorsa ikisi tek satır olur.
+- Yeri bilinmeyen veritabanı hataları kolon, tablo ya da kısıt adıyla ayrılır. Adı kullanıcıdan gelen
+  bir hata (adresteki `?sirala=...`) 100 farklı ada kadar her ad için ayrı satır olur.
 - Filtre verildiyse (`--seviye`, `--son`...) proje kökleri ve satırların fonksiyonları
   yalnızca filtreye uyan kayıtlardan öğrenilir: filtrenin dışında kalan bir metin kaydı,
   filtreye uyan bir JSON kaydının fonksiyonunu bildiremez.

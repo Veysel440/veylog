@@ -164,6 +164,19 @@ Nihai değerlendirme seti (29 hata, 5.916 kayıt); SQLite ve MySQL aynı sonucu 
 | Okunamayan satır | 0 | 0 | 0 | 0 |
 | `--safe` raporunda görünen gizli değer | 0 / 107 | 0 / 107 | 0 / 107 | 0 / 107 |
 
+**Düzeltmelerden sonra.** Bulunan dört kusurdan üçü düzeldi; `son` setinde, üç veritabanında da yanlış ayrılma ve birleşme kalmadı.
+Düzeltmeler bitene kadar bakılmayan üçüncü sette (`kapali`: 27 yeni hata, 4.769 kayıt), önce → sonra:
+
+| Ölçü | SQLite ve MySQL: satır | JSON | PostgreSQL: satır | JSON |
+|---|---:|---:|---:|---:|
+| GA | 0,706 → 0,968 | 0,664 → 0,968 | 0,719 → 0,971 | 0,658 → 0,971 |
+| FGA | 0,433 → 0,686 | 0,247 → 0,686 | 0,593 → 0,746 | 0,275 → 0,746 |
+| Yanlış birleşme | 0 → 0 | 3 → 0 | 0 → 0 | 2 → 0 |
+| Yanlış ayrılma | 6 → 3 | 11 → 3 | 3 → 2 | 8 → 2 |
+
+Bu set o kusurların türlerini yoklamak için yazıldı; kusurlar orada gerçek bir logdakinden sıktır.
+[Tamamı ve kalanlar](../scripts/bulut/laravel/README.md#düzeltmelerden-sonra).
+
 Ayar setinde (29 başka hata, 6.280 kayıt) FGA 0,708–0,889, kesinlik 0,9994–1,0000'dır; PostgreSQL'in JSON logunda iki farklı
 kolon hatası birleşti. Bölünen hataların nedeni: mesajın değişen bir adla başlaması, `in (?, ?)` listesinin uzunluğu ve
 yığın izi yazılmayan JSON'da yeni sürümle kayan satır numaraları.

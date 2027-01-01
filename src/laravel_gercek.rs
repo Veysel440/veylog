@@ -227,3 +227,141 @@ fn gercek_laravel() {
         }
     }
 }
+
+/// Laboratuvarın bulduğu kusurlar, onun loglarının biçimiyle; her biri kendi kısa logunda.
+mod kusurlar {
+    use super::*;
+
+    /// Kapsayıcılardaki `JsonFormatter`ın bir kaydı: yığın izi yok, yalnızca fırlatıldığı yer.
+    fn json(sira: usize, sinif: &str, mesaj: &str, dosya: &str) -> String {
+        let kayit = serde_json::json!({
+            "message": mesaj,
+            "context": { "exception": { "class": sinif, "message": mesaj, "code": 0, "file": dosya } },
+            "level": 400, "level_name": "ERROR", "channel": "production",
+            "datetime": format!("2026-10-{}T10:{:02}:00.000000+00:00", 19 + sira / 60, sira % 60),
+        });
+        format!("{kayit}\n")
+    }
+
+    /// Raporun satırları: kalıp, yer ve kayıt sayısı; en çok görülenden başlayarak.
+    fn satirlar(log: &str) -> Vec<(String, Option<String>, usize)> {
+        (kaliplari_cikar(&depo::metinden(log), &RaporAyarlari::default())
+            .satirlar
+            .iter())
+        .map(|satir| {
+            let yer = satir.parmak_izi.as_ref().and_then(|iz| iz.konum_metni());
+            (satir.kalip.clone(), yer, satir.adet)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn yeni_surumde_kayan_satir_ayni_hatadir() {
+        let yer = |surum: u32, dosya: &str, satir: u32| {
+            format!("/srv/magaza/releases/{surum}/app/{dosya}.php:{satir}")
+        };
+        let mut log = String::new();
+        for sira in 0..12 {
+            let (surum, kayma) = if sira < 7 { (41, 0) } else { (42, 3) };
+            let mesaj = format!("Fatura {} için vergi numarası eksik", 1000 + sira);
+            let dosya = yer(surum, "Jobs/FaturaGonder", 19 + kayma);
+            log += &json(sira, "RuntimeException", &mesaj, &dosya);
+            // Aynı mesaj, aynı dosyada iki ayrı yer: ikisi de kendi satırında kalır
+            for satir in [24, 31] {
+                let dosya = yer(surum, "Services/SepetServisi", satir + kayma);
+                log += &json(
+                    sira,
+                    "ErrorException",
+                    "Undefined array key \"indirim\"",
+                    &dosya,
+                );
+            }
+        }
+        let mut bulunan = satirlar(&log);
+        bulunan.sort();
+        let beklenen = |kalip: &str, yer: &str| (kalip.to_owned(), Some(yer.to_owned()), 12);
+        assert_eq!(
+            bulunan,
+            [
+                beklenen(
+                    "Fatura <NUM> için vergi numarası eksik",
+                    "app/Jobs/FaturaGonder.php:22"
+                ),
+                beklenen(
+                    "Undefined array key \"indirim\"",
+                    "app/Services/SepetServisi.php:27"
+                ),
+                beklenen(
+                    "Undefined array key \"indirim\"",
+                    "app/Services/SepetServisi.php:34"
+                ),
+            ]
+        );
+        // Aynı klasörde iki satır iki yerdir: sürümün değiştiğini gösteren bir şey yok
+        let tek_klasor = log.replace("releases/42", "releases/41");
+        assert_eq!(satirlar(&tek_klasor).len(), 6);
+    }
+
+    /// `includeStacktraces` açıkken yolda vendor da vardır: kök okurken bulunur.
+    #[test]
+    fn yigin_izi_yazan_jsonda_da_kayan_satir_eslenir() {
+        let mut log = String::new();
+        for (sira, surum, satir) in [(0, 41, 40), (1, 42, 43), (2, 43, 43), (3, 44, 51)] {
+            let kok = format!("/srv/magaza/releases/{surum}");
+            let kayit = json(
+                sira,
+                "RuntimeException",
+                "Stok okunamadı",
+                &format!("{kok}/vendor/a/b.php:7"),
+            );
+            let iz = format!("\"trace\":[\"{kok}/app/Stok.php:{satir}\"],\"code\":0");
+            log += &kayit.replace("\"code\":0", &iz);
+        }
+        let yer = Some("app/Stok.php:51".to_owned());
+        assert_eq!(satirlar(&log), [("Stok okunamadı".to_owned(), yer, 4)]);
+    }
+
+    #[test]
+    fn yeri_bilinmeyen_veritabani_hatalari_adlariyla_ayrilir() {
+        const SINIF: &str = r"Illuminate\Database\QueryException";
+        const VENDOR: &str =
+            "/srv/magaza/releases/41/vendor/laravel/framework/src/Connection.php:838";
+        let hata = |sira: usize, ad: &str| {
+            let mesaj = format!(
+                "SQLSTATE[42703]: Undefined column: 7 ERROR:  column \"{ad}\" does not exist\n\
+                 LINE 1: select {ad} from siparisler where id = $1"
+            );
+            json(sira, SINIF, &mesaj, VENDOR)
+        };
+        let log: String = (0..10)
+            .map(|sira| hata(sira, ["kargo_firmasi", "depo_kodu"][usize::from(sira >= 6)]))
+            .collect();
+        let sayilar = |log: &str| -> Vec<usize> { satirlar(log).iter().map(|s| s.2).collect() };
+        assert_eq!(sayilar(&log), [6, 4]);
+        // Adres çubuğundan gelen adlar: yüzden fazlası bir değişkendir, tek satırda toplanır
+        let harfli = |no: usize| -> String {
+            [no / 26, no % 26]
+                .iter()
+                .map(|&harf| char::from(b'a' + harf as u8))
+                .collect()
+        };
+        let log: String = (0..150).map(|sira| hata(sira, &harfli(sira))).collect();
+        assert_eq!(sayilar(&log), [150]);
+    }
+
+    #[test]
+    fn sorgudaki_listenin_uzunlugu_hatayi_bolmez() {
+        let log: String = (1..9)
+            .map(|adet| {
+                let liste: Vec<String> = (0..adet).map(|no| (no * 37 + 5).to_string()).collect();
+                format!(
+                    "[2026-10-19 10:00:0{adet}] production.ERROR: SQLSTATE[HY000]: General error: 1 no such \
+                     table: kampanya_urunleri (Connection: sqlite, SQL: select * from \"kampanya_urunleri\" \
+                     where \"urun_id\" in ({}) and \"acik\" = 1)\n",
+                    liste.join(", ")
+                )
+            })
+            .collect();
+        assert_eq!(satirlar(&log).len(), 1);
+    }
+}
