@@ -508,8 +508,12 @@ class Denetim:
         satirlar = [s for s in satirlar.values() if isinstance(s.get("MESSAGE"), str) and s["MESSAGE"]]
         log = self.yaz("journal.json", "".join(json.dumps(s) + "\n" for s in satirlar))
         rapor = self.rapor(log)
-        iste(len(satirlar) > 100 and rapor["records"] == len(satirlar),
-             f"{rapor['records']} / {len(satirlar)} kayıt")
+        # PostgreSQL sends a record in parts; the later ones belong to the first
+        parca = re.compile(r"\[\d+-(?!1\])\d+\] ")
+        kayit = sum(1 for s in satirlar
+                    if s.get("SYSLOG_IDENTIFIER") != "postgres" or not parca.match(s["MESSAGE"]))
+        iste(len(satirlar) > 100 and rapor["records"] == kayit,
+             f"{rapor['records']} / {kayit} kayıt, {len(satirlar)} satır")
         adlar = ["EMERGENCY", "ALERT", "CRITICAL", "ERROR", "WARNING", "NOTICE", "INFO", "DEBUG"]
         # A word, and not one that may be a level or the start of a time or a field
         duz = re.compile(r"(?!(?i:emerg|alert|crit|err|warn|notice|info|debug|trace|fatal|panic|fail|severe))"
