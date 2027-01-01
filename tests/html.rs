@@ -496,12 +496,13 @@ fn the_comparison_has_the_rows_of_the_report() {
     let document = html(&args);
     let (_, section) = document.split_once("id=\"comparison\"").unwrap();
     let mut parts = section.split("<h3>").skip(1);
-    for name in ["new", "gone", "increased"] {
+    for name in ["new", "gone", "increased", "decreased"] {
         let part = parts.next().unwrap();
         let expected = report[name]["rows"].as_array().unwrap();
-        let count = match expected.len() {
-            0 => "none".to_owned(),
-            count => count.to_string(),
+        let count = match (expected.len(), report[name]["strong"].as_u64()) {
+            (0, _) => "none".to_owned(),
+            (count, None) => count.to_string(),
+            (count, Some(strong)) => format!("{count} ({strong} strong)"),
         };
         let heading = part.split_once("</h3>").unwrap().0;
         assert!(heading.ends_with(&format!(": {count}")), "{heading}");
@@ -513,8 +514,16 @@ fn the_comparison_has_the_rows_of_the_report() {
                 row["before"], row["after"]
             );
             assert!(part.contains(&counts), "{name}: {counts}");
+            if name == "new" || name == "gone" {
+                let evidence = format!(
+                    "{counts}\n<td class=\"period\">weak, may be chance (seen in {} of 12 time slices)</td>",
+                    row["slices_seen"]
+                );
+                assert!(part.contains(&evidence), "{name}: {evidence}");
+            }
         }
     }
+    assert!(parts.next().is_none());
     let elements = elements(&document);
     let new = elements
         .iter()
@@ -557,9 +566,14 @@ fn an_increase_has_its_ratio_and_no_ratio_is_invented() {
     let document = html(&["--lang", "tr", "--compare", "11:00", &log.path()]);
     let elements = elements(&document);
     let periods = texts(&elements, "td", "period");
-    assert_eq!(periods.len(), 1, "{periods:?}");
-    assert!(periods[0].starts_with("saatte 2,0 → "), "{periods:?}");
-    assert!(periods[0].ends_with(" kat)"), "{periods:?}");
+    assert_eq!(periods.len(), 2, "{periods:?}");
+    // A pattern seen in only one half has no ratio
+    assert_eq!(
+        periods[0],
+        "zayıf, tesadüf olabilir (4 zaman diliminin 1 tanesinde görüldü)"
+    );
+    assert!(periods[1].starts_with("saatte 2,0 → "), "{periods:?}");
+    assert!(periods[1].ends_with(" kat); kanıtı güçlü"), "{periods:?}");
     for infinite in ["inf kat", "NaN", "∞"] {
         assert!(!document.contains(infinite), "{infinite}");
     }

@@ -840,7 +840,13 @@ kbd {
 }
 .rows .pattern {
   width: 99%;
-  min-width: 260px;
+  min-width: 220px;
+}
+/* A sentence about the row gives way to the message, but its words stay whole */
+.rows .period {
+  width: 25%;
+  min-width: 120px;
+  overflow-wrap: normal;
 }
 summary {
   cursor: pointer;
@@ -1424,6 +1430,7 @@ footer p {
   }
   .rows tbody .period {
     grid-column: 1 / -1;
+    width: auto;
   }
   .rows tbody .pattern,
   #group-table tbody .pattern {

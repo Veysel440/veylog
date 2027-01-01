@@ -17,7 +17,7 @@ use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::kalite::{Kalite, Kapsam, en_cok};
 use crate::karsilastirma::{
-    ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere, YANLIS_PAYI,
+    ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Kanit, Karsilastirma, Pencere, YANLIS_PAYI,
 };
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
@@ -338,20 +338,31 @@ fn saat_dilimi_json(dilim: &SaatDilimiOzeti) -> Json {
     ])
 }
 
-/// Karşılaştırmanın JSON'u: nokta, iki yarı, "artan" eşikleri ve üç liste. Listeler en fazla
-/// `--ilk` kadar satır içerir; "omitted" dışarıda kalanları sayar.
+/// Karşılaştırmanın JSON'u: nokta, iki yarı, "artan" ve "azalan" eşikleri ve dört liste. Listeler en
+/// fazla `--ilk` kadar satır içerir; "omitted" dışarıda kalanları, "strong" kanıtı güçlü olanların
+/// hepsini sayar.
 fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
-    let liste = |degisimler: &[Degisim]| {
+    // `yari`: yalnızca bir yarıda görülen kalıpların yarısı; kanıtları onun dilimleriyle ölçülür
+    let guclu = |degisimler: &[Degisim]| degisimler.iter().filter(|d| d.guclu()).count();
+    let liste = |degisimler: &[Degisim], yari: Option<&Pencere>| {
         let satirlar = ozet
             .sinirla(degisimler)
             .iter()
             .map(|degisim| degisim_json(ozet, degisim))
             .collect();
-        Json::Nesne(vec![
+        let mut alanlar = vec![
             ("count", Json::Sayi(degisimler.len())),
             ("omitted", Json::Sayi(ozet.disarida_kalan(degisimler))),
-            ("rows", Json::Dizi(satirlar)),
-        ])
+            ("strong", Json::Sayi(guclu(degisimler))),
+        ];
+        if let Some(yari) = yari {
+            alanlar.extend([
+                ("slices", Json::Sayi(yari.dilim_sayisi)),
+                ("slice_seconds", Json::Sayi(yari.dilim_saniye)),
+            ]);
+        }
+        alanlar.push(("rows", Json::Dizi(satirlar)));
+        Json::Nesne(alanlar)
     };
     Json::Nesne(vec![
         ("point", zaman(karsilastirma.nokta)),
@@ -370,9 +381,24 @@ fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
             "required_factor",
             Json::Ondalik(karsilastirma.genel.gereken_kat()),
         ),
-        ("new", liste(&karsilastirma.yeni)),
-        ("gone", liste(&karsilastirma.kaybolan)),
-        ("increased", liste(&karsilastirma.artan)),
+        (
+            "overall_decrease_factor",
+            Json::Ondalik(karsilastirma.genel.azalis),
+        ),
+        (
+            "required_decrease_factor",
+            Json::Ondalik(karsilastirma.genel.gereken_azalis()),
+        ),
+        (
+            "new",
+            liste(&karsilastirma.yeni, Some(&karsilastirma.sonra)),
+        ),
+        (
+            "gone",
+            liste(&karsilastirma.kaybolan, Some(&karsilastirma.once)),
+        ),
+        ("increased", liste(&karsilastirma.artan, None)),
+        ("decreased", liste(&karsilastirma.azalan, None)),
     ])
 }
 
@@ -386,7 +412,15 @@ fn pencere_json(pencere: &Pencere) -> Json {
 }
 
 /// Karşılaştırmadaki bir satır: kalıp satırının alanları ve iki yarıdaki sayıları.
+///
+/// "weak_reason" kanıtı güçlü bir değişimde null'dır.
 fn degisim_json(ozet: &Ozet, degisim: &Degisim) -> Json {
+    let (guven, neden) = match degisim.kanit {
+        Kanit::Guclu => ("strong", Json::Yok),
+        Kanit::Tesaduf => ("weak", metin("chance")),
+        Kanit::Genel => ("weak", metin("overall_change")),
+        Kanit::Olaylar => ("weak", metin("few_events")),
+    };
     let mut alanlar = satir_alanlari(&ozet.analiz.satirlar[degisim.satir]);
     alanlar.extend([
         ("before", Json::Sayi(degisim.once)),
@@ -394,7 +428,12 @@ fn degisim_json(ozet: &Ozet, degisim: &Degisim) -> Json {
         // Yenilerde kat sonsuzdur; JSON'da sonsuz olmadığı için null yazılır
         ("factor", Json::Ondalik(degisim.kat)),
         ("p_value", Json::Ondalik(degisim.p_degeri)),
+        ("confidence", metin(guven)),
+        ("weak_reason", neden),
     ]);
+    if let Some(dolu) = degisim.dolu {
+        alanlar.push(("slices_seen", Json::Sayi(dolu)));
+    }
     Json::Nesne(alanlar)
 }
 
@@ -1032,12 +1071,46 @@ mod testler {
         assert_eq!(kaybolan["rows"][0]["factor"], 0.0);
         // Yenide kat sonsuz; JSON'da sonsuz olmadığı için null
         assert!(karsilastirma["new"]["rows"][0]["factor"].is_null());
+        // Kanıt yalnızca bir yarıda görülenlerde: yarılar 2.156 ve 900 saniyelik dilimlere bölünür
+        for (liste, dilim, saniye) in [("gone", 12, 2_156), ("new", 10, 900)] {
+            let liste = &karsilastirma[liste];
+            assert_eq!(liste["strong"], 0);
+            assert_eq!(
+                (&liste["slices"], &liste["slice_seconds"]),
+                (&dilim.into(), &saniye.into())
+            );
+            let satir = &liste["rows"][0];
+            assert_eq!(
+                (&satir["confidence"], &satir["slices_seen"]),
+                (&"weak".into(), &1.into())
+            );
+            assert_eq!(satir["weak_reason"], "chance");
+        }
+        for liste in ["increased", "decreased"] {
+            let liste = &karsilastirma[liste];
+            assert_eq!(liste["strong"], 0);
+            assert!(liste.get("slices").is_none() && liste.get("slice_seconds").is_none());
+        }
+        assert_eq!(karsilastirma["decreased"]["count"], 0);
+        for (alan, kat) in [("overall_factor", 1.0), ("required_factor", 2.0)] {
+            assert_eq!(karsilastirma[alan], kat);
+        }
+        for (alan, kat) in [
+            ("overall_decrease_factor", 1.0),
+            ("required_decrease_factor", 2.0),
+        ] {
+            assert_eq!(karsilastirma[alan], kat);
+        }
 
         let artan = &karsilastirma["increased"]["rows"][0];
         assert_eq!(
             (&artan["count"], &artan["before"], &artan["after"]),
             (&6.into(), &1.into(), &5.into())
         );
+        // Beş kayıt altı dakikada: tek bir olaydır
+        assert_eq!(artan["confidence"], "weak");
+        assert_eq!(artan["weak_reason"], "few_events");
+        assert!(artan.get("slices_seen").is_none());
         // scipy.stats.binom.sf(4, 6, 8408 / 34270)
         let p_degeri = artan["p_value"].as_f64().unwrap();
         assert!((p_degeri - 0.00424335232204597).abs() < 1e-15);

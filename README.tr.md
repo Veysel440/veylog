@@ -115,8 +115,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 ### Zaman
 
 - **Dağıtımdan önce ve sonra.** `--karsilastir 15:00` logu ikiye böler ve o andan sonra yeni
-  çıkan, kaybolan ve belirgin şekilde artan hataları listeler. Artışın tesadüf olup olmadığı
-  kesin bir binom testiyle sınanır.
+  çıkan, kaybolan, belirgin şekilde artan ya da azalan hataları listeler. Her birinin yanında
+  kanıtının güçlü mü, yoksa hiçbir şey değişmeden de görülebilecek kadar zayıf mı olduğu yazar.
 - **Ani artışlar.** `--ani-artis 5` her kalıbın WARNING ve üstündeki kayıtlarını beşer
   dakikalık dilimlerde sayar ve olağan seviyesinden sıçradığı anları bulur. Olağan seviye
   medyanla, dalgalanma MAD ile ölçülür; aranan patlama kendi ölçüsünü bozmaz.
@@ -591,26 +591,30 @@ Karşılaştırma: 2026-10-24 16:11:00 öncesi ve sonrası
   önce  : 08:59:58 → 16:11:00   7 sa 11 dk    39 kayıt, saatte 5,4
   sonra : 16:11:00 → 18:31:07   2 sa 20 dk    20 kayıt, saatte 8,6
 
-Yeni çıkanlar (yalnızca sonra): 3
+Yeni çıkanlar (yalnızca sonra): 3 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      0      2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]
+                                              kanıt: zayıf, tesadüf olabilir (10 zaman diliminin 1 tanesinde görüldü)
                                               örnek: Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]
                                               konum: app/Http/Middleware/HizSiniri.php:22, handle() (RedisException)
   … 2 satır daha; tümünü görmek için --hepsi
 
-Kaybolanlar (yalnızca önce): 11
+Kaybolanlar (yalnızca önce): 11 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      1      0  ERROR      09:47:12  09:47:12  Attempt to read property "ad" on null
+                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 1 tanesinde görüldü)
                                               konum: app/Http/Controllers/KategoriController.php:54, goster() (ErrorException)
   … 10 satır daha; tümünü görmek için --hepsi
 
-Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
+Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      1      5  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
-                                              artış: saatte 0,1 → 2,1 (15,4 kat)
+                                              artış: saatte 0,1 → 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+
+Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
 ```
 
 Hatalar satırla değil fonksiyonla tanındığı için dağıtım dosyaların üstüne satır eklediyse
@@ -625,7 +629,16 @@ ama toplam 3 kaydın tesadüfen böyle dağılma ihtimali %15'tir, listeye girme
 O andan sonra yalnızca trafik arttıysa her kalıp daha sık görülür. veylog bunu WARNING'in altındaki
 kalıplardan ölçer, raporda söyler ve yalnızca trafiğin de en az iki katı artanları listeler. Kümeler
 halinde gelen kayıtlar az sayıda olay sayılır, yüzlerce kalıpta eşik sıkılaşır
-([nasıl ve neyle sınandı](docs/karsilastirma-ve-ani-artis.md#trafik-de-artmış-olabilir)).
+([nasıl ve neyle sınandı](docs/karsilastirma-ve-ani-artis.md#trafik-de-artmış-olabilir)). Azalanlar
+yarıların yerleri değiştirilerek aynı şekilde bulunur.
+
+Az görülen bir hata tesadüfen de yalnızca bir yarıda olabilir; yeni çıkan ve kaybolanların çoğunda
+aslında hiçbir şey değişmemiştir. Hiçbir satır atılmaz ama her birinin yanında
+[kanıtının gücü](docs/karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-kanıt) yazar. Kayıtların sayısına
+değil, kalıbın kaç ayrı zaman diliminde görüldüğüne bakılır: bir kesintinin 300 kaydı tek bir olaydır.
+Örnekteki değişikliklerin hepsi zayıftır, çünkü her biri birkaç dakika içinde olup bitmiştir. Zayıf
+kanıt "önemsiz" ya da "değişmedi" demek değildir: gerçekten yeni bir hatanın kanıtı, başka zamanlarda
+da görüldükçe güçlenir.
 
 ### Ani artışlar
 
@@ -852,10 +865,10 @@ okunur; yalnızca arama, filtreler, sıralama, kopyalama ve tema seçimi olmaz.
   ilk görüldüğü anda bir sayı olarak yazar, çizgi son kayda uzanır. Bir gruba ya da sayıya basınca
   listede oraya gidersiniz. Altta grupların listesi vardır; önce mesaj okunur. Seviye her yerde
   sözcük, şekil ve yumuşak bir renkle birlikte gösterilir. `--karsilastir` çizelgeyi ve listeyi kesen tek bir
-  çizgi çizer; yeni, artan ve kaybolan grupları işaretler. 1200 pikselden geniş ekranda seçili
+  çizgi çizer; yeni, artan, azalan ve kaybolan grupları işaretler. 1200 pikselden geniş ekranda seçili
   grubun ayrıntısı, siz kaydırırken, ararken ve sıralarken listenin yanında kalır; küçük ekranda ve
   kâğıtta grubun kendi satırındadır. Sayfa koyudur; açık yapılabilir ya da sisteme uydurulabilir.
-- **Araçlar.** Seviyelere, `Yeni`, `Artan` ya da `Kaybolan` düğmesine basınca yalnızca o gruplar
+- **Araçlar.** Seviyelere, `Yeni`, `Artan`, `Azalan` ya da `Kaybolan` düğmesine basınca yalnızca o gruplar
   kalır; çizelgenin üstündeki iki tutamak zaman seçer. `Kopyala` seçili grubu sohbete ya da issue'ya
   yapıştırılacak metin olarak panoya alır. Geniş ekranda arama ve filtreler listenin yanında kalır.
   `Ctrl K` arar, `↑` ve `↓` gruplar arasında gezer.
@@ -879,7 +892,7 @@ laravel.log
   → maskele           27 farklı mesaj
   → Drain             23 kalıp
   → parmak izi        24 grup
-  → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
+  → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan, azalan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
   → düzenler          isteğe bağlı (--duzenli): hep aynı saatlerde gelen hatalar
   → log kalitesi      isteğe bağlı (--kalite): logda yazmayanlar, daha görülmemiş hatalar
@@ -912,7 +925,8 @@ laravel.log
    fonksiyondur; closure'ların sahibi dışa doğru aynı dosyadaki ilk satırdan, çağrıları
    yazılmayan JSON kayıtlarınınki logun öteki yığın izlerinden öğrenilir. Drain'in kalıplarını
    yalnızca böler: aynı mesaj iki yerden geliyorsa iki ayrı hatadır.
-5. **İstatistik.** Karşılaştırmada iki Poisson sıklığını karşılaştıran koşullu binom testi;
+5. **İstatistik.** Karşılaştırmada iki Poisson sıklığını karşılaştıran koşullu binom testi; yeni çıkan ve
+   kaybolanlarda bir yarıda hiç, ötekinin o kadar zaman diliminde görülmenin bütün sıklıklardaki en büyük ihtimali;
    ani artışlarda dilim başına kayıt sayılarının medyanı ve MAD'ı; güçlü mü zayıf mı olduğuna bir önceki
    saat, trafik ve kalıbın alışkanlığı karar verir. Süren artışlarda aynı binom testi en çok iki saatlik
    bölümlere uygulanır. Düzenlerde bu kadar çok çalışmanın saatin, günün ya da haftanın aynı yerinde başlamasının

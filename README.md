@@ -117,8 +117,8 @@ in Turkish; the report around them is in English.
 ### Time
 
 - **Before and after a deploy.** `--compare 15:00` splits the log in two and lists the
-  patterns that are new, gone, or significantly more frequent afterwards. An increase has to
-  pass an exact binomial test, so chance fluctuations are rarely reported.
+  patterns that are new, gone, or significantly more or less frequent afterwards. Each one says
+  whether its evidence is strong, or weak because the same could be seen with nothing changed.
 - **Spikes.** `--spikes 5` counts each pattern's WARNING and above records in five-minute
   slices and finds the moments when it jumps above its usual level. The usual level is the
   median and the spread is the MAD, so the burst being searched for cannot distort its own
@@ -603,26 +603,30 @@ Comparison: before and after 2026-10-24 16:11:00
   before: 08:59:58 → 16:11:00   7 h 11 min    39 records, 5.4 per hour
   after : 16:11:00 → 18:31:07   2 h 20 min    20 records, 8.6 per hour
 
-New (only after): 3
+New (only after): 3 (0 strong)
   before  after  level      first     last      pattern
        0      2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<NUM>]
+                                                evidence: weak, may be chance (seen in 1 of 10 time slices)
                                                 sample: Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]
                                                 location: app/Http/Middleware/HizSiniri.php:22, handle() (RedisException)
   … 2 more rows; use --all to see them all
 
-Gone (only before): 11
+Gone (only before): 11 (0 strong)
   before  after  level      first     last      pattern
        1      0  ERROR      09:47:12  09:47:12  Attempt to read property "ad" on null
+                                                evidence: weak, may be chance (seen in 1 of 12 time slices)
                                                 location: app/Http/Controllers/KategoriController.php:54, goster() (ErrorException)
   … 10 more rows; use --all to see them all
 
-Increased (after ≥ 2× as frequent, chance < 1%): 1
+Increased (after ≥ 2× as frequent, chance < 1%): 1 (0 strong)
   before  after  level      first     last      pattern
        1      5  ERROR      16:10:02  16:16:02  cURL error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes…
-                                                increase: 0.1 → 2.1 per hour (15.4×)
+                                                increase: 0.1 → 2.1 per hour (15.4×); weak evidence (may be a few bursts)
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                 users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+
+Decreased (before ≥ 2× as frequent, chance < 1%): none
 ```
 
 Because errors are identified by function rather than by line, an error stays on the same row
@@ -639,7 +643,14 @@ listed.
 If there is simply more traffic after that moment, every pattern is more frequent. veylog measures this from the
 patterns below WARNING, says so, and lists only what rose at least twice beyond it. Records that come in bursts count
 as few events, and with hundreds of patterns the limit gets stricter
-([how, and what it was tested on](docs/karsilastirma-ve-ani-artis.md), in Turkish).
+([how, and what it was tested on](docs/karsilastirma-ve-ani-artis.md), in Turkish). Decreased patterns are found in the
+same way, with the halves swapped.
+
+A rare error falls into one half by chance, so most rows of the new and gone lists never changed. No row is left out,
+but each one says how strong its evidence is. What counts is in how many separate time slices the pattern was seen,
+not how many records it has: the 300 records of one outage are one event. In the sample every change is weak, because
+each of them happened within a few minutes. Weak does not mean unimportant or unchanged: an error that is really new
+stays weak until it has come back at several different times.
 
 ### Spikes
 
@@ -870,12 +881,12 @@ read; only search, filters, order, copying and the theme choice are missing.
   a number where it was first seen, with a line to its last record. Press a group or a number to go
   to it. Below is the list, with the message of every group first. A level always has a
   word, a shape and a soft color. `--compare` draws one line across the timeline and all rows and marks
-  the groups that are new, increased or gone. From 1200 px on the details of the selected group
+  the groups that are new, increased, decreased or gone. From 1200 px on the details of the selected group
   stay beside the list while you scroll, search and sort; on a smaller screen and on paper they are
   in the group's own row. The page is dark; it can be made light or follow the
   system.
-- **Tools.** Press levels, `New`, `Increased` or `Gone` to see only those groups, and move the two
-  handles above the timeline to choose a time. `Copy` puts the selected group on the clipboard as
+- **Tools.** Press levels, `New`, `Increased`, `Decreased` or `Gone` to see only those groups, and move the
+  two handles above the timeline to choose a time. `Copy` puts the selected group on the clipboard as
   text for a chat or an issue. On a wide screen the search and the filters stay beside the list.
   `Ctrl K` searches, `↑` and `↓` go from group to group.
 - **What is in it.** The numbers of the other formats, for the same options: `--top` (10 by
@@ -899,7 +910,7 @@ laravel.log
   → mask                 27 distinct messages
   → Drain                23 patterns
   → fingerprint          24 groups
-  → comparison           optional (--compare): new, gone, increased
+  → comparison           optional (--compare): new, gone, increased, decreased
   → spikes               optional (--spikes): moments above the usual level
   → schedules            optional (--periodic): errors that come at the same times
   → log quality          optional (--quality): what the log leaves out, errors not seen yet
@@ -934,7 +945,8 @@ laravel.log
    whose traces carry no calls, learn theirs from the other traces in the log. Fingerprints
    only ever split Drain's patterns: the same message coming from two places is two different
    errors.
-5. **Statistics.** For comparisons, a conditional binomial test of two Poisson rates; for
+5. **Statistics.** For comparisons, a conditional binomial test of two Poisson rates, and for new and
+   gone patterns the largest chance, over all rates, to miss one half and be in as many time slices of the other; for
    spikes, the median and MAD of the per-slice counts, then a check against the hour before, the
    traffic and the habits of the pattern that decides between strong and weak; for rises that last, the
    same binomial test on stretches of up to two hours. For schedules, a bound on the chance that so many

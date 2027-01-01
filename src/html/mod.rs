@@ -32,11 +32,11 @@ use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     DosyaAdlari, KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi,
-    ani_artis_basligi, artis_yaz, bellek_aciklamasi, degerler_metni, dosya_adi,
-    genel_artis_cumlesi, guven_metni, guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi,
-    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri,
-    kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu,
-    zaman_goster,
+    ani_artis_basligi, bellek_aciklamasi, degerler_metni, degisim_sayisi, dosya_adi,
+    genel_degisim_cumlesi, guven_metni, guvenli_aciklamasi, istisna_etiketi, kanit_metni,
+    karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
+    karsilastirma_bolumleri, kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa,
+    tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -46,7 +46,7 @@ const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "VRZfZ9aRFCw6jTrjH69ZFGKqwb9hXn3bqa6Cs7qBxCQ=";
+const STYLE_HASH: &str = "nfDlziCQB0FbInThEQFDCv0Groi8Z6WlwK2QVF9LUds=";
 const SCRIPT_HASH: &str = "6tGPRVuZJr5bBS6gBfQBlYAiwPW6DNTP6JgT3XDe4HE=";
 
 /// Groups named at the top of the page.
@@ -296,7 +296,7 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
                 text(pick("Karşılaştırma", "Comparison")),
                 comparison.nokta
             )?;
-            for (name, changes) in changes_of(comparison) {
+            for (_, name, changes) in changes_of(comparison) {
                 writeln!(cikti, "<dt>{}</dt><dd>{}</dd>", text(name), changes.len())?;
             }
             writeln!(
@@ -426,21 +426,29 @@ fn write_first(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     writeln!(cikti, "</ol>\n</section>")
 }
 
-fn changes_of(comparison: &Karsilastirma) -> [(&'static str, &[Degisim]); 3] {
+/// The lists of the comparison: the number of their mark, their name and their groups.
+fn changes_of(comparison: &Karsilastirma) -> [(usize, &'static str, &[Degisim]); 4] {
     [
-        (pick("Yeni", "New"), &comparison.yeni),
-        (pick("Artan", "Increased"), &comparison.artan),
-        (pick("Kaybolan", "Gone"), &comparison.kaybolan),
+        (NEW, pick("Yeni", "New"), &comparison.yeni),
+        (INCREASED, pick("Artan", "Increased"), &comparison.artan),
+        (DECREASED, pick("Azalan", "Decreased"), &comparison.azalan),
+        (GONE, pick("Kaybolan", "Gone"), &comparison.kaybolan),
     ]
 }
 
 /// The place of a group in the report → its marks: their number in the page and their names.
 type Changes = HashMap<usize, Vec<(usize, &'static str)>>;
 
-/// The number of the memory's mark, after the three of `changes_of`.
+// The marks of the comparison
+const NEW: usize = 0;
+const INCREASED: usize = 1;
+const GONE: usize = 2;
+const DECREASED: usize = 5;
+// The marks of the memory: seen for the first time; marked as fixed, and seen again
 const FIRST_SEEN: usize = 3;
-/// Marked as fixed, and seen again.
 const CAME_BACK: usize = 4;
+/// Every mark, in the order of the filters.
+const MARKS: [usize; 6] = [NEW, INCREASED, DECREASED, GONE, FIRST_SEEN, CAME_BACK];
 
 fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Result<()> {
     let rows = ozet.gosterilecek_satirlar();
@@ -484,7 +492,7 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Resul
     // The place of a group in the report → what the comparison and the memory say about it
     let mut changes: Changes = HashMap::new();
     if let Some(comparison) = &ozet.karsilastirma {
-        for (kind, (name, list)) in changes_of(comparison).into_iter().enumerate() {
+        for (kind, name, list) in changes_of(comparison) {
             for change in list.iter().filter(|change| change.satir < rows.len()) {
                 changes.entry(change.satir).or_default().push((kind, name));
             }
@@ -646,10 +654,10 @@ fn write_filters(
         }
     }
     let mut heading = "";
-    for kind in 0..=CAME_BACK {
+    for kind in MARKS {
         let mut found = changes.values().flatten().filter(|(one, _)| *one == kind);
         if let Some((_, name)) = found.next() {
-            let of = if kind >= FIRST_SEEN {
+            let of = if matches!(kind, FIRST_SEEN | CAME_BACK) {
                 pick("Hafıza", "Memory")
             } else {
                 pick("Karşılaştırma", "Comparison")
@@ -723,42 +731,41 @@ fn write_comparison(
         )?;
     }
     writeln!(cikti, "</dl>")?;
-    if let Some(overall) = genel_artis_cumlesi(comparison) {
+    if let Some(overall) = genel_degisim_cumlesi(comparison) {
         writeln!(cikti, "<p>{}</p>", text(&*overall))?;
     }
     for (title, changes) in karsilastirma_bolumleri(comparison) {
-        let count = match changes.len() {
-            0 => pick("yok", "none").to_owned(),
-            count => count.to_string(),
-        };
-        writeln!(cikti, "<h3>{}: {count}</h3>", text(&*title))?;
+        writeln!(
+            cikti,
+            "<h3>{}: {}</h3>",
+            text(&*title),
+            text(degisim_sayisi(changes))
+        )?;
         if changes.is_empty() {
             continue;
         }
         write_left_out(cikti, ozet, changes)?;
         // A pattern seen in only one half has no ratio
-        let rates = changes
-            .iter()
-            .any(|change| change.once > 0 && change.sonra > 0);
-        let mut columns = vec![(true, before), (true, after)];
-        if rates {
-            columns.push((false, pick("Sıklık", "Frequency")));
-        }
-        open_table(cikti, &title, &columns)?;
+        let one_half = changes.iter().any(|change| change.dolu.is_some());
+        let last = if one_half {
+            pick("Kanıt", "Evidence")
+        } else {
+            pick("Sıklık", "Frequency")
+        };
+        open_table(
+            cikti,
+            &title,
+            &[(true, before), (true, after), (false, last)],
+        )?;
         for change in ozet.sinirla(changes) {
             let row = &ozet.analiz.satirlar[change.satir];
             writeln!(
                 cikti,
-                "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td>",
-                change.once, change.sonra
+                "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td>\n<td class=\"period\">{}</td>",
+                change.once,
+                change.sonra,
+                text(kanit_metni(change, comparison))
             )?;
-            if rates {
-                writeln!(
-                    cikti,
-                    "<td class=\"period\">{}</td>",
-                    text(artis_yaz(change, &comparison.once, &comparison.sonra))
-                )?;
-            }
             write_cells(
                 cikti,
                 row,
