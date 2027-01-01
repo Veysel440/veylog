@@ -43,7 +43,8 @@ Yazıldıkları günü anlatır, sonradan güncellenmezler.
 
 - [Algoritma araştırma raporu](plans/ALGORITMA-ARASTIRMA-RAPORU.md),
   [aynı seviyedeki sel](plans/AYNI-SEVIYE-SEL-TASARIMI.md),
-  [kök neden araştırması](plans/KOK-NEDEN-ARASTIRMASI.md)
+  [kök neden araştırması](plans/KOK-NEDEN-ARASTIRMASI.md),
+  [bir kelimeyle ayrılan olaylar](arastirma-farkli-olaylar.md)
 - Accuracy Lab: plan [01](plans/VEYLOG-FAZ-01-ACCURACY-LAB.md) ve [01.1](plans/VEYLOG-FAZ-01.1-HARDENING.md),
   rapor [01](accuracy-lab-phase-01-report.md) ve [01.1](accuracy-lab-phase-01.1-report.md),
   [etiket incelemesi](review/accuracy-label-review.md),

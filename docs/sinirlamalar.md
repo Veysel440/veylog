@@ -8,6 +8,8 @@ bir iştir.
 - Drain sözdizimine bakar, anlama bakmaz: `Kullanıcı <SAYI> giriş yaptı` ile
   `Kullanıcı <SAYI> çıkış yaptı` aynı yapıda olduğu için `Kullanıcı <SAYI> <*> yaptı`
   kalıbında birleşir. Raporun `değerler` satırı birleşenleri gösterir (`giriş ×8, çıkış ×1`).
+  Bunları ayıracak iki kural denendi; yararları zararlarını ya da karmaşıklığını karşılamadı
+  ([ölçümler](arastirma-farkli-olaylar.md)).
 - Kısa mesajlarda sıradan bir kelime olan değişkenler (kuyruk adı `emails`, durum kelimesi
   `pending`, alt çizgisiz büyük harfli `FAILED`) aynı konumda 100'den fazla farklı değer
   görülene kadar her değer için ayrı kalıp oluşturur (`Kuyruk durdu: emails` ile
