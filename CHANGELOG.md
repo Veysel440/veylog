@@ -248,6 +248,10 @@ grows with the number of records.
   row. `--memory` and `--safe` do not use the name.
 - An exception that follows another object in the context (`"user":"[object] (App\\User: ...)"`) is found.
 - `public/frankenphp-worker.php` (Octane) and `bin/console` (Symfony) are not shown as the place of an error.
+- On Windows, Monolog 3.10 (January 2026) and later write `/` for every backslash in a stack trace, also in the
+  names of classes. The template of an error in a Blade view was not found then, an error behind a middleware was
+  placed at the middleware's `$next($request)`, and JSON showed `App/Services/Cart->total`. `--memory` reports such
+  rows as new once.
 - `--since 15:00` in a log whose last record is at 00:10 matches no record, since a time alone means the log's last
   day. A note on standard error now says so and how to ask for the day before.
 - One record dated in the future no longer moves the window of `--last` and `--since 15:00` to itself: a record more

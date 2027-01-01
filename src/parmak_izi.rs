@@ -1191,13 +1191,22 @@ fn sablon_konumu<'b>(sablon: &'b str, kok: Option<&str>) -> Option<Konum<'b>> {
         return None;
     }
     let dosya = match kok {
-        Some(kok) => sablon.strip_prefix(kok)?,
+        Some(kok) => kokten_sonra(sablon, kok)?,
         None => sablon_klasorunden(sablon).unwrap_or(sablon),
     };
     Some(Konum {
         dosya: Cow::Borrowed(dosya),
         satir: None,
     })
+}
+
+/// Yolun kökten sonrası, ayraçlar `/` ve `\` diye ayrılmadan: Windows'ta Monolog 3.10'dan beri yığın
+/// izindeki yolları `/` ile yazar, mesajdaki şablonun yolu olduğu gibi kalır.
+fn kokten_sonra<'b>(yol: &'b str, kok: &str) -> Option<&'b str> {
+    let duz = |bayt: u8| if bayt == b'\\' { b'/' } else { bayt };
+    let bas = yol.as_bytes().get(..kok.len())?;
+    let ayni = bas.iter().zip(kok.bytes()).all(|(a, b)| duz(*a) == duz(b));
+    ayni.then(|| &yol[kok.len()..])
 }
 
 /// İstisna bir view hatası mı? Laravel'inki `Illuminate\View\ViewException`; Ignition kendi
@@ -1684,11 +1693,22 @@ fn fonksiyon(cagri: &str, kacisli: bool) -> Option<Fonksiyon<'_>> {
     };
     Some(match closure_konumu(uye) {
         Some(konum) => Fonksiyon::Closure {
-            sinif: cozulmus(sinif, kacisli),
-            sahibi: closure_sahibi(&uye[konum..]).map(|sahibi| cozulmus(sahibi, kacisli)),
+            sinif: cozulmus_ad(sinif, kacisli),
+            sahibi: closure_sahibi(&uye[konum..]).map(|sahibi| cozulmus_ad(sahibi, kacisli)),
         },
-        None => Fonksiyon::Adli(cozulmus(ad, kacisli)),
+        None => Fonksiyon::Adli(cozulmus_ad(ad, kacisli)),
     })
+}
+
+/// Bir sınıfın ya da fonksiyonun çözülmüş adı. Monolog 3.10'dan beri Windows'ta adların ayracı da `/`
+/// olur: `App/Services/Sepet->toplam`. Adsız bir sınıfta `@`ten sonrası dosyanın yolu olabilir.
+fn cozulmus_ad(metin: &str, kacisli: bool) -> Cow<'_, str> {
+    let ad = cozulmus(metin, kacisli);
+    let son = ad.find('@').unwrap_or(ad.len());
+    if !ad[..son].contains('/') {
+        return ad;
+    }
+    Cow::Owned([&*ad[..son].replace('/', "\\"), &ad[son..]].concat())
 }
 
 /// PHP 8.4'ün closure adından closure'ın tanımlandığı fonksiyon:
@@ -1808,13 +1828,16 @@ fn kisa_metot(uye: &str) -> String {
 /// - PHP 8.4'ten beri: `Illuminate\Pipeline\Pipeline->{closure:Illuminate\Pipeline\Pipeline::carry():184}(...)`
 ///
 /// Laravel 5'te route middleware'leri `Illuminate\Routing\Pipeline`'dan geçerdi. Bağlamın
-/// JSON'unda ters bölüler ikilenir (`Illuminate\\Pipeline\\Pipeline`); iki yazılış da tanınır.
+/// JSON'unda ters bölüler ikilenir (`Illuminate\\Pipeline\\Pipeline`), Windows'ta Monolog onları `/`
+/// yapar; üç yazılış da tanınır.
 fn iletici_mi(cagri: &str) -> bool {
     let Some(metot) = [
         r"Illuminate\Pipeline\Pipeline->",
         r"Illuminate\Routing\Pipeline->",
         r"Illuminate\\Pipeline\\Pipeline->",
         r"Illuminate\\Routing\\Pipeline->",
+        "Illuminate/Pipeline/Pipeline->",
+        "Illuminate/Routing/Pipeline->",
     ]
     .iter()
     .find_map(|sinif| cagri.strip_prefix(sinif)) else {
@@ -2481,6 +2504,13 @@ mod testler {
         assert_ne!(php84, MIDDLEWARE_ARDINDA);
         assert_eq!(ozet(&iz(&php84)), Some(("Error", None)));
 
+        // Windows'ta Monolog 3.10 ve sonrası sınıf adlarını da `/` ile yazar
+        for metin in [MIDDLEWARE_ARDINDA, &php84] {
+            let windows = metin.replace(r"\\", "/");
+            assert!(windows.contains("Illuminate/Pipeline/Pipeline->"));
+            assert_eq!(ozet(&iz(&windows)), Some(("Error", None)));
+        }
+
         // Middleware'in başka bir çağrısı hatanın yeridir: ör. `abort_if()` yanlış kullanıldı
         let kendi_hatasi = MIDDLEWARE_ARDINDA.replace(
             r"YoneticiMi.php(13): Illuminate\\Pipeline\\Pipeline->Illuminate\\Pipeline\\{closure}()",
@@ -2506,6 +2536,9 @@ mod testler {
             // PHP'nin istisna metninde ters bölüler tektir
             r"Illuminate\Pipeline\Pipeline->Illuminate\Pipeline\{closure}(Object(Illuminate\Http\Request))",
             r"Illuminate\Routing\Pipeline->{closure:Illuminate\Routing\Pipeline::carry():184}()",
+            // Windows'ta Monolog 3.10'dan beri `/`
+            "Illuminate/Pipeline/Pipeline->Illuminate/Pipeline/{closure}(Object(Illuminate/Http/Request))",
+            "Illuminate/Routing/Pipeline->{closure:Illuminate/Routing/Pipeline::carry():184}()",
         ] {
             assert!(iletici_mi(cagri), "{cagri}");
         }
@@ -2566,10 +2599,22 @@ mod testler {
 #2 C:\\Users\\İrem\\Herd\\magaza\\public\\index.php(20): Illuminate\\Foundation\\Application->handleRequest()
 #3 {main}
 "} "#;
-        assert_eq!(
-            iz(windows).map(|iz| iz.to_string()),
-            Some("resources/views/panel/kampanyalar.blade.php (ViewException)".to_string())
-        );
+        let yeri = Some("resources/views/panel/kampanyalar.blade.php (ViewException)".to_string());
+        assert_eq!(iz(windows).map(|iz| iz.to_string()), yeri);
+
+        // Monolog 3.10'dan beri mesajdaki yol `\` ile, öteki yollar `/` ile
+        let yeni = monolog_310(windows);
+        assert!(yeni.contains("at C:/Users/İrem/Herd/magaza/vendor/laravel"));
+        assert_eq!(iz(&yeni).map(|iz| iz.to_string()), yeri);
+        // Başka bir klasördeki şablonun yeri yine bilinmez
+        let disarida = yeni.replace(r"magaza\\resources", r"Magaza\\resources");
+        assert_eq!(ozet(&iz(&disarida)), Some(("ViewException", None)));
+    }
+
+    /// Kaydın Monolog 3.10 ve sonrasının Windows'taki hali: mesajdan sonraki ters bölüler `/` olur.
+    fn monolog_310(kayit: &str) -> String {
+        let (mesaj, kalan) = kayit.split_once(") at ").unwrap();
+        [mesaj, ") at ", &kalan.replace(r"\\", "/")].concat()
     }
 
     #[test]
@@ -3318,6 +3363,21 @@ Stack trace:
             fonksiyon(r"{closure:App\yardimci():5}()", false),
             closure("", Some(r"App\yardimci"))
         );
+        // Windows'ta Monolog 3.10'dan beri adların ayracı `/`. Adsız sınıfın dosyasının yolu kalır
+        for (cagri, beklenen) in [
+            ("App/Sepet->toplam()", adli(r"App\Sepet->toplam")),
+            ("App/X->App/{closure}()", closure(r"App\X->", None)),
+            (
+                "{closure:App/yardimci():5}()",
+                closure("", Some(r"App\yardimci")),
+            ),
+            (
+                "App/Tasima@anonymous/srv/a.php:3$0->up()",
+                adli(r"App\Tasima@anonymous/srv/a.php:3$0->up"),
+            ),
+        ] {
+            assert_eq!(fonksiyon(cagri, true), beklenen, "{cagri}");
+        }
         // İç içe closure: PHP dıştakinin adını yazar
         assert_eq!(
             fonksiyon(
