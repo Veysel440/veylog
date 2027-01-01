@@ -1,0 +1,26 @@
+{
+ "benzer": [],
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "ornekleme": [],
+ "run_id": "gercek-202701011855-21ef93",
+ "sema": 1,
+ "talimat": [],
+ "testler": [
+  {
+   "ad": "gercek-programlar",
+   "gecen": 22,
+   "gecti": false,
+   "kalan": 2,
+   "kalan_adlar": [
+    "zip_dosyalari: info-zip.zip: patterns",
+    "tar_dosyalari: gnu-ters.tar: patterns"
+   ],
+   "sure_sn": 80.7
+  }
+ ],
+ "yerlesim": []
+}
