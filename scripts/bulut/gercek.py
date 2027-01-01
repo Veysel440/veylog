@@ -453,7 +453,7 @@ class Denetim:
     def postgresql_logu(self, yol, ayar):
         """Every line with a level is a record: five errors in one group and a failed connection."""
         seviyeli = re.compile(r'\{"timestamp"|\d{4}-.*?[ :](DEBUG|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC):  '
-                              r'|.*?[ "]\[\d+-1\] ')
+                              r'|.*?( postgres\[\d+\]: |"MESSAGE":")\[\d+-1\] ')
         with open(yol) as dosya:
             kayit = sum(1 for satir in dosya if seviyeli.match(satir))
         rapor = self.rapor(yol)
