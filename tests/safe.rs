@@ -23,6 +23,7 @@ const FORMATS: [&[&str]; 8] = [
         "--spikes",
         "1",
         "--periodic",
+        "--quality",
     ],
     &[
         "--all",
@@ -33,6 +34,7 @@ const FORMATS: [&[&str]; 8] = [
         "--spikes",
         "1",
         "--periodic",
+        "--quality",
     ],
 ];
 

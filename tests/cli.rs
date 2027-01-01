@@ -2742,6 +2742,10 @@ fn arayuz_acilamiyorsa_terminale_dokunmaz() {
             "--periodic cannot be used with --tui",
         ),
         (
+            &["ornekler/laravel.log", "--tui", "--quality"],
+            "--quality cannot be used with --tui",
+        ),
+        (
             &["--tui", "--watch", "ornekler/laravel.log"],
             terminal_ister,
         ),
@@ -2961,6 +2965,9 @@ fn ingilizce_arayuzde_turkce_kalmaz() {
         &["--lang", "en", "--periodic", "-"],
         &["--lang", "en", "--periodic", "--format", "markdown", "-"],
         &["--lang", "en", "--periodic", "--last", "1m", "-"],
+        &["--lang", "en", "--quality", "-"],
+        &["--lang", "en", "--quality", "--format", "markdown", "-"],
+        &["--lang", "en", "--quality", "--level", "emergency", "-"],
         &[
             "--lang",
             "en",
@@ -3504,6 +3511,97 @@ Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
     let stderr = metin(&cikti.stderr);
     assert!(
         stderr.starts_with("veylog: --duzenli değer almaz\n"),
+        "{stderr}"
+    );
+}
+
+/// Bir raporun log kalitesi bölümü; her zaman sondadır.
+fn kalite_bolumu(cikti: &Output) -> String {
+    assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+    let yazi = metin(&cikti.stdout);
+    yazi[yazi.rfind("\nLog kalitesi").unwrap()..].to_owned()
+}
+
+#[test]
+fn log_kalitesi_raporu() {
+    let ornek = "ornekler/laravel.log";
+    let beklenen = "
+Log kalitesi: 4 eksik bilgi
+  İstisnasında uygulama kodundan satır olmayan hata: 1 / 18 (%5)
+      Uygulamanın neresinden geldikleri bilinmez.
+  Kullanıcısı yazılmamış hata: 6 / 18 (%33)
+      Satırların kullanıcı sayılarında yoklar.
+  Hiçbir kayda ait olmayan satır: 3
+      Raporda yoklar.
+  WARNING'in altındaki kayıt: 35
+      Trafiği ölçmeye yetmez: --karsilastir ile bulunan artışlar yalnızca trafiğin artışı olabilir.
+  Kapsam: 5 / 7 hata türü yalnızca tek seferde görüldü
+      Koşullar değişmezse sonraki 9 sa 31 dk içinde bu raporda olmayan hatalardan yaklaşık 5 olay beklenir (büyük olasılıkla en çok 14).
+";
+    for secenekler in [
+        &["--kalite"][..],
+        &["--quality", "--duzenli", "--ani-artis", "5", "--ilk", "1"],
+    ] {
+        let cikti = veylog(&[secenekler, &[ornek]].concat());
+        assert_eq!(kalite_bolumu(&cikti), beklenen);
+    }
+    assert!(!metin(&veylog(&[ornek]).stdout).contains("Log kalitesi"));
+    // Standart girdiden, canlı izlerken ve iki dosyaya bölünmüşken de aynı
+    let log = fs::read_to_string(ornek).unwrap();
+    for secenekler in [&["--kalite", "-"][..], &["--izle", "--kalite", "-"]] {
+        assert_eq!(kalite_bolumu(&girdiyle(secenekler, &log, &[])), beklenen);
+    }
+    let orta = log.find("[2026-10-24 14:55:00]").unwrap();
+    let parcalar = [
+        ("kalite-1.log", &log[..orta]),
+        ("kalite-2.log", &log[orta..]),
+    ]
+    .map(|(ad, parca)| gecici_dosya(ad, parca.as_bytes()));
+    let [bir, iki] = parcalar.each_ref().map(|yol| yol.to_str().unwrap());
+    assert_eq!(kalite_bolumu(&veylog(&["--kalite", bir, iki])), beklenen);
+    for yol in &parcalar {
+        fs::remove_file(yol).unwrap();
+    }
+
+    let json = |secenekler: &[&str]| -> serde_json::Value {
+        let cikti = veylog(&[&["--bicim", "json", ornek], secenekler].concat());
+        serde_json::from_slice(&cikti.stdout).unwrap()
+    };
+    assert!(json(&[]).get("quality").is_none());
+    let mut kalite = serde_json::json!({
+        "error_records": 18,
+        "errors_without_exception": 0,
+        "errors_without_location": 1,
+        "errors_without_user": 6,
+        "records_below_warning": 35,
+        "records_without_zone": 0,
+        "unrecognized_levels": 0,
+        "other_program_lines": 0,
+        "orphan_lines": 3,
+        "coverage": {
+            "log_seconds": 34_269,
+            "error_kinds": 7,
+            "seen_once": 5,
+            "expected_new_events": 5,
+            "expected_new_events_max": 14,
+            "records_of_unknown_kind": 0
+        }
+    });
+    assert_eq!(json(&["--kalite"])["quality"], kalite);
+    // Seviye filtresi trafiği ayırır; güvenli rapor kullanıcı saymaz
+    kalite["records_below_warning"] = serde_json::Value::Null;
+    kalite["errors_without_user"] = serde_json::Value::Null;
+    let suzulmus = json(&["--kalite", "--seviye", "error", "--guvenli"]);
+    assert_eq!(suzulmus["quality"], kalite);
+    let hatasiz = json(&["--kalite", "--seviye", "emergency"]);
+    assert_eq!(hatasiz["quality"]["error_records"], 0);
+    assert!(hatasiz["quality"]["coverage"].is_null());
+
+    let cikti = veylog(&["--kalite=1", ornek]);
+    assert_eq!(cikti.status.code(), Some(2));
+    let stderr = metin(&cikti.stderr);
+    assert!(
+        stderr.starts_with("veylog: --kalite değer almaz\n"),
         "{stderr}"
     );
 }

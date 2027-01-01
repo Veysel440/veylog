@@ -15,6 +15,7 @@ use crate::datetime::DateTime;
 use crate::duzenli::{Duzen, DuzenliHata, Duzenliler};
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
+use crate::kalite::{Kalite, Kapsam, en_cok};
 use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere, YANLIS_PAYI,
 };
@@ -253,6 +254,9 @@ fn ozet_json(ozet: &Ozet) -> Json {
     }
     if let Some(duzenliler) = &ozet.duzenliler {
         alanlar.push(("periodic", duzenli_json(ozet, duzenliler)));
+    }
+    if let Some(kalite) = &ozet.kalite {
+        alanlar.push(("quality", kalite_json(kalite)));
     }
     if let Some(hafiza) = &ozet.hafiza {
         alanlar.push(("memory", hafiza_json(ozet, hafiza)));
@@ -522,6 +526,40 @@ fn duzenli_satir_json(ozet: &Ozet, hata: &DuzenliHata) -> Json {
         ]),
     ));
     Json::Nesne(alanlar)
+}
+
+/// Log kalitesi. "errors_without_user" rapor kullanıcı saymıyorsa, "records_below_warning" seviye filtresi
+/// onları ayırdıysa null'dır; "coverage" da hesaplanamadıysa.
+fn kalite_json(kalite: &Kalite) -> Json {
+    let biliniyorsa = |sayi: Option<usize>| sayi.map_or(Json::Yok, Json::Sayi);
+    let kapsam = match kalite.kapsam {
+        Kapsam::HataYok { .. } | Kapsam::Kisa => Json::Yok,
+        Kapsam::Hesaplandi {
+            uzunluk,
+            tur,
+            tek,
+            belirsiz,
+        } => Json::Nesne(vec![
+            ("log_seconds", Json::Sayi(uzunluk as usize)),
+            ("error_kinds", Json::Sayi(tur)),
+            ("seen_once", Json::Sayi(tek)),
+            ("expected_new_events", Json::Sayi(tek)),
+            ("expected_new_events_max", Json::Sayi(en_cok(tek))),
+            ("records_of_unknown_kind", Json::Sayi(belirsiz)),
+        ]),
+    };
+    Json::Nesne(vec![
+        ("error_records", Json::Sayi(kalite.hata)),
+        ("errors_without_exception", Json::Sayi(kalite.istisnasiz)),
+        ("errors_without_location", Json::Sayi(kalite.yersiz)),
+        ("errors_without_user", biliniyorsa(kalite.kullanicisiz)),
+        ("records_below_warning", biliniyorsa(kalite.trafik)),
+        ("records_without_zone", Json::Sayi(kalite.dilimsiz)),
+        ("unrecognized_levels", Json::Sayi(kalite.taninmayan_seviye)),
+        ("other_program_lines", Json::Sayi(kalite.baska_bicim)),
+        ("orphan_lines", Json::Sayi(kalite.yetim)),
+        ("coverage", kapsam),
+    ])
 }
 
 /// Tablodaki bir satırın JSON'u.

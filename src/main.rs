@@ -28,6 +28,7 @@ mod izle;
 mod json;
 mod json_blok;
 mod json_okuyucu;
+mod kalite;
 mod karsilastirma;
 mod kayit;
 mod komut_satiri;
@@ -777,8 +778,8 @@ fn depo_ayarlari(
         maskeler: rapor.maskeler.clone(),
         guvenli: rapor.guvenli,
         bellek_siniri: rapor.bellek_siniri,
-        // Zamanları yalnızca karşılaştırma, ani artışlar ve düzenli hatalar sorar, üçü de belli
-        // sınırlarla. Bir dakika, ani artışların bütün dilimlerini böler.
+        // Zamanları karşılaştırma, ani artışlar ve düzenli hatalar belli sınırlarla sorar; log
+        // kalitesine ilk ve son zamanlar yeter. Bir dakika, ani artışların bütün dilimlerini böler.
         sutunlar: columns::Detail::Summaries(
             columns::Slices {
                 every: if rapor.duzenli {
