@@ -230,6 +230,8 @@ grows with the number of records.
   like records of another program but follow a Laravel line in a mixed log are now reported on standard error.
 - A record after bytes that are not valid UTF-8, which an interrupted write can leave at the start of a line, is
   read. It was counted as a line of the record before it, whatever its level.
+- In the HTML report the columns that hold a sentence (evidence, frequency, spike, schedule) were squeezed to a few
+  letters a line, which made a row up to four times as high as it is now.
 
 ### Changed
 

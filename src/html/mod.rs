@@ -46,7 +46,7 @@ const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "VRZfZ9aRFCw6jTrjH69ZFGKqwb9hXn3bqa6Cs7qBxCQ=";
+const STYLE_HASH: &str = "nfDlziCQB0FbInThEQFDCv0Groi8Z6WlwK2QVF9LUds=";
 const SCRIPT_HASH: &str = "6tGPRVuZJr5bBS6gBfQBlYAiwPW6DNTP6JgT3XDe4HE=";
 
 /// Groups named at the top of the page.
