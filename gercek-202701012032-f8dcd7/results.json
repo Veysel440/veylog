@@ -1,0 +1,26 @@
+{
+ "benzer": [],
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "laravel": [],
+ "ornekleme": [],
+ "run_id": "gercek-202701012032-f8dcd7",
+ "sema": 1,
+ "talimat": [],
+ "testler": [
+  {
+   "ad": "gercek-programlar",
+   "gecen": 23,
+   "gecti": false,
+   "kalan": 1,
+   "kalan_adlar": [
+    "journal_json: 1997 / 2003 kayıt"
+   ],
+   "sure_sn": 92.1
+  }
+ ],
+ "yerlesim": []
+}
