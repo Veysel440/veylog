@@ -192,20 +192,46 @@ impl TimeFormat {
         Ok(TimeFormat { parts })
     }
 
+    /// Part of a format, such as its date alone: only `matched_len` can be relied on.
+    pub fn fragment(format: &str) -> TimeFormat {
+        let mut parts = Vec::new();
+        push_parts(format, &mut parts);
+        TimeFormat { parts }
+    }
+
     /// Reads a time and converts it to veylog's internal format: `2026-10-27 14:03:11`, with the
     /// fraction of a second and the time zone if there are any. None if the time does not match
     /// the format or is not on the calendar.
     pub fn normalize(&self, text: &str) -> Option<String> {
+        let (len, values) = self.read(text)?;
+        // The whole time must be read: anything left over means it does not match the format
+        if len != text.len() {
+            return None;
+        }
+        values.into_record_time()
+    }
+
+    /// The length of the text at the start of `text` that matches the format. Whether it is on
+    /// the calendar is not checked.
+    pub fn matched_len(&self, text: &str) -> Option<usize> {
+        self.read(text).map(|(len, _)| len)
+    }
+
+    /// Reads a time at the start of `text`: its length, and the moment as it is written.
+    pub fn prefix(&self, text: &str) -> Option<(usize, DateTime)> {
+        let (len, values) = self.read(text)?;
+        let (datetime, _) = values.datetime()?;
+        Some((len, datetime))
+    }
+
+    /// Reads the parts from the start of `text`: how long they are, and their values.
+    fn read<'m>(&self, text: &'m str) -> Option<(usize, Values<'m>)> {
         let mut cursor = Cursor { text, pos: 0 };
         let mut values = Values::default();
         for part in &self.parts {
             part.read(&mut cursor, &mut values)?;
         }
-        // The whole time must be read: anything left over means it does not match the format
-        if cursor.pos != text.len() {
-            return None;
-        }
-        values.into_record_time()
+        Some((cursor.pos, values))
     }
 
     /// A regular expression that finds the times matching the format (without a capturing
@@ -320,6 +346,16 @@ impl<'m> Cursor<'m> {
         self.literal(expected).is_some()
     }
 
+    /// Reads a space if exactly one digit follows it.
+    fn padding(&mut self) {
+        if let [b' ', digit, rest @ ..] = &self.text.as_bytes()[self.pos..]
+            && digit.is_ascii_digit()
+            && !rest.first().is_some_and(u8::is_ascii_digit)
+        {
+            self.pos += 1;
+        }
+    }
+
     /// What has been read since `start`.
     fn since(&self, start: usize) -> &'m str {
         &self.text[start..self.pos]
@@ -347,6 +383,10 @@ impl Part {
     fn read<'m>(self, cursor: &mut Cursor<'m>, values: &mut Values<'m>) -> Option<()> {
         match self {
             Part::Number(field, min, max) => {
+                // A single digit may have a space in place of the zero, as in C's `Oct  7`
+                if min < max {
+                    cursor.padding();
+                }
                 let value: u16 = cursor.digits(min, max)?.parse().ok()?;
                 match field {
                     Field::Year => values.year = Some(value),
@@ -421,6 +461,7 @@ impl Part {
             }
         };
         match self {
+            Part::Number(_, 1, 2) => "(?: [0-9]|[0-9]{1,2})".into(),
             Part::Number(_, min, max) | Part::Skip(min, max) => digits(min, max),
             Part::MonthName { long: false } | Part::DayName { long: false } => "[A-Za-z]{3}".into(),
             Part::MonthName { long: true } | Part::DayName { long: true } => "[A-Za-z]{3,}".into(),
@@ -505,39 +546,32 @@ fn utc_by_name(name: &str) -> Option<TimeZone> {
 }
 
 impl Values<'_> {
-    /// The time in the internal format, from the fields read. The Unix time if one was given;
-    /// otherwise the fields.
-    fn into_record_time(self) -> Option<String> {
-        let (datetime, zone) = match self.unix {
-            Some(seconds) => {
-                // Unix time is in UTC; if a zone is written next to it, the time is shown in
-                // that zone
-                let zone = self.zone.unwrap_or(TimeZone::UTC);
-                (
-                    DateTime::from_epoch_seconds(seconds + zone.seconds()),
-                    Some(zone),
-                )
+    /// The time from the fields read, and its zone if that is known. The Unix time if one was
+    /// given; otherwise the fields.
+    fn datetime(&self) -> Option<(DateTime, Option<TimeZone>)> {
+        if let Some(seconds) = self.unix {
+            // Unix time is in UTC; if a zone is written next to it, the time is shown in that zone
+            let zone = self.zone.unwrap_or(TimeZone::UTC);
+            let datetime = DateTime::from_epoch_seconds(seconds + zone.seconds());
+            return Some((datetime, Some(zone)));
+        }
+        let hour = match (self.hour, self.hour12, self.pm) {
+            (Some(hour), _, _) => hour,
+            // 12 AM is midnight, 12 PM is noon
+            (None, Some(hour), Some(pm)) if (1..=12).contains(&hour) => {
+                hour % 12 + if pm { 12 } else { 0 }
             }
-            None => {
-                let hour = match (self.hour, self.hour12, self.pm) {
-                    (Some(hour), _, _) => hour,
-                    // 12 AM is midnight, 12 PM is noon
-                    (None, Some(hour), Some(pm)) if (1..=12).contains(&hour) => {
-                        hour % 12 + if pm { 12 } else { 0 }
-                    }
-                    _ => return None,
-                };
-                let datetime = DateTime::from_parts(
-                    self.year?,
-                    self.month?,
-                    self.day?,
-                    hour,
-                    self.minute?,
-                    self.second.unwrap_or(0),
-                )?;
-                (datetime, self.zone)
-            }
+            _ => return None,
         };
+        let (minute, second) = (self.minute?, self.second.unwrap_or(0));
+        let datetime =
+            DateTime::from_parts(self.year?, self.month?, self.day?, hour, minute, second)?;
+        Some((datetime, self.zone))
+    }
+
+    /// The time in the internal format, from the fields read.
+    fn into_record_time(self) -> Option<String> {
+        let (datetime, zone) = self.datetime()?;
         let mut text = datetime.to_string();
         if let Some(fraction) = self.fraction {
             text.push('.');
@@ -794,6 +828,8 @@ mod tests {
             ("Y-m-d H:i:s p Z", "2026-10-27 14:03:11 Z -19800"),
             ("jS F Y H:i", "27th October 2026 14:03"),
             (r"[Y.m.d] H:i (\N)", "[2026.10.27] 14:03 (N)"),
+            ("D M j G:i:s Y", "Sat Nov  7 14:03:11 2026"),
+            ("j.n.Y g:i A", " 7.11.2026  2:03 PM"),
         ] {
             let compiled = TimeFormat::compile(format).unwrap();
             let regex = regex::Regex::new(&format!("^{}$", compiled.regex())).unwrap();

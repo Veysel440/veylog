@@ -461,6 +461,18 @@ metin logu adlandırılmış gruplu bir düzenli ifadeyle tanıtılır:
 `--desen '(?P<zaman>\S+ \S+) (?P<seviye>\w+): (?P<mesaj>.*)'`
 ([ayrıntılar](docs/nasil-calisir.md#log-biçimleri)).
 
+Hiçbir satırı tanınmayan bir dosyada veylog biçimi satırlardan çıkarmayı dener. Çıkarabilirse, o satırlarda
+denediği seçenekleri uyarıya yazar ([ornekler/depo.log](ornekler/depo.log)):
+
+```text
+$ veylog ornekler/depo.log > rapor.txt
+Uyarı: ornekler/depo.log içinde tanınan bir biçimde kayıt yok. Şu seçenekler okuyor (denenen 13 satırda 11 kayıt):
+  --desen "%datetime% | %level_name%%extra%| %message%" --zaman-bicimi "j.n.Y H:i:s,v"
+```
+
+Seçenekleri siz verirsiniz, kendiliğinden uygulanmazlar: günle ay karışsa bütün tarihler sessizce yanlış
+çıkardı ([ayrıntılar](docs/nasil-calisir.md#biçimi-bilinmeyen-loglar)).
+
 Uygulamanın çevresindeki loglar da seçenek istemez
 ([ayrıntılar](docs/nasil-calisir.md#laravelin-yazmadığı-loglar)):
 
@@ -1142,6 +1154,7 @@ src/
 ├── hafiza/          o dosyadaki işaretler: bilinen, düzeltilen ve geri gelen hatalar (isaret.rs)
 ├── kayit.rs         satırları kayıtlara toplar: başlık ya da JSON satırı, seviye, mesaj
 ├── satir_bicimi.rs  başlık satırının biçimi: Laravel'inki ya da --desen (Monolog dizgesi, düzenli ifade)
+├── bicim_onerisi.rs biçimi bilinmeyen bir log için, satırlarından çıkarılan --desen ve --zaman-bicimi
 ├── genel_log.rs     Laravel'in yazmadığı satırlar: erişim logları, nginx'in hata logu, başka JSON logları
 ├── metin_logu.rs    zamanı ve seviyesi yazan metin satırları: PHP, Apache'nin hata logu, Java, Python
 ├── zarf.rs          her satırın çevresine yazılanlar: Docker, Kubernetes, compose, UTF-16, renkler

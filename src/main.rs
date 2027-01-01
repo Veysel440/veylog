@@ -7,6 +7,7 @@ mod accuracy_source_formats;
 mod acici;
 mod ani_artis;
 mod artisan;
+mod bicim_onerisi;
 mod butce;
 mod columns;
 mod datetime;
@@ -75,6 +76,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use acici::Akis;
+use bicim_onerisi::Oneri;
 use datetime::{DateTime, TimePoint};
 use depo::{Depo, DepoAyarlari};
 use filtre::FiltreHatasi;
@@ -600,7 +602,8 @@ fn ozet_cikar(
         },
         girdi.as_mut(),
         gosterilen_yol,
-        &rapor.satir_bicimi,
+        &bicim,
+        &mut None,
     );
 
     let dizin = depo.dizin().clone();
@@ -676,6 +679,7 @@ fn coklu_ozet_cikar(
     })?;
     let mut depo = Depo::new(depo_ayarlari(&rapor, en_yeni)?);
     let mut toplam = OkumaSonucu::default();
+    let mut onerilen = None;
     let mut paylar = Vec::with_capacity(girdiler.len());
     for (no, girdi) in girdiler.iter().enumerate() {
         if no > 0 {
@@ -685,7 +689,13 @@ fn coklu_ozet_cikar(
         let mut acik = ac(girdi);
         let sonuc = paralel::oku(&mut acik, &girdi.bicim, &mut depo)
             .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gosterilen_ad));
-        okuma_uyarilari(sonuc, Some(&mut acik), &gosterilen_ad, bicim);
+        okuma_uyarilari(
+            sonuc,
+            Some(&mut acik),
+            &gosterilen_ad,
+            &girdi.bicim,
+            &mut onerilen,
+        );
         toplam.ekle(sonuc);
         paylar.push(DosyaOzeti {
             ad: girdi.ad.clone(),
@@ -715,16 +725,17 @@ fn coklu_ozet_cikar(
 /// da tanınmayan seviyeler var. `girdi`: yeniden okunabiliyorsa dosyanın kendisi.
 fn okuma_uyarilari(
     sonuc: OkumaSonucu,
-    girdi: Option<&mut (impl Read + Seek)>,
+    mut girdi: Option<&mut (impl Read + Seek)>,
     gosterilen_yol: &str,
     bicim: &satir_bicimi::SatirBicimi,
+    onerilen: &mut Option<Secenekleri>,
 ) {
     // Satır var ama hiçbiri bir kayıt başlatmıyor: dosya düz metin değildir (sıkıştırılmış,
     // UTF-16) ya da, büyük olasılıkla, biçim uymuyor
     let sayilar = sonuc.sayilar;
     let mut kayit_yok = sayilar.kayit == 0 && sayilar.satir > 0;
-    let baska_tur = match girdi {
-        Some(girdi) if kayit_yok => dosya_turu_uyarisi(girdi, gosterilen_yol),
+    let baska_tur = match &mut girdi {
+        Some(girdi) if kayit_yok => dosya_turu_uyarisi(*girdi, gosterilen_yol),
         _ => None,
     };
     if let Some(uyari) = baska_tur {
@@ -734,7 +745,19 @@ fn okuma_uyarilari(
         eprintln!("{}", gecersiz_utf8_uyarisi(gosterilen_yol));
     }
     if kayit_yok {
-        eprintln!("{}", kayit_yok_uyarisi(gosterilen_yol, bicim));
+        let kendisi = !bicim.desenli() && !bicim.zaman_bicimli();
+        let oneri = (girdi.filter(|_| kendisi))
+            .and_then(|girdi| bicim_onerisi::girdiden(girdi, bicim.tarih()).ok()?);
+        let uyari = match oneri {
+            Some(oneri) => {
+                let secenekleri = (oneri.desen.clone(), oneri.zaman.clone());
+                let ayni = onerilen.as_ref() == Some(&secenekleri);
+                *onerilen = Some(secenekleri);
+                oneri_uyarisi(gosterilen_yol, &oneri, ayni)
+            }
+            None => kayit_yok_uyarisi(gosterilen_yol, bicim),
+        };
+        eprintln!("{uyari}");
     }
     if sayilar.taninmayan_seviye > 0 {
         eprintln!(
@@ -995,6 +1018,74 @@ pub(crate) fn kayit_yok_uyarisi(gosterilen_yol: &str, bicim: &satir_bicimi::Sati
             "Warning: {gosterilen_yol} has no records in a known format; if the log has another format, describe it with --pattern."
         ),
     }
+}
+
+/// Önerilen `--desen` ve `--zaman-bicimi`.
+type Secenekleri = (String, Option<String>);
+
+/// Hiç kayıt yok, ama satırlardan denenmiş bir biçim çıktı (`bicim_onerisi`). `ayni`: önceki dosyaya da
+/// bu önerildi.
+fn oneri_uyarisi(gosterilen_yol: &str, oneri: &Oneri, ayni: bool) -> String {
+    let (denenen, okunan) = (oneri.denenen, oneri.okunan);
+    if ayni {
+        return match lang::current() {
+            Lang::Tr => format!(
+                "Uyarı: {gosterilen_yol} içinde tanınan bir biçimde kayıt yok; onu da yukarıdaki seçenekler okuyor ({denenen} satırda {okunan} kayıt)."
+            ),
+            Lang::En => format!(
+                "Warning: {gosterilen_yol} has no records in a known format; the options above read it too ({okunan} records in {denenen} lines)."
+            ),
+        };
+    }
+    let zaman_secenegi = |bicim: &str| {
+        let ad = lang::pick("--zaman-bicimi", "--time-format");
+        format!("{ad} \"{bicim}\"")
+    };
+    let mut secenekler = format!("{} \"{}\"", lang::pick("--desen", "--pattern"), oneri.desen);
+    if let Some(zaman) = &oneri.zaman {
+        secenekler.push(' ');
+        secenekler.push_str(&zaman_secenegi(zaman));
+    }
+    let mut uyari = match lang::current() {
+        Lang::Tr => format!(
+            "Uyarı: {gosterilen_yol} içinde tanınan bir biçimde kayıt yok. Şu seçenekler okuyor (denenen {denenen} satırda {okunan} kayıt):\n  {secenekler}"
+        ),
+        Lang::En => format!(
+            "Warning: {gosterilen_yol} has no records in a known format. These options read it ({okunan} records in the {denenen} lines tried):\n  {secenekler}"
+        ),
+    };
+    if let Some(oteki) = &oneri.oteki_zaman {
+        let oteki = zaman_secenegi(oteki);
+        uyari += &match lang::current() {
+            Lang::Tr => format!(
+                "\n  Günün mü ayın mı önce yazıldığı satırlardan anlaşılmıyor. Tarihler yanlış çıkarsa: {oteki}"
+            ),
+            Lang::En => format!(
+                "\n  The lines do not tell whether the day or the month comes first. If the dates turn out wrong: {oteki}"
+            ),
+        };
+    }
+    if oneri.baska_zamanli > 0 {
+        let baska = oneri.baska_zamanli;
+        uyari += &match lang::current() {
+            Lang::Tr => format!(
+                "\n  Zaman yazan {baska} satır daha var; onlar bir önceki kaydın devamı sayılır."
+            ),
+            Lang::En if baska == 1 => {
+                "\n  1 more line contains a time; it counts as a continuation line.".to_owned()
+            }
+            Lang::En => {
+                format!("\n  {baska} more lines contain a time; they count as continuation lines.")
+            }
+        };
+    }
+    if !oneri.seviyeli {
+        uyari += lang::pick(
+            "\n  Her satırda bulunan, okunabilir bir seviye yok: kayıtların hepsi INFO sayılır.",
+            "\n  There is no readable level that every line has: all records count as INFO.",
+        );
+    }
+    uyari
 }
 
 /// `--desen`'e uyan bazı satırların seviyesi tanınmadı: bu satırlar kayıt sayılmadı. Kendiliğinden

@@ -2,7 +2,9 @@
 
 30 Aralık 2026. İncelenen sürüm `main` `fda5193`'tür; anlatılan değişikliklerin hepsi artık `main`'dedir. 31 Aralık'ta
 [düzenli tekrarlayan hatalar](#düzenli-tekrarlayan-hatalar-duzenlirs), 1 Ocak 2027'de
-[log kalitesi ve kapsam](#log-kalitesi-ve-kapsam-kaliters) ile [karşılaştırmanın kanıtı](#karşılaştırmanın-kanıtı-karsilastirmars) eklendi.
+[log kalitesi ve kapsam](#log-kalitesi-ve-kapsam-kaliters), [karşılaştırmanın kanıtı](#karşılaştırmanın-kanıtı-karsilastirmars),
+[sürüm değişikliği](#sürüm-değişikliği-surumrs), [düzeltilen hatanın susması](#düzeltilen-hatanın-susması-susmars) ve
+[biçim önerisi](#biçim-önerisi-bicim_onerisirs) eklendi.
 Veylog'un algoritmaları ne yapar, haklarında ne kanıtlanabilir, ne yalnızca ölçülmüştür? Programı kullanmak için
 bu belge gerekmez; hesapların ayrıntısı [Nasıl çalışır](nasil-calisir.md) ile
 [Karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md) belgelerindedir.
@@ -86,6 +88,7 @@ Ayrıntı ve koşullar aşağıdaki bölümlerdedir. Farklar **[Ölçüm]**'dür
 | `susma.rs` | yeni etiket | O(n' + k·s), k düzeltme zamanı | satır başına en çok 176 bayt | düzeltildi denen hata yoksa hesaplanmaz; 3 milyon kayıtta bir zamanla +0,11, on zamanla +0,21 sn | [aşağıda](#düzeltilen-hatanın-susması-susmars) |
 | `duzenli.rs` | yeni seçenek | O(n' + e log e), satır başına e olay | olay başına 12, dakika başına 8 bayt | seçenek yoksa hesaplanmaz; 3 milyon hatada +0,5 sn | [aşağıda](#düzenli-tekrarlayan-hatalar-duzenlirs) |
 | `kalite.rs` | yeni seçenek | O(n' + s) | 512 KB, satır başına 24 bayt | seçenek yoksa hesaplanmaz | [aşağıda](#log-kalitesi-ve-kapsam-kaliters) |
+| `bicim_onerisi.rs` | yeni uyarı | logun boyundan bağımsız: en çok 600 satırın 240'ar baytı | en çok 320 KB satır ve bulunan yerler | kaydı okunan dosyada çalışmaz; okunamayan dosya başına 0,3–5 ms | [aşağıda](#biçim-önerisi-bicim_onerisirs) |
 | `butce.rs` | PR 60 | O(1), aynı | hesap ≤ 576 MB + bir kayıt | 61 sel: ortanca +%0,5 | 196 rapor ve 61 senaryo aynı |
 | `stats.rs` | PR 56 ve 58: yeni istatistik sınamaları | terim sayısıyla doğrusal | O(1) | — | son denetimde bağımsız hesapla fark ≤ 8·10⁻¹² |
 | `drain/tree.rs`, `drain/similarity.rs` | değişmedi | mesaj başına O(K·w) | yaprak başına en çok 2.750 küme | — | — |
@@ -654,6 +657,56 @@ histogramından bulunur; hatası iki uçta en çok birer dilimdir, ilk ve son ka
 
 **Kanıtlanmayan:** Sekizde bir, iki yüzde bir ve bir saat eşikleri yapay loglarla seçildi. Gerçek bir uygulamanın ardışık iki logu denenmedi.
 
+### Biçim önerisi (`bicim_onerisi.rs`)
+
+Yeni geldi; hiçbir satırı tanınmayan dosyalarda çalışır. **Soru:** Bu logu hangi `--desen` ve `--zaman-bicimi` okur? Kuralların hepsi
+[kullanım belgesindedir](nasil-calisir.md#biçimi-bilinmeyen-loglar).
+
+**Model.** S: denenen satırlar (en çok 600). Y: 1.530 zaman yazımı; 34 tarih, 9 ayraç ve 5 saatin birleşimleri (yılı belirsiz bırakan 7'si dışında) ve 7
+bütün yazım. y yazımı için o(y) ⊆ S: y'nin takvimde var olan bir zaman okuduğu satırlar. Seçilen, |o(y)|'yi en büyük yapandır; eşitlikte
+önce yalnızca rakam olmayan ve satırın başına en yakın olan, sonra aşağıdaki tercihler. Seçilen loga uymuyorsa (zamanlar geri gidiyor, aynı yerde okunamayan zamanlar var) sıradaki denenir.
+
+- **[İspat] 12'den büyük tek bir gün, günle ayın sırasını belirler.** n satırın her birinde, gün önce yazılmış tek bir zaman olsun; k'sinde gün 12'den
+  büyük olsun. Gün önce okuyan yazım n satırın hepsini okur. Ay önce okuyan, günü ayın yerinde bulur; ay en çok 12 olduğu için o k satırı okuyamaz:
+  en çok n − k satır okur. k ≥ 1 ise ters sıra, doğrusundan sonra denenir; doğru sıra loga uyuyorsa ters sıra seçilemez. Ay önce yazan
+  loglarda da aynısıdır. ∎ Mesajında ikinci bir zaman yazan satırlar bu varsayımın dışındadır.
+- **[İspat] Öyle bir gün kısa loglarda bulunmayabilir.** Art arda d gün yazan bir logun bütün günleri 12'yi geçmiyorsa log aynı ayın içindedir ve ayın ilk
+  13 − d gününden birinde başlar. Başlangıç günü rastgeleyse ihtimal (13 − d)/30,44'tür: bir günlük logda %39, bir haftalıkta %20, on iki günlükte %3.
+  13 gün üst üste yazan her logda 12'den büyük bir gün vardır. ∎ Denenen satırlar logun başı ve sonudur; ortadaki günler görülmeyebilir.
+- **Kalan durumlarda seçim bir tercihtir, kanıt değildir:** dosyanın son yazıldığı andan sonraki kayıt olamaz, zamanlar ilerler, son kayıt dosyanın son
+  yazıldığı ana yakındır, log gereksiz uzun değildir. Kopyalanınca son yazılma zamanı değişen bir dosyada yanıltabilir; o yüzden
+  bunlar yalnızca eleme yapar, ikisi de kalıyorsa öteki yazım da söylenir.
+- **[İspat] Uyarıdaki sayılar tahmin değildir.** Önerilen seçenekler, programın bir dosyayı okurken kullandığı ayrıştırıcıyla (`SatirBicimi`) aynı satırlarda
+  çalıştırılır; yazılan, kayıt başlatan satırların sayısıdır. Dosyanın denenmeyen ortası için bir şey söylemez. ∎
+- **[İspat] Öneriye logdan hiçbir harf ve rakam geçmez.** Desen dört sabit parçadan (`%datetime%`, `%level_name%`, `%extra%`, `%message%`) ve sabit bir
+  listedeki 26 işaretten kurulur; zaman biçimi yalnızca programdaki tablolardan gelir. Bir sır uyarıya en çok noktalama işaretleriyle sızabilir. ∎
+- **[İspat] Aynı satırlar ve aynı son yazılma zamanı aynı öneriyi verir.** Tablolar sabittir, kümeler sıralıdır, rastgelelik yoktur. ∎
+
+**[Ölçüm]** Gerçek program yapay loglarda iki kez çalıştırıldı: önce seçeneksiz, sonra önerdiği seçeneklerle; kayıt sayısı, ilk ve son zaman ve
+seviyeler gerçekle karşılaştırıldı ([betik](../scripts/arastirma/bicim-onerisi.mjs)). *Yarım*: zamanlar doğru, seviyeler değil.
+
+| Küme | Log | Doğru | Yarım | Sustu | Yanlış | Önerisiz de okunuyor |
+|---|---:|---:|---:|---:|---:|---:|
+| Kurallar yazılırken bakılan 34 biçim | 204 | 168 | 12 | 18 | 0 | 6 |
+| Sonra denenen ve iki hatası düzeltilen 48 biçim | 240 | 150 | 15 | 60 | 5 | 10 |
+| **Kurallar bittikten sonra hazırlanan 40 biçim, tek çalıştırma** | 200 | 126 | 10 | 61 | 3 | 0 |
+| İki program tek dosyada | 62 | 42 | 2 | 14 | 0 | 4 |
+| Biçim dosyanın ortasında değişiyor | 62 | 46 | 4 | 8 | 0 | 4 |
+| Kayıtların sırası karışık | 62 | 56 | 4 | 0 | 0 | 2 |
+| Uzun yığın izleri | 62 | 56 | 4 | 0 | 0 | 2 |
+
+İlk üç kümede susulan 139 logun en az 72'si `--desen` ile anlatılamaz (yılı, günü ya da zamanı yok; ay adı İngilizce değil). Son kümenin üç yanlışından ikisinde gün ile ay
+yer değiştirdi, uyarı doğru yazımı da söylüyordu. Üçüncüsünde `27 Oct 14:03:11` 2014 yılı sanıldı; bundan sonra iki kural eklendi (o yazım artık
+denenmez; satırlar zamandan önceki sözcüklerden çok olmalı), kümenin öteki 199 sonucu değişmedi. Bu düzeltme için bağımsız bir küme kalmadı.
+İkinci kümenin beş yanlışı tek biçimdendir: kayıtların %5'inin seviye adı tanınmıyor; uyarı okunmayan satırların sayısını söyler.
+Log olmayan 24 tür dosyadan üretilen 408 dosyanın 368'inde sustu; 40 öneri, her satırında zaman yazan iki türdendi (sözcüklü ölçüm tablosu, GPX izi).
+
+**Karmaşıklık.** Süre logun boyundan bağımsızdır: en çok 600 satır × 240 bayt; her yerde 41 yazımın başı, tarih okunan yerde 45 saat daha denenir. Kaydı
+okunan bir dosyada hiç çalışmaz. Okunamayan bir dosyaya 0,3–5 ms ekledi (yerel; 100–200 KB'lık sekiz log, 21 tekrarın ortancası); 106 MB'lık bir logda fark ölçülemedi
+(605 ve 596 ms). Program dosyası 180 KB büyüdü.
+
+**Kanıtlanmayan:** Eşikler (%5, beş dakika, 26 saat, beş kat, beşte iki) yapay loglarla seçildi. Gerçek bir uygulamanın bilinmeyen biçimdeki logu denenmedi.
+
 ### Bellek bütçesi (`butce.rs`)
 
 Yöntem değişmedi: boylar ölçülmez, hesaplanır; böylece aynı log her makinede aynı yerde sınıra gelir. 512 MB sınır, sekizde biri kadar yedek;
@@ -768,6 +821,7 @@ bir karşılaştırmada, yaklaşık 5.800 durumda 3,7·10⁻⁸. Hatanın kurams
 | İki yarıda hiçbir şey değişmedi | [`kanit.mjs`](../scripts/arastirma/kanit.mjs): 26 durum, durum başına 100 log | Tesadüfen listelenen 46 yeni ve kaybolan satırdan 0,04'ü güçlü |
 | Düzeltildi denen hata hâlâ sürüyor | [`duzeltildi-kaniti.mjs`](../scripts/arastirma/duzeltildi-kaniti.mjs): 13 durum, 4 uzunluk, 5 süre, her birinden 10 log | Süren hataya "güçlü" denmesi ortalama %0,05, en kötü %1,8; düzelenlerin 14 günlük logda 96 saat sonra %69'u bulunuyor |
 | Log bir dağıtımı içeriyor | [`surum-gecisi.mjs`](../scripts/arastirma/surum-gecisi.mjs): 7 durum, durum başına 50 log | Yeni hataların en az %99,9'u, kaybolanların en az %99,5'i doğru listede |
+| Biçimi bilinmeyen log | [`bicim-onerisi.mjs`](../scripts/arastirma/bicim-onerisi.mjs): 122 satır biçimi, log olmayan 24 tür dosya | Sonradan hazırlanan ve `--desen` ile anlatılabilen 170 logun 126'sına doğru, 10'una seviyesiz öneri; 32'sinde susar, 2'sinde gün ile ay karışır |
 | Henüz görülmemiş hatalar | [`kapsam.mjs`](../scripts/arastirma/kapsam.mjs): 17 uygulama, durum başına 200 log çifti | 15 durumda üst sınır logların en az %97,5'inde tutar; toplu kesintide ve değişen sıklıkta %86 |
 
 ## 1, 10 ve 100 GB
@@ -806,6 +860,7 @@ Görevler ve eski ölçümler: [benchmark raporu](BENCHMARK-RAPORU.md#1-10-ve-10
 11. Kapsamın üst sınırı: türler bağımsız değilse ya da sonraki log bu loga benzemiyorsa aşılabilir.
 12. Karşılaştırmanın "güçlü" kanıtı, olaylar bir zaman diliminden uzun sürüyorsa; ve bir değişimin nedeninin dağıtım olduğu.
 13. Düzeltildi denen bir hatanın güçlü kanıtı da aynı durumda; ve susmasının nedeninin düzeltme olduğu.
+14. Önerilen biçimin logun bütününe uyduğu (yalnızca başı ve sonu denenir); günü 12'yi geçmeyen bir logda günle ayın sırası.
 
 ## Bulunan kusurlar
 
@@ -856,6 +911,7 @@ olarak aranmadı**; hiçbiri için "ilk" ya da "yeni" iddiası yoktur.
 | Okuma bitince yer dağıtma | Su doldurma, sırt çantası | Seviye önceliği ve sel büyüdükçe birer birer azalan istek | Çok kaynaklı durumda bir güvence |
 | Sınır aşmayan özetler | Dağılımlı işlevler | Sırası kısmen kayıp özetlerle ikinci kümeleme turu ve "yer değiştirmiş logun kesin sonucu" güvencesi | Etkinin üst sınırı |
 | Süren artışlar | Koşullu test, katlanan pencere, Gumbel | Olayın kendi yükselişini dalga ölçüsünden çıkarmak | Gerçek loglar, bağımlı kayıtlar için kanıt |
+| Biçim önerisi | Biçimi veriden çıkarma ([[Fisher]](#kaynaklar)), hazır zaman yazımlarını deneme ([[Elastic]](#kaynaklar)) | Günle ayın sırasını önce takvimden, sonra dosyanın son yazılma zamanından bulmak; aynı yerdeki okunamayan zamanları karşı kanıt saymak; öneriyi programın kendi ayrıştırıcısıyla denemek | Aynı loglarda o araçlarla karşılaştırma, gerçek uygulamaların logları |
 | Kapsam | Good–Turing ([[Good]](#kaynaklar), [[Robbins]](#kaynaklar)) | Kayıt yerine, logun uzunluğuna oranla ayrılan olayları saymak | Gerçek uygulamaların ardışık logları |
 | Karşılaştırmanın kanıtı | Bilinmeyen sıklığın en kötüsüyle kesin sınama ([[Barnard]](#kaynaklar)), Benjamini–Hochberg | Kayıtları değil dolu dilimleri saymak; *görülmüş olma* koşulu; eşit trafiğin en kötü durum olması | Bir dilimden uzun olaylar için sınır, gerçek dağıtımların logları |
 | Düzenli hatalar | Tarama istatistiği, Chernoff, Bonferroni, dönem arama ([[Ma–Hellerstein]](#kaynaklar), [[GMPDA]](#kaynaklar)) | Kayıtların değil çalışmaların evresine bakmak; bir sitenin açılışını bir işin başlamasından ayırmak; birleşmiş çalışmaların arası için sıklıktan bağımsız sınır | Aynı veri kümesinde o yöntemlerle karşılaştırma, etiketli gerçek loglar |
@@ -880,6 +936,9 @@ node scripts/arastirma/kanit.mjs degisen 100 son       # 40 kalıp gerçekten ye
 node scripts/arastirma/kanit.mjs program target/release/veylog 20 son  # programla karşılaştırma
 node scripts/arastirma/surum-gecisi.mjs target/release/veylog 50 son   # dağıtımı kendi bulan karşılaştırma: 7 durum
 node scripts/arastirma/duzeltildi-kaniti.mjs target/release/veylog 10 son  # düzeltildi denen hatalar: 13 durum
+node scripts/arastirma/bicim-onerisi.mjs target/release/veylog ilk 6       # biçim önerisi: kurallar yazılırken bakılan 34 biçim
+node scripts/arastirma/bicim-onerisi.mjs target/release/veylog ikinci 5 101  # 48 biçim
+node scripts/arastirma/bicim-onerisi.mjs target/release/veylog son 5 201   # sonradan hazırlanan 40 biçim
 ```
 
 Bulut komutları ilk sürümü ikincisiyle karşılaştırır; ikisi de GitHub'a gönderilmiş olmalıdır ([ayrıntı](CLOUD-TEST-MIMARISI.md)). Ani artışların, karşılaştırma
@@ -896,7 +955,9 @@ Varlıkları ve künyeleri 30 Aralık 2026 – 1 Ocak 2027'de internette denetle
 - **Benjamini–Yekutieli** (2001), [The control of the false discovery rate in multiple testing under dependency](https://projecteuclid.org/journals/annals-of-statistics/volume-29/issue-4/The-control-of-the-false-discovery-rate-in-multiple-testing/10.1214/aos/1013699998.pdf), Annals of Statistics 29(4).
 - **Chernoff** (1952), [A measure of asymptotic efficiency for tests of a hypothesis based on the sum of observations](https://doi.org/10.1214/aoms/1177729330), Annals of Mathematical Statistics 23(4), 493–507.
 - **Drain**: He, Zhu, Zheng, Lyu (2017), [Drain: An online log parsing approach with fixed depth tree](https://pinjiahe.github.io/files/pdf/research/ICWS17.pdf), ICWS.
+- **Elastic**, [Find the structure of a text file](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-text-structure-find-structure): zamanın biçimi hazır bir listeden seçilir, varsayılan olarak ilk 1.000 satıra bakılır.
 - **Ertl** (2017), [New cardinality estimation algorithms for HyperLogLog sketches](https://arxiv.org/abs/1702.01284).
+- **Fisher** ve ark. (2008), [From dirt to shovels: fully automatic tool generation from ad hoc data](https://doi.org/10.1145/1328438.1328488), POPL, 421–434.
 - **Flajolet** ve ark. (2007), [HyperLogLog](https://dmtcs.episciences.org/3545/pdf), DMTCS.
 - **GMPDA** (2022), [arXiv 2201.07896](https://arxiv.org/abs/2201.07896): gürültülü olay dizilerinde birden çok dönem.
 - **Good** (1953), [The population frequencies of species and the estimation of population parameters](https://gwern.net/doc/statistics/order/capture/1953-good.pdf), Biometrika 40, 237–264.
@@ -919,4 +980,5 @@ Varlıkları ve künyeleri 30 Aralık 2026 – 1 Ocak 2027'de internette denetle
 - **Vlachos–Yu–Castelli** (2005), [On periodicity detection and structural periodic similarity](https://doi.org/10.1137/1.9781611972757.40), SDM: özilinti, eşiği karıştırılmış dizilerden.
 - **Wang–Ramdas** (2023), [The extended Ville's inequality](https://arxiv.org/abs/2304.01163).
 - **Wedderburn** (1974), [Quasi-likelihood functions, generalized linear models, and the Gauss–Newton method](https://doi.org/10.1093/biomet/61.3.439), Biometrika 61(3).
+- **Wesley–Setlur–Cory** (2018), [Does anybody really know what time it is?](https://tableau.com/sites/default/files/2023-01/TR-2018-01.pdf), Tableau TR 2018-01: elle yazılan tarih biçimlerinin %15'inde yazım hatası; belirsiz gün ve ay, bölge ayarıyla seçilir.
 - **Zhu–Shasha** (2003), [Efficient elastic burst detection in data streams](https://cs.nyu.edu/~shasha/papers/burst.pdf), KDD.

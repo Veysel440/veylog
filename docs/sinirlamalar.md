@@ -239,6 +239,11 @@ bir iştir.
   kendisi de o sürece bekler.
 - Bir logda tek bir metin biçimi okunur: `--desen` verilince Laravel'in biçimindeki satırlar
   kayıt başlatmaz. JSON satırları her biçimde okunur.
+- Biçimi bilinmeyen bir log için [önerilen seçenekler](nasil-calisir.md#biçimi-bilinmeyen-loglar) dosyanın yalnızca başında
+  ve sonunda denenir; ortasında başka bir biçim varsa görülmez. Günle ay satırlardan ayrılamıyorsa iki yazım da söylenir,
+  doğrusunu siz seçersiniz. Yılı ya da günü yazmayan, ay adı İngilizce olmayan, tarihle saati ayrı sütunlarda olan ya da
+  Unix milisaniyesi olan zamanlara öneri yapılmaz. Borudan gelen logda ve `--izle`'de de yapılmaz. Her satırında zaman ve
+  sözcük olan bir veri dosyası log sanılabilir.
 - `--zaman-bicimi` yalnızca metin satırlarına uygulanır; JSON satırlarının zamanı ISO 8601
   olmalıdır (Laravel'in yazmadığı loglarda Unix zamanı da olur). Saat dilimi kısaltmaları (`CET`, `EST`) ve adları (`Europe/Istanbul`) farka
   çevrilmez; o kayıtlar dilimi yazılmamış sayılır.

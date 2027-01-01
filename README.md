@@ -545,6 +545,18 @@ application gives Monolog a different line format (`formatter_with` with `format
 `--pattern '(?P<time>\S+ \S+) (?P<level>\w+): (?P<message>.*)'`
 ([details](docs/nasil-calisir.md#log-biçimleri), in Turkish).
 
+If no line of a file is recognized, veylog tries to work out the format from the lines themselves. If it can, the
+warning contains options that it has tried on those lines ([ornekler/depo.log](ornekler/depo.log)):
+
+```text
+$ veylog ornekler/depo.log > report.txt
+Warning: ornekler/depo.log has no records in a known format. These options read it (11 records in the 13 lines tried):
+  --pattern "%datetime% | %level_name%%extra%| %message%" --time-format "j.n.Y H:i:s,v"
+```
+
+You pass the options yourself, they are never applied on their own: with the day and the month swapped, every date would
+be wrong without a sign ([details](docs/nasil-calisir.md#biçimi-bilinmeyen-loglar), in Turkish).
+
 The logs around the application need no option either
 ([details](docs/nasil-calisir.md#laravelin-yazmadığı-loglar), in Turkish):
 
@@ -1173,6 +1185,7 @@ src/
 ├── hafiza/          marks in that file: known and fixed errors, the ones that came back (isaret.rs)
 ├── kayit.rs         gathers lines into records: header or JSON line, level, message
 ├── satir_bicimi.rs  format of the header line: Laravel's or --pattern (Monolog string, regular expression)
+├── bicim_onerisi.rs --pattern and --time-format for a log in an unknown format, worked out from its lines
 ├── genel_log.rs     lines Laravel does not write: access logs, the nginx error log, other JSON logs
 ├── metin_logu.rs    text lines with a time and a level: PHP, Apache's error log, Java, Python
 ├── zarf.rs          what others write around each line: Docker, Kubernetes, compose, UTF-16, colors
