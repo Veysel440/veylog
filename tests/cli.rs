@@ -1843,6 +1843,128 @@ fn ozel_bicimde(log: &str) -> String {
         .join("\n")
 }
 
+/// Uyarıdaki seçenek satırı, programın argümanlarına bölünmüş.
+fn onerilen_secenekler(uyari: &str) -> Vec<String> {
+    let satir = (uyari.lines())
+        .find_map(|satir| satir.strip_prefix("  --"))
+        .unwrap_or_else(|| panic!("öneri yok: {uyari}"));
+    let mut secenekler = Vec::new();
+    for (sira, parca) in format!("--{satir}").split('"').enumerate() {
+        match sira % 2 {
+            1 => secenekler.push(parca.to_string()),
+            _ => secenekler.extend(parca.split_whitespace().map(str::to_string)),
+        }
+    }
+    secenekler
+}
+
+/// Bilinmeyen bir biçimde yazılmış logun satırlarından seçenekler çıkarılır. Onlarla log, Laravel'in
+/// biçiminde yazılmış gibi okunur.
+#[test]
+fn taninmayan_bicime_secenek_onerilir() {
+    let log = kuyruk_artisi();
+    let laravel = gecici_dosya("onerisiz.log", log.as_bytes());
+    let yol = gecici_dosya("onerili.log", ozel_bicimde(&log).as_bytes());
+    let yol_metni = yol.to_str().unwrap();
+    let adet = log.lines().count();
+
+    let cikti = veylog(&[yol_metni]);
+    assert!(cikti.status.success());
+    let uyari = metin(&cikti.stderr);
+    assert_eq!(
+        uyari,
+        format!(
+            "Uyarı: {yol_metni} içinde tanınan bir biçimde kayıt yok. Şu seçenekler okuyor (denenen {adet} satırda {adet} kayıt):\n  --desen \"%datetime% [%level_name%] %message%\" --zaman-bicimi \"j.n.Y G:i:s\"\n"
+        )
+    );
+    // Öneri yalnızca uyarıdadır: rapor değişmez
+    assert!(metin(&cikti.stdout).contains("  Kayıt         : 0\n"));
+
+    let secenekler = onerilen_secenekler(&uyari);
+    let mut argumanlar: Vec<&str> = secenekler.iter().map(String::as_str).collect();
+    argumanlar.push(yol_metni);
+    let cikti = veylog(&argumanlar);
+    assert!(cikti.stderr.is_empty(), "{}", metin(&cikti.stderr));
+    assert_eq!(adsiz(&cikti), adsiz(&veylog(&[laravel.to_str().unwrap()])));
+
+    // İngilizce öneri İngilizce seçeneklerle
+    let cikti = veylog(&["--lang", "en", yol_metni]);
+    let uyari = metin(&cikti.stderr);
+    assert!(
+        uyari.contains(&format!(
+            "has no records in a known format. These options read it ({adet} records in the {adet} lines tried):\n  --pattern \"%datetime% [%level_name%] %message%\" --time-format \"j.n.Y G:i:s\"\n"
+        )),
+        "{uyari}"
+    );
+
+    // Borudan gelen log ikinci kez okunamaz
+    let cikti = girdiyle(&["-"], &ozel_bicimde(&log), &[]);
+    assert!(metin(&cikti.stderr).contains("--desen ile tanıtılabilir"));
+
+    // Aynı biçimdeki ikinci dosyada öneri yinelenmez; tanınan dosyada hiç yoktur
+    let ikinci = gecici_dosya("onerili-2.log", ozel_bicimde(&log).as_bytes());
+    let ikinci_metni = ikinci.to_str().unwrap();
+    let cikti = veylog(&[yol_metni, laravel.to_str().unwrap(), ikinci_metni]);
+    let uyari = metin(&cikti.stderr);
+    assert_eq!(uyari.matches("--desen").count(), 1, "{uyari}");
+    assert!(
+        uyari.contains(&format!(
+            "{ikinci_metni} içinde tanınan bir biçimde kayıt yok; onu da yukarıdaki seçenekler okuyor ({adet} satırda {adet} kayıt).\n"
+        )),
+        "{uyari}"
+    );
+    for yol in [&yol, &ikinci, &laravel] {
+        fs::remove_file(yol).ok();
+    }
+}
+
+/// Önerinin emin olmadığı her şey altında yazar.
+#[test]
+fn onerinin_belirsizlikleri_soylenir() {
+    let mut log = String::new();
+    for saat in 10..22 {
+        log += &format!("05/06/2026 {saat}:03:11 Worker {saat} started\n");
+        if saat % 3 == 0 {
+            log += &format!("<7> 2026-06-05T{saat}:03:12Z other program\n");
+        }
+    }
+    let yol = gecici_dosya("belirsiz.log", log.as_bytes());
+    // Dosyanın tarihi ikisinden de uzak: gün ile ayı o da ayırmaz
+    let sonra = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_830_000_000);
+    let dosya = fs::File::options().write(true).open(&yol).unwrap();
+    dosya.set_modified(sonra).unwrap();
+    drop(dosya);
+    let yol_metni = yol.to_str().unwrap();
+    for (dil, beklenen) in [
+        (
+            "tr",
+            [
+                "Şu seçenekler okuyor (denenen 16 satırda 12 kayıt):\n  --desen \"%datetime% %message%\" --zaman-bicimi \"d/m/Y G:i:s\"\n",
+                "  Günün mü ayın mı önce yazıldığı satırlardan anlaşılmıyor. Tarihler yanlış çıkarsa: --zaman-bicimi \"m/d/Y G:i:s\"\n",
+                "  Zaman yazan 4 satır daha var; onlar bir önceki kaydın devamı sayılır.\n",
+                "  Her satırda bulunan, okunabilir bir seviye yok: kayıtların hepsi INFO sayılır.\n",
+            ],
+        ),
+        (
+            "en",
+            [
+                "These options read it (12 records in the 16 lines tried):\n  --pattern \"%datetime% %message%\" --time-format \"d/m/Y G:i:s\"\n",
+                "  The lines do not tell whether the day or the month comes first. If the dates turn out wrong: --time-format \"m/d/Y G:i:s\"\n",
+                "  4 more lines contain a time; they count as continuation lines.\n",
+                "  There is no readable level that every line has: all records count as INFO.\n",
+            ],
+        ),
+    ] {
+        let uyari = metin(&veylog(&["--lang", dil, yol_metni]).stderr);
+        assert!(uyari.ends_with(&beklenen.concat()), "{uyari}");
+        if dil == "en" {
+            let adsiz = uyari.replace(yol_metni, "");
+            assert_eq!(turkce_kalintilar(&adsiz), Vec::<String>::new(), "{uyari}");
+        }
+    }
+    fs::remove_file(&yol).ok();
+}
+
 /// Raporun dosya adı dışındaki kısmı.
 fn adsiz(cikti: &Output) -> String {
     let stdout = metin(&cikti.stdout);
@@ -1992,21 +2114,25 @@ fn kayitsiz_logda_filtre_sinirlari_1970_olmaz() {
 #[test]
 fn kayit_bulunamazsa_uyarilir() {
     let yol = gecici_dosya("bicimsiz.log", ozel_bicimde(&kuyruk_artisi()).as_bytes());
-    let yol_metni = yol.to_str().unwrap();
-    for (secenekler, uyari) in [
+    let duz = gecici_dosya("duz-metin.log", "düz metin\n".repeat(20).as_bytes());
+    for (yol, secenekler, uyari) in [
         (
+            &duz,
             &[][..],
             "içinde tanınan bir biçimde kayıt yok; log başka bir biçimdeyse --desen ile tanıtılabilir.\n",
         ),
         (
+            &yol,
             &["--desen", "%datetime% <%level_name%> %message%"][..],
             "içinde --desen'e uyan satır yok; hiçbir kayıt okunmadı.\n",
         ),
         (
+            &yol,
             &["--zaman-bicimi", "Y.m.d H:i:s"][..],
             "içinde zamanı --zaman-bicimi'ne uyan kayıt yok; hiçbir kayıt okunmadı.\n",
         ),
     ] {
+        let yol_metni = yol.to_str().unwrap();
         let cikti = veylog(&[secenekler, &[yol_metni]].concat());
         assert!(cikti.status.success(), "{secenekler:?}");
         assert_eq!(
@@ -2017,6 +2143,7 @@ fn kayit_bulunamazsa_uyarilir() {
         assert!(metin(&cikti.stdout).contains("  Kayıt         : 0\n"));
     }
     fs::remove_file(&yol).ok();
+    fs::remove_file(&duz).ok();
     // Boş dosyada uyarı yok
     let bos = gecici_dosya("bos-uyarisiz.log", b"");
     let cikti = veylog(&[bos.to_str().unwrap()]);
