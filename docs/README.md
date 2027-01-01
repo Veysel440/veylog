@@ -55,3 +55,4 @@ Yazıldıkları günü anlatır, sonradan güncellenmezler.
   [açık işler](review/accuracy-open-issues.md)
 - Anlamsal kodlar (deneysel, kapalı): [plan](plans/VEYLOG-SEMANTIC-INTELLIGENCE-ENGINE-V2.md),
   rapor [02A](semantic-intelligence-phase-02a-report.md) ve [02B](semantic-intelligence-phase-02b-report.md)
+- [Olay zinciri ve hata yaşam döngüsü](arastirma-zincir-yasam.md): neden yapılmadıkları
