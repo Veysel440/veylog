@@ -119,16 +119,18 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
 /// Bir servisin syslog'a, kendi dosyasındaki gibi zamanı ve seviyesiyle yazdığı satır. Zamanını
 /// kullanan olmaz: kaydınki syslog'unkidir.
 pub fn servis_satiri(metin: &str) -> Option<GenelKayit<'_>> {
+    // Çoğu mesaj bunların hiçbiri değildir: `contains`, satırı ayırmayı denemekten çabuktur
+    let istek = || metin.contains("] \"").then(|| erisim(metin)).flatten();
     match metin.as_bytes().first()? {
         b'0'..=b'9' => nginx_hatasi(metin)
             .or_else(|| metin_logu::seviyeli(metin))
-            .or_else(|| erisim(metin))
+            .or_else(istek)
             .or_else(|| metin_logu::redis(metin)),
         b'[' => metin_logu::seviyeli(metin),
         // klog yılı yazmaz: herhangi bir yıl
         _ => logfmt::seviyeli(metin)
             .or_else(|| metin_logu::seviyeli(metin))
-            .or_else(|| erisim(metin))
+            .or_else(istek)
             .or_else(|| yilsiz::ayristir(metin, DateTime::from_parts(2028, 1, 1, 0, 0, 0))),
     }
 }

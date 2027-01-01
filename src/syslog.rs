@@ -595,15 +595,15 @@ fn program(metin: &str) -> Option<(&str, &str)> {
 /// Mesajın başındaki seviye: `error: ...`, `[ERROR] ...`, `<warn> ...`. Büyük harfle yazılmış bir ad
 /// ayraç istemez: `ERROR magaza: ...`; Python'un varsayılanı `ERROR:magaza.odeme:...` yazar.
 pub fn bastaki_seviye(metin: &str) -> Option<Seviye> {
-    let buyuk = metin
-        .split(|harf: char| !harf.is_ascii_uppercase())
-        .next()?;
-    if let None | Some(b' ' | b'\t' | b':') = metin.as_bytes().get(buyuk.len())
-        && let Some(seviye) = seviye_adi(buyuk)
+    let baytlar = metin.as_bytes();
+    let buyuk = (baytlar.iter().take_while(|bayt| bayt.is_ascii_uppercase())).count();
+    if let None | Some(b' ' | b'\t' | b':') = baytlar.get(buyuk)
+        && let Some(seviye) = seviye_adi(&metin[..buyuk])
     {
         return Some(seviye);
     }
-    let ilk = metin.split(' ').next()?;
+    let bosluk = baytlar.iter().position(|&bayt| bayt == b' ');
+    let ilk = &metin[..bosluk.unwrap_or(metin.len())];
     let ciplak = ilk.strip_suffix(':').unwrap_or(ilk);
     let sarili = [('[', ']'), ('<', '>'), ('(', ')')]
         .into_iter()

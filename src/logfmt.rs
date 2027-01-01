@@ -39,9 +39,10 @@ pub fn seviyeli(satir: &str) -> Option<GenelKayit<'_>> {
 
 /// Satırın kaydı; seviyesi yazıyor muydu?
 fn oku(satir: &str) -> Option<(GenelKayit<'_>, bool)> {
-    // Bu logların hiçbirinde olmayan satırların hemen hepsi ilk kelimede elenir
-    let (ilk, _) = satir.split_once('=')?;
-    if !anahtar_mi(ilk) {
+    // Bu logların hiçbirinde olmayan satırların hemen hepsi ilk kelimede elenir: `=` bütün satırda
+    // aranmaz, ilk anahtarın hemen ardında olmalıdır
+    let ilk = satir.bytes().position(|bayt| !anahtarda_olur(bayt))?;
+    if !(1..=128).contains(&ilk) || satir.as_bytes()[ilk] != b'=' {
         return None;
     }
     let sirasi = |adlar: &[&str], ek: &[&str], ad: &str| {
@@ -112,12 +113,8 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
     seviye_oku(ad)
 }
 
-fn anahtar_mi(ad: &str) -> bool {
-    !ad.is_empty()
-        && ad.len() <= 128
-        && ad
-            .bytes()
-            .all(|bayt| bayt.is_ascii_alphanumeric() || b"_.-@/".contains(&bayt))
+fn anahtarda_olur(bayt: u8) -> bool {
+    bayt.is_ascii_alphanumeric() || b"_.-@/".contains(&bayt)
 }
 
 /// Satırın çiftleri. Değeri olmayan bir kelimenin değeri boştur.

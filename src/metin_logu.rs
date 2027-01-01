@@ -52,14 +52,14 @@ pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
 
 /// `ayristir` gibi, ama seviyesini yazmayan Go kayıtları olmadan.
 pub fn seviyeli(satir: &str) -> Option<GenelKayit<'_>> {
-    match satir.as_bytes().first()? {
-        b'[' if fpm_devami(satir) => None,
-        b'[' => php(satir)
-            .or_else(|| apache(satir))
+    match satir.as_bytes() {
+        [b'[', ..] if fpm_devami(satir) => None,
+        // Apache'nin ve PHP'nin sunucusunun zamanı günün adıyla başlar
+        [b'[', b'0'..=b'9', ..] => php(satir).or_else(|| zamanla_baslayan(satir, zaman_oku)),
+        [b'[', ..] => apache(satir)
             .or_else(|| php_sunucusu(satir))
-            .or_else(|| zamanla_baslayan(satir, zaman_oku))
             .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
-        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku),
+        [b'0'..=b'9', ..] => zamanla_baslayan(satir, zaman_oku),
         _ => ruby(satir).or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
     }
 }
@@ -704,10 +704,11 @@ fn dilim_oku(metin: &str) -> (&str, &str) {
 /// PHP'nin hata logu ve PHP-FPM'inki. Saat dilimi adla yazılır (`Europe/Istanbul`): `UTC` dışında
 /// farkı bilinmez, zaman dilimi yazılmamış sayılır.
 fn php(satir: &str) -> Option<GenelKayit<'_>> {
-    let (zaman, metin) = satir.strip_prefix('[')?.split_once("] ")?;
-    if zaman.as_bytes().get(2) != Some(&b'-') {
+    // `[29-Dec-2026 ...`; çekirdeğin syslog'daki satırları da köşeli parantezle başlar
+    if satir.as_bytes().get(3) != Some(&b'-') {
         return None;
     }
+    let (zaman, metin) = satir.strip_prefix('[')?.split_once("] ")?;
     let (an, dilim) = match zaman.get(20..)?.split_once(' ') {
         Some((_, ad)) if ad != "UTC" => {
             let ad_mi = |bayt: u8| bayt.is_ascii_alphanumeric() || b"/_+-:".contains(&bayt);
