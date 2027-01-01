@@ -19,8 +19,9 @@ ve Flysystem gerçekten üretiyor.
    makinenin dışına istek gitmez.
 3. Saat ilerletilir (`laboratuvar/Saat.php`): yedi gün, dördüncü gün 14:00'te yeni sürüm.
 4. Her kayıt üç yere yazılır: `laravel.log` (Laravel'in satır biçimi), `laravel-json.log` (kapsayıcılardaki
-   `JsonFormatter`, yığın izi yok) ve `dogru.jsonl` (beklenen grup, seviye ve kalıp).
-5. `src/laravel_gercek.rs` logları okumadan rapora kadar bütün zincirden geçirir ve ölçer.
+   `JsonFormatter`, yığın izi yok) ve `dogru.jsonl` (beklenen grup, seviye, kalıp, zaman ve sürüm).
+5. `src/laravel_gercek.rs` logları okumadan rapora kadar bütün zincirden geçirir ve ölçer;
+   `--duzenli`, `--ani-artis` ve `--karsilastir surum`un cevaplarını `beklenen.txt` ile karşılaştırır.
 
 Aynısı SQLite, MySQL ve PostgreSQL ile yapılır; mesajları birbirinden farklıdır.
 
@@ -35,9 +36,12 @@ mail, dosya sistemi, zamanlayıcı, dağıtım, log çağrısı ve olağan akı�
 | `artis 60 2g11:20 5dk` | ikinci gün 11:20'de beş dakikada 60 kayıt |
 | `her 60dk 7dk` | her saatin yedinci dakikasında |
 | `once 18`, `sonra 40` | yalnızca eski ya da yeni sürümde |
+| `once 30, sonra 80` | ikisinde de, ayrı sayılarda |
+| `arayla 200 47dk 20sn` | bitince bekleyip yeniden çalışan bir döngü: 47 dakika ile 47 dakika 20 saniye arayla 200 kez |
+| `mesai 200` | hafta içi 09:00–18:00 arasında rastgele |
 
-Önem ve zaman, artışların, düzenli tekrarların ve sürüm farkının bilinen cevabıdır; aşağıdaki ölçüler onları
-kullanmaz.
+Önem ve zaman, artışların, düzenli tekrarların ve sürüm farkının bilinen cevabıdır. Gruplama ölçüleri onları kullanmaz,
+[düzenlerin ve sürüm geçişinin denetimi](#düzenler-ve-sürüm-geçişi) kullanır.
 
 **Üç set.** `ayar` (29 hata, 6.280 kayıt) kurallar geliştirilirken incelenebilir. `son` (29 başka hata, 5.916 kayıt)
 yalnızca ölçmek içindi; ilk sonuçları alındıktan sonra ayrıntısına bakıldı. Aşağıdaki kusurlar düzeltilirken bu yüzden
@@ -110,5 +114,74 @@ sıktır, kazanç bu yüzden büyük görünür. Nihai sayı "sonra"dır. Orada 
 Kalıp metni (PA, FTA) `ayar` ve `son`da değişmedi. `kapali`da PA MySQL'de 0,952 → 0,953, SQLite'ta 0,952 → 0,947: uzunluğu
 eşitlenen birkaç SQLite sorgusu daha genel bir kalıpta toplanıyor; satırları yine ayrı. Okunamayan satır ve `--safe`
 raporunda görünen gizli değer yine 0 (`kapali` gizli değer yazmaz).
+
+## Düzenler ve sürüm geçişi
+
+`duzen` ve `surum` setleri iki seçeneğin cevabını sınar. Ne denmesi gerektiği `beklenen.txt`'e loglar üretilmeden önce
+yazıldı ve ölçüm kodundan önce commit'lendi. Takvimle tuttuğunu `bulut.test.mjs` denetler.
+
+**`duzen`** (16 hata, 2 INFO kalıbı, 4.331 kayıt), `--duzenli` için. Düzenli hataları Laravel'in zamanlayıcısı
+(`schedule:run`) üretir; her birinin yanında onunla aynı sayıda düzensiz bir hata vardır:
+
+| Düzenli | Kez | Düzensiz eşi |
+|---|---:|---|
+| her saat :17 (komut ve zamanlayıcının kendi hatası: iki satır) | 168 saatin 120'si | 120 kayıt, rastgele |
+| 15 dakikada bir, :05'ten | 672 turun 400'ü | 400 kayıt, rastgele |
+| 4 saatte bir, :40 | 42 turun 30'u | 30 kayıt, yalnızca mesai saatlerinde |
+| her gün 02:11, her seferinde 10 kayıt | 7 günün 7'si | her gün başka bir saatte 10 kayıt |
+| her gün 04:32 | 7 günün 7'si | her gün başka bir saatte bir kayıt; rastgele 7 kayıt |
+| 47 dakika arayla bir döngü | 200 | 200 kayıt, yalnızca mesai saatlerinde |
+
+Bir de beş dakikalık altı arızada gelen 120 kayıt vardır. Denetlenenler: dönem, saat, kaç turda kaç kez görüldüğü, kayıt
+sayısı ve düzensizlerin hiçbirine düzenli denmemesi. Öteki üç setin düzenli hataları da aynı yolla denetlenir.
+
+**`surum`** (15 hata, 3 INFO kalıbı, 3.694 kayıt), `--karsilastir surum` için. Yayın 23 Ekim 14:00'tedir; rapora söylenmez.
+
+| Beklenen | Hatalar (önce → sonra kayıt) |
+|---|---|
+| yeni, kanıtı güçlü | 0 → 40, 0 → 30, yığın izi yazmayan 0 → 30 |
+| kaybolan, kanıtı güçlü | 60 → 0, 45 → 0 |
+| artan, kanıtı güçlü | 30 → 80 (saatte 5,1 kat), 40 → 84 (4,0 kat) |
+| azalan, kanıtı güçlü | 110 → 10 |
+| yeni ya da kaybolan, kanıtı zayıf | 0 → 1, 1 → 0 |
+| hiçbir listede değil | aynı sıklıkta süren beş hata ve üç INFO kalıbı |
+
+Değişmeyen hataların kodu da yeni sürümde üç satır aşağıdadır. Geçişin doğrusu, her kaydın hangi sürümden yazıldığı
+bilinerek hesaplanır: eski sürümün son, yeninin ilk istisnası. Denetlenenler: klasör, iki sürüm, bu iki an, her hatanın
+listesi ve kanıtı ve önce, arada, sonra kaç kez sayıldığı.
+
+**Ani artışlar.** Öteki üç setin takviminde yedi ani artış vardır: üç ile on dakika arasında 20–80 kayıt. `--ani-artis` her
+birini kendi satırında ve bütün kayıtlarıyla bulmalı, başka hiçbir satırda artış bulmamalıdır. `duzen` ve `surum`da
+sorulmaz: orada her gün toplu gelen kayıtlar ve yeni sürümle başlayan hatalar vardır, onlara artış demek de dememek de
+yanlış sayılmaz.
+
+### Sonuç
+
+1 Ocak 2027, `laravel-202701011921-e8fb2f`, `31b5628`; ani artışlar `laravel-202701012044-1c0948`, `371a721`. Üç
+veritabanında da aynı:
+
+| Denetlenen | Satır | JSON |
+|---|---:|---:|
+| `duzen`: doğru dönem, saat ve sayıyla bulunan düzenli hata | 6 / 8 | 6 / 8 |
+| `duzen`: düzenli denen düzensiz hata | 0 / 8 | 0 / 8 |
+| `ayar`, `son`, `kapali`: bulunan düzenli hata | 6 / 6 | 6 / 6 |
+| `ayar`, `son`, `kapali`: düzenli denen başka hata | 0 | 0 |
+| `ayar`, `son`, `kapali`: kendi satırında ve bütün kayıtlarıyla bulunan ani artış | 7 / 7 | 7 / 7 |
+| `ayar`, `son`, `kapali`: başka bir satırda bulunan artış | 0 | 0 |
+| `surum`: geçişin klasörü, sürümleri ve iki anı | doğru | doğru |
+| `surum`: doğru listede ve doğru kanıtla duran değişmiş hata | 10 / 10 | 8 / 10 |
+| `surum`: değişti denen değişmemiş hata | 0 / 8 | 0 / 8 |
+
+Geçişte eski sürümün son istisnası ile yeninin ilki arasında 18 dakika vardı. Tutmayan cevapların ikisi de gruplamadandır;
+beklenenler değiştirilmedi, `laravel` profili bu yüzden iki sette `KUSUR` yazar:
+
+- **İki zamanlanmış komut tek satırda (kusur, duruyor).** `Scheduled command ['…' 'artisan' stok:esitle] failed with exit
+  code [1].` ile aynı cümlenin `sepet:temizle` yazanı birleşiyor: komutun adı değişken sayılıyor, iki kaydın yeri de
+  yalnızca `vendor` içinde. `--duzenli` ortak satıra `her saat, :17` diyor; dört saatte bir çalışan komutun düzeni
+  görünmüyor. Komutların kendi hataları (SQL) ayrı satırlarda ve düzenleri doğru. Laravel olmadan, bu iki cümlenin 30
+  kaydıyla da yinelendi.
+- **JSON'da biri düzelen, öteki yeni çıkan iki hata tek satırda (bilinen sınır).** İkisi de `Division by zero`, aynı
+  dosyada, her sürümde birer satırda. JSON'da fonksiyon yazmadığı için yeni hata, eskisinin kaymış satırı sanılıyor ve
+  hiçbir listeye girmiyor ([sınırlamalar](../../../docs/sinirlamalar.md)). Yığın izi olan satır biçiminde ikisi de doğru.
 
 Kurulumun, ortam değişkenlerinin ve çalıştırma sırasının tamamı [`magaza.py`](../magaza.py)'dedir.

@@ -1047,7 +1047,8 @@ yazılıyordu (1.421 düzensiz satırın 64'ü). Kural artık logun geri kalanı
 
 **Gerçek bir uygulama.** Kurgusal bir mağazanın Laravel uygulamasında zamanlayıcının çalıştırdığı işlerin loglarında bilinen
 dört düzen de bulundu: her saat `:07` (iki satır; 168 saatin 110'unda), her gün 03:02 ve 5 dakikada bir (288 turda 260 kez).
-Düzenli gelen bir hatası olmayan bir haftalık logda ise, 27 hata satırından hiçbirine düzenli denmedi.
+Düzenli gelen bir hatası olmayan bir haftalık logda ise, 27 hata satırından hiçbirine düzenli denmedi. Aynı uygulama artık bilinen
+düzenlerle ve bilinen bir sürüm geçişiyle [her koşuda denetlenir](../scripts/bulut/laravel/README.md#düzenler-ve-sürüm-geçişi).
 
 **Bedeli.** 276 MB'lık, 30 günlük, 3 milyon hatalı bir logda rapor 0,9 sn yerine 1,4 sn sürdü; tepe bellek 48 MB'tan
 49 MB'a çıktı (yerel, başka işler de çalışırken, yedi koşunun ortancası). Seçenek verilmeyince hiçbir şey hesaplanmaz.

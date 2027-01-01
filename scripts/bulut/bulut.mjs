@@ -189,6 +189,9 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
     const o = Object.fromEntries(l.olculer);
     iste(o.kayit > 0 && ["ga", "fga", "pa", "fta", "kesinlik", "duyarlilik", "f1", "seviyesi_dogru"].every((ad) => o[ad] <= 1), "laravel: ölçü 0 ile 1 arasında değil");
     iste(o.nadir_korunan <= o.nadir && o.sizan <= o.gizli, "laravel: sayılar tutmuyor");
+    for (const s of ["duzenli", "artis", "surum"]) iste(o[`${s}_hata`] === undefined || o[`${s}_bulunan`] <= o[`${s}_hata`], `laravel: ${s} sayıları tutmuyor`);
+    iste(!l.ad.startsWith("duzen-") || o.duzenli_hata > 0, "laravel: düzenli hatalar denetlenmemiş");
+    iste(!l.ad.startsWith("surum-") || (o.surum_hata > 0 && o.gecis_dogru <= 1), "laravel: sürüm geçişi denetlenmemiş");
   }
   for (const t of sonuc.testler) sema(t, TEST, "testler");
 
@@ -277,7 +280,13 @@ export function karsilastir({ sonuc, ortam }) {
   const surum = (n) => `${Math.floor(n / 1000)}.${n % 1000}`;
   for (const l of sonuc.laravel) {
     const o = Object.fromEntries(l.olculer);
-    satirlar.push(`${o.yanlis_birlesme || o.sizan || o.okunamayan_satir || o.nadir_korunan < o.nadir ? "KUSUR " : ""}Laravel ${surum(o.framework)} (PHP ${surum(o.php)}), ${l.ad} ${l.bicim}: ${o.kayit} kayıt, ${o.hata} hata, ${o.satir} satır; GA ${o.ga.toFixed(4)}, FGA ${o.fga.toFixed(4)}, PA ${o.pa.toFixed(4)}, FTA ${o.fta.toFixed(4)}; kesinlik ${o.kesinlik.toFixed(5)}, duyarlılık ${o.duyarlilik.toFixed(5)}, F1 ${o.f1.toFixed(5)}; yanlış birleşme ${o.yanlis_birlesme}, yanlış ayrılma ${o.yanlis_ayrilma}; nadir ${o.nadir_korunan}/${o.nadir}; okunamayan satır ${o.okunamayan_satir}; sızan ${o.sizan}/${o.gizli}`);
+    const yanlis = (s) => o[`${s}_bulunan`] < o[`${s}_hata`] || o[`${s}_yanlis`] > 0;
+    const denetim = [
+      o.duzenli_hata === undefined ? "" : `; düzenli ${o.duzenli_bulunan}/${o.duzenli_hata}, yanlış düzenli ${o.duzenli_yanlis}`,
+      o.artis_hata === undefined ? "" : `; ani artış ${o.artis_bulunan}/${o.artis_hata}, yanlış artış ${o.artis_yanlis}`,
+      o.surum_hata === undefined ? "" : `; sürüm geçişi ${o.gecis_dogru ? "doğru" : "yanlış"} (arası ${o.gecis_araligi_sn} sn), değişen ${o.surum_bulunan}/${o.surum_hata}, yanlış değişen ${o.surum_yanlis}`,
+    ].join("");
+    satirlar.push(`${o.yanlis_birlesme || o.sizan || o.okunamayan_satir || o.nadir_korunan < o.nadir || yanlis("duzenli") || yanlis("artis") || yanlis("surum") || o.gecis_dogru === 0 ? "KUSUR " : ""}Laravel ${surum(o.framework)} (PHP ${surum(o.php)}), ${l.ad} ${l.bicim}: ${o.kayit} kayıt, ${o.hata} hata, ${o.satir} satır; GA ${o.ga.toFixed(4)}, FGA ${o.fga.toFixed(4)}, PA ${o.pa.toFixed(4)}, FTA ${o.fta.toFixed(4)}; kesinlik ${o.kesinlik.toFixed(5)}, duyarlılık ${o.duyarlilik.toFixed(5)}, F1 ${o.f1.toFixed(5)}; yanlış birleşme ${o.yanlis_birlesme}, yanlış ayrılma ${o.yanlis_ayrilma}; nadir ${o.nadir_korunan}/${o.nadir}; okunamayan satır ${o.okunamayan_satir}; sızan ${o.sizan}/${o.gizli}${denetim}`);
   }
   for (const t of sonuc.testler) satirlar.push(`${t.gecti ? "" : "KALDI "}${t.ad}: ${t.gecen} geçti, ${t.kalan} kaldı (${t.sure_sn} sn)${t.kalan_adlar.map((ad) => `\n  ${ad}`).join("")}`);
   return satirlar;
