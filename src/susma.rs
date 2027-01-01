@@ -29,8 +29,6 @@ const DILIM: usize = 12;
 /// Sessizliğin en çok bu kadar katı geçmişe bakılır. Sessizlik o zaman en az 2,4 dilimdir; on iki dilimin on birinde
 /// görülmüş bir hatanın bu kadar susma ihtimali en çok %0,6'dır.
 const GECMIS_KATI: i64 = 5;
-/// Güçlü bir kanıt en az iki ayrı dilimdendir: tek bir olay, sonrası ne kadar uzun olursa olsun tek bir olaydır.
-const EN_AZ_DOLU: u32 = 2;
 /// En uzun sessizlik, logun süresi bu kadar kutuya bölünerek bulunur.
 const KUTU: usize = 1024;
 /// Kayıtların üzerinden bir geçişte en çok bu kadar an hesaplanır: satır başına bellek onlarla büyür.
@@ -205,7 +203,7 @@ fn sasirtanlar(
             .filter(|&satir| susmalar[satir] <= sira)
             .filter(|&satir| {
                 let dolu = gorulen[satir * isaretler.len() + sira].count_ones();
-                dolu >= EN_AZ_DOLU && p_degerleri[dolu as usize] <= ANLAMLILIK
+                p_degerleri[dolu as usize] <= ANLAMLILIK
             })
             .collect()
     }));

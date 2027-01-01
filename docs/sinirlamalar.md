@@ -394,6 +394,9 @@ bir iştir.
 - Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
   tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
 - Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.
+- Düzeltildi denen bir hatanın [güçlü kanıtı](karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu) ispat değildir, düzeltmenin
+  işe yaradığını da söylemez: hata, yazan işlev artık çağrılmadığı için de susar. Günlerce sürüp günlerce kesilen bir hata
+  yanıltabilir (ölçülen en kötü durumda %1,8). Seyrek hataların kanıtı haftalarca, kısa loglarda hafta sonu boyunca zayıf kalır.
 - Ani artışlarda bir dilimin karşılaştırıldığı olağan seviye bütün log için tektir; günlük döngü hesaba
   katılmaz. Gündüz sıklaşan bir kalıbın yoğun saatleri, özellikle uzun dilimlerde, artış gibi görünebilir.
   Bu yüzden yalnızca WARNING ve üstündeki kayıtlara bakılır; INFO ve DEBUG'daki artışlar aranmaz.

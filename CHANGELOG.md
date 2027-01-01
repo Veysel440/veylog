@@ -48,6 +48,14 @@ grows with the number of records.
   step on it. A known error that comes at a more severe level stands out again. In JSON such rows have a `mark`
   object, and `memory` has `marks` and `came_back`. A file with marks has format version 2, which older
   versions refuse to read instead of losing the marks; a file without them does not change.
+- What the silence of a fixed error is worth: a group marked as fixed that has not been seen since says whether that is
+  strong evidence (`it would very likely have been seen`) or weak (`it may still be there`), or that the report has no
+  records after the mark. Strong means that an error going on as often as before would be silent for that long with a chance
+  of at most 1%. Errors that come in office hours, on working days, or for hours at a time are not taken for fixed in
+  the evening, at the weekend, or between two bursts. In synthetic logs 0.05% of the errors that went on were called
+  strong (1.8% in the worst of 260 cases: errors that last a day and pause for four). Of the fixed ones 26%, 47% and
+  69% were, after 24, 48 and 96 hours with two weeks of log before the mark. In JSON the `mark` of a fixed row has
+  `confidence`: `strong`, `weak` or `null`.
 - Each row says how many different users it happened to: `users: 90 (in records: 100/120)`. 300 records can be
   one user in a loop or 300 users. The number of the user is read from the context, where Laravel writes it with
   every exception (`userId`), or from `user_id` there or in `extra`; only the count is shown. `--sort users`

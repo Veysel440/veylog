@@ -440,6 +440,8 @@ ile kullanılamaz.
   ondan sonraki bir kaydı, hatanın döndüğünü gösterir. Hata düzeltildikten ama yayına alınmadan önce
   işaretlenirse eski kodun kayıtları da dönüş sayılır. Aynı metinle yeniden `--duzeltildi` vermek zamanı
   yeniler.
+- **Görülmedi:** düzeltildi denen bir hata o zamandan beri görülmediyse durumu, bunun ne kadar şey söylediğini de
+  yazar ([aşağıda](#düzelmiş-mi-yalnızca-susmuş-mu)).
 - **Emin olunmayan durumda hata öne çıkar.** İşaret bir satırı ancak bütünüyle anlatıyorsa sona alır:
   `Kuyruk durdu: emails` bilinirken gelen `Kuyruk durdu: <*>` satırında başka kuyruklar da vardır, satır
   yerinde kalır. Düzeltilmiş bir hatanın döndüğünü söylemek için ise eşleşmeleri yeter. ERROR olarak
@@ -447,6 +449,60 @@ ile kullanılamaz.
 - **Dosya:** işaretler gruplardan ayrı, `marks` alanındadır; gruplar genelleşse de işaret konduğu kalıpta
   kalır. İşaretli dosyanın biçim sürümü 2'dir: daha eski bir veylog onu okumayı reddeder, yoksa yazarken
   işaretleri silerdi. Son işaret kaldırılınca sürüm yine 1 olur.
+
+### Düzelmiş mi, yalnızca susmuş mu?
+
+Haftada iki kez gelen bir hata, hiç düzeltilmemiş olsa da çoğu gün görülmez. "O zamandan beri görülmedi" bu yüzden tek başına
+bir şey kanıtlamaz. Düzeltildi denen bir satırın durumu üç şeyden birini yazar:
+
+| Durum | Ne demek |
+|---|---|
+| `düzeltildi, 2026-10-13 23:00:00 sonrasında görülmedi; kanıtı güçlü (sürseydi büyük olasılıkla görülürdü)` | Sıklığı değişmeseydi, hiç görülmeden bu kadar süre geçmesinin ihtimali en çok %1'di |
+| `düzeltildi, 2026-10-13 23:00:00 sonrasında görülmedi; kanıtı zayıf (sürüyor da olabilir)` | Susması şansla açıklanabilir ya da log bunu ayırt edecek kadar uzun değil |
+| `düzeltildi; raporda 2026-10-13 23:00:00 sonrasına ait kayıt yok` | Log işaretten sonrasını içermiyor |
+
+Kabaca: sürseydi o sürede ortalama beş kez görülecek bir hatanın yarısında, sekiz kez görülecek olanın onda dokuzunda kanıt güçlü çıkar.
+Saatte bir görülen bir hata için sekiz saat, günde iki kez görülen için dört gün eder. Rapor işaretten önceki günleri de içermelidir:
+yalnızca bugünün logu verilirse hatanın eskiden ne sıklıkta geldiği bilinmez.
+
+Hesap [yeni çıkan ve kaybolan kalıplarınkidir](#güçlü-ve-zayıf-kanıt): kayıtlar değil, hatanın görüldüğü dilimler sayılır ve sıklığı
+bilinmediği için ihtimalin her sıklıktaki en büyüğü alınır. Dört fark vardır:
+
+1. **Geçmiş kısaltılır.** İşaretten önceki sürenin en çok, sonrakinin beş katı kullanılır ve 12 dilime bölünür. Otuz günlük bir logun
+   12 dilimi iki buçuk gün sürer: bir günlük sessizlik onların yanında hiçbir zaman güçlü kanıt olamazdı.
+2. **Hata bu logda daha önce bu kadar uzun susmamış olmalıdır.** Birkaç gün görülüp birkaç gün görülmeyen hatalar böyle ayrılır.
+3. **Log, hatanın sustuğu saatleri bir gün önce de içermelidir.** Yoksa yalnızca mesaide görülen bir hata her akşam düzelmiş sayılırdı.
+4. **Sessizlik hafta sonuna değiyorsa log bir hafta öncesini de içermelidir.** Kısa bir logda cuma işaretlenen bir hatanın kanıtı bu
+   yüzden pazartesiye kadar zayıf kalabilir.
+
+Trafik azaldıysa ya da logda işaretten sonra hiçbir kaydın olmadığı saatler varsa o kadar kısa bir süre geçmiş sayılır.
+
+**Nasıl sınandı?** Yapay loglarda hangi hatanın gerçekten düzeldiği bilinir: her logda 40 hata sürer, 20'si işaretin anında biter. Program
+hepsini düzeltildi diye işaretler, sonra log uzadıkça yeniden çalıştırılır. 13 durum, işaretten önce 3, 7, 14 ve 30 gün, işaretten
+sonra 1, 6, 24, 48 ve 96 saat; her birinden 10 log, kural seçildikten sonra bir kez:
+
+| Hatalar | Sürdüğü halde 24 saat görülmeyen | Sürdüğü halde "güçlü" denen: ortalama / en kötü | Düzelenlerden "güçlü" denen, 14 günlük logda 24 / 48 / 96 saat sonra |
+|---|---:|---:|---:|
+| Sıklığı hep aynı | %9 | %0,04 / %0,5 | %53 / %70 / %82 |
+| Gündüz gecenin on katı | %8 | %0,06 / %0,3 | %56 / %81 / %93 |
+| 5–20 kayıtlık kümelerle | %43 | %0,03 / %0,4 | %7 / %24 / %39 |
+| Sıklığı saatten saate değişen | %10 | %0,03 / %0,5 | %45 / %71 / %86 |
+| Sıklığı günden güne değişen | %13 | %0,18 / %1,0 | %42 / %64 / %81 |
+| Bir saat görülüp dört saat kaybolan | %11 | %0,03 / %0,3 | %17 / %61 / %84 |
+| Bir gün görülüp dört gün kaybolan | %62 | %0,28 / %1,8 | %0 / %1 / %2 |
+| Logda yalnızca 3–6 kez | %58 | %0,00 / %0,0 | %0 / %0 / %0 |
+| Yalnızca mesai saatlerinde | %10 | %0,00 / %0,0 | %0 / %82 / %89 |
+| Yalnızca hafta içi mesaide | %41 | %0,00 / %0,0 | %0 / %0 / %76 |
+| Hafta sonu trafik ve hatalar onda bir | %15 | %0,00 / %0,0 | %14 / %31 / %76 |
+| Saatlik ve gecelik işler | %0 | %0,00 / %0,0 | %49 / %53 / %100 |
+| Logda INFO kaydı yok | %8 | %0,01 / %0,3 | %55 / %78 / %89 |
+
+Süren hataların ortalama on binde 5'ine yanlışlıkla "güçlü" dendi; 260 ölçüm noktasının 237'sinde hiç olmadı. En kötüsü bir gün görülüp dört gün
+kaybolan hatalardadır: log işaretten önce yalnızca üç günse 24 saat sonra %1,8. Düzelen hataların bulunması logun uzunluğuna bağlıdır: ortalama olarak
+30 günlük loglarda 24 / 48 / 96 saat sonra %24 / %46 / %64, 7 günlük loglarda %17 / %23 / %9, 3 günlüklerde %18 / %16 / %6'sına "güçlü" dendi. Kısa loglarda
+süre uzadıkça azalmasının nedeni geçmişin sessizliğin yanında küçülmesidir.
+
+Ölçüm [`scripts/arastirma/duzeltildi-kaniti.mjs`](../scripts/arastirma/duzeltildi-kaniti.mjs) ile yinelenir.
 
 ## Ani artışlar
 

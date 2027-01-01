@@ -21,7 +21,8 @@ laravel.log
   → düzenler          isteğe bağlı (--duzenli): hep aynı saatlerde gelen hatalar
   → log kalitesi      isteğe bağlı (--kalite): logda yazmayanlar, daha görülmemiş hatalar
   → hafıza            isteğe bağlı (--hafiza): önceki çalıştırmalarda hiç görülmemiş gruplar,
-                      işaretli olanlar (--biliniyor, --duzeltildi) tablonun sonuna
+                      işaretli olanlar (--biliniyor, --duzeltildi) tablonun sonuna,
+                      düzeltilen görülmediyse bunun ne kadar şey söylediği
   → özet              metin, JSON, Markdown ya da HTML olarak yazılır
   → canlı izleme      isteğe bağlı (--izle): eklenen kayıtlar okunur, özet yeniden çizilir
 ```
