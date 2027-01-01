@@ -1,0 +1,17 @@
+{
+ "cekirdek": 4,
+ "dagitim": "Ubuntu 24.04.5 LTS",
+ "derleme_sn": {
+  "taban": 86.4,
+  "test": 85.3
+ },
+ "islemci": "Intel(R) Xeon(R) 6975P-C",
+ "mantiksal_butce_mb": 536.87,
+ "ram_mb": 16464,
+ "run_id": "iz-202701012041-d63f36",
+ "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+ "sema": 1,
+ "sistem": "Linux x86_64",
+ "tohum": 20261227,
+ "yer": "github-actions"
+}
