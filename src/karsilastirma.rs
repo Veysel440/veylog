@@ -11,6 +11,10 @@
 //! Sıklık saat başına sayılır, çünkü iki yarı farklı uzunlukta olabilir: 6 saatte 3 kez ile
 //! 1 saatte 3 kez aynı şey değildir.
 //!
+//! `--karsilastir surum` ile an logdan bulunur (`surum`). O zaman "önce" eski sürümün son kaydıyla biter,
+//! "sonra" yenisinin ilk kaydıyla başlar; hangi sürümden olduğu bilinmeyen aradaki kayıtlar iki yarıya da
+//! sayılmaz. Yalnızca arada görülen bir kalıp, eski sürümün son kaydından önce görülmediği için yenidir.
+//!
 //! Artışın tesadüf olup olmadığı, iki Poisson sıklığını karşılaştıran koşullu binom testiyle
 //! (Przyborowski ve Wilenski, 1940) sınanır. Sıklık değişmediyse bir kalıbın n kaydının her
 //! biri, "sonra" yarısına o yarının toplam süredeki payı kadar ihtimalle düşer. Sonraya en az
@@ -40,7 +44,7 @@
 //! "sonra"ya, ilk kayıt "önce"ye kesin düşer. Test bu yüzden onların dışındaki kayıtlarla
 //! yapılır: son kaydın satırında bir kayıt sonradan, ilk kaydınkinde bir kayıt önceden
 //! çıkarılır. Çıkarılmasa son kaydı taşıyan bir kalıp, sıklığı hiç değişmediği halde
-//! %1 yerine %2–%9 ihtimalle artan sayılırdı.
+//! %1 yerine %2–%9 ihtimalle artan sayılırdı. Bir geçişin iki yanındaki kayıtlar da böyledir.
 
 use std::fmt;
 
@@ -53,6 +57,7 @@ use crate::rapor::KalipAnalizi;
 use crate::stats::{
     binomial_upper_tail, discovery_threshold, median_lower_bound, one_sided_p_values,
 };
+use crate::surum::Gecis;
 
 /// Bir kalıbın "artan" sayılması için sonraki saatlik sıklığın öncekine en az oranı; "azalan" sayılması
 /// için öncekinin sonrakine.
@@ -101,10 +106,34 @@ const DILIM: usize = 12;
 /// uzun olursa olsun tek bir olaydır.
 const EN_AZ_DOLU: usize = 2;
 
+/// Logun nerede bölüneceği (`--karsilastir`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Nokta {
+    /// Kullanıcının yazdığı an.
+    An(TimePoint),
+    /// Logdaki son sürüm geçişi. None: daha aranmadı ya da bulunamadı.
+    Surum(Option<Gecis>),
+}
+
+impl Nokta {
+    /// "Sonra" yarısının başladığı an; bir geçişse kendisi de. Geçiş bulunamadıysa None.
+    pub fn cozulmus(&self) -> Option<(TimePoint, Option<&Gecis>)> {
+        match self {
+            Nokta::An(an) => Some((*an, None)),
+            Nokta::Surum(gecis) => {
+                let gecis = gecis.as_ref()?;
+                Some((TimePoint::Full(gecis.yeninin_ilki), Some(gecis)))
+            }
+        }
+    }
+}
+
 /// Logun iki yarısından biri.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pencere {
     pub baslangic: DateTime,
+    /// "Önce" yarısında karşılaştırma noktası, bir geçişte eski sürümün son kaydı; "sonra"da logun son
+    /// kaydı.
     pub bitis: DateTime,
     /// Yarının süresi, saniye.
     pub saniye: usize,
@@ -142,6 +171,8 @@ pub struct Degisim {
     /// Satırın `KalipAnalizi::satirlar` içindeki sırası.
     pub satir: usize,
     pub once: usize,
+    /// Bir geçişte iki yarıya da sayılmayan kayıtları.
+    pub arada: usize,
     pub sonra: usize,
     /// Sonraki saatlik sıklığın öncekine oranı. Önce hiç görülmediyse sonsuz, sonra hiç
     /// görülmediyse 0.
@@ -215,9 +246,13 @@ impl Genel {
 /// Karşılaştırmanın sonucu. Listeler kalıp satırlarının sırasını (`--siralama`) korur.
 #[derive(Debug)]
 pub struct Karsilastirma {
-    /// Logun ikiye bölündüğü an.
+    /// Logun ikiye bölündüğü an; bir geçişte yeni sürümün ilk kaydı.
     pub nokta: DateTime,
+    /// Nokta logdan bulunduysa geçiş.
+    pub gecis: Option<Gecis>,
     pub once: Pencere,
+    /// Eski sürümün son kaydı ile yenisinin ilk kaydı arasındaki kayıtlar; `gecis` yoksa 0.
+    pub arada: usize,
     pub sonra: Pencere,
     pub genel: Genel,
     pub yeni: Vec<Degisim>,
@@ -272,11 +307,12 @@ impl fmt::Display for KarsilastirmaHatasi {
 impl std::error::Error for KarsilastirmaHatasi {}
 
 impl Karsilastirma {
-    /// Logu `nokta`da ikiye bölüp kalıp satırlarını karşılaştırır.
+    /// Logu `nokta`da ikiye bölüp kalıp satırlarını karşılaştırır. `gecis`: nokta bir sürüm geçişiyse o.
     pub fn hesapla(
         depo: &Depo,
         analiz: &KalipAnalizi,
         nokta: TimePoint,
+        gecis: Option<&Gecis>,
     ) -> Result<Karsilastirma, KarsilastirmaHatasi> {
         // Yarılar logundur: seviye filtresi kayıtları eler, süreyi kısaltmaz
         let aralik = depo.aralik().filter(|_| depo.kayit_sayisi() > 0);
@@ -289,45 +325,63 @@ impl Karsilastirma {
         };
         let Aralik { ilk, son, .. } = aralik;
         let nokta = nokta.resolve(son);
-        if nokta <= ilk || nokta > son {
+        // Önce [ilk, once_sonu), sonra [nokta, son]: tam noktadaki kayıt "sonra"dadır. İkisi yalnızca bir
+        // geçişte ayrıdır
+        let (once_bitis, once_sonu) = match gecis {
+            Some(Gecis { eskinin_sonu, .. }) => (*eskinin_sonu, eskinin_sonu.epoch_seconds() + 1),
+            None => (nokta, nokta.epoch_seconds()),
+        };
+        // Bir geçiş, log iki okuma arasında değiştiyse dışarıda kalabilir
+        if once_sonu <= ilk.epoch_seconds() || nokta > son {
             return Err(KarsilastirmaHatasi::AralikDisi { nokta, ilk, son });
         }
 
-        // Tam noktadaki kayıt "sonra"dadır: önce [ilk, nokta), sonra [nokta, son]. Son kaydın saniyesi de
-        // sonra yarısına dahil olduğu için bir saniye eklenir
-        let (once_saniye, sonra_saniye) = (saniye_farki(ilk, nokta), saniye_farki(nokta, son) + 1);
+        // Son kaydın saniyesi de sonra yarısına dahil olduğu için bir saniye eklenir
+        let once_saniye = saniye_farki(ilk, DateTime::from_epoch_seconds(once_sonu));
+        let sonra_saniye = saniye_farki(nokta, son) + 1;
         let en_kisa = burst_slice(son.epoch_seconds() - ilk.epoch_seconds()) as usize;
-        let mut once = Pencere::yeni(ilk, nokta, once_saniye, en_kisa);
+        let mut once = Pencere::yeni(ilk, once_bitis, once_saniye, en_kisa);
         let mut sonra = Pencere::yeni(nokta, son, sonra_saniye, en_kisa);
 
         // Takvimde var olan anlarda zamanların sırası saniyelerinin sırasıdır.
         let nokta_saniye = nokta.epoch_seconds();
-        let mut sonra_adetleri = vec![0; analiz.satirlar.len()];
+        let satir_sayisi = analiz.satirlar.len();
+        let (mut once_adetleri, mut sonra_adetleri) =
+            (vec![0; satir_sayisi], vec![0; satir_sayisi]);
         // Her satırın görüldüğü dilimler, yarısının `DILIM` diliminden birer bit. İki yarıda da görülen
         // bir satırınki karışıktır; ona bakılmaz
-        let mut dilimler = vec![0_u16; analiz.satirlar.len()];
+        let mut dilimler = vec![0_u16; satir_sayisi];
         let [once_dilimi, sonra_dilimi] = [once.dilim_saniye, sonra.dilim_saniye];
         let dilim = |saniye: i64| match saniye - nokta_saniye {
             uzaklik if uzaklik >= 0 => uzaklik as usize / sonra_dilimi,
-            uzaklik => (-uzaklik - 1) as usize / once_dilimi,
+            _ => (once_sonu - 1 - saniye) as usize / once_dilimi,
         };
         // Yarıların sınırını belirleyen kayıtların satırları
         let (mut ilk_satiri, mut son_satiri) = (None, None);
+        // Bir geçişin iki yanındaki kayıtların satırları. Aynı saniyede başka kayıtlar da varsa hangisinin
+        // sınırı belirlediği bilinmez, hepsi öyle sayılır
+        let mut gecis_satiri = vec![[false; 2]; satir_sayisi];
         for kayitlar in depo.kayit_ozetleri() {
             let satir = analiz.alt_grup_satiri[kayitlar.subgroup as usize];
-            // Bir özetin kayıtları noktanın aynı yanındadır (`columns::Slices`)
-            if kayitlar.min_time >= nokta_saniye {
-                sonra.kayit_sayisi += kayitlar.count;
-                sonra_adetleri[satir] += kayitlar.count;
-            } else {
-                debug_assert!(kayitlar.max_time < nokta_saniye);
-                once.kayit_sayisi += kayitlar.count;
-            }
             if aralik.ilk_sira == Some(kayitlar.earliest) {
                 ilk_satiri = Some(satir);
             }
             if aralik.son_sira == Some(kayitlar.latest) {
                 son_satiri = Some(satir);
+            }
+            // Bir özetin kayıtları sınırların aynı yanındadır (`columns::Slices`)
+            if kayitlar.min_time >= nokta_saniye {
+                sonra.kayit_sayisi += kayitlar.count;
+                sonra_adetleri[satir] += kayitlar.count;
+                gecis_satiri[satir][1] |= gecis.is_some() && kayitlar.min_time == nokta_saniye;
+            } else if kayitlar.min_time < once_sonu {
+                debug_assert!(kayitlar.max_time < once_sonu);
+                once.kayit_sayisi += kayitlar.count;
+                once_adetleri[satir] += kayitlar.count;
+                gecis_satiri[satir][0] |= gecis.is_some() && kayitlar.max_time == once_sonu - 1;
+            } else {
+                debug_assert!(kayitlar.max_time < nokta_saniye);
+                continue;
             }
             // Bir özet `burst_slice`tan, yani bir dilimden uzun sürmez: aradaki kayıtlar da en eskisinin
             // ya da en yenisinin dilimindedir
@@ -338,39 +392,46 @@ impl Karsilastirma {
         // Sıklık değişmediyse bir kaydın sonraya düşme ihtimali: sonranın süredeki payı; trafik
         // arttıysa o kadar daha çok
         let sure_payi = sonra.saniye as f64 / (once.saniye + sonra.saniye) as f64;
-        let (genel, trafik_payi) = genel(analiz, &sonra_adetleri, sure_payi);
+        let (genel, trafik_payi) = genel(analiz, &once_adetleri, &sonra_adetleri, sure_payi);
         let mut artan = Yon::yeni(genel, genel.kat, sure_payi);
         let mut azalan = Yon::yeni(genel, genel.azalis, 1.0 - sure_payi);
 
         let (mut yeni, mut kaybolan) = (Vec::new(), Vec::new());
-        for (sira, (satir, &sonra_adet)) in analiz.satirlar.iter().zip(&sonra_adetleri).enumerate()
+        let adetler = once_adetleri.iter().zip(&sonra_adetleri);
+        for (sira, (satir, (&once_adet, &sonra_adet))) in
+            analiz.satirlar.iter().zip(adetler).enumerate()
         {
-            let once_adet = satir.adet - sonra_adet;
-            let (once_siklik, sonra_siklik) = (once.saatlik(once_adet), sonra.saatlik(sonra_adet));
             let tek_yarida = once_adet == 0 || sonra_adet == 0;
             let degisim = Degisim {
                 satir: sira,
                 once: once_adet,
+                arada: satir.adet - once_adet - sonra_adet,
                 sonra: sonra_adet,
-                // Önce 0 ise sonsuz, sonra 0 ise 0
-                kat: sonra_siklik / once_siklik,
+                // Sonra 0 ise 0
+                kat: if once_adet == 0 {
+                    f64::INFINITY
+                } else {
+                    sonra.saatlik(sonra_adet) / once.saatlik(once_adet)
+                },
                 p_degeri: 1.0,
                 kanit: Kanit::Tesaduf,
                 dolu: tek_yarida.then(|| dilimler[sira].count_ones() as usize),
             };
-            // Test, sınırı belirleyen kayıtlar çıkarılarak yapılır: rastgele düşmezler
+            // Test, sınırı belirleyen kayıtlar çıkarılarak yapılır: rastgele düşmezler. Bir geçişinkiler
+            // yalnızca sık yarıdan: ötekinden çıkarmak değişimi büyütürdü
             let rastgele_once = once_adet - usize::from(ilk_satiri == Some(sira));
             let rastgele_sonra = sonra_adet - usize::from(son_satiri == Some(sira));
+            let [once_siniri, sonra_siniri] = gecis_satiri[sira].map(usize::from);
             if once_adet == 0 {
                 yeni.push(degisim);
             } else if sonra_adet == 0 {
                 kaybolan.push(degisim);
             } else {
                 if sonra_adet >= EN_AZ_KAYIT {
-                    artan.sina(degisim, [rastgele_sonra, rastgele_once]);
+                    artan.sina(degisim, [rastgele_sonra - sonra_siniri, rastgele_once]);
                 }
                 if once_adet >= EN_AZ_KAYIT {
-                    azalan.sina(degisim, [rastgele_once, rastgele_sonra]);
+                    azalan.sina(degisim, [rastgele_once - once_siniri, rastgele_sonra]);
                 }
             }
         }
@@ -378,12 +439,28 @@ impl Karsilastirma {
         let (sonra_payi, once_payi) = trafik_payi.map_or((sure_payi, 1.0 - sure_payi), |pay| {
             (pay.1.max(sure_payi), (1.0 - pay.0).max(1.0 - sure_payi))
         });
-        let satir_sayisi = analiz.satirlar.len();
-        kanitla(&mut yeni, &sonra, sonra_payi, son_satiri, satir_sayisi);
-        kanitla(&mut kaybolan, &once, once_payi, ilk_satiri, satir_sayisi);
+        // Sınırı belirleyen kayıtların dilimleri sayılmaz; geçişinkiler ona bitişik olan ilk dilimdir
+        let rastgele = |sinir_satiri: Option<usize>, sinir: DateTime| {
+            let (dilimler, gecis_satiri) = (&dilimler, &gecis_satiri);
+            move |degisim: &Degisim| {
+                let mut dolu = dilimler[degisim.satir];
+                if sinir_satiri == Some(degisim.satir) {
+                    dolu &= !(1 << dilim(sinir.epoch_seconds()));
+                }
+                if gecis_satiri[degisim.satir].contains(&true) {
+                    dolu &= !1;
+                }
+                dolu.count_ones() as usize
+            }
+        };
+        let (sondaki, bastaki) = (rastgele(son_satiri, son), rastgele(ilk_satiri, ilk));
+        kanitla(&mut yeni, &sonra, sonra_payi, sondaki, satir_sayisi);
+        kanitla(&mut kaybolan, &once, once_payi, bastaki, satir_sayisi);
 
         let mut sonuc = Karsilastirma {
             nokta,
+            gecis: gecis.cloned(),
+            arada: depo.kayit_sayisi() - once.kayit_sayisi - sonra.kayit_sayisi,
             once,
             sonra,
             genel,
@@ -397,11 +474,8 @@ impl Karsilastirma {
         }
 
         // Kümeler halinde gelen bir kalıbın kayıtları, küme sayısı kadar bağımsız olaydır
-        let once_adetleri: Vec<usize> = (analiz.satirlar.iter().zip(&sonra_adetleri))
-            .map(|(satir, sonra)| satir.adet - sonra)
-            .collect();
         let son_saniye = son.epoch_seconds() + 1;
-        let once = [ilk.epoch_seconds(), nokta_saniye];
+        let once = [ilk.epoch_seconds(), once_sonu];
         let once = dalgalar(depo, analiz, &once_adetleri, once, en_kisa as i64);
         let sonra = [nokta_saniye, son_saniye];
         let sonra = dalgalar(depo, analiz, &sonra_adetleri, sonra, en_kisa as i64);
@@ -533,23 +607,20 @@ fn tesaduf_siniri(p_degerleri: impl Iterator<Item = f64>, sinanan: usize) -> f64
 }
 
 /// Yalnızca `yari`da görülen kalıpların p değerleri ve kanıtlarının gücü. `pay`: sürenin ya da
-/// trafiğin en çok bu kadarı o yarıdadır. `sinir_satiri`: yarının ucunu belirleyen kaydın satırı; o
-/// kayıt rastgele düşmez, dilimi bu yüzden sayılmaz.
+/// trafiğin en çok bu kadarı o yarıdadır. `rastgele`: kalıbın görüldüğü dilimlerin sayısı, yarının
+/// ucunu belirleyen kaydınki dışında; o kayıt rastgele düşmez.
 ///
 /// Hiçbir kalıp çıkarılmaz: ilk kez görülen bir hata tek kayıtla bile önemlidir.
 fn kanitla(
     degisimler: &mut [Degisim],
     yari: &Pencere,
     pay: f64,
-    sinir_satiri: Option<usize>,
+    rastgele: impl Fn(&Degisim) -> usize,
     sinanan: usize,
 ) {
     if degisimler.is_empty() {
         return;
     }
-    let rastgele = |degisim: &Degisim| {
-        degisim.dolu.unwrap_or(0) - usize::from(sinir_satiri == Some(degisim.satir))
-    };
     let yeterli = |degisim: &&mut Degisim| rastgele(degisim) >= EN_AZ_DOLU;
     let p_degerleri = one_sided_p_values(yari.dilim_sayisi, pay);
     for degisim in &mut *degisimler {
@@ -568,16 +639,18 @@ fn kanitla(
 /// payı. Ölçülebildiyse kayıtların sonradaki payının sınırları da döner (`genel_pay`).
 fn genel(
     analiz: &KalipAnalizi,
+    once_adetleri: &[usize],
     sonra_adetleri: &[usize],
     sure_payi: f64,
 ) -> (Genel, Option<(f64, f64)>) {
     // Çok görülenden aza. Eşitler metinlerinin sırasıyla: rapordaki sıra zamana bağlı olabilir
-    let mut satirlar: Vec<_> = analiz.satirlar.iter().zip(sonra_adetleri).collect();
+    let adetler = once_adetleri.iter().zip(sonra_adetleri);
+    let mut satirlar: Vec<_> = analiz.satirlar.iter().zip(adetler).collect();
     satirlar.sort_by(|(a, _), (b, _)| b.adet.cmp(&a.adet).then_with(|| a.kalip.cmp(&b.kalip)));
     for trafik in [true, false] {
         let sayilar: Vec<(usize, usize)> = (satirlar.iter())
             .filter(|(satir, _)| !trafik || satir.seviye < Seviye::Warning)
-            .map(|&(satir, &sonra)| (satir.adet - sonra, sonra))
+            .map(|&(_, (&once, &sonra))| (once, sonra))
             .collect();
         if let Some((alt, ust)) = genel_pay(&sayilar) {
             // Payların değil, sıklıkların oranı
@@ -820,7 +893,7 @@ mod testler {
         let depo = depo::metinden(metin);
         let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
         let nokta = TimePoint::parse(nokta).expect("geçerli nokta");
-        Karsilastirma::hesapla(&depo, &analiz, nokta)
+        Karsilastirma::hesapla(&depo, &analiz, nokta, None)
     }
 
     /// Kayan noktalı sayılar son basamakta yuvarlanabilir: yakınlıkla karşılaştır.
@@ -1041,6 +1114,135 @@ mod testler {
         }
         // Artan: 1 → 11; son kayıt çıkarılınca 1 → 10: P(X ≥ 10), X ~ Binom(11; 0,5) = 12/2048
         assert!(yakin(p_degeri(&sonuc.artan, "Disk doluyor"), 12.0 / 2048.0));
+    }
+
+    /// Aynı günde, bulunmuş bir geçişle.
+    fn gecisle(metin: &str, eskinin_sonu: &str, yeninin_ilki: &str) -> Karsilastirma {
+        let an = |saat: &str| DateTime::from_record(&format!("2026-10-24 {saat}"));
+        let nokta = Nokta::Surum(Some(Gecis {
+            klasor: None,
+            eski: "41".to_owned(),
+            yeni: "42".to_owned(),
+            eskinin_sonu: an(eskinin_sonu),
+            yeninin_ilki: an(yeninin_ilki),
+            surenler: Vec::new(),
+        }));
+        let depo = depo::metinden(metin);
+        let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
+        let (an, gecis) = nokta.cozulmus().unwrap();
+        Karsilastirma::hesapla(&depo, &analiz, an, gecis).unwrap()
+    }
+
+    /// Bir sürüm geçişinde hangi sürümden olduğu bilinmeyen kayıtlar iki yarıya da sayılmaz.
+    #[test]
+    fn gecisin_arasindaki_kayitlar_sayilmaz() {
+        let metin = log_metni(&[
+            ("10:00:00", "INFO", "Kuyruk dolu", 25, 10),
+            ("10:05:00", "ERROR", "Eski hata", 6, 20),
+            ("11:59:59", "ERROR", "Eskinin sonu", 1, 0),
+            ("12:00:00", "ERROR", "Arada kalan", 3, 5),
+            ("12:29:59", "ERROR", "Yeni hata", 4, 20),
+            ("12:30:00", "ERROR", "Yeninin ilki", 1, 0),
+        ]);
+        let sonuc = gecisle(&metin, "11:59:59", "12:30:00");
+        // 10:00:00–11:59:59 ve 12:30:00–14:00:00; iki ucun saniyeleri de sayılır
+        assert_eq!((sonuc.once.saniye, sonuc.sonra.saniye), (7_200, 5_401));
+        assert_eq!(sonuc.once.bitis.to_string(), "2026-10-24 11:59:59");
+        assert_eq!(sonuc.nokta.to_string(), "2026-10-24 12:30:00");
+        // 12:00, 12:10, 12:20 kuyruk; üç arada kalan; 12:29:59'daki yeni hata
+        assert_eq!(
+            (
+                sonuc.once.kayit_sayisi,
+                sonuc.arada,
+                sonuc.sonra.kayit_sayisi
+            ),
+            (19, 7, 14)
+        );
+        let analiz = kaliplari_cikar(&depo::metinden(&metin), &RaporAyarlari::default());
+        let satirlar = |liste: &[Degisim]| -> Vec<(String, usize, usize, usize)> {
+            let mut satirlar: Vec<_> = (liste.iter())
+                .map(|d| {
+                    (
+                        analiz.satirlar[d.satir].kalip.clone(),
+                        d.once,
+                        d.arada,
+                        d.sonra,
+                    )
+                })
+                .collect();
+            satirlar.sort();
+            satirlar
+        };
+        let satir = |kalip: &str, once, arada, sonra| (kalip.to_owned(), once, arada, sonra);
+        // Eski sürümün son kaydından sonra ilk kez görülen her şey yenidir, yalnızca arada görülen de
+        assert_eq!(
+            satirlar(&sonuc.yeni),
+            [
+                satir("Arada kalan", 0, 3, 0),
+                satir("Yeni hata", 0, 1, 3),
+                satir("Yeninin ilki", 0, 0, 1),
+            ]
+        );
+        assert_eq!(
+            satirlar(&sonuc.kaybolan),
+            [satir("Eski hata", 6, 0, 0), satir("Eskinin sonu", 1, 0, 0)]
+        );
+        for degisim in &sonuc.yeni {
+            assert_eq!(degisim.kat, f64::INFINITY);
+            if degisim.arada == 3 {
+                // Sonrada hiç görülmedi: kanıtı yoktur
+                assert_eq!((degisim.dolu, degisim.p_degeri), (Some(0), 1.0));
+                assert!(!degisim.guclu());
+            }
+        }
+
+        // Bir anda bölününce arada kalanlar "sonra"dadır
+        let tek = karsilastir(&metin, "12:00").unwrap();
+        assert_eq!((tek.arada, tek.gecis), (0, None));
+        assert_eq!(tek.sonra.kayit_sayisi, 21);
+    }
+
+    /// Geçişin iki yanındaki kayıtlar sınırı belirler, rastgele düşmezler: testte sayılmazlar.
+    #[test]
+    fn gecisi_belirleyen_kayitlar_testten_cikarilir() {
+        // Eşit yarılar: 10:00:00–11:59:59 ve 12:30:00–14:29:59
+        let metin = log_metni(&[
+            ("10:00:00", "INFO", "Kuyruk dolu", 1, 0),
+            ("10:20:00", "WARNING", "Disk doluyor", 1, 0),
+            ("10:10:00", "WARNING", "Bellek azaldı", 10, 10),
+            ("11:59:59", "WARNING", "Bellek azaldı", 1, 0),
+            ("11:59:59", "ERROR", "Eskinin sonu", 1, 0),
+            ("12:30:00", "WARNING", "Disk doluyor", 11, 10),
+            ("12:30:00", "ERROR", "Yeninin ilki", 3, 40),
+            ("12:40:00", "ERROR", "Yeni hata", 2, 40),
+            ("12:50:00", "WARNING", "Bellek azaldı", 1, 0),
+            ("14:29:59", "INFO", "Sepet kaydedildi", 1, 0),
+        ]);
+        let sonuc = gecisle(&metin, "11:59:59", "12:30:00");
+        assert_eq!((sonuc.once.saniye, sonuc.sonra.saniye), (7_200, 7_200));
+        let analiz = kaliplari_cikar(&depo::metinden(&metin), &RaporAyarlari::default());
+        let degisim = |liste: &[Degisim], kalip: &str| {
+            let bulunan = (liste.iter()).find(|d| analiz.satirlar[d.satir].kalip == kalip);
+            *bulunan.unwrap_or_else(|| panic!("{kalip} listede yok"))
+        };
+        // 1 → 11 ve 11 → 1: sınırdaki kayıt çıkarılınca 1 → 10, P(X ≥ 10), X ~ Binom(11; 0,5)
+        for (liste, kalip) in [
+            (&sonuc.artan, "Disk doluyor"),
+            (&sonuc.azalan, "Bellek azaldı"),
+        ] {
+            let p_degeri = degisim(liste, kalip).p_degeri;
+            assert!(yakin(p_degeri, 12.0 / 2048.0), "{kalip}: {p_degeri}");
+        }
+        // Yenilerde görülen dilimler hep yazılır; yeninin ilk kaydının dilimi kanıta sayılmaz
+        let (ilk, yeni) = (
+            degisim(&sonuc.yeni, "Yeninin ilki"),
+            degisim(&sonuc.yeni, "Yeni hata"),
+        );
+        assert_eq!((ilk.dolu, yeni.dolu), (Some(3), Some(2)));
+        assert_eq!(ilk.p_degeri, yeni.p_degeri);
+        assert!(yaklasik(yeni.p_degeri, P_SEKIZDE_IKI), "{}", yeni.p_degeri);
+        // Eskinin sonu yalnızca sınırda görüldü
+        assert_eq!(degisim(&sonuc.kaybolan, "Eskinin sonu").p_degeri, 1.0);
     }
 
     #[test]
@@ -1466,7 +1668,7 @@ mod testler {
         let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
         // Son hata 11:00'de; 12:00 logun içindedir ve hata ondan sonra görülmemiştir
         let nokta = TimePoint::parse("12:00").unwrap();
-        let sonuc = Karsilastirma::hesapla(&depo, &analiz, nokta).unwrap();
+        let sonuc = Karsilastirma::hesapla(&depo, &analiz, nokta, None).unwrap();
         assert_eq!(sonuc.once.baslangic.to_string(), "2026-10-24 08:00:00");
         assert_eq!(sonuc.sonra.bitis.to_string(), "2026-10-24 18:00:00");
         assert_eq!((sonuc.once.kayit_sayisi, sonuc.sonra.kayit_sayisi), (3, 0));

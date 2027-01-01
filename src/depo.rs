@@ -3744,10 +3744,14 @@ mod testler {
     }
 
     /// Birkaç yüz kayıttan sonra özetlemeye, birkaç bininde birleştirmeye başlayan sütunlar.
-    fn ozetli(every: Option<i64>, at: Option<crate::datetime::TimePoint>) -> DepoAyarlari {
+    fn ozetli(
+        every: Option<i64>,
+        at: Option<crate::datetime::TimePoint>,
+        gap: Option<i64>,
+    ) -> DepoAyarlari {
         DepoAyarlari {
             sutunlar: Detail::Summaries(
-                Slices { every, at },
+                Slices { every, at, gap },
                 Sizes {
                     chunk: 1_000,
                     exact: 1,
@@ -3804,7 +3808,7 @@ mod testler {
                 (60, nokta("23:59:59")),
                 (1_440, nokta("00:00")),
             ] {
-                let ayarlar = ozetli(Some(i64::from(dakika) * 60), Some(at));
+                let ayarlar = ozetli(Some(i64::from(dakika) * 60), Some(at), None);
                 let ozet = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
                 // Dakikada iki kayıt özetlenmez, saatte yüz kayıt özetlenir
                 let ozetlendi = ozet.kayit_ozetleri().count() < 6_000;
@@ -3818,7 +3822,10 @@ mod testler {
                     let ani = AniArtislar::hesapla(depo, &analiz, dakika, &mut kaynak).unwrap();
                     (
                         ani.artislar.len(),
-                        format!("{ani:?} {:?}", Karsilastirma::hesapla(depo, &analiz, at)),
+                        format!(
+                            "{ani:?} {:?}",
+                            Karsilastirma::hesapla(depo, &analiz, at, None)
+                        ),
                     )
                 };
                 let (artis, beklenen) = raporu(&tam);
@@ -3875,7 +3882,7 @@ mod testler {
                 (depo.kayit_ozetleri().count(), duzenliler)
             };
             let (kayit, tam) = duzenler(DepoAyarlari::default());
-            let (parca, ozet) = duzenler(ozetli(Some(60), None));
+            let (parca, ozet) = duzenler(ozetli(Some(60), None, None));
             assert_eq!(kayit, kayitlar.len());
             assert!(parca < kayit / 2, "{parca} / {kayit}");
             assert_eq!(tam.hatalar.len(), 3, "deneme {deneme}: {tam:?}");
@@ -3892,6 +3899,7 @@ mod testler {
         use crate::karsilastirma::Karsilastirma;
         use crate::rapor::{RaporAyarlari, kaliplari_cikar};
         use crate::stats::binomial_upper_tail;
+        use crate::surum::Gecis;
 
         let mut durum: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut sayi = |ust: i64| {
@@ -3900,7 +3908,7 @@ mod testler {
             durum ^= durum << 17;
             (durum >> 16) as i64 % ust
         };
-        let (mut duzeltilen, mut guclu, mut zayif) = (0, 0, 0);
+        let (mut duzeltilen, mut guclu, mut zayif, mut aradaki) = (0, 0, 0, 0);
         // Kayıtlar arasında ortalama saniye: günlük, haftalık, aylık ve bir yıllık log. Dilimleri 96'nın
         // altında tutmak için uzunlukları ikiye katlanır: kısa yarının dilimi logun 96'da biri de
         // olabilir, 48'de biri de
@@ -3937,14 +3945,30 @@ mod testler {
                 }
             }
             let at = TimePoint::Full(DateTime::from_epoch_seconds(nokta));
-            let sonucu = |ayarlar| {
+            let sonucu = |ayarlar, gecis: Option<&Gecis>| {
                 let depo = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
                 let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
-                let sonuc = Karsilastirma::hesapla(&depo, &analiz, at).unwrap();
+                let sonuc = Karsilastirma::hesapla(&depo, &analiz, at, gecis).unwrap();
                 (depo.kayit_ozetleri().count(), sonuc)
             };
-            let (kayit, tam) = sonucu(DepoAyarlari::default());
-            let (parca, ozet) = sonucu(ozetli(None, Some(at)));
+            // Bir geçişte "önce" daha erken biter: arası bir dilimden kısa da olabilir, uzun da
+            for aralik in [40, 25 * adim] {
+                let gecis = Gecis {
+                    klasor: None,
+                    eski: String::new(),
+                    yeni: String::new(),
+                    eskinin_sonu: DateTime::from_epoch_seconds(nokta - aralik),
+                    yeninin_ilki: DateTime::from_epoch_seconds(nokta),
+                    surenler: Vec::new(),
+                };
+                let (_, tam) = sonucu(DepoAyarlari::default(), Some(&gecis));
+                let ayarlar = ozetli(None, Some(at), Some(nokta - aralik + 1));
+                let (_, ozet) = sonucu(ayarlar, Some(&gecis));
+                assert_eq!(format!("{ozet:?}"), format!("{tam:?}"), "{adim} {aralik}");
+                aradaki += tam.arada;
+            }
+            let (kayit, tam) = sonucu(DepoAyarlari::default(), None);
+            let (parca, ozet) = sonucu(ozetli(None, Some(at), None), None);
             assert!(parca < kayit / 2, "{adim}: {parca} / {kayit}");
             assert_eq!(format!("{ozet:?}"), format!("{tam:?}"), "{adim}");
             let pay = tam.sonra.saniye as f64 / (tam.once.saniye + tam.sonra.saniye) as f64;
@@ -3963,6 +3987,7 @@ mod testler {
         // Kümeli gelenlerin ihtimali düzeltildi: karşılaştırılan yalnızca düz test değildir
         assert!(duzeltilen >= 3, "{duzeltilen}");
         assert!(guclu >= 10 && zayif >= 10, "{guclu} {zayif}");
+        assert!(aradaki > 100, "{aradaki}");
     }
 
     /// İkinci tur özetlenen kayıtlarda, kayıtları parçaların içinde yer değiştirmiş bir logun ikinci

@@ -568,6 +568,9 @@ pub struct Istisna<'k> {
     /// İstisnanın kendi metni. Kimliğe katılmaz, taslağa da girmez: kayıt okunurken bir kez
     /// kaydın mesajıyla karşılaştırılır (`farkli_metin`).
     metin: Gosterilen<Option<HamMetin<'k>>>,
+    /// Yabancı bir istisnada kodun dağıtıldığı klasör (`dagitim`): yerinden çıkarılmıştır. Kimliğe
+    /// katılmaz, taslağa da girmez.
+    yabanci_dagitimi: Gosterilen<Option<Cow<'k, str>>>,
 }
 
 /// İstisnanın metni, logda yazıldığı gibi.
@@ -610,6 +613,7 @@ impl<'k> Istisna<'k> {
                 http_durumu: None,
                 yabanci: false,
                 metin: Gosterilen(None),
+                yabanci_dagitimi: Gosterilen(None),
             });
         }
         match kayit.json_istisna() {
@@ -640,6 +644,7 @@ impl<'k> Istisna<'k> {
                 ham,
                 kacisli: false,
             })),
+            yabanci_dagitimi: Gosterilen(istisna.dagitim),
         }
     }
 
@@ -704,6 +709,7 @@ impl<'k> Istisna<'k> {
                 ham: metin,
                 kacisli: true,
             })),
+            yabanci_dagitimi: Gosterilen(None),
         })
     }
 
@@ -748,6 +754,7 @@ impl<'k> Istisna<'k> {
             http_durumu,
             yabanci: false,
             metin: Gosterilen(metin.map(|ham| HamMetin { ham, kacisli: true })),
+            yabanci_dagitimi: Gosterilen(None),
         })
     }
 
@@ -775,6 +782,7 @@ impl<'k> Istisna<'k> {
             yabanci: false,
             // Kaydın mesajı zaten istisnanın metnidir
             metin: Gosterilen(None),
+            yabanci_dagitimi: Gosterilen(None),
         }
     }
 
@@ -823,13 +831,15 @@ impl<'k> Istisna<'k> {
     /// kayıtlarında bulunan kökler). O da yoksa dağıtımın klasörü (`dagitim_koku`): proje onun
     /// altındaki bir klasörde de olabilir, bu yüzden en son ona bakılır.
     pub fn cozulmus_kok<'b>(&'b self, kokler: &'b BTreeSet<String>) -> Option<&'b str> {
-        let dagitim = || {
-            let mut dosyalar = self.adaylar.iter().map(|aday| &*aday.konum.dosya);
-            dosyalar.find_map(dagitim_koku)
-        };
         self.kok()
             .or_else(|| self.bilinen_kok(kokler))
-            .or_else(dagitim)
+            .or_else(|| self.dagitim())
+    }
+
+    /// Kodun dağıtıldığı klasör (`dagitim_koku`): yığın izinde içten dışa ilk yazan.
+    pub fn dagitim(&self) -> Option<&str> {
+        let mut dosyalar = self.adaylar.iter().map(|aday| &*aday.konum.dosya);
+        (self.yabanci_dagitimi.0.as_deref()).or_else(|| dosyalar.find_map(dagitim_koku))
     }
 
     /// Testlerde parmak izi. `kokler`: logun bütün kayıtlarında bulunan kökler; kaydın kendi
@@ -983,6 +993,7 @@ impl IstisnaTaslagi {
             http_durumu: self.http_durumu,
             yabanci: self.yabanci,
             metin: Gosterilen(None),
+            yabanci_dagitimi: Gosterilen(None),
         }
     }
 }
@@ -2892,6 +2903,7 @@ mod testler {
             http_durumu: None,
             yabanci: false,
             metin: Gosterilen(None),
+            yabanci_dagitimi: Gosterilen(None),
         };
         let kokler = |kokler: &[&str]| -> BTreeSet<String> {
             kokler.iter().map(|kok| kok.to_string()).collect()

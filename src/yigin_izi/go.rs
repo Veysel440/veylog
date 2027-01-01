@@ -91,6 +91,7 @@ impl<'a> Go<'a> {
             sinif: if self.panik { "panic" } else { "error" },
             mesaj: self.mesaj,
             yer: self.yer,
+            dagitim: None,
         })
     }
 }

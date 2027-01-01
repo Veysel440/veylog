@@ -82,6 +82,7 @@ Ayrıntı ve koşullar aşağıdaki bölümlerdedir. Farklar **[Ölçüm]**'dür
 | `paralel.rs` (F) | PR 49 | O(n·w) → O(sıralı + paralel/C) | 8–33 MB eklenir | 1,9–2,7 kat hızlı | rapor aynı |
 | `karsilastirma.rs` | PR 56 | O(n' + s log s), aynı | O(s), aynı | 200 MB: +%0,6 | yanlış "artan" 186 → 0; bulunan %91 → %72 |
 | `karsilastirma.rs`, kanıt | yeni etiket | O(n' + s log s), aynı | O(s), aynı | 3 milyon kayıtta fark ölçülemedi | değişmeyen satıra "güçlü" denmesi, log başına 6,44 → 0,04 |
+| `surum.rs` | yeni seçenek | O(n), log bir ya da iki kez daha okunur | sürüm başına bir ad, en çok 100.000 | seçenek yoksa hesaplanmaz; 3 milyon kayıtta 1,9 → 4,4 sn | [aşağıda](#sürüm-değişikliği-surumrs) |
 | `duzenli.rs` | yeni seçenek | O(n' + e log e), satır başına e olay | olay başına 12, dakika başına 8 bayt | seçenek yoksa hesaplanmaz; 3 milyon hatada +0,5 sn | [aşağıda](#düzenli-tekrarlayan-hatalar-duzenlirs) |
 | `kalite.rs` | yeni seçenek | O(n' + s) | 512 KB, satır başına 24 bayt | seçenek yoksa hesaplanmaz | [aşağıda](#log-kalitesi-ve-kapsam-kaliters) |
 | `butce.rs` | PR 60 | O(1), aynı | hesap ≤ 576 MB + bir kayıt | 61 sel: ortanca +%0,5 | 196 rapor ve 61 senaryo aynı |
@@ -478,6 +479,42 @@ Programla betiğin ayrı yazımları 57.471 satırın hepsinde aynı etiketi ver
   18:00'den sonra gerçekten azalır: log başına 0,75. On beş dakikadan kısa bir yarı hiçbir zaman, bir saatlik log pratikte hiç güçlü kanıt vermez. İki üç kez
   görülen gerçekten yeni bir hata zayıf kalır. Değişimin *nedeni* kayıtlardan çıkmaz: aynı anda olan bir dağıtımla bir dış kesinti aynı satırları yazar.
 
+### Sürüm değişikliği (`surum.rs`)
+
+`--karsilastir surum` ile yeni geldi. **Soru:** Dağıtımın anı bilinmiyorsa log nereden bölünmeli? Kullanımı ve ölçümlerin tamamı
+[ayrı belgededir](karsilastirma-ve-ani-artis.md#sürüm-değişikliğinden-bölmek).
+
+**Model.** Kalıpların kayıtları birbirinden bağımsız Poisson süreçleridir. Sürüm bir D anında değişir; D dağıtım takvimidir, hatalardan bağımsızdır. Kalıpların
+bir bölümü *izlidir*: kayıtları hangi sürümün yazdığını gösterir. Ötekiler göstermez, hangi kalıpların izli olduğu da önceden bilinmez. T, yeni sürümün ilk izli
+kaydı, X ondan önceki son izli kayıttır; D, X ile T arasındadır. Karşılaştırma X'e kadarki kayıtları T'den sonrakilerle yapılır, aradakiler sayılmaz.
+
+- **[İspat] Sınırları kayıtların belirlemesi sınamayı bozmaz.** {X = x, T = t} olayı şunu söyler: x'te ve t'de izli bir kayıt var, ikisinin arasında yok.
+  Bu yalnızca x'ten t'ye kadarki kayıtlara bağlıdır. Poisson süreçlerinin ayrık aralıklardaki kayıtları bağımsızdır; x'ten önceki ve t'den sonraki
+  kayıtlar bu bilgiden etkilenmez, sıklığı değişmemiş bağımsız Poisson süreçleri olarak kalır. Hem p(m) hem koşullu binom testi yalnızca bunu varsayar. ∎
+- **[İspat] X'in ve T'nin kendi kayıtları sonucu şişirmez.** O saniyede kaydı olan bir kalıbın oradaki kayıtları, en az bir tane oldukları bilinen bir
+  Poisson sayısıdır, N. Testten biri çıkarılır. P(N − 1 ≥ k | N ≥ 1) = P(N ≥ k + 1) / P(N ≥ 1) ≤ P(N ≥ k)'dır: k + 1 olayın bir süreye sığması için hem
+  ilk k olayın hem son bekleyişin o süreye sığması gerekir, ikisi bağımsızdır, yani P(N ≥ k + 1) ≤ P(N ≥ k) · P(N ≥ 1). Kalan sayı koşulsuz bir sayıdan
+  (stokastik olarak) büyük değildir. Ters yönün testinde kayıt yerinde kalır, orada fazlası p'yi yalnızca büyütür. Yeni ve kaybolanlarda o kaydın dilimi
+  sayılmaz. ∎ Logun ilk ve son kaydı için de aynısı yapılıyordu.
+- **Yalnızca arada görülen** bir kalıbın p değeri 1'dir: hangi sürümün yazdığı bilinmez. Satırı "yeni" listesindedir, kanıtı her zaman zayıftır.
+- **Neden iki sınır?** T'den bölmek, D ile T arasında başlayan yeni bir hatanın kayıtlarını önceye koyar; X'ten bölmek, X ile D arasında hâlâ görülen eski
+  bir hatanınkileri sonraya. İkisi de listeyi değiştirir. Aradakileri atmanın bedeli, atılan sürenin payı kadar veridir.
+- **Hangisi yeni?** Aynı klasördeki adlardan sayısı en büyük olan. İlk kaydı en geç olanı almak yetmez: log dağıtımdan sonra başlıyorsa, eski sürümde
+  kalmış bir kuyruk işçisinin ilk kaydı yeni sürümünkinden sonradır ve "42 → 41" bulunurdu. Bunu bir test gösterdi. Bedeli: log geri alınan sürümle
+  başlıyorsa geri alma bulunmaz.
+- **Karmaşıklık:** O(n). T logun sonunda belli olur; eski sürüm T'den sonra da yazmışsa X için ikinci bir okuma gerekir. Bellek, sürüm başına bir ad ve iki
+  zaman: kayıt sayısıyla değil, dağıtım sayısıyla büyür, 100.000 sürümde durur.
+
+**[Ölçüm]** Dağıtımın anı bilinen 350 yapay logda (7 durum, kural seçildikten sonra bir kez): hataların onda birinin yığın izi varken yalnızca T'den bölmek
+yeni hataların %86,8–93,7'sine "yeni" diyor, `surum` %100'üne. X'ten bölmek kaybolanların %87,5–93,6'sına "kaybolan" diyor, `surum` %99,5–100'üne. Değişmemiş
+satırlardan güçlü denen log başına 0,20; dağıtımın anı verilince 0,19. Sınırların program ve betikteki ayrı yazımları 490 logda aynıydı.
+
+- **Başarısız:** Sürüm bir anda değişmezse (sunucular sırayla güncellenirse) X, D'den sonraya kayar: yeni sürümün izsiz kayıtları önceye, eskininkiler
+  sonraya karışabilir ve ispatın varsayımı tutmaz. Böyle bir geçişte iki sürümün aynı saatlerdeki kayıtlarını karşılaştırmak gerekir
+  ([araştırma](https://github.com/Veysel440/veylog/pull/85); yapılmadı). Yeni sürüm yığın izi yazmadıkça görünmez. Aynı anda başlayan bir dış kesinti
+  sürümün hatası gibi görünür: kayıtlar ikisini ayırt ettirmez.
+- **Kaynağı:** Poisson süreçlerinin bağımsızlığı bilinir; iki sınırla bölme ve aradakileri saymama bu iş için uyarlandı.
+
 ### Düzenli tekrarlayan hatalar (`duzenli.rs`)
 
 `--duzenli` ile yeni geldi. **Soru:** Bir satırın hataları hep aynı saatte ya da hep aynı aralıkla mı geliyor? Kullanımı, koşulları ve ölçümlerin tamamı
@@ -685,6 +722,7 @@ bir karşılaştırmada, yaklaşık 5.800 durumda 3,7·10⁻⁸. Hatanın kurams
 | Yavaş gelişen ve periyodik olaylar | PR 58'in 19 durumu, ayrı tohumlar | Yavaş yükselen %2–23'ten %100'e; saatlik ve günlük işler olay sayılmaz; dalgalı kalıplar zayıf yan |
 | Zamanlanmış işlerin hataları | [`duzenli.mjs`](../scripts/arastirma/duzenli.mjs): 22 düzenli, 17 düzensiz durum | Düzenlerin %95'i bulunur; uzun süre sık yazan bir gece işi bulunmaz |
 | İki yarıda hiçbir şey değişmedi | [`kanit.mjs`](../scripts/arastirma/kanit.mjs): 26 durum, durum başına 100 log | Tesadüfen listelenen 46 yeni ve kaybolan satırdan 0,04'ü güçlü |
+| Log bir dağıtımı içeriyor | [`surum-gecisi.mjs`](../scripts/arastirma/surum-gecisi.mjs): 7 durum, durum başına 50 log | Yeni hataların en az %99,9'u, kaybolanların en az %99,5'i doğru listede |
 | Henüz görülmemiş hatalar | [`kapsam.mjs`](../scripts/arastirma/kapsam.mjs): 17 uygulama, durum başına 200 log çifti | 15 durumda üst sınır logların en az %97,5'inde tutar; toplu kesintide ve değişen sıklıkta %86 |
 
 ## 1, 10 ve 100 GB
@@ -794,6 +832,7 @@ node scripts/arastirma/kapsam.mjs 200 son              # henüz görülmemiş ha
 node scripts/arastirma/kanit.mjs ayni 100 son          # karşılaştırmanın kanıtı: hiçbir şey değişmeyen 26 durum
 node scripts/arastirma/kanit.mjs degisen 100 son       # 40 kalıp gerçekten yeni ya da kaybolmuş
 node scripts/arastirma/kanit.mjs program target/release/veylog 20 son  # programla karşılaştırma
+node scripts/arastirma/surum-gecisi.mjs target/release/veylog 50 son   # dağıtımı kendi bulan karşılaştırma: 7 durum
 ```
 
 Bulut komutları ilk sürümü ikincisiyle karşılaştırır; ikisi de GitHub'a gönderilmiş olmalıdır ([ayrıntı](CLOUD-TEST-MIMARISI.md)). Ani artışların, karşılaştırma

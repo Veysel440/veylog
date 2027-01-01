@@ -23,7 +23,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
-use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_duration_full};
+use crate::datetime::{DateTime, TimeZone, format_duration, format_duration_full};
 use crate::depo::{AltGrup, DIGER, Depo, DilimSayilari, EksikKayitlar};
 use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{Cluster, Settings, Wildcard};
@@ -34,7 +34,7 @@ use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::kalite::Kalite;
 use crate::karsilastirma::{
-    ANLAMLILIK, ARTIS_KATI, Degisim, Kanit, Karsilastirma, KarsilastirmaHatasi, Pencere,
+    ANLAMLILIK, ARTIS_KATI, Degisim, Kanit, Karsilastirma, KarsilastirmaHatasi, Nokta, Pencere,
 };
 use crate::kayit::{SatirSayilari, Seviye};
 use crate::kullanici::KullaniciSayisi;
@@ -43,6 +43,7 @@ use crate::mask::CustomMask;
 use crate::okuyucu::OrnekKaynagi;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
+use crate::surum::Suren;
 use crate::tanik::Tanik;
 
 /// Tabloda varsayılan olarak gösterilecek satır sayısı.
@@ -53,6 +54,11 @@ pub const KALIP_GENISLIGI: usize = 80;
 pub const EN_COK_DEGER: usize = 5;
 /// Bir satırın istisnalarının gösterilecek en fazla farklı metni; kalanı "+N başka" olur.
 pub const EN_COK_ISTISNA_METNI: usize = 3;
+/// Yenisinden sonra da yazan eski sürümlerden adı yazılacak olanlar; kalanı "N sürüm daha" olur.
+const EN_COK_SUREN: usize = 3;
+/// PHP bir bağlantının nereye gittiğini bu kadar saniye saklar (`realpath_cache_ttl`): `current`
+/// yenisine çevrildikten sonra eski sürüm o sırada olağan olarak da yazar.
+const YOL_ONBELLEGI: i64 = 120;
 
 /// Tablonun sırası.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,8 +176,9 @@ pub struct RaporAyarlari {
     pub siralama: Siralama,
     /// Tabloda gösterilecek en fazla satır; None ise hepsi.
     pub ilk: Option<usize>,
-    /// Logun ikiye bölünüp karşılaştırılacağı an; None ise karşılaştırma yok.
-    pub karsilastir: Option<TimePoint>,
+    /// Logun ikiye bölünüp karşılaştırılacağı yer: bir an ya da bir sürümden yenisine geçiş. None ise
+    /// karşılaştırma yok.
+    pub karsilastir: Option<Nokta>,
     /// Ani artışların arandığı dilimlerin uzunluğu, dakika; None ise ani artış aranmaz.
     pub ani_artis: Option<u16>,
     /// Düzenli tekrarlayan hatalar aransın mı (`--duzenli`).
@@ -981,9 +988,9 @@ impl Ozet {
         let analiz = kaliplari_cikar(depo, ayarlar);
         // Option<Result<K, H>> → Result<Option<K>, H>: `transpose`. Böylece `?` yalnızca
         // karşılaştırma istendiyse ve başarısız olduysa erken döner.
-        let karsilastirma = ayarlar
-            .karsilastir
-            .map(|nokta| Karsilastirma::hesapla(depo, &analiz, nokta))
+        let karsilastirma = (ayarlar.karsilastir.as_ref())
+            .and_then(Nokta::cozulmus)
+            .map(|(nokta, gecis)| Karsilastirma::hesapla(depo, &analiz, nokta, gecis))
             .transpose()
             .map_err(OzetHatasi::Karsilastirma)?;
         // Log kısaysa ani artış bölümü bunu söyler; yalnızca örnekler için girdi yeniden
@@ -1462,10 +1469,21 @@ fn karsilastirma_yaz(
 ) -> io::Result<()> {
     writeln!(cikti)?;
     writeln!(cikti, "{}", karsilastirma_basligi(karsilastirma))?;
-    for (ad, pencere) in [
+    let klasor = (karsilastirma.gecis.as_ref()).and_then(|gecis| gecis.klasor.as_deref());
+    if let Some(klasor) = klasor {
+        let ad = lang::pick("klasör", "folder");
+        writeln!(cikti, "  {ad:<6}: {}", gorunur(klasor))?;
+    }
+    let yarilar = [
         (lang::pick("önce", "before"), &karsilastirma.once),
         (lang::pick("sonra", "after"), &karsilastirma.sonra),
-    ] {
+    ];
+    for (sira, (ad, pencere)) in yarilar.into_iter().enumerate() {
+        if sira == 1
+            && let Some(arada) = arada_metni(karsilastirma)
+        {
+            writeln!(cikti, "  {:<6}: {arada}", lang::pick("arada", "gap"))?;
+        }
         let saatlik = ondalik_kisa(pencere.saatlik(pencere.kayit_sayisi));
         let (bas, bit) = (
             zaman_goster(pencere.baslangic, gosterim),
@@ -1485,8 +1503,14 @@ fn karsilastirma_yaz(
             )?,
         }
     }
-    if let Some(genel) = genel_degisim_cumlesi(karsilastirma) {
-        writeln!(cikti, "  {genel}")?;
+    for cumle in [
+        suren_cumlesi(karsilastirma),
+        genel_degisim_cumlesi(karsilastirma),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        writeln!(cikti, "  {cumle}")?;
     }
 
     for (baslik, degisimler) in karsilastirma_bolumleri(karsilastirma) {
@@ -1528,14 +1552,88 @@ fn karsilastirma_yaz(
     Ok(())
 }
 
-/// Karşılaştırma bölümünün başlığı: "Karşılaştırma: 2026-10-24 15:00:00 öncesi ve sonrası".
-/// Metin ve Markdown aynı başlığı kullanır.
+/// Karşılaştırma bölümünün başlığı: "Karşılaştırma: 2026-10-24 15:00:00 öncesi ve sonrası", bir geçişte
+/// "Karşılaştırma: sürüm 41 → 42". Metin, Markdown ve HTML aynı başlığı kullanır.
 pub fn karsilastirma_basligi(karsilastirma: &Karsilastirma) -> String {
     let nokta = karsilastirma.nokta;
-    match lang::current() {
-        Lang::Tr => format!("Karşılaştırma: {nokta} öncesi ve sonrası"),
-        Lang::En => format!("Comparison: before and after {nokta}"),
+    match (&karsilastirma.gecis, lang::current()) {
+        (None, Lang::Tr) => format!("Karşılaştırma: {nokta} öncesi ve sonrası"),
+        (None, Lang::En) => format!("Comparison: before and after {nokta}"),
+        (Some(gecis), Lang::Tr) => {
+            format!("Karşılaştırma: sürüm {} → {}", gecis.eski, gecis.yeni)
+        }
+        (Some(gecis), Lang::En) => {
+            format!("Comparison: release {} → {}", gecis.eski, gecis.yeni)
+        }
     }
+}
+
+/// Bir geçişin iki yanı arasında kalan kayıtlar: "2 kayıt sayılmadı; hangi sürümün yazdığı
+/// bilinmiyor". Yoksa None.
+pub fn arada_metni(karsilastirma: &Karsilastirma) -> Option<String> {
+    let arada = karsilastirma.arada;
+    (arada > 0).then(|| match lang::current() {
+        Lang::Tr => format!("{arada} kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor"),
+        Lang::En => format!(
+            "{} not counted; which release wrote {} is not known",
+            lang::counted(arada, "", "record", "records"),
+            if arada == 1 { "it" } else { "them" }
+        ),
+    })
+}
+
+/// Yalnızca bir yarıda görülen bir kalıbın arada kalan kayıtları: "arada 2 kez"; yoksa boş.
+pub fn arada_kez(degisim: &Degisim) -> String {
+    match (degisim.arada, lang::current()) {
+        (0, _) => String::new(),
+        (arada, Lang::Tr) => format!("arada {arada} kez"),
+        (arada, Lang::En) => {
+            format!("{} in the gap", lang::counted(arada, "", "time", "times"))
+        }
+    }
+}
+
+/// Yenisinin ilk kaydından sonra da yazan eski sürümler; yoksa None. Metin, Markdown ve HTML aynı cümleyi
+/// kullanır.
+pub fn suren_cumlesi(karsilastirma: &Karsilastirma) -> Option<String> {
+    let gecis = karsilastirma.gecis.as_ref()?;
+    let son = gecis.surenler.first()?.son;
+    let mut adlar: Vec<String> = (gecis.surenler.iter().take(EN_COK_SUREN))
+        .map(|Suren { ad, adet, son }| {
+            let kayit = lang::counted(*adet, "kayıt", "record", "records");
+            match lang::current() {
+                Lang::Tr => format!("{ad} ({kayit}, sonuncusu {son})"),
+                Lang::En => format!("{ad} ({kayit}, the last at {son})"),
+            }
+        })
+        .collect();
+    let kalan = gecis.surenler.len() - adlar.len();
+    if kalan > 0 {
+        adlar.push(match lang::current() {
+            Lang::Tr => format!("{kalan} sürüm daha"),
+            Lang::En => format!("{kalan} more"),
+        });
+    }
+    let adlar = lang::list(&adlar);
+    let uzun = son.epoch_seconds() - gecis.yeninin_ilki.epoch_seconds() > YOL_ONBELLEGI;
+    Some(match lang::current() {
+        Lang::Tr => {
+            let neden = if uzun {
+                " Yeniden başlatılmamış bir kuyruk işçisi ya da eski sürümde kalmış bir sunucu olabilir."
+            } else {
+                ""
+            };
+            format!("Eski sürüm yenisinden sonra da yazmış: {adlar}.{neden}")
+        }
+        Lang::En => {
+            let neden = if uzun {
+                " A queue worker may not have been restarted, or a server may still run it."
+            } else {
+                ""
+            };
+            format!("The old release still wrote after the new one: {adlar}.{neden}")
+        }
+    })
 }
 
 /// Kalıpların genelindeki değişim ve artanlara ya da azalanlara etkisi; yuvarlanınca 1 kat görünüyorsa
@@ -1640,15 +1738,24 @@ pub fn kanit_metni(degisim: &Degisim, karsilastirma: &Karsilastirma) -> String {
     } else {
         lang::pick("zayıf, tesadüf olabilir", "weak, may be chance")
     };
+    let arada = arada_kez(degisim);
+    if (degisim.once, degisim.sonra) == (0, 0) {
+        return format!("{guc} ({} {arada})", lang::pick("yalnızca", "only"));
+    }
+    let arada = if arada.is_empty() {
+        arada
+    } else {
+        format!("; {arada}")
+    };
     let dilim = if degisim.once == 0 {
         sonra.dilim_sayisi
     } else {
         once.dilim_sayisi
     };
     match lang::current() {
-        Lang::Tr => format!("{guc} ({dilim} zaman diliminin {dolu} tanesinde görüldü)"),
+        Lang::Tr => format!("{guc} ({dilim} zaman diliminin {dolu} tanesinde görüldü{arada})"),
         Lang::En => format!(
-            "{guc} (seen in {dolu} of {})",
+            "{guc} (seen in {dolu} of {}{arada})",
             lang::counted(dilim, "", "time slice", "time slices")
         ),
     }
@@ -2465,6 +2572,7 @@ const EMOJILER: [(char, char); 22] = [
 mod testler {
     use super::*;
     use crate::ani_artis::{deneme_logu, ilgisiz_kelime, ilgisiz_sel, karisik_seviyeli_log};
+    use crate::datetime::TimePoint;
     use crate::depo::{self, DepoAyarlari};
     use crate::okuyucu::YenidenOkuyucu;
     use std::io::Cursor;
@@ -2764,7 +2872,7 @@ mod testler {
     #[test]
     fn karsilastirma_bolumu_yazilir() {
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("16:11"),
+            karsilastir: TimePoint::parse("16:11").map(Nokta::An),
             ilk: Some(2),
             ..RaporAyarlari::default()
         };
@@ -2816,7 +2924,7 @@ Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
     #[test]
     fn bos_bolum_ve_cok_gunlu_karsilastirma() {
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("15:00"),
+            karsilastir: TimePoint::parse("15:00").map(Nokta::An),
             ..RaporAyarlari::default()
         };
         assert!(
@@ -2828,7 +2936,7 @@ Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
         let metin = "[2026-10-24 23:00:00] local.ERROR: Gece hatası\n\
                      [2026-10-25 01:00:00] local.ERROR: Sabah hatası";
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("00:30"),
+            karsilastir: TimePoint::parse("00:30").map(Nokta::An),
             ..RaporAyarlari::default()
         };
         let ozet = Ozet::metinden("a.log", metin, &ayarlar).unwrap();
@@ -2960,7 +3068,7 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 120 dilim, puan > 3,5): 3 (2 gü
     fn karsilastirma_ve_ani_artis_birlikte() {
         // İki bölüm de istenirse karşılaştırma önce, ani artışlar sonra; --ilk ikisine de ayrı
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("16:11"),
+            karsilastir: TimePoint::parse("16:11").map(Nokta::An),
             ani_artis: Some(10),
             ilk: Some(1),
             ..RaporAyarlari::default()
@@ -3203,7 +3311,7 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 241 dilim, puan > 3,5): 1 (1 gü
     fn ingilizce_karsilastirma_ve_ani_artis() {
         let _dil = lang::scoped(Lang::En);
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("16:11"),
+            karsilastir: TimePoint::parse("16:11").map(Nokta::An),
             ilk: Some(2),
             ..RaporAyarlari::default()
         };

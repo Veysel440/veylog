@@ -117,6 +117,7 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Dağıtımdan önce ve sonra.** `--karsilastir 15:00` logu ikiye böler ve o andan sonra yeni
   çıkan, kaybolan, belirgin şekilde artan ya da azalan hataları listeler. Her birinin yanında
   kanıtının güçlü mü, yoksa hiçbir şey değişmeden de görülebilecek kadar zayıf mı olduğu yazar.
+  Dağıtımın saatini bilmiyorsanız `--karsilastir surum` onu yığın izlerinden bulur.
 - **Ani artışlar.** `--ani-artis 5` her kalıbın WARNING ve üstündeki kayıtlarını beşer
   dakikalık dilimlerde sayar ve olağan seviyesinden sıçradığı anları bulur. Olağan seviye
   medyanla, dalgalanma MAD ile ölçülür; aranan patlama kendi ölçüsünü bozmaz.
@@ -267,7 +268,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--hepsi` | Tablonun tamamını göster. | |
 | `-s`, `--siralama <ölçüt>` | Tablonun sırası: `onem`, `adet`, `yeni` ya da `kullanici`. | `onem` |
 | `-b`, `--bicim <ad>` | Çıktının biçimi: `metin`, `json`, `markdown` ya da `html`. | `metin` |
-| `-k`, `--karsilastir <zaman>` | Logu bu anda ikiye böl ve iki yarıyı karşılaştır. Zaman: `15:00`, `15:00:30`, `2026-10-24` ya da `"2026-10-24 15:00"`. | |
+| `-k`, `--karsilastir <zaman>` | Logu bu anda ikiye böl ve iki yarıyı karşılaştır. Zaman: `15:00`, `15:00:30`, `2026-10-24` ya da `"2026-10-24 15:00"`. `surum`: logun yeni sürüme geçtiği yerden (`releases/41/` → `releases/42/`). | |
 | `-a`, `--ani-artis <dakika>` | Logu bu uzunlukta dilimlere böl; her kalıbın WARNING ve üstündeki kayıtlarının olağan seviyesinden sıçradığı anları bul (1–1440). | |
 | `--duzenli` | Zamanlanmış bir işinkiler gibi düzenli tekrarlayan hataları bul: WARNING ve üstündeki kayıtları aynı saatlerde (her saat, :07; her gün, 03:02; 5 dakikada bir) ya da sabit aralıkla gelen kalıplar. En az 3 tekrar gerekir. | |
 | `--kalite` | Logda ne yazmadığını, raporun bu yüzden neyi gösteremediğini yaz: istisnası, yeri ya da kullanıcısı olmayan hatalar, hiçbir kayda ait olmayan satırlar, ölçülemeyen trafik. Logun henüz göstermediği hataları da kestirir. | |
@@ -639,6 +640,24 @@ değil, kalıbın kaç ayrı zaman diliminde görüldüğüne bakılır: bir kes
 Örnekteki değişikliklerin hepsi zayıftır, çünkü her biri birkaç dakika içinde olup bitmiştir. Zayıf
 kanıt "önemsiz" ya da "değişmedi" demek değildir: gerçekten yeni bir hatanın kanıtı, başka zamanlarda
 da görüldükçe güçlenir.
+
+Dağıtımın saati bilinmiyorsa `--karsilastir surum` onu logda bulur. Kesintisiz dağıtım araçları her sürümü
+ayrı bir klasöre koyar ve yığın izlerinde o klasör yazar (`/srv/magaza/releases/42/`):
+
+```text
+$ veylog --karsilastir surum laravel.log
+...
+Karşılaştırma: sürüm 41 → 42
+  klasör: /srv/magaza/releases
+  önce  : 08:00:00 → 10:50:00   2 sa 50 dk    74 kayıt, saatte 26,1
+  arada : 15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor
+  sonra : 11:20:00 → 13:57:00   2 sa 37 dk    68 kayıt, saatte 26,0
+  Eski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, sonuncusu 2026-10-24 13:20:00). Yeniden başlatılmamış bir kuyruk işçisi ya da eski sürümde kalmış bir sunucu olabilir.
+```
+
+Eski sürümün son yığın iziyle yenisinin ilki arasındaki kayıtlar iki yarıya da sayılmaz
+([neden](docs/karsilastirma-ve-ani-artis.md#sürüm-değişikliğinden-bölmek)). Logda sürüm klasörü yoksa
+(kapsayıcılarda olmaz) karşılaştırma yapılmaz ve bu söylenir; o zaman saati verin.
 
 ### Ani artışlar
 
@@ -1146,6 +1165,7 @@ src/
 ├── istisna_metni.rs PHP'nin istisna metni (Log::error($e)): sınıf, yer, yığın izi, Next
 ├── rapor.rs         özet ve kalıp tablosu; metin çıktısı, kontrol karakterlerinin temizlenmesi
 ├── karsilastirma.rs iki zaman aralığının karşılaştırılması
+├── surum.rs         logda bir sürümden yenisine ne zaman geçildiği
 ├── artisan.rs       Laravel'in queue:work, schedule:run ve serve komutlarının çıktısı
 ├── ani_artis.rs     dilimler, medyan ve MAD, değiştirilmiş z puanı, çift eşik
 ├── guven.rs         bir artışa ne kadar güvenilir: güçlü ya da zayıf, ve nedeni

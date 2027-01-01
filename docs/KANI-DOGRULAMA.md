@@ -9,7 +9,7 @@ kapsar; Kani'nin ve çözücüsünün doğru çalıştığını varsayar. Sını
 
 ## Neler doğrulandı?
 
-18 kanıt, Kani 0.69.0. Hiçbiri programda bir hata bulmadı.
+19 kanıt, Kani 0.69.0. Hiçbiri programda bir hata bulmadı.
 
 | Kural | Sınır |
 |---|---|
@@ -20,7 +20,7 @@ kapsar; Kani'nin ve çözücüsünün doğru çalıştığını varsayar. Sını
 | LEB128 gidiş dönüşü; bayt sayısı gerekenin en azı (1–10) | Yok: bütün 64 bitlik sayılar |
 | Bir kaydın yazılıp okunması; en çok 15 bayt | Her iki zaman (aynı saniye de), ama yalnızca 3 ve `u32::MAX` numaralı alt gruplar: en kısa ve en uzun yazılış |
 | `burst_slice`, logu en çok 96 tam dilime bölen en kısa 900 · 2ᵏ | ± 10.000 yıl |
-| `Borders::of` iki zamanda ancak bütün parçalar eşitse eşit | Zamanlar 1970'in başından 1,5 gün öncesiyle sonrası arasında. Dilimler sabit: ani artış 5 ve 7 dakika, karşılaştırma 15 dakika. Karşılaştırma noktası: günün her saati ya da tek bir an |
+| `Borders::of` iki zamanda ancak bütün parçalar eşitse eşit | Zamanlar 1970'in başından 1,5 gün öncesiyle sonrası arasında. Dilimler sabit: ani artış 5 ve 7 dakika, karşılaştırma 15 dakika. Karşılaştırma noktası: günün her saati, tek bir an ya da yarım saatlik bir sürüm geçişi |
 | **`src/butce.rs`** | |
 | `sigar` denen pay harcanınca sınır + yedek aşılmaz, yedeğin daha önemli seviyelere ayrılan kısmına dokunulmaz | Her harcama; sınır `usize::MAX / 2`ye kadar |
 | Bütçe aşılmışsa hiçbir pay sığmaz | Aynı |

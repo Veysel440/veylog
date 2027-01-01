@@ -19,11 +19,12 @@ use crate::hafiza::isaret::SatirIsareti;
 use crate::karsilastirma::Karsilastirma;
 use crate::lang::{self, Lang};
 use crate::rapor::{
-    Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
-    bellek_aciklamasi, degerler_metni, degisim_sayisi, dilim_araligi, genel_degisim_cumlesi,
-    gorunur, guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi, karisik_etiketi,
-    karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt,
-    kullanici_etiketi, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
+    Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi, arada_kez,
+    arada_metni, bellek_aciklamasi, degerler_metni, degisim_sayisi, dilim_araligi,
+    genel_degisim_cumlesi, gorunur, guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi,
+    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt,
+    kullanici_etiketi, ondalik, ondalik_kisa, suren_cumlesi, tanik_etiketi, tanik_notu,
+    zaman_goster,
 };
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
@@ -241,10 +242,22 @@ fn karsilastirma_yaz(
     gosterim: ZamanGosterimi,
 ) -> io::Result<()> {
     writeln!(cikti)?;
-    writeln!(cikti, "### {}", karsilastirma_basligi(karsilastirma))?;
+    // Güvenli raporda sürümlerin adı `<RELEASE-1>`dir; HTML sanılmasın
+    let duz = |metin: String| metin.replace('<', "\\<");
+    writeln!(cikti, "### {}", duz(karsilastirma_basligi(karsilastirma)))?;
     writeln!(cikti)?;
+    let klasor = (karsilastirma.gecis.as_ref()).and_then(|gecis| gecis.klasor.as_deref());
+    if let Some(klasor) = klasor {
+        let ad = lang::pick("Klasör", "Folder");
+        writeln!(cikti, "- **{ad}:** {}", kod(&gorunur(klasor)))?;
+    }
     let [once, sonra] = lang::pick(["Önce", "Sonra"], ["Before", "After"]);
     for (ad, pencere) in [(once, &karsilastirma.once), (sonra, &karsilastirma.sonra)] {
+        if ad == sonra
+            && let Some(arada) = arada_metni(karsilastirma)
+        {
+            writeln!(cikti, "- **{}:** {arada}", lang::pick("Arada", "Gap"))?;
+        }
         let (bas, bit, sure) = (
             pencere.baslangic,
             pencere.bitis,
@@ -263,9 +276,13 @@ fn karsilastirma_yaz(
             )?,
         }
     }
-    if let Some(genel) = genel_degisim_cumlesi(karsilastirma) {
+    let cumleler = [
+        suren_cumlesi(karsilastirma).map(duz),
+        genel_degisim_cumlesi(karsilastirma),
+    ];
+    for cumle in cumleler.into_iter().flatten() {
         writeln!(cikti)?;
-        writeln!(cikti, "{genel}")?;
+        writeln!(cikti, "{cumle}")?;
     }
 
     for (baslik, degisimler) in karsilastirma_bolumleri(karsilastirma) {
@@ -285,9 +302,10 @@ fn karsilastirma_yaz(
             } else {
                 lang::pick("zayıf", "weak")
             };
-            let not = match degisim.dolu {
-                Some(_) => guc.to_owned(),
-                None => format!("{}, {guc}", kat_yaz(degisim.sik_kat())),
+            let not = match (degisim.dolu, degisim.arada) {
+                (Some(_), 0) => guc.to_owned(),
+                (Some(_), _) => format!("{guc}; {}", arada_kez(degisim)),
+                (None, _) => format!("{}, {guc}", kat_yaz(degisim.sik_kat())),
             };
             let [once, sonra] = if degisim.kat > 1.0 {
                 [
@@ -596,6 +614,7 @@ mod testler {
     use super::*;
     use crate::ani_artis::{deneme_logu, karisik_seviyeli_log};
     use crate::datetime::TimePoint;
+    use crate::karsilastirma::Nokta;
     use crate::rapor::RaporAyarlari;
 
     const ORNEK_LOG: &str = include_str!("../ornekler/laravel.log");
@@ -615,7 +634,7 @@ mod testler {
     /// Örnek logun, verilen anda bölünmüş karşılaştırmalı raporu. Kısa kalsın diye `--ilk 2`.
     fn karsilastirmali(nokta: &str) -> String {
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse(nokta),
+            karsilastir: TimePoint::parse(nokta).map(Nokta::An),
             ilk: Some(2),
             ..RaporAyarlari::default()
         };
@@ -950,7 +969,7 @@ mod testler {
         ]
         .join("\n");
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("10:00:01"),
+            karsilastir: TimePoint::parse("10:00:01").map(Nokta::An),
             ani_artis: Some(1),
             ..RaporAyarlari::default()
         };

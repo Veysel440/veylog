@@ -23,6 +23,7 @@ use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     FiltreOzeti, IstisnaMetinleri, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler,
 };
+use crate::surum::Gecis;
 
 /// Bir JSON değeri. Nesnelerde alanlar eklendikleri sırayla yazılır.
 #[derive(Debug, Clone, PartialEq)]
@@ -246,8 +247,12 @@ fn ozet_json(ozet: &Ozet) -> Json {
         ("patterns", Json::Nesne(kaliplar)),
     ]);
     // Bu bölümler yalnızca istendiyse yazılır; normal raporun biçimi değişmez
-    if let Some(karsilastirma) = &ozet.karsilastirma {
-        alanlar.push(("comparison", karsilastirma_json(ozet, karsilastirma)));
+    if ozet.ayarlar.karsilastir.is_some() {
+        // Sürüm değişikliği bulunamadıysa null
+        let karsilastirma = (ozet.karsilastirma.as_ref()).map_or(Json::Yok, |karsilastirma| {
+            karsilastirma_json(ozet, karsilastirma)
+        });
+        alanlar.push(("comparison", karsilastirma));
     }
     if let Some(ani_artislar) = &ozet.ani_artislar {
         alanlar.push(("spikes", ani_artis_json(ozet, ani_artislar)));
@@ -348,7 +353,7 @@ fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
         let satirlar = ozet
             .sinirla(degisimler)
             .iter()
-            .map(|degisim| degisim_json(ozet, degisim))
+            .map(|degisim| degisim_json(ozet, degisim, karsilastirma.gecis.is_some()))
             .collect();
         let mut alanlar = vec![
             ("count", Json::Sayi(degisimler.len())),
@@ -364,8 +369,11 @@ fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
         alanlar.push(("rows", Json::Dizi(satirlar)));
         Json::Nesne(alanlar)
     };
-    Json::Nesne(vec![
-        ("point", zaman(karsilastirma.nokta)),
+    let mut alanlar = vec![("point", zaman(karsilastirma.nokta))];
+    if let Some(gecis) = &karsilastirma.gecis {
+        alanlar.push(("release", gecis_json(gecis, karsilastirma.arada)));
+    }
+    alanlar.extend([
         ("before", pencere_json(&karsilastirma.once)),
         ("after", pencere_json(&karsilastirma.sonra)),
         ("min_factor", Json::Ondalik(ARTIS_KATI)),
@@ -399,6 +407,31 @@ fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
         ),
         ("increased", liste(&karsilastirma.artan, None)),
         ("decreased", liste(&karsilastirma.azalan, None)),
+    ]);
+    Json::Nesne(alanlar)
+}
+
+/// `--karsilastir surum`un bulduğu geçiş. "directory" güvenli raporda null'dır. "uncounted": eski
+/// sürümün son kaydı ("before"un "end"i) ile yenisinin ilk kaydı ("point") arasındaki kayıtlar.
+fn gecis_json(gecis: &Gecis, arada: usize) -> Json {
+    let surenler = (gecis.surenler.iter())
+        .map(|suren| {
+            Json::Nesne(vec![
+                ("release", metin(&suren.ad)),
+                ("records", Json::Sayi(suren.adet)),
+                ("last", zaman(suren.son)),
+            ])
+        })
+        .collect();
+    Json::Nesne(vec![
+        (
+            "directory",
+            gecis.klasor.as_deref().map_or(Json::Yok, metin),
+        ),
+        ("from", metin(&gecis.eski)),
+        ("to", metin(&gecis.yeni)),
+        ("uncounted", Json::Sayi(arada)),
+        ("still_writing", Json::Dizi(surenler)),
     ])
 }
 
@@ -414,7 +447,8 @@ fn pencere_json(pencere: &Pencere) -> Json {
 /// Karşılaştırmadaki bir satır: kalıp satırının alanları ve iki yarıdaki sayıları.
 ///
 /// "weak_reason" kanıtı güçlü bir değişimde null'dır.
-fn degisim_json(ozet: &Ozet, degisim: &Degisim) -> Json {
+/// "uncounted" yalnızca bir geçişte yazılır.
+fn degisim_json(ozet: &Ozet, degisim: &Degisim, gecis: bool) -> Json {
     let (guven, neden) = match degisim.kanit {
         Kanit::Guclu => ("strong", Json::Yok),
         Kanit::Tesaduf => ("weak", metin("chance")),
@@ -422,8 +456,11 @@ fn degisim_json(ozet: &Ozet, degisim: &Degisim) -> Json {
         Kanit::Olaylar => ("weak", metin("few_events")),
     };
     let mut alanlar = satir_alanlari(&ozet.analiz.satirlar[degisim.satir]);
+    alanlar.push(("before", Json::Sayi(degisim.once)));
+    if gecis {
+        alanlar.push(("uncounted", Json::Sayi(degisim.arada)));
+    }
     alanlar.extend([
-        ("before", Json::Sayi(degisim.once)),
         ("after", Json::Sayi(degisim.sonra)),
         // Yenilerde kat sonsuzdur; JSON'da sonsuz olmadığı için null yazılır
         ("factor", Json::Ondalik(degisim.kat)),
@@ -751,6 +788,7 @@ mod testler {
     use super::*;
     use crate::ani_artis::{CARPAN, deneme_logu};
     use crate::datetime::TimePoint;
+    use crate::karsilastirma::Nokta;
     use crate::parmak_izi::KonumTuru;
     use crate::rapor::RaporAyarlari;
 
@@ -1035,7 +1073,7 @@ mod testler {
         assert!(normal.get("comparison").is_none());
 
         let rapor = ornek_rapor(&RaporAyarlari {
-            karsilastir: TimePoint::parse("16:11"),
+            karsilastir: TimePoint::parse("16:11").map(Nokta::An),
             ..RaporAyarlari::default()
         });
         let karsilastirma = &rapor["comparison"];
