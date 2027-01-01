@@ -43,6 +43,8 @@ mod mask;
 mod metin;
 mod metin_logu;
 mod okuyucu;
+#[cfg(test)]
+mod olay_lab;
 mod paralel;
 mod parmak_izi;
 mod rapor;
