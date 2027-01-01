@@ -1,8 +1,9 @@
-# Karşılaştırma ve ani artışlar
+# Karşılaştırma, ani artışlar ve düzenler
 
-veylog bir logda iki soruya istatistikle cevap verir: "Dağıtımdan sonra ne değişti?"
-(`--karsilastir`) ve "Hangi hata bir anda patladı?" (`--ani-artis`). Bu belge iki yöntemi,
-eşiklerin neden öyle seçildiğini ve nasıl sınandıklarını anlatır. Kalıpların nasıl
+veylog bir logda üç soruya istatistikle cevap verir: "Dağıtımdan sonra ne değişti?"
+(`--karsilastir`), "Hangi hata bir anda patladı?" (`--ani-artis`) ve "Hangi hata hep aynı
+saatte geliyor?" ([`--duzenli`](#düzenli-tekrarlayan-hatalar)). Bu belge üç yöntemi, eşiklerin
+neden öyle seçildiğini ve nasıl sınandıklarını anlatır. Kalıpların nasıl
 çıkarıldığı [nasıl çalışır](nasil-calisir.md) belgesinde. Örneklerdeki çıktılar Türkçe
 arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--dil tr` ya da
 `VEYLOG_LANG=tr` ile alınır.
@@ -690,4 +691,146 @@ ortalama ve standart sapma yerine medyan ve MAD kullanır, ama önce günlük ve
 seriden çıkarır. veylog döngüyü çıkarmaz; bu yüzden yalnızca WARNING ve üstüne bakar ve uzun
 dilimlerde dikkat ister ([sınırlamalar](sinirlamalar.md)).
 
-İki bölümün JSON ve Markdown çıktısı: [çıktı biçimleri](cikti-bicimleri.md).
+## Düzenli tekrarlayan hatalar
+
+Her gece 03:00'te gelen bir hatanın nedeni ziyaretçilerin yaptıklarında değil, o saatte çalışan iştedir. Günde bir
+kayıtla hiçbir dilimde sıçramaz, `--ani-artis` onu görmez. `--duzenli`, tablodaki her satırın WARNING ve üstündeki
+kayıtlarında böyle bir düzen arar ([ornekler/zamanlayici.log](../ornekler/zamanlayici.log)):
+
+```text
+$ veylog --duzenli ornekler/zamanlayici.log
+...
+Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
+  adet  seviye     ilk             son             kalıp
+     7  ERROR      10-19 03:00:06  10-25 03:00:04  Yedek diske yazılamadı: No space left on device
+                                                   düzen: her gün, 03:00; 7 turda 7 kez
+                                                   konum: app/Console/Commands/GeceYedegi.php:38, handle() (RuntimeException)
+    30  WARNING    10-24 00:07:04  10-25 23:07:02  Stok servisi yanıt vermedi, eski stoklar kullanılıyor
+                                                   düzen: her saat, :07; 48 turda 30 kez
+```
+
+`48 turda 30 kez`: hatanın ilk ve son görüldüğü saatler arasındaki 48 saatin 30'unda, yedinci dakikada bir kayıt var.
+Satırın bütün kayıtları bu işten gelmiyorsa payları da yazılır: `kayıtlardaki payı %62`. `en uzun dönem`, logun
+süresinin yettiği en uzun dönemdir: bir düzen en az üç turda görülmelidir, bir haftalık bir logda haftada bir gelen
+bir hata aranamaz.
+
+### Kayıtlar değil, çalışmalar
+
+Bir iş her çalıştığında bir kayıt da yazabilir, iki yüz kayıt da. Kayıtların sayısı ya da arka arkaya gelen iki
+kaydın arası bu yüzden düzeni göstermez. veylog önce kayıtları *çalışmalara* böler: aralarındaki boşluk, denenen
+dönemin yirmide birini (bir de dörtte birini) geçmeyen kayıtlar tek bir çalışmadır. Çalışmanın başladığı anın dönem
+içindeki yeri onun *evresidir*: 03:02'de başlayan bir çalışmanın bir günlük dönemdeki evresi 03:02'dir. Gelişigüzel
+gelen hataların evreleri dönemin her yerine dağılır, zamanlanmış bir işinkiler dar bir pencerede toplanır.
+
+### Sınama
+
+Bir zamanlayıcının her saat ya da her gün aynı anlara kurabildiği 20 dönem denenir: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20
+ve 30 dakika; 1, 2, 3, 4, 6, 8 ve 12 saat; bir gün; bir hafta. Her dönemde, genişliği 3 saniyeden 4 saate kadar
+(dönemin en çok dörtte biri) 11 pencereden en çok çalışmanın başladığı yer bulunur. *R* çalışmanın *k*'sı aynı
+penceredeyse, çalışmalar saatten bağımsız başlarken bunun olma ihtimali en çok
+
+```text
+R · exp(−(R−1) · KL((k−1)/(R−1) ‖ p))        p = D · pencere / dönem
+KL(q ‖ p) = q · ln(q/p) + (1−q) · ln((1−q)/(1−p))
+```
+
+kadardır (Chernoff sınırı; *D* aşağıda). Bu ihtimal, bir satır için yapılan 268 sınamanın ve sınanan satırların
+sayısıyla çarpılınca da %1'in altında kalıyorsa satır düzenlidir. Yani hataları gelişigüzel gelen bir logda **tek bir
+satıra bile düzenli deme ihtimali en çok %1'dir**. İspatı ve hangi koşulda geçerli olduğu
+[matematik raporundadır](ALGORITMA-MATEMATIK-RAPORU.md#düzenli-tekrarlayan-hatalar-duzenlirs).
+
+İhtimal küçük olsa da üç şart daha aranır:
+
+| Şart | Olmasaydı |
+|---|---|
+| En az 3 turda görülür | İki kez aynı saatte gelmek bir düzen sayılırdı |
+| Çalışmaların en az yarısı düzene uyar | Gün boyu gelen bir hatanın onda biri bir işten geliyor diye bütününe "her saat" denirdi |
+| İlk ve son görüldüğü tur arasındaki turların en az dörtte birinde vardır | Her gün 03:02'de gelen hata, "her saatin ikinci dakikasında" da gelir: 24 saatin birinde |
+
+Birden çok dönem uyuyorsa (her saatin işi iki saatte bir de görünür) en çok çalışmayı ve turu açıklayan, eşitse en
+kısası yazılır.
+
+Bir düzenin görülmesi için kaç çalışma gerektiği, işin başlama saatinin ne kadar oynadığına bağlıdır. 50 satırlık bir
+logda, satırın bütün çalışmaları düzene uyuyorsa (parantezde yarısı uyuyorsa):
+
+| İş | 2 saniye oynar | 1 dakika | 10 dakika |
+|---|---:|---:|---:|
+| 5 dakikada bir | 5 (13) | | |
+| Her saat | 4 (9) | 7 (23) | 19 (639) |
+| Her gün | 3 (7) | 4 (9) | 6 (19) |
+| Her hafta | 3 (5) | 4 (7) | 4 (11) |
+
+### Günün her saati aynı değildir
+
+Gelişigüzel gelen hatalar da günün saatlerine eşit dağılmaz; bu yüzden düzenli sanılabilirler. İki önlem vardır:
+
+- **Trafik.** *D*, evrelerin bir pencerede ortalamanın en çok kaç katı sık olabileceğidir. Logun öteki kayıtları o
+  saatlerde ortalamanın kaç katıysa, *D* onun bir buçuk katıdır (en çok 9). Altı saatten kısa dönemlerde en az 1,5,
+  uzunlarda en az 3'tür.
+- **Açılış.** Yalnızca mesai saatlerinde kullanılan bir sitede sık görülen bir hatanın her günkü ilk kaydı 09:00'dan
+  hemen sonradır. Bu, 09:00'da çalışan bir iş değildir. Bir işin kayıtları kısa sürede biter; çalışmaları dönemin onda
+  birinden (bir günde 2,4 saatten) uzun süren bir satırda *p*, site tam pencerenin başında açılsaydı satırın ilk
+  kaydının pencereye düşme ihtimalinden küçük alınmaz.
+
+### Saate bağlı olmayan işler
+
+Bitince 90 saniye bekleyip yeniden çalışan bir döngü her turda biraz kayar: evreleri dağılır, ama çalışmaların arası
+hep aynıdır. Saate bağlı bir düzen bulunamazsa art arda başlayan çalışmaların arasına bakılır. Yarısından çoğu
+birbirinin %2'si ya da %10'u kadar yakınındaysa, en az sekizi de art arda böyleyse ve bu tesadüf olamazsa rapor
+`düzen: yaklaşık 1 dk 31 sn arayla` yazar. Gelişigüzel gelen hatalarda iki kaydın arasının [a, a·(1+g)) içinde olma
+ihtimali, hata ne kadar sık gelirse gelsin (1+g)^(−1/g) · g/(1+g)'yi geçmez: g = %2 için %0,7, %10 için %3,5. Bu yolla
+en çok üç saatlik aralıklar bulunur.
+
+### Yöntem nasıl sınandı?
+
+Yöntem [bir betikte](../scripts/arastirma/duzenli.mjs) programdan bağımsız olarak bir kez daha yazıldı; aşağıdaki
+oranlar onunla, yapay satırlarda ölçüldü. Yanına düzen aramak için yayımlanmış iki yöntemin sade biçimleri kondu: ardışık
+kayıtların aralarına ki-kare sınaması (Ma ve Hellerstein) ve özilinti. İkisi de kayıtlara bakar, çalışmalara değil.
+
+**Bulunan düzenler.** 22 tür iş, her birinden 100 satır, 50 satırlık bir logun eşiğiyle:
+
+| İş | veylog | ki-kare | özilinti |
+|---|---:|---:|---:|
+| Her saat, her seferinde hata | %100 | %100 | %62 |
+| Her saat, üç seferde bir hata | %98 | %90 | %11 |
+| Her saat, bir de iki katı gelişigüzel kayıt | %94 | %73 | %41 |
+| Her saat, 5 dakikaya yayılan 20–200 kayıt | %100 | %0 | %0 |
+| Her gece, beş gecenin dördünde | %100 | %0 | %26 |
+| Her gece, gündüzü yoğun bir sitede 1–50 kayıt | %100 | %0 | %4 |
+| Her gece 02:00 ile 05:00 arasında bir kez, 30 gün | %100 | %100 | %0 |
+| Bitince 90 saniye bekleyen bir döngü | %100 | %100 | %0 |
+| Her gece 2.000 kayıt, 5–10 saniyede bir | %0 | %0 | %0 |
+| 22 işin ortalaması | %95 | %74 | %36 |
+
+Sondan ikinci satır yöntemin sınırıdır: kayıtları her gece saatlerce süren bir iş, o saatte açılan bir siteden ayırt
+edilemez ([sınırlamalar](sinirlamalar.md#düzenli-tekrarlayan-hatalar)).
+
+**Yanlış alarmlar.** 17 tür düzensiz satır, her birinden 400 (öteki iki yöntemde 100). Burada eşik daha gevşektir: tek
+satırlık bir log, %5. Yöntem 6.800 satırdan birine düzenli dedi:
+
+| Düzensiz satır | veylog | ki-kare | özilinti |
+|---|---:|---:|---:|
+| Sabit sıklıkta gelen | %0 | %67 | %0 |
+| Giderek sıklaşan | %0 | %84 | %0 |
+| Gündüz üç kat sık gelen | %0 | %55 | %1 |
+| Yalnızca mesai saatlerinde, günde 20–1.000 | %0 | %100 | %65 |
+| Yalnızca mesai saatlerinde, ilk saat on kat sık | %0,3 | %100 | %78 |
+| Her gün 08:00–22:00 arasında | %0 | %100 | %48 |
+| 2–8 arıza, kümeler hâlinde | %0 | %100 | %100 |
+| Rastgele gelen, birer dakika arayla yeniden denenen | %0 | %97 | %97 |
+| 17 türün ortalaması | %0,01 | %76 | %36 |
+
+**Program ile betik.** 1.200 rastgele logda, bir ile sekiz satır karışık ve logların üçte biri sırasızken program ile betik
+5.250 satırın hepsinde aynı düzeni, aynı sayılarla verdi. Düzenli üretilen satırların %94'ü doğru dönemle bulundu; 1.473
+düzensiz satırın hiçbirine düzenli denmedi. Bu karışık loglar geliştirme sırasında bir kusur da gösterdi: açılış kuralı,
+logda gece de çalışan başka bir şey varsa uygulanmıyordu ve yalnızca mesaide gelen hatalara `her gün, 10:44` gibi saatler
+yazılıyordu (1.421 düzensiz satırın 64'ü). Kural artık logun geri kalanına bakmıyor.
+
+**Gerçek bir uygulama.** Kurgusal bir mağazanın Laravel uygulamasında zamanlayıcının çalıştırdığı işlerin loglarında bilinen
+dört düzen de bulundu: her saat `:07` (iki satır; 168 saatin 110'unda), her gün 03:02 ve 5 dakikada bir (288 turda 260 kez).
+Düzenli gelen bir hatası olmayan bir haftalık logda ise, 27 hata satırından hiçbirine düzenli denmedi.
+
+**Bedeli.** 276 MB'lık, 30 günlük, 3 milyon hatalı bir logda rapor 0,9 sn yerine 1,4 sn sürdü; tepe bellek 48 MB'tan
+49 MB'a çıktı (yerel, başka işler de çalışırken, yedi koşunun ortancası). Seçenek verilmeyince hiçbir şey hesaplanmaz.
+
+Bölümlerin JSON ve Markdown çıktısı: [çıktı biçimleri](cikti-bicimleri.md).

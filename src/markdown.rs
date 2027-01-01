@@ -13,6 +13,7 @@ use std::io::{self, Write};
 
 use crate::ani_artis::AniArtislar;
 use crate::datetime::format_duration;
+use crate::duzenli::Duzenliler;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::karsilastirma::Karsilastirma;
@@ -162,6 +163,9 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if let Some(ani_artislar) = &ozet.ani_artislar {
         ani_artis_yaz(cikti, ozet, ani_artislar, gosterim)?;
+    }
+    if let Some(duzenliler) = &ozet.duzenliler {
+        duzenli_yaz(cikti, ozet, duzenliler, gosterim)?;
     }
     if let Some(hafiza) = &ozet.hafiza {
         hafiza_yaz(cikti, ozet, hafiza, gosterim)?;
@@ -337,6 +341,39 @@ fn ani_artis_yaz(
         )?;
     }
     gizlenen_yaz(cikti, ozet.disarida_kalan(&ani_artislar.artislar))
+}
+
+/// Düzenli tekrarlayan hatalar bölümü: başlık ve satırların düzenleriyle tablosu.
+fn duzenli_yaz(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    duzenliler: &Duzenliler,
+    gosterim: ZamanGosterimi,
+) -> io::Result<()> {
+    writeln!(cikti)?;
+    writeln!(cikti, "### {}", duzenliler.basligi())?;
+    if duzenliler.hatalar.is_empty() {
+        return Ok(());
+    }
+    writeln!(cikti)?;
+    writeln!(
+        cikti,
+        "| {} | {} |",
+        lang::pick("Adet | Düzen", "Count | Schedule"),
+        kalip_basliklari()
+    )?;
+    writeln!(cikti, "|---:|---|---|---|---|---|---|---|---|")?;
+    for hata in ozet.sinirla(&duzenliler.hatalar) {
+        let satir = &ozet.analiz.satirlar[hata.satir];
+        satir_yaz(
+            cikti,
+            &[hata.kayit.to_string(), hata.aciklamasi()],
+            satir,
+            &Hucreler::satirdan(satir),
+            gosterim,
+        )?;
+    }
+    gizlenen_yaz(cikti, ozet.disarida_kalan(&duzenliler.hatalar))
 }
 
 /// Tablonun bir satırı. `sayilar`: satır başındaki sayı hücreleri (adet ya da önce ve sonra).
@@ -667,6 +704,44 @@ mod testler {
             metin.ends_with(
                 "| ERROR | 11:00:00 | 11:01:15 | `Kuyruk <SAYI> dolu` | `Kuyruk 3 dolu` |  |  |\n"
             ),
+            "{metin}"
+        );
+    }
+
+    #[test]
+    fn duzenli_hatalar_tablosu() {
+        let ayarlar = RaporAyarlari {
+            duzenli: true,
+            ilk: Some(1),
+            ..RaporAyarlari::default()
+        };
+        let log = crate::duzenli::deneme_logu();
+        let beklenen = r#"
+### Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
+
+| Adet | Düzen | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
+|---:|---|---|---|---|---|---|---|---|
+| 10 | her gün, 03:02; 5 turda 5 kez | ERROR | 10-19 03:02:03 | 10-23 03:02:06 | `Gece raporu yazılamadı` |  |  |  |
+
+… 1 satır daha; tümünü görmek için `--hepsi`
+"#;
+        let metin = markdown_ayarlarla(&log, "a.log", &ayarlar);
+        assert!(metin.ends_with(beklenen), "{metin}");
+
+        // Düzenli hata yoksa tablo yerine "yok"
+        let metin = markdown_ayarlarla(ORNEK_LOG, "a.log", &ayarlar);
+        assert!(
+            metin.ends_with(
+                "\n### Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 3 sa): yok\n"
+            ),
+            "{metin}"
+        );
+
+        let _dil = lang::scoped(Lang::En);
+        let metin = markdown_ayarlarla(&log, "a.log", &ayarlar);
+        assert!(
+            metin.contains("\n| Count | Schedule | Level | First | Last | Pattern |")
+                && metin.contains("\n| 10 | every day, 03:02; 5 of 5 times | ERROR |"),
             "{metin}"
         );
     }

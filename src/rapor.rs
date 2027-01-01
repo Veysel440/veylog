@@ -27,6 +27,7 @@ use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_dur
 use crate::depo::{AltGrup, DIGER, Depo, DilimSayilari, EksikKayitlar};
 use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{Cluster, Settings, Wildcard};
+use crate::duzenli::Duzenliler;
 use crate::filtre::Filtre;
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
@@ -172,6 +173,8 @@ pub struct RaporAyarlari {
     pub karsilastir: Option<TimePoint>,
     /// Ani artışların arandığı dilimlerin uzunluğu, dakika; None ise ani artış aranmaz.
     pub ani_artis: Option<u16>,
+    /// Düzenli tekrarlayan hatalar aransın mı (`--duzenli`).
+    pub duzenli: bool,
     /// Hangi kayıtların özetleneceği; boşsa hepsi.
     pub filtre: Filtre,
     /// Raporun saat dilimi (`--saat-dilimi`); None ise logda saat dilimi yazılı ilk kaydınki.
@@ -197,6 +200,7 @@ impl Default for RaporAyarlari {
             ilk: Some(VARSAYILAN_ILK),
             karsilastir: None,
             ani_artis: None,
+            duzenli: false,
             filtre: Filtre::default(),
             saat_dilimi: None,
             satir_bicimi: SatirBicimi::default(),
@@ -938,6 +942,8 @@ pub struct Ozet {
     pub karsilastirma: Option<Karsilastirma>,
     /// `--ani-artis` verildiyse kalıpların ani artışları.
     pub ani_artislar: Option<AniArtislar>,
+    /// `--duzenli` verildiyse düzenli tekrarlayan hatalar.
+    pub duzenliler: Option<Duzenliler>,
     /// `--hafiza` verildiyse önceki raporlarla karşılaştırma; özet çıkarıldıktan sonra konur.
     pub hafiza: Option<HafizaOzeti>,
     pub ayarlar: RaporAyarlari,
@@ -981,6 +987,7 @@ impl Ozet {
             .map(|dakika| AniArtislar::hesapla(depo, &analiz, dakika, ornekler))
             .transpose()
             .map_err(OzetHatasi::Okuma)?;
+        let duzenliler = (ayarlar.duzenli).then(|| Duzenliler::hesapla(depo, &analiz));
         let sayilar = depo.sayilar();
         Ok(Ozet {
             dosya,
@@ -1007,6 +1014,7 @@ impl Ozet {
             analiz,
             karsilastirma,
             ani_artislar,
+            duzenliler,
             hafiza: None,
             ayarlar: ayarlar.clone(),
         })
@@ -1065,6 +1073,12 @@ impl Ozet {
         }
         for artis in (self.ani_artislar.iter_mut()).flat_map(|artislar| &mut artislar.artislar) {
             artis.satir = yeri[artis.satir];
+        }
+        if let Some(Duzenliler { hatalar, .. }) = &mut self.duzenliler {
+            for hata in &mut *hatalar {
+                hata.satir = yeri[hata.satir];
+            }
+            hatalar.sort_unstable_by_key(|hata| hata.satir);
         }
     }
 
@@ -1346,6 +1360,9 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if let Some(ani_artislar) = &ozet.ani_artislar {
         ani_artis_yaz(cikti, ozet, ani_artislar, gosterim)?;
+    }
+    if let Some(duzenliler) = &ozet.duzenliler {
+        duzenli_yaz(cikti, ozet, duzenliler, gosterim)?;
     }
     if let Some(hafiza) = &ozet.hafiza {
         hafiza_yaz(cikti, ozet, hafiza, gosterim)?;
@@ -1650,6 +1667,40 @@ fn ani_artis_yaz(
         )?;
     }
     gizlenen_yaz(cikti, ozet.disarida_kalan(&ani_artislar.artislar))
+}
+
+/// Düzenli tekrarlayan hatalar bölümü: satırlar tablodaki sırayla, her birinin düzeniyle.
+fn duzenli_yaz(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    duzenliler: &Duzenliler,
+    gosterim: ZamanGosterimi,
+) -> io::Result<()> {
+    writeln!(cikti)?;
+    writeln!(cikti, "{}", duzenliler.basligi())?;
+    if duzenliler.hatalar.is_empty() {
+        return Ok(());
+    }
+    let gosterilenler = ozet.sinirla(&duzenliler.hatalar);
+    let hucreler: Vec<[String; 1]> = gosterilenler
+        .iter()
+        .map(|hata| [hata.kayit.to_string()])
+        .collect();
+    let (baslik, sayilar) = sayi_sutunlari([lang::pick("adet", "count")], &hucreler);
+    baslik_yaz(cikti, &baslik, gosterim)?;
+    for (hata, sayilar) in gosterilenler.iter().zip(&sayilar) {
+        let satir = &ozet.analiz.satirlar[hata.satir];
+        let aciklama = format!("{}: {}", lang::pick("düzen", "schedule"), hata.aciklamasi());
+        satir_yaz(
+            cikti,
+            sayilar,
+            satir,
+            &Hucreler::satirdan(satir),
+            Some(&aciklama),
+            gosterim,
+        )?;
+    }
+    gizlenen_yaz(cikti, ozet.disarida_kalan(&duzenliler.hatalar))
 }
 
 /// Ani artış bölümünün başlığı; metin ve Markdown aynı başlığı kullanır. Eşikler sabitlerden
@@ -2811,6 +2862,113 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 120 dilim, puan > 3,5): 3 (2 gü
         let ani_artis = metin.find("\nAni artışlar (").unwrap();
         assert!(karsilastirma < ani_artis, "{metin}");
         assert!(metin[ani_artis..].contains("cURL error <SAYI>"), "{metin}");
+    }
+
+    #[test]
+    fn duzenli_hatalar_bolumu_yazilir() {
+        let log = crate::duzenli::deneme_logu();
+        let raporu = |duzenli, ilk| {
+            let ayarlar = RaporAyarlari {
+                duzenli,
+                ilk,
+                ..RaporAyarlari::default()
+            };
+            metin_raporu(&log, &ayarlar)
+        };
+        // İstenmediyse bölüm yok, raporun öteki satırları aynı
+        let duz = raporu(false, None);
+        let beklenen = r#"
+Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
+  adet  seviye     ilk             son             kalıp
+    10  ERROR      10-19 03:02:03  10-23 03:02:06  Gece raporu yazılamadı
+                                                   düzen: her gün, 03:02; 5 turda 5 kez
+    90  WARNING    10-19 00:07:01  10-23 22:07:04  Stok eşitlenemedi
+                                                   düzen: her saat, :07; 119 turda 90 kez
+"#;
+        assert_eq!(raporu(true, None), format!("{duz}{beklenen}"));
+
+        // --ilk bu bölüme de ayrı uygulanır
+        let _dil = lang::scoped(Lang::En);
+        let beklenen = r#"
+Periodic errors (WARNING and above, periods up to 1 d): 2
+  count  level      first           last            pattern
+     10  ERROR      10-19 03:02:03  10-23 03:02:06  Gece raporu yazılamadı
+                                                    schedule: every day, 03:02; 5 of 5 times
+  … 1 more row; use --all to see them all
+"#;
+        let metin = raporu(true, Some(1));
+        assert!(metin.ends_with(beklenen), "{metin}");
+    }
+
+    #[test]
+    fn duzenli_hatalarin_basligi_durumu_soyler() {
+        let ayarlar = RaporAyarlari {
+            duzenli: true,
+            ..RaporAyarlari::default()
+        };
+        let iki_dakika = "[2026-10-24 10:00:00] local.ERROR: Kuyruk doldu\n\
+                          [2026-10-24 10:01:00] local.ERROR: Kuyruk doldu\n\
+                          [2026-10-24 10:02:59] local.ERROR: Kuyruk doldu\n";
+        for (log, beklenen) in [
+            (
+                ORNEK_LOG,
+                "\nDüzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 3 sa): yok\n",
+            ),
+            (
+                iki_dakika,
+                "\nDüzenli tekrarlayan hatalar (WARNING ve üstü): en az 3 dakikalık bir log gerekir\n",
+            ),
+            (
+                "",
+                "\nDüzenli tekrarlayan hatalar (WARNING ve üstü): en az 3 dakikalık bir log gerekir\n",
+            ),
+        ] {
+            let metin = metin_raporu(log, &ayarlar);
+            assert!(metin.ends_with(beklenen), "{metin}");
+        }
+    }
+
+    /// Kayıtların bir kısmı düzenliyse payı da yazılır; INFO kayıtlarında düzen aranmaz.
+    #[test]
+    fn duzenli_kayitlarin_payi_yazilir() {
+        let mut kayitlar = Vec::new();
+        for dakika in 0..600 {
+            let zaman = |saniye| {
+                format!(
+                    "[2026-10-24 {:02}:{:02}:{saniye:02}]",
+                    dakika / 60,
+                    dakika % 60
+                )
+            };
+            if dakika % 10 == 4 {
+                kayitlar.push(format!("{} local.ERROR: Fiyat listesi alınamadı", zaman(7)));
+                kayitlar.push(format!("{} local.INFO: Fiyat listesi istendi", zaman(9)));
+            }
+            // Gelişigüzel dakikalarda gelen 20 kayıt; altısı işin kayıtlarından 23 saniye sonradır
+            if (dakika * dakika) % 599 % 29 == 5 {
+                kayitlar.push(format!(
+                    "{} local.ERROR: Fiyat listesi alınamadı",
+                    zaman(30)
+                ));
+            }
+        }
+        let ayarlar = RaporAyarlari {
+            duzenli: true,
+            ..RaporAyarlari::default()
+        };
+        let metin = metin_raporu(&kayitlar.join("\n"), &ayarlar);
+        let (_, bolum) = metin.split_once("\nDüzenli tekrarlayan hatalar").unwrap();
+        assert!(
+            bolum.starts_with(" (WARNING ve üstü, en uzun dönem 3 sa): 1\n"),
+            "{bolum}"
+        );
+        assert!(
+            bolum.contains(
+                "düzen: 10 dakikada bir (:04, :14, :24…); 60 turda 60 kez; kayıtlardaki payı %82\n"
+            ),
+            "{bolum}"
+        );
+        assert!(!bolum.contains("istendi"), "{bolum}");
     }
 
     #[test]

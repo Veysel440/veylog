@@ -22,6 +22,7 @@ use std::io::{self, Write};
 
 use crate::ani_artis::AniArtislar;
 use crate::datetime::{DateTime, format_duration};
+use crate::duzenli::Duzenliler;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::karsilastirma::{Degisim, Karsilastirma};
@@ -79,6 +80,9 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if let Some(spikes) = &ozet.ani_artislar {
         write_spikes(cikti, ozet, spikes, &scale)?;
+    }
+    if let Some(periodic) = &ozet.duzenliler {
+        write_periodic(cikti, ozet, periodic, &scale)?;
     }
     if let Some(memory) = &ozet.hafiza {
         write_memory(cikti, ozet, memory, &scale)?;
@@ -212,7 +216,7 @@ fn write_fact<'a>(
     )
 }
 
-/// The totals, what the comparison and the spikes found, where to start, and the timeline.
+/// The totals, what the sections below found, where to start, and the timeline.
 fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Result<()> {
     let records = |lowest: Seviye| -> usize {
         let levels = ozet.seviyeler.iter();
@@ -253,7 +257,11 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
         writeln!(cikti, "</dd></div>")?;
     }
     writeln!(cikti, "</dl>")?;
-    if ozet.karsilastirma.is_some() || ozet.ani_artislar.is_some() || ozet.hafiza.is_some() {
+    if ozet.karsilastirma.is_some()
+        || ozet.ani_artislar.is_some()
+        || ozet.duzenliler.is_some()
+        || ozet.hafiza.is_some()
+    {
         writeln!(cikti, "<div class=\"news\">")?;
         if let Some(memory) = &ozet.hafiza {
             writeln!(
@@ -304,6 +312,20 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
                     text(pick("ölçülemedi", "not measured"))
                 },
                 text(pick("Ani artışlara git", "Go to the spikes"))
+            )?;
+        }
+        if let Some(periodic) = &ozet.duzenliler {
+            writeln!(
+                cikti,
+                "<h2>{}</h2>\n<dl class=\"changes\"><dt>{}</dt><dd>{}</dd></dl>\n<p class=\"jump\"><a href=\"#periodic\">{}</a></p>",
+                text(pick("Düzenli hatalar", "Periodic errors")),
+                text(pick("Bulunan", "Found")),
+                if periodic.en_uzun.is_some() {
+                    text(periodic.hatalar.len().to_string())
+                } else {
+                    text(pick("ölçülemedi", "not measured"))
+                },
+                text(pick("Düzenli hatalara git", "Go to the periodic errors"))
             )?;
         }
         writeln!(cikti, "</div>")?;
@@ -786,6 +808,42 @@ fn write_spikes(
     writeln!(cikti, "</section>")
 }
 
+/// The groups that repeat on a schedule.
+fn write_periodic(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    periodic: &Duzenliler,
+    scale: &Scale,
+) -> io::Result<()> {
+    let title = periodic.basligi();
+    writeln!(
+        cikti,
+        "<section class=\"section\" id=\"periodic\" aria-labelledby=\"periodic-title\">\n<h2 id=\"periodic-title\">{}</h2>",
+        text(&*title)
+    )?;
+    if !periodic.hatalar.is_empty() {
+        write_left_out(cikti, ozet, &periodic.hatalar)?;
+        let columns = [
+            (true, pick("Adet", "Count")),
+            (false, pick("Düzen", "Schedule")),
+        ];
+        open_table(cikti, &title, &columns)?;
+        for one in ozet.sinirla(&periodic.hatalar) {
+            writeln!(
+                cikti,
+                "<tr><td class=\"n\">{}</td><td class=\"period\">{}</td>",
+                one.kayit,
+                text(one.aciklamasi()),
+            )?;
+            let row = &ozet.analiz.satirlar[one.satir];
+            let span = (row.ilk, row.son);
+            write_cells(cikti, row, row.seviye, row.adet, span, "", scale)?;
+        }
+        writeln!(cikti, "</tbody></table></div>")?;
+    }
+    writeln!(cikti, "</section>")
+}
+
 /// The groups that no earlier report has seen.
 fn write_memory(
     cikti: &mut impl Write,
@@ -873,7 +931,7 @@ fn write_footer(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     )
 }
 
-/// Opens the table of a comparison or of the spikes. `columns`: the columns before the level,
+/// Opens the table of a section. `columns`: the columns before the level,
 /// and whether each is a number.
 fn open_table(cikti: &mut impl Write, title: &str, columns: &[(bool, &str)]) -> io::Result<()> {
     write!(
@@ -1223,15 +1281,20 @@ mod tests {
         let settings = RaporAyarlari {
             karsilastir: crate::datetime::TimePoint::parse("15:00"),
             ani_artis: Some(10),
+            duzenli: true,
             ..RaporAyarlari::default()
         };
-        let summary = Ozet::metinden("a.log", LOG, &settings).unwrap();
-        let mut whole = Vec::new();
-        yaz(&mut whole, &summary).unwrap();
-        for size in (0..whole.len()).step_by(97).chain([whole.len() - 1]) {
-            let error = yaz(&mut Full(size), &summary).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::StorageFull, "{size}");
+        // The first has exceptions and spikes, the second periodic errors
+        for (log, periodic) in [(LOG, 0), (&crate::duzenli::deneme_logu(), 2)] {
+            let summary = Ozet::metinden("a.log", log, &settings).unwrap();
+            assert_eq!(summary.duzenliler.as_ref().unwrap().hatalar.len(), periodic);
+            let mut whole = Vec::new();
+            yaz(&mut whole, &summary).unwrap();
+            for size in (0..whole.len()).step_by(97).chain([whole.len() - 1]) {
+                let error = yaz(&mut Full(size), &summary).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::StorageFull, "{size}");
+            }
+            yaz(&mut Full(whole.len()), &summary).unwrap();
         }
-        yaz(&mut Full(whole.len()), &summary).unwrap();
     }
 }

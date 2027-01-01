@@ -380,6 +380,57 @@ veylog --bicim json --ani-artis 10 ornekler/laravel.log | jq '.spikes.rows[] | {
   alanları bütün kalıbındır; artışta yalnızca WARNING ve üstündeki kayıtlar sayıldığı için ikisi farklı
   olabilir.
 
+### Düzenli tekrarlayan hatalar
+
+`periodic` alanı yalnızca `--duzenli` verilince eklenir.
+
+<!-- denetim: veylog --bicim json --duzenli ornekler/zamanlayici.log | jq '.periodic.rows[] | {pattern, schedule}' -->
+```bash
+veylog --bicim json --duzenli ornekler/zamanlayici.log | jq '.periodic.rows[] | {pattern, schedule}'
+```
+
+```json
+{
+  "pattern": "Yedek diske yazılamadı: No space left on device",
+  "schedule": {
+    "kind": "calendar",
+    "period_seconds": 86400,
+    "offset_seconds": 10804,
+    "spread_seconds": 2,
+    "seen": 7,
+    "cycles": 7,
+    "records": 7,
+    "scheduled_records": 7
+  }
+}
+{
+  "pattern": "Stok servisi yanıt vermedi, eski stoklar kullanılıyor",
+  "schedule": {
+    "kind": "calendar",
+    "period_seconds": 3600,
+    "offset_seconds": 421,
+    "spread_seconds": 3,
+    "seen": 30,
+    "cycles": 48,
+    "records": 30,
+    "scheduled_records": 30
+  }
+}
+```
+
+- `min_level`: bakılan en düşük seviye. `longest_period_seconds`: logun süresinin yettiği en uzun dönem; log üç
+  dakikadan kısaysa `null`'dır ve hiçbir düzen aranmamıştır.
+- `count` düzenli satırların, `omitted` `--ilk` yüzünden yazılmayanların sayısıdır. `rows`, tablo satırının alanlarına
+  ek olarak düzeni (`schedule`) taşır.
+- `kind` saate bağlı bir düzende `calendar`, [sabit aralıkta](karsilastirma-ve-ani-artis.md#saate-bağlı-olmayan-işler)
+  `interval`'dır. `period_seconds`, iki çalışma arasındaki süredir.
+- `offset_seconds`: çalışmanın dönemin başından kaç saniye sonra başladığı. 86400 saniyelik dönemde 10804, 03:00:04'tür;
+  hafta pazartesi 00:00'da başlar. `spread_seconds`: en geç başlayan çalışma bundan kaç saniye sonra. Sabit aralıkta ikisi
+  de `null`'dır.
+- `seen` ve `cycles`: düzenin görüldüğü turlar ve ilk görüldüğünden sonuncusuna bütün turlar. Sabit aralıkta: çalışmaların
+  aralarından kaçının bu uzunlukta olduğu ve hepsi.
+- `records`: satırın WARNING ve üstündeki kayıtları, `scheduled_records`: bunlardan düzenli çalışmalarda olanlar.
+
 ### jq ile
 
 [jq](https://jqlang.org) ile birkaç kullanım:
@@ -402,6 +453,10 @@ veylog --bicim json --ani-artis 5 laravel.log | jq -e '.spikes.count == 0'
 
 # Yalnızca güçlü artışlar için
 veylog --bicim json --ani-artis 5 laravel.log | jq -e '.spikes.strong == 0'
+
+# Her saat ya da daha sık gelen düzenli hatalar
+veylog --bicim json --duzenli --hepsi laravel.log | jq -r '.periodic.rows[]
+  | select(.schedule.period_seconds <= 3600) | "\(.schedule.period_seconds)\t\(.pattern)"'
 ```
 
 ### Eski alan adları

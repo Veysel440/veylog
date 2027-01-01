@@ -12,6 +12,7 @@ use std::io::{self, Write};
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_AZ_MAD, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::DateTime;
+use crate::duzenli::{Duzen, DuzenliHata, Duzenliler};
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::karsilastirma::{
@@ -243,12 +244,15 @@ fn ozet_json(ozet: &Ozet) -> Json {
         ("levels", Json::Nesne(seviyeler)),
         ("patterns", Json::Nesne(kaliplar)),
     ]);
-    // Karşılaştırma ve ani artışlar yalnızca istendiyse yazılır; normal raporun biçimi değişmez
+    // Bu bölümler yalnızca istendiyse yazılır; normal raporun biçimi değişmez
     if let Some(karsilastirma) = &ozet.karsilastirma {
         alanlar.push(("comparison", karsilastirma_json(ozet, karsilastirma)));
     }
     if let Some(ani_artislar) = &ozet.ani_artislar {
         alanlar.push(("spikes", ani_artis_json(ozet, ani_artislar)));
+    }
+    if let Some(duzenliler) = &ozet.duzenliler {
+        alanlar.push(("periodic", duzenli_json(ozet, duzenliler)));
     }
     if let Some(hafiza) = &ozet.hafiza {
         alanlar.push(("memory", hafiza_json(ozet, hafiza)));
@@ -467,6 +471,56 @@ fn artis_json(ozet: &Ozet, artis: &AniArtis) -> Json {
             ]),
         ),
     ]);
+    Json::Nesne(alanlar)
+}
+
+/// Düzenli tekrarlayan hataların JSON'u: aranan en uzun dönem ve en fazla `--ilk` kadar satır. Log hiçbir
+/// döneme yetmiyorsa "longest_period_seconds" null'dır ve düzen aranmaz.
+fn duzenli_json(ozet: &Ozet, duzenliler: &Duzenliler) -> Json {
+    let hatalar = &duzenliler.hatalar;
+    let satirlar = (ozet.sinirla(hatalar).iter())
+        .map(|hata| duzenli_satir_json(ozet, hata))
+        .collect();
+    Json::Nesne(vec![
+        ("min_level", metin(EN_DUSUK_SEVIYE.ad())),
+        (
+            "longest_period_seconds",
+            (duzenliler.en_uzun).map_or(Json::Yok, |donem| Json::Sayi(donem as usize)),
+        ),
+        ("count", Json::Sayi(hatalar.len())),
+        ("omitted", Json::Sayi(ozet.disarida_kalan(hatalar))),
+        ("rows", Json::Dizi(satirlar)),
+    ])
+}
+
+/// Düzenli tekrarlayan bir satır: kalıp satırının alanları ve düzeni. "kind" saate bağlı bir düzende
+/// "calendar", sabit aralıkta "interval"dır; ikincisinde "offset_seconds" ve "spread_seconds" null'dır.
+/// "offset_seconds" dönemin başındandır: gün 00:00'da, hafta pazartesi başlar.
+fn duzenli_satir_json(ozet: &Ozet, hata: &DuzenliHata) -> Json {
+    let saniye = |saniye: u32| Json::Sayi(saniye as usize);
+    let (tur, donem, evre, yayilma) = match hata.duzen {
+        Duzen::Takvim { donem, yayilma, .. } => (
+            "calendar",
+            donem,
+            hata.duzen.evresi().map_or(Json::Yok, saniye),
+            saniye(yayilma),
+        ),
+        Duzen::Aralik { saniye } => ("interval", saniye, Json::Yok, Json::Yok),
+    };
+    let mut alanlar = satir_alanlari(&ozet.analiz.satirlar[hata.satir]);
+    alanlar.push((
+        "schedule",
+        Json::Nesne(vec![
+            ("kind", metin(tur)),
+            ("period_seconds", saniye(donem)),
+            ("offset_seconds", evre),
+            ("spread_seconds", yayilma),
+            ("seen", Json::Sayi(hata.gorulen)),
+            ("cycles", Json::Sayi(hata.tur)),
+            ("records", Json::Sayi(hata.kayit)),
+            ("scheduled_records", Json::Sayi(hata.duzenli_kayit)),
+        ]),
+    ));
     Json::Nesne(alanlar)
 }
 
@@ -1080,6 +1134,125 @@ mod testler {
         assert!(ani_artislar["end"].is_null());
         assert_eq!(ani_artislar["slices"], 0);
         assert_eq!(ani_artislar["rows"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn duzenli_hatalar_istenirse_yazilir() {
+        let ayarlar = RaporAyarlari {
+            duzenli: true,
+            ..RaporAyarlari::default()
+        };
+        let raporu = |log: &str, ayarlar: &RaporAyarlari| -> serde_json::Value {
+            let ozet = Ozet::metinden("a.log", log, ayarlar).unwrap();
+            let mut cikti = Vec::new();
+            yaz(&mut cikti, &ozet).unwrap();
+            serde_json::from_slice(&cikti).unwrap()
+        };
+        let log = crate::duzenli::deneme_logu();
+        assert!(
+            raporu(&log, &RaporAyarlari::default())
+                .get("periodic")
+                .is_none()
+        );
+
+        // Kalıp satırının alanları ve düzeni
+        let duzenli = &raporu(&log, &ayarlar)["periodic"];
+        assert_eq!(
+            *duzenli,
+            serde_json::json!({
+                "min_level": "WARNING",
+                "longest_period_seconds": 86_400,
+                "count": 2,
+                "omitted": 0,
+                "rows": [
+                    {
+                        "count": 10,
+                        "level": "ERROR",
+                        "first": "2026-10-19 03:02:03",
+                        "last": "2026-10-23 03:02:06",
+                        "pattern": "Gece raporu yazılamadı",
+                        "sample": "Gece raporu yazılamadı",
+                        "variables": [],
+                        "exception": null,
+                        "schedule": {
+                            "kind": "calendar",
+                            "period_seconds": 86_400,
+                            "offset_seconds": 10_923,
+                            "spread_seconds": 2,
+                            "seen": 5,
+                            "cycles": 5,
+                            "records": 10,
+                            "scheduled_records": 10
+                        }
+                    },
+                    {
+                        "count": 90,
+                        "level": "WARNING",
+                        "first": "2026-10-19 00:07:01",
+                        "last": "2026-10-23 22:07:04",
+                        "pattern": "Stok eşitlenemedi",
+                        "sample": "Stok eşitlenemedi",
+                        "variables": [],
+                        "exception": null,
+                        "schedule": {
+                            "kind": "calendar",
+                            "period_seconds": 3_600,
+                            "offset_seconds": 421,
+                            "spread_seconds": 4,
+                            "seen": 90,
+                            "cycles": 119,
+                            "records": 90,
+                            "scheduled_records": 90
+                        }
+                    }
+                ]
+            })
+        );
+        let bir = RaporAyarlari {
+            ilk: Some(1),
+            ..ayarlar.clone()
+        };
+        let bir = &raporu(&log, &bir)["periodic"];
+        assert_eq!((&bir["count"], &bir["omitted"]), (&2.into(), &1.into()));
+        assert_eq!(bir["rows"].as_array().unwrap().len(), 1);
+
+        // Saate bağlı olmayan bir döngü: bitince 91 saniye bekler
+        let dongu: String = (0..60)
+            .map(|sira| {
+                let an = 37 + 91 * sira;
+                let (saat, dakika, saniye) = (10 + an / 3_600, an / 60 % 60, an % 60);
+                format!("[2026-10-24 {saat}:{dakika:02}:{saniye:02}] local.ERROR: Kuyruğa bağlanılamadı\n")
+            })
+            .collect();
+        let duzenli = &raporu(&dongu, &ayarlar)["periodic"];
+        assert_eq!(duzenli["longest_period_seconds"], 1_800);
+        assert_eq!(
+            duzenli["rows"][0]["schedule"],
+            serde_json::json!({
+                "kind": "interval",
+                "period_seconds": 91,
+                "offset_seconds": null,
+                "spread_seconds": null,
+                "seen": 59,
+                "cycles": 59,
+                "records": 60,
+                "scheduled_records": 60
+            })
+        );
+
+        // Düzen aranamayacak kadar kısa log ve boş log
+        for log in ["[2026-10-24 10:00:00] local.ERROR: Kuyruk doldu\n", ""] {
+            assert_eq!(
+                raporu(log, &ayarlar)["periodic"],
+                serde_json::json!({
+                    "min_level": "WARNING",
+                    "longest_period_seconds": null,
+                    "count": 0,
+                    "omitted": 0,
+                    "rows": []
+                })
+            );
+        }
     }
 
     #[test]

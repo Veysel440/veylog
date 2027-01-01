@@ -499,14 +499,15 @@ where
                     "the interface does not check conditions; run without --tui for an exit code",
                 ],
             ))
-        } else if rapor.karsilastir.is_some() || rapor.ani_artis.is_some() || hafiza.is_some() {
-            let ad = if rapor.karsilastir.is_some() {
-                "--karsilastir"
-            } else if rapor.ani_artis.is_some() {
-                "--ani-artis"
-            } else {
-                "--hafiza"
-            };
+        } else if let Some((ad, _)) = [
+            ("--karsilastir", rapor.karsilastir.is_some()),
+            ("--ani-artis", rapor.ani_artis.is_some()),
+            ("--duzenli", rapor.duzenli),
+            ("--hafiza", hafiza.is_some()),
+        ]
+        .into_iter()
+        .find(|&(_, verildi)| verildi)
+        {
             Some((
                 lang::option_name(ad).to_owned(),
                 [
@@ -710,6 +711,10 @@ fn secenek_isle(
             let deger = deger_al(ad, bitisik, argumanlar)?;
             durum.rapor.ani_artis = Some(ani_artis_ayristir(ad, &deger)?);
         }
+        "--duzenli" | "--periodic" => {
+            deger_almaz(ad, bitisik)?;
+            durum.rapor.duzenli = true;
+        }
         "--seviye" | "--level" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
             durum.rapor.filtre.seviye = Some(seviye_ayristir(ad, &deger)?);
@@ -899,6 +904,10 @@ Options:
                           pattern's {seviye} and above records jump above their usual
                           level. Slices of 1 to {EN_UZUN_DILIM} minutes; with 1, every
                           minute is counted separately.
+      --periodic          Find the errors that repeat on a schedule, as those of a scheduled
+                          job do: patterns whose {seviye} and above records come at the
+                          same times (every hour, :07; every day, 03:02; every 5 minutes)
+                          or at a fixed interval. Needs at least 3 repeats.
       --timezone <zone>   Show times in this time zone: +03:00, -05:30, Z (UTC). Records
                           with a time zone are converted to it, records without one are
                           counted in it. Default: the zone of the first record that has one.
@@ -968,7 +977,7 @@ Live watching (text format only; cannot be used with --compare, --memory or --fa
                           [default: {aralik}]
 
 Interactive interface (needs a terminal; text format only; cannot be used with -, --fail-on,
---compare, --spikes or --memory):
+--compare, --spikes, --periodic or --memory):
       --tui               Read the log once and browse its patterns with the keyboard:
                           search patterns, exceptions, files and functions, change the
                           order, open the details of an error. Shows every pattern unless
@@ -1007,6 +1016,7 @@ Examples:
   veylog --compare 15:00 storage/logs/laravel.log
   veylog --compare 15:00 --fail-on new,increased storage/logs/laravel.log
   veylog --spikes 1 storage/logs/laravel.log
+  veylog --periodic storage/logs/laravel.log
   veylog --memory veylog-memory.json --fail-on first-seen storage/logs/laravel.log
   veylog --level error --last 2h storage/logs/laravel.log
   veylog --timezone +03:00 storage/logs/laravel.log
@@ -1044,6 +1054,10 @@ Seçenekler:
                           {seviye} ve üstündeki kayıtlarının olağan seviyesinden sıçradığı
                           anları bul. Dilim 1 ile {EN_UZUN_DILIM} dakika arası; 1 verilirse her
                           dakika ayrı sayılır.
+      --duzenli           Zamanlanmış bir işinkiler gibi düzenli tekrarlayan hataları bul:
+                          {seviye} ve üstündeki kayıtları aynı saatlerde (her saat, :07;
+                          her gün, 03:02; 5 dakikada bir) ya da sabit aralıkla gelen
+                          kalıplar. En az 3 tekrar gerekir.
       --saat-dilimi <dilim>
                           Zamanları bu saat diliminde göster: +03:00, -05:30, Z (UTC).
                           Saat dilimi yazılı kayıtlar bu dilime çevrilir, yazılmamışlar bu
@@ -1120,7 +1134,7 @@ kullanılamaz):
                           [varsayılan: {aralik}]
 
 Etkileşimli arayüz (terminal gerektirir; yalnızca metin biçiminde; -, --hata-ver,
---karsilastir, --ani-artis ve --hafiza ile kullanılamaz):
+--karsilastir, --ani-artis, --duzenli ve --hafiza ile kullanılamaz):
       --arayuz            Logu bir kez oku, kalıplarında klavyeyle gezin: kalıp, istisna,
                           dosya ve fonksiyonda ara, sırayı değiştir, bir hatanın ayrıntısını
                           aç. --ilk verilmezse bütün kalıplar gösterilir. İngilizce adı
@@ -1161,6 +1175,7 @@ da), {cikis} bir --hata-ver koşulu tuttu.
   veylog --karsilastir 15:00 storage/logs/laravel.log
   veylog --karsilastir 15:00 --hata-ver yeni,artan storage/logs/laravel.log
   veylog --ani-artis 1 storage/logs/laravel.log
+  veylog --duzenli storage/logs/laravel.log
   veylog --hafiza veylog-hafiza.json --hata-ver ilk-kez storage/logs/laravel.log
   veylog --seviye error --son 2sa storage/logs/laravel.log
   veylog --saat-dilimi +03:00 storage/logs/laravel.log
@@ -1868,6 +1883,7 @@ mod testler {
             (&["--fail-on", "error"], "--fail-on", "--fail-on"),
             (&["--compare", "15:00"], "--karsilastir", "--compare"),
             (&["--spikes", "5"], "--ani-artis", "--spikes"),
+            (&["--periodic"], "--duzenli", "--periodic"),
             (&["--memory", "h.json"], "--hafiza", "--memory"),
         ] {
             let once = [&["--tui"], secenekler, &["a.log"]].concat();
@@ -2199,6 +2215,9 @@ mod testler {
             hata(&["--izle=evet", "a.log"]),
             SecenekHatasi::DegerAlmaz("--izle".to_string())
         );
+        // Düzenli hatalar sürekli uzayan bir logda da aranır
+        let izleyen = ozet(&["--izle", "--duzenli", "a.log"]);
+        assert!(izleyen.izleme.is_some() && izleyen.rapor.duzenli);
         assert_eq!(oneri_bul("--izl"), Some("--izle"));
         assert_eq!(oneri_bul("--aralk"), Some("--aralik"));
     }
