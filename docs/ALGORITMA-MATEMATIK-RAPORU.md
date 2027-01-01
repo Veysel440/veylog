@@ -1,7 +1,8 @@
 # Algoritmaların matematiği
 
 30 Aralık 2026. İncelenen sürüm `main` `fda5193`'tür; anlatılan değişikliklerin hepsi artık `main`'dedir. 31 Aralık'ta
-[düzenli tekrarlayan hatalar](#düzenli-tekrarlayan-hatalar-duzenlirs) eklendi.
+[düzenli tekrarlayan hatalar](#düzenli-tekrarlayan-hatalar-duzenlirs), 1 Ocak 2027'de
+[log kalitesi ve kapsam](#log-kalitesi-ve-kapsam-kaliters) eklendi.
 Veylog'un algoritmaları ne yapar, haklarında ne kanıtlanabilir, ne yalnızca ölçülmüştür? Programı kullanmak için
 bu belge gerekmez; hesapların ayrıntısı [Nasıl çalışır](nasil-calisir.md) ile
 [Karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md) belgelerindedir.
@@ -61,7 +62,7 @@ kümesi, istisnası ve seviyesi aynı kayıtlar); m: bir taşma kümesindeki far
 | Yayılmış maliyet | D | Birleştirmeler O(n) (`--ani-artis`), ötekilerde O(n·log n) |
 | Birleşimsel en iyileme | C | Kalan yer çok boyutlu bir sırt çantasıdır; tek kaynak bağlıyorsa çözüm max-min adildir |
 | Bilgi kuramı | A, D, sayaç | Aile ölçütünün anlamı; sırayı ve farklı mesajları **kesin** tutmanın bellek alt sınırları |
-| Olasılık | A, sayaç, E, düzenler | Poisson-binom, Chernoff sınırı, sayacın hata dağılımı |
+| Olasılık | A, sayaç, E, düzenler, kapsam | Poisson-binom, Chernoff sınırı, sayacın hata dağılımı, Good–Turing |
 | Hipotez sınamaları | E, karşılaştırma, düzenler | Koşullu kesin test, Bonferroni, Benjamini–Hochberg |
 | Uç değer kuramı | E | Dalganın tepeleri için Gumbel; yanlış "güçlü" uyarıları azaltan parça budur |
 | Akış algoritmaları | sayaç, tanıklar, D | Sabit bellekle sayım ve özet |
@@ -81,6 +82,7 @@ Ayrıntı ve koşullar aşağıdaki bölümlerdedir. Farklar **[Ölçüm]**'dür
 | `paralel.rs` (F) | PR 49 | O(n·w) → O(sıralı + paralel/C) | 8–33 MB eklenir | 1,9–2,7 kat hızlı | rapor aynı |
 | `karsilastirma.rs` | PR 56 | O(n' + s log s), aynı | O(s), aynı | 200 MB: +%0,6 | yanlış "artan" 186 → 0; bulunan %91 → %72 |
 | `duzenli.rs` | yeni seçenek | O(n' + e log e), satır başına e olay | olay başına 12, dakika başına 8 bayt | seçenek yoksa hesaplanmaz; 3 milyon hatada +0,5 sn | [aşağıda](#düzenli-tekrarlayan-hatalar-duzenlirs) |
+| `kalite.rs` | yeni seçenek | O(n' + s) | 512 KB, satır başına 24 bayt | seçenek yoksa hesaplanmaz | [aşağıda](#log-kalitesi-ve-kapsam-kaliters) |
 | `butce.rs` | PR 60 | O(1), aynı | hesap ≤ 576 MB + bir kayıt | 61 sel: ortanca +%0,5 | 196 rapor ve 61 senaryo aynı |
 | `stats.rs` | PR 56 ve 58: yeni istatistik sınamaları | terim sayısıyla doğrusal | O(1) | — | son denetimde bağımsız hesapla fark ≤ 8·10⁻¹² |
 | `drain/tree.rs`, `drain/similarity.rs` | değişmedi | mesaj başına O(K·w) | yaprak başına en çok 2.750 küme | — | — |
@@ -481,6 +483,41 @@ satırda en çok 48), logun dakikası başına 8 bayt; aynı anda en çok 2²¹ 
 kısa loglar, satırın yarısından azını oluşturan düzenler ve yaz saatiyle bir saat kayan işler de bulunmaz. Yöntem saati görür, nedeni bilmez: her gün aynı
 saatte elle yapılan bir iş de düzenlidir.
 
+### Log kalitesi ve kapsam (`kalite.rs`)
+
+`--kalite` ile yeni geldi. Eksik bilgilerin sayıları tamdır, ispat istemez. **Soru:** Bu logda hiç görülmemiş hatalardan, aynı uzunlukta bir
+sonraki logda kaç olay gelir? Kullanımı ve ölçümlerin tamamı [ayrı belgededir](log-kalitesi.md).
+
+**Model.** i türünün olayları bir logda Poisson(λᵢ) sayıdadır; türler ve loglar birbirinden bağımsızdır, λᵢ iki logda aynıdır. F₁ ve F₂: ilk logda tam
+bir ve tam iki olayı olan türlerin sayısı. U: ikinci logda, ilkinde hiç olayı olmayan türlerden gelen olayların sayısı. U bilinmez, F₁ görülür.
+
+- **[İspat] E[U] = E[F₁].** i türü ilk logda e^(−λᵢ) ihtimalle hiç görünmez, ikincisinde ortalama λᵢ olayı olur; iki log bağımsız olduğu için U'ya katkısı
+  λᵢ·e^(−λᵢ)'dir. Bir türün ilk logda tam bir olayı olma ihtimali de λᵢ·e^(−λᵢ)'dir. Türler üzerinden toplanır. ∎ Türlerin sayısını ya da sıklıklarının
+  dağılımını bilmek gerekmez. Bilinen Good–Turing kestirimidir ([[Good]](#kaynaklar), [[Robbins]](#kaynaklar)).
+- **[İspat] Var(U − F₁) = 2·E[F₁] + 2·E[F₂].** Bir türün ilk logdaki olayları A, ikincideki B olsun. Katkıları B·1[A=0] ve 1[A=1]'dir; ikisi aynı anda
+  sıfırdan farklı olamaz. Farkın karesinin beklenen değeri e^(−λ)·(λ + λ²) + λ·e^(−λ) = 2·λe^(−λ) + 2·(λ²/2)·e^(−λ)'dir: 2·P(A=1) + 2·P(A=2).
+  Farkın ortalaması sıfırdır, türler bağımsızdır. ∎
+- **[İspat] Türlerin çoğu seyrekse varyans en çok 4·E[F₁]'dir.** E[F₂] ≤ E[F₁] yeter. Bütün λᵢ ≤ 2 iken doğrudur: λ²/2 ≤ λ. Türlerin sıklıkları bir kuvvet
+  yasasına uyuyorsa da doğrudur: λ'nın yoğunluğu λ^(−1−α) (0 < α < 1) iken E[F_k], Γ(k−α)/k! ile orantılıdır, E[F₂]/E[F₁] = (1−α)/2 ≤ ½. ∎ (Karlin'in sonsuz
+  kavanoz modelindeki oran da budur, [[Karlin]](#kaynaklar).)
+- **[İstatistik] Üst sınır F₁ + 4·√(F₁ + 1)** iki standart sapma üstüdür. Türler çoksa fark yaklaşık normaldir ve sınır %97,7 ihtimalle aşılmaz; normal
+  değilse Cantelli eşitsizliği en az %80 der. İkisi de yaklaşıktır: standart sapma, bilinmeyen E[F₁] yerine görülen F₁'den hesaplanır.
+- **[İspat] Olaylar tek an iken "logun sekizde biri" kuralı F₁'i küçültmez.** Program olayları göremez, kayıtları görür: bütün kayıtları logun 1/8'i içinde olan
+  türü bir kez görülmüş sayar. Tam bir olayı olan her tür sayılır. N olayı olan bir tür de, olaylar log boyunca düzgün dağılıyorsa,
+  N·w^(N−1) − (N−1)·w^N ihtimalle sayılır (w = 1/8): iki olayda %23, üçte %4, dörtte %1. Kestirim bu yüzden biraz fazladır. ∎ Bir olay logun sekizde
+  birinden uzun sürüyorsa tersi olur: türü sayılmaz, kestirim eksik kalır.
+
+**[Ölçüm]** 17 yapay uygulamanın 15'inde kestirim gerçekte gelenin %98–133'ü, üst sınır logların %97,5–100'ünde tuttu. Bir kesinti 40 türü birden
+yazdırıyorsa (türler bağımsız değil) %85,5'inde, sonraki logda sıklıklar iki kat değişiyorsa %86'sında tuttu
+([tablo](log-kalitesi.md#nasıl-sınandı), [betik](../scripts/arastirma/kapsam.mjs)). Kayıtlarla hesaplanan Good–Turing, olay başına birden çok kayıt yazan
+uygulamalarda 107 yeni olay gelirken 0 dedi.
+
+**Karmaşıklık.** n' özet, s tablo satırı için O(n' + s); bellek 65.536 sayaç (512 KB) ve satır başına 24 bayt. Logun uzunluğu sıralamadan, zamanların
+histogramından bulunur; hatası iki uçta en çok birer dilimdir, ilk ve son kaydın arasının 65.536'da biri. 3 milyon kayıtlık yapay bir logda (369 MB, yerel,
+31 tekrarın ortancası) rapor 0,71 yerine 0,75 saniye sürdü; en yüksek bellekte fark ölçülemedi (ikisinde de 57–59 MB).
+
+**Kanıtlanmayan:** Sekizde bir, iki yüzde bir ve bir saat eşikleri yapay loglarla seçildi. Gerçek bir uygulamanın ardışık iki logu denenmedi.
+
 ### Bellek bütçesi (`butce.rs`)
 
 Yöntem değişmedi: boylar ölçülmez, hesaplanır; böylece aynı log her makinede aynı yerde sınıra gelir. 512 MB sınır, sekizde biri kadar yedek;
@@ -592,6 +629,7 @@ bir karşılaştırmada, yaklaşık 5.800 durumda 3,7·10⁻⁸. Hatanın kurams
 | Paralel parça sınırları | 97 bayttan 5 KB'a parçalar, karışık biçimler, iki ve üç işçi | Sıralı okumayla aynı |
 | Yavaş gelişen ve periyodik olaylar | PR 58'in 19 durumu, ayrı tohumlar | Yavaş yükselen %2–23'ten %100'e; saatlik ve günlük işler olay sayılmaz; dalgalı kalıplar zayıf yan |
 | Zamanlanmış işlerin hataları | [`duzenli.mjs`](../scripts/arastirma/duzenli.mjs): 22 düzenli, 17 düzensiz durum | Düzenlerin %95'i bulunur; uzun süre sık yazan bir gece işi bulunmaz |
+| Henüz görülmemiş hatalar | [`kapsam.mjs`](../scripts/arastirma/kapsam.mjs): 17 uygulama, durum başına 200 log çifti | 15 durumda üst sınır logların en az %97,5'inde tutar; toplu kesintide ve değişen sıklıkta %86 |
 
 ## 1, 10 ve 100 GB
 
@@ -626,6 +664,7 @@ Görevler ve eski ölçümler: [benchmark raporu](BENCHMARK-RAPORU.md#1-10-ve-10
 8. `yer_dagit`in en çok önemli hatayı gösterdiği: çok boyutlu sırt çantasında açgözlü seçim en iyi olmayabilir.
 9. Eşiklerin (2 kat, %5, 3,5, 0,7…) gerçek loglar için doğru olduğu. Yapay loglarla seçildiler.
 10. Kümeler hâlinde gelen ya da günün saatlerine göre sıklaşan hatalarda `--duzenli`'nin yanlış alarm oranı.
+11. Kapsamın üst sınırı: türler bağımsız değilse ya da sonraki log bu loga benzemiyorsa aşılabilir.
 
 ## Bulunan kusurlar
 
@@ -676,6 +715,7 @@ olarak aranmadı**; hiçbiri için "ilk" ya da "yeni" iddiası yoktur.
 | Okuma bitince yer dağıtma | Su doldurma, sırt çantası | Seviye önceliği ve sel büyüdükçe birer birer azalan istek | Çok kaynaklı durumda bir güvence |
 | Sınır aşmayan özetler | Dağılımlı işlevler | Sırası kısmen kayıp özetlerle ikinci kümeleme turu ve "yer değiştirmiş logun kesin sonucu" güvencesi | Etkinin üst sınırı |
 | Süren artışlar | Koşullu test, katlanan pencere, Gumbel | Olayın kendi yükselişini dalga ölçüsünden çıkarmak | Gerçek loglar, bağımlı kayıtlar için kanıt |
+| Kapsam | Good–Turing ([[Good]](#kaynaklar), [[Robbins]](#kaynaklar)) | Kayıt yerine, logun uzunluğuna oranla ayrılan olayları saymak | Gerçek uygulamaların ardışık logları |
 | Düzenli hatalar | Tarama istatistiği, Chernoff, Bonferroni, dönem arama ([[Ma–Hellerstein]](#kaynaklar), [[GMPDA]](#kaynaklar)) | Kayıtların değil çalışmaların evresine bakmak; bir sitenin açılışını bir işin başlamasından ayırmak; birleşmiş çalışmaların arası için sıklıktan bağımsız sınır | Aynı veri kümesinde o yöntemlerle karşılaştırma, etiketli gerçek loglar |
 
 Denenmeye değer sonraki adımlar: ani artış eşikleri için bağımlı kayıtlarda blok yeniden örnekleme;
@@ -692,6 +732,7 @@ node scripts/bulut/bulut.mjs yeni hacim-10 HEAD main   # 10 GB, GitHub Actions't
 node scripts/arastirma/duzenli.mjs bul 100 7           # düzenli hatalar: 22 düzenli durum
 node scripts/arastirma/duzenli.mjs alarm 400 7         # 17 düzensiz durum
 node scripts/arastirma/duzenli.mjs program target/release/veylog 400  # programla karşılaştırma
+node scripts/arastirma/kapsam.mjs 200 son              # henüz görülmemiş hatalar: 17 uygulama
 ```
 
 Bulut komutları ilk sürümü ikincisiyle karşılaştırır; ikisi de GitHub'a gönderilmiş olmalıdır ([ayrıntı](CLOUD-TEST-MIMARISI.md)). Ani artış ve karşılaştırma
@@ -699,7 +740,7 @@ benzetimleri ile ölçeklenme ölçümünün betikleri depoda değildir.
 
 ## Kaynaklar
 
-Varlıkları ve künyeleri 30 ve 31 Aralık 2026'da internette denetlendi; çoğunun yalnızca özeti okundu.
+Varlıkları ve künyeleri 30 Aralık 2026 – 1 Ocak 2027'de internette denetlendi; çoğunun yalnızca özeti okundu.
 
 - **Agarwal** ve ark. (2012), [Mergeable summaries](https://cse.hkust.edu.hk/~yike/pods12-mergeable.pdf), PODS.
 - **Alon–Matias–Szegedy** (1999), [The space complexity of approximating the frequency moments](https://web.math.princeton.edu/~nalon/PDFS/amsz4.pdf), JCSS 58, 137–147. Önermeler metinden okundu.
@@ -710,10 +751,12 @@ Varlıkları ve künyeleri 30 ve 31 Aralık 2026'da internette denetlendi; çoğ
 - **Ertl** (2017), [New cardinality estimation algorithms for HyperLogLog sketches](https://arxiv.org/abs/1702.01284).
 - **Flajolet** ve ark. (2007), [HyperLogLog](https://dmtcs.episciences.org/3545/pdf), DMTCS.
 - **GMPDA** (2022), [arXiv 2201.07896](https://arxiv.org/abs/2201.07896): gürültülü olay dizilerinde birden çok dönem.
+- **Good** (1953), [The population frequencies of species and the estimation of population parameters](https://gwern.net/doc/statistics/order/capture/1953-good.pdf), Biometrika 40, 237–264.
 - **Gray** ve ark., [Data Cube](https://arxiv.org/abs/cs/0701155).
 - **Graham** (1966), [Bounds for certain multiprocessing anomalies](https://ia801900.us.archive.org/27/items/bstj45-9-1563/bstj45-9-1563_text.pdf), Bell System Technical Journal 45(9).
 - **Hong** (2013), [On computing the distribution function for the Poisson binomial distribution](https://ideas.repec.org/a/eee/csdana/v59y2013icp41-51.html), CSDA 59.
 - **Kani** (2026), [Kani: A model checker for Rust](https://arxiv.org/abs/2607.01504).
+- **Karlin** (1967), Central limit theorems for certain infinite urn schemes, J. Math. Mech. 17. Modeli ve künyesi [Chebunin–Kovalevskii'den](https://arxiv.org/abs/1606.08044) (2016).
 - **Karp–Flatt** (1990), [Measuring parallel processor performance](https://doi.org/10.1145/78607.78614), CACM 33(5). Temeli: **Amdahl** (1967), [Validity of the single processor approach](https://doi.org/10.1145/1465482.1465560), AFIPS.
 - **Kirsch** ve ark., [An efficient rigorous approach for identifying statistically significant frequent itemsets](https://arxiv.org/pdf/1002.1104) (ilk biçimi PODS 2009).
 - **Krishnamoorthy–Thomson** (2004), [A more powerful test for comparing two Poisson means](https://userweb.ucs.louisiana.edu/~kxk4695/JSPI-04.pdf), JSPI 119. Buradaki koşullu testi (Przyborowski ve Wilenski, 1940) da anlatır; kendi önerdikleri test daha güçlüdür ama kesin değildir.
@@ -721,6 +764,7 @@ Varlıkları ve künyeleri 30 ve 31 Aralık 2026'da internette denetlendi; çoğ
 - **Naus** (1965), The distribution of the size of the maximum cluster of points on a line, JASA 60, 532–538. Künyesi [tarama istatistikleri kitabından](https://www.doi.org/10.1007/978-0-8176-4749-0_1).
 - **NIST**, [Detection of outliers](https://itl.nist.gov/div898/handbook/eda/section3/eda35h.htm): 0,6745 ve 3,5 (Iglewicz ve Hoaglin, 1993).
 - **Radunović–Le Boudec** (2007), [A unified framework for max-min and min-max fairness](https://infoscience.epfl.ch/record/90817/files/mmf-ton.pdf?version=1), IEEE/ACM ToN 15(5).
+- **Robbins** (1968), Estimating the total probability of the unobserved outcomes of an experiment, Annals of Mathematical Statistics 39, 256–257. Künyesi [scikit-bio belgesinden](https://scikit.bio/docs/dev/generated/skbio.diversity.alpha.robbins.html).
 - **Shannon** (1948), [A mathematical theory of communication](https://ia803209.us.archive.org/27/items/bstj27-3-379/bstj27-3-379_text.pdf), Bell System Technical Journal 27, 379–423 ve 623–656.
 - **Siffer** ve ark. (2017), [Anomaly detection in streams with extreme value theory](https://doi.org/10.1145/3097983.3098144), KDD.
 - **Vlachos–Yu–Castelli** (2005), [On periodicity detection and structural periodic similarity](https://doi.org/10.1137/1.9781611972757.40), SDM: özilinti, eşiği karıştırılmış dizilerden.

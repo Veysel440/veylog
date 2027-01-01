@@ -166,6 +166,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   PR'lar için Markdown, arama, filtreler ve zaman çizelgesiyle tek dosyalık [HTML rapor](#html-rapor).
 - **Etkileşimli arayüz.** `--arayuz` (`--tui`) raporu klavyeyle gezdirir: arama, sırayı değiştirme,
   bir hatanın ayrıntısı; `--izle` ile ekran logu izler ([tuşlar ve sınırlar](#etkileşimli-arayüz)).
+- **Logda yazmayanlar.** `--kalite` logda eksik olan bilgileri ve raporu nasıl etkilediklerini listeler: istisnası, yeri ya
+  da kullanıcısı yazılmamış hatalar, trafiği ölçmeye yetmeyen kayıtlar. Logun henüz göstermediği hataları da kestirir
+  ([örnek](#logda-yazmayanlar)).
 - **İki dil.** Yardım, rapor ve bütün mesajlar İngilizce (varsayılan) ve Türkçedir
   (`--dil tr`). JSON çıktısı her dilde aynıdır.
 - **İki bağımlılık.** [regex](https://crates.io/crates/regex) ve `--arayuz` için Crossterm arka
@@ -267,6 +270,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `-k`, `--karsilastir <zaman>` | Logu bu anda ikiye böl ve iki yarıyı karşılaştır. Zaman: `15:00`, `15:00:30`, `2026-10-24` ya da `"2026-10-24 15:00"`. | |
 | `-a`, `--ani-artis <dakika>` | Logu bu uzunlukta dilimlere böl; her kalıbın WARNING ve üstündeki kayıtlarının olağan seviyesinden sıçradığı anları bul (1–1440). | |
 | `--duzenli` | Zamanlanmış bir işinkiler gibi düzenli tekrarlayan hataları bul: WARNING ve üstündeki kayıtları aynı saatlerde (her saat, :07; her gün, 03:02; 5 dakikada bir) ya da sabit aralıkla gelen kalıplar. En az 3 tekrar gerekir. | |
+| `--kalite` | Logda ne yazmadığını, raporun bu yüzden neyi gösteremediğini yaz: istisnası, yeri ya da kullanıcısı olmayan hatalar, hiçbir kayda ait olmayan satırlar, ölçülemeyen trafik. Logun henüz göstermediği hataları da kestirir. | |
 | `--seviye <seviye>` | Yalnızca bu seviye ve üstündeki kayıtlar: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`. | |
 | `--baslangic <zaman>` | Yalnızca bu andan (dahil) sonraki kayıtlar. Zaman `--karsilastir` gibi yazılır. | |
 | `--bitis <zaman>` | Yalnızca bu andan (hariç) önceki kayıtlar. | |
@@ -284,7 +288,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--duzeltildi <metin>` | `--hafiza` ile: grubu düzeltildi diye işaretle. O da sona alınır; logun bugünkü sonundan sonra yine görülürse geri gelenler listesine girer. Yinelenebilir. | |
 | `--isareti-kaldir <metin>` | `--hafiza` ile: grubun işaretini kaldır. Yinelenebilir. | |
 | `--aralik <süre>` | İzlemede girdiye bu sıklıkla bak; raporu en sık bu kadarda bir çiz. Süre `--son` gibi, `ms` de olur (`500ms`); 100 ms ile 1 sa arası. | `2sn` |
-| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json`, `markdown` ya da `html`, `--hata-ver`, `--karsilastir`, `--ani-artis`, `--duzenli` ve `--hafiza` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
+| `--arayuz` | Raporu yazmak yerine klavyeyle gezdir. `--ilk` verilmezse bütün kalıplar gösterilir. Terminal gerektirir; `-`, `--bicim json`, `markdown` ya da `html`, `--hata-ver`, `--karsilastir`, `--ani-artis`, `--duzenli`, `--kalite` ve `--hafiza` ile kullanılamaz. `--izle` ile ekran normal bir dosyayı izler. | |
 | `--dil <dil>` | Arayüzün dili: `en` ya da `tr`. `VEYLOG_LANG` (ya da `VEYLOG_DIL`) ortam değişkeniyle de seçilir. | `en` |
 | `-h`, `--yardim` | Yardımı göster (`--help` da olur). | |
 | `-V`, `--surum` | Sürümü göster (`--version` da olur). | |
@@ -307,6 +311,9 @@ veylog --ani-artis 5 storage/logs/laravel.log
 
 # Her saat ya da her gece aynı anda gelen hatalar
 veylog --duzenli storage/logs/laravel.log
+
+# Daha iyi bir rapor için bu uygulama loga ne yazmalı?
+veylog --kalite storage/logs/laravel.log
 
 # Logun son iki saatindeki hatalar; ya da yalnızca dünkü 14:00–16:00
 veylog --seviye error --son 2sa storage/logs/laravel.log
@@ -402,6 +409,7 @@ seçili dildeki adları gösterir:
 | `--biliniyor` | `--known` | `--duzeltildi` | `--fixed` |
 | `--isareti-kaldir` | `--unmark` | `--duzenli` | `--periodic` |
 | `--maskele` | `--mask` | `--guvenli` | `--safe` |
+| `--kalite` | `--quality` | | |
 
 ### Filtreler
 
@@ -564,7 +572,7 @@ gösterilir. Adetler ve sıra değişirken seçili satır seçili kalır. Satır
 çıktığı ya da kalıbı genelleştiği için kaybolursa yerine gelen satır seçilir, ayrıntısı ve örneği
 kapanır.
 
-Arayüz `--karsilastir`, `--ani-artis`, `--duzenli`, tam yığın izi ve grafik göstermez. Standart girdiyi değil
+Arayüz `--karsilastir`, `--ani-artis`, `--duzenli`, `--kalite`, tam yığın izi ve grafik göstermez. Standart girdiyi değil
 bir dosyayı okur, yalnızca normal bir dosyayı izler. Logla ilgili uyarılar arayüz kapanınca olağan
 ekranda okunabilir; izlerken gelen yenisi tuşların üstünde de görünür.
 
@@ -671,6 +679,33 @@ denenir; saate bağlı olmayan işler de bulunur (`yaklaşık 1 dk 31 sn arayla`
 görülen ya da günün ilk kaydı sitenin açılışına denk gelen bir hata düzenli sayılmaz. Hataları gelişigüzel gelen bir
 logda herhangi birinin listelenme ihtimalinin en çok %1 olması amaçlanır
 ([kanıt, ölçümler ve sınırları](docs/karsilastirma-ve-ani-artis.md#düzenli-tekrarlayan-hatalar)).
+
+### Logda yazmayanlar
+
+Bir rapor yalnızca yazılanı gösterebilir. `--kalite` logda neyin eksik olduğunu, ne kadar olduğunu ve raporu nasıl
+etkilediğini listeler:
+
+```text
+$ veylog --kalite ornekler/laravel.log
+...
+Log kalitesi: 4 eksik bilgi
+  İstisnasında uygulama kodundan satır olmayan hata: 1 / 18 (%5)
+      Uygulamanın neresinden geldikleri bilinmez.
+  Kullanıcısı yazılmamış hata: 6 / 18 (%33)
+      Satırların kullanıcı sayılarında yoklar.
+  Hiçbir kayda ait olmayan satır: 3
+      Raporda yoklar.
+  WARNING'in altındaki kayıt: 35
+      Trafiği ölçmeye yetmez: --karsilastir ile bulunan artışlar yalnızca trafiğin artışı olabilir.
+  Kapsam: 5 / 7 hata türü yalnızca tek seferde görüldü
+      Koşullar değişmezse sonraki 9 sa 31 dk içinde bu raporda olmayan hatalardan yaklaşık 5 olay beklenir (büyük olasılıkla en çok 14).
+```
+
+Son satır, uygulamanın bütün hatalarının bunlar olup olmadığını söyler. Bir log ne kadar çok hata türünü yalnızca bir kez
+gösterdiyse, göstermediği de o kadar çoktur: bu sayı, aynı uzunlukta bir sonraki logda daha önce hiç görülmemiş hatalardan kaç olay
+geleceğini kestirir (Good–Turing kestirimi; kayıtlarla değil, olaylarla). Bir kestirimdir, söz değildir: yeni bir sürüm
+ya da daha yoğun bir gün koşulları değiştirir. Her satır için bir Laravel uygulamasında ne değiştirileceği, ispat ve ölçümler
+[log kalitesi](docs/log-kalitesi.md) belgesindedir.
 
 ### Kategorik konumlar
 
@@ -847,6 +882,7 @@ laravel.log
   → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
   → düzenler          isteğe bağlı (--duzenli): hep aynı saatlerde gelen hatalar
+  → log kalitesi      isteğe bağlı (--kalite): logda yazmayanlar, daha görülmemiş hatalar
   → özet              metin, JSON, Markdown ya da HTML
 ```
 
@@ -1001,6 +1037,8 @@ cargo test
 - `--duzenli` üç tur ister: her gece çalışan bir iş için üç günlük, haftada bir çalışan için üç haftalık log. Aylık
   düzenleri bilmez, her çalışmasında saatlerce aralıksız hata yazan bir gece işini de bulmaz; yerel saate kurulmuş bir
   iş, UTC yazan bir logda saatler değişince bir saat kayar.
+- `--kalite` yalnızca logda iz bırakan eksikleri sayar: boş bir `catch` bloğunda yutulan istisna görünmez. Görülmemiş hata
+  kestirimi, sonraki logun bu loga benzediğini ve hataların hepsinin tek bir kesintiden gelmediğini varsayar.
 - veylog nelerin birlikte olduğunu gösterir, neyin neye yol açtığını değil: kök neden adı vermez.
 - `--izle` tek dosya izler; öteki raporlar birden çok dosya okuyabilir (`veylog "laravel-*.log"`).
 
@@ -1014,6 +1052,7 @@ Tam liste [docs](docs/README.md) klasöründedir.
 |---|---|
 | [Nasıl çalışır](docs/nasil-calisir.md) | Her adım ve gerekçesi: okuma, maskeleme, Drain, parmak izi, bellek |
 | [Karşılaştırma, ani artışlar ve düzenler](docs/karsilastirma-ve-ani-artis.md) | `--karsilastir`, `--ani-artis`, `--duzenli` ve `--hafiza`nın arkasındaki hesaplar |
+| [Log kalitesi](docs/log-kalitesi.md) | `--kalite` neyi sayar, bir Laravel loguna ne yazmalı, daha görülmemiş hatalar |
 | [Çıktı biçimleri](docs/cikti-bicimleri.md) | JSON'un bütün alanları, Markdown, HTML |
 | [Sınırlamalar](docs/sinirlamalar.md) | veylog neyi yapamaz, neden |
 | [Benchmark](docs/BENCHMARK-RAPORU.md), [bellek](docs/BELLEK-ANALIZI.md), [doğruluk](docs/DOGRULUK-RAPORU.md), [kararlılık](docs/KARARLILIK-RAPORU.md) raporları | Ölçülen sonuçlar ve geldikleri koşular |
@@ -1096,6 +1135,7 @@ src/
 ├── ani_artis.rs     dilimler, medyan ve MAD, değiştirilmiş z puanı, çift eşik
 ├── guven.rs         bir artışa ne kadar güvenilir: güçlü ya da zayıf, ve nedeni
 ├── duzenli.rs       düzenli tekrarlayan hatalar: çalışmalar, evreleri, günün açılışı
+├── kalite.rs        logda yazmayanlar ve logun henüz göstermediği hatalar
 ├── guven/           dalgalı bir kalıbın kendi tepeleri ne kadar yükselir (tepeler.rs), süren artışlar (suren.rs)
 ├── stats.rs         binom ve Poisson dağılımlarının kuyruğu; seyrek dizilerde medyan ve MAD
 ├── datetime.rs      tarih ve saat hesapları, saat dilimleri

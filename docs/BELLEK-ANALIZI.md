@@ -38,6 +38,7 @@ n: kayıt sayısı, a: alt grup (farklı mesaj, istisna, seviye), m: farklı mes
 | `<OTHER>` satırının türleri | sabit | < 1 MB | aynı |
 | Ani artış dilimleri | O(satır × dolu dakika) | loga bağlı | aynı |
 | `--duzenli`: olaylar ve dakikalar | — | — | olay başına 12 bayt, dakika başına 8 bayt; en çok 2²¹ olay, 2²⁰ dilim |
+| `--kalite`: zamanların histogramı | — | — | 512 KB ve satır başına 24 bayt, yalnızca rapor kurulurken |
 | Raporun kendisi (JSON, HTML) | O(gösterilen satır) | küçük | aynı |
 
 Yalnızca iki yapı kayıt sayısıyla büyüyordu; ölçülen tepe belleğin neredeyse bütünü sütunlardı.
