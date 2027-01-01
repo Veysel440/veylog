@@ -403,7 +403,7 @@ class Denetim:
     def postgresql(self):
         """The session before the level (`log_line_prefix`): the default, Debian and Ubuntu, the
         example of the manual, pgBadger, Google Cloud, Zalando's image for Kubernetes, Amazon RDS;
-        and the JSON log."""
+        the JSON log; and syslog, read from systemd's journal as lines and as JSON."""
         dizin = sorted(glob.glob("/usr/lib/postgresql/*/bin"))[-1]
         veri = self.yol("pg")
         self.calistir(f"{dizin}/initdb", "-D", veri, "-A", "trust", "-U", "magaza")
@@ -413,6 +413,8 @@ class Denetim:
         ayarlar = [f"log_line_prefix = '{onek}'" for onek in onekler]
         ayarlar.append(f"log_destination = 'jsonlog'\nlogging_collector = on\n"
                        f"log_directory = '{self.k}'\nlog_filename = 'pg-nesne.log'")
+        ayarlar.append("log_destination = 'syslog'\nlogging_collector = off\nlog_line_prefix = ''")
+        baslangic = int(time.time())
         for no, ayar in enumerate(ayarlar):
             log = self.yol(f"pg-{no}.log")
             with open(f"{veri}/postgresql.conf", "a") as dosya:
@@ -423,7 +425,13 @@ class Denetim:
                 self.hatali_sorgular("psql", "-h", self.k, "-p", 15432, "-U", "magaza")
             finally:
                 self.calistir(f"{dizin}/pg_ctl", "-D", veri, "-m", "fast", "-w", "stop")
-            self.postgresql_logu(self.yol("pg-nesne.json") if "jsonlog" in ayar else log, ayar)
+            if "syslog" not in ayar:
+                self.postgresql_logu(self.yol("pg-nesne.json") if "jsonlog" in ayar else log, ayar)
+        time.sleep(1)
+        for bicim in ("short", "json"):
+            self.postgresql_logu(self.yaz(f"pg-syslog-{bicim}.log", self.calistir(
+                "sudo", "journalctl", "-t", "postgres", f"--since=@{baslangic}", "-o", bicim,
+                "--no-pager", "-q").stdout), f"syslog, {bicim}")
 
     def debian_postgresql(self):
         """The cluster of Debian's package, with its own settings."""
@@ -444,7 +452,8 @@ class Denetim:
 
     def postgresql_logu(self, yol, ayar):
         """Every line with a level is a record: five errors in one group and a failed connection."""
-        seviyeli = re.compile(r'\{"|\d{4}-.*?[ :](DEBUG|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC):  ')
+        seviyeli = re.compile(r'\{"timestamp"|\d{4}-.*?[ :](DEBUG|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC):  '
+                              r'|.*?[ "]\[\d+-1\] ')
         with open(yol) as dosya:
             kayit = sum(1 for satir in dosya if seviyeli.match(satir))
         rapor = self.rapor(yol)
@@ -490,21 +499,37 @@ class Denetim:
              f"{rapor['records']} / {satir} kayıt, {rapor['orphan_lines']} sahipsiz")
 
     def journal_json(self):
-        """systemd's journal: the same records as syslog lines and as JSON, with their levels."""
-        birim = ["sudo", "journalctl", "--no-pager", "-q", "-n", "2000"]
-        ham = self.calistir(*birim, "-o", "json").stdout
-        satirlar = [json.loads(s) for s in ham.splitlines()]
-        satirlar = [s for s in satirlar if isinstance(s.get("MESSAGE"), str) and s["MESSAGE"]]
+        """systemd's journal as JSON: every message is a record. Its level is the priority, unless the
+        message writes a level of its own, as Docker's do: those are checked against that one."""
+        satirlar = {}
+        for secim in ([], ["-t", "dockerd", "-t", "containerd"]):
+            ham = self.calistir("sudo", "journalctl", *secim, "--no-pager", "-q", "-n", "2000", "-o", "json")
+            satirlar |= {s["__CURSOR"]: s for s in map(json.loads, ham.stdout.splitlines())}
+        satirlar = [s for s in satirlar.values() if isinstance(s.get("MESSAGE"), str) and s["MESSAGE"]]
         log = self.yaz("journal.json", "".join(json.dumps(s) + "\n" for s in satirlar))
         rapor = self.rapor(log)
         iste(len(satirlar) > 100 and rapor["records"] == len(satirlar),
              f"{rapor['records']} / {len(satirlar)} kayıt")
         adlar = ["EMERGENCY", "ALERT", "CRITICAL", "ERROR", "WARNING", "NOTICE", "INFO", "DEBUG"]
-        beklenen = {}
+        # A word, and not one that may be a level or the start of a time or a field
+        duz = re.compile(r"(?!(?i:emerg|alert|crit|err|warn|notice|info|debug|trace|fatal|panic|fail|severe))"
+                         r"(?![IWEF]\d{4} )[A-Za-z][\w.-]*[ :]")
+        logfmt = re.compile(r'time="[^"]+" level=(\w+) ')
+        turler = {"oncelik": ([], lambda s: adlar[int(s.get("PRIORITY", 6))]),
+                  "logfmt": ([], lambda s: logfmt.match(s["MESSAGE"])[1].upper())}
         for satir in satirlar:
-            ad = adlar[int(satir.get("PRIORITY", 6))]
-            beklenen[ad] = beklenen.get(ad, 0) + 1
-        iste(rapor["levels"] == beklenen, f"seviyeler {rapor['levels']}, beklenen {beklenen}")
+            if logfmt.match(satir["MESSAGE"]):
+                turler["logfmt"][0].append(satir)
+            elif duz.match(satir["MESSAGE"]):
+                turler["oncelik"][0].append(satir)
+        for ad, (secilen, seviye) in turler.items():
+            iste(len(secilen) > 3, f"{ad}: {len(secilen)} kayıt")
+            beklenen = {}
+            for satir in secilen:
+                beklenen[seviye(satir)] = beklenen.get(seviye(satir), 0) + 1
+            rapor = self.rapor(self.yaz(f"journal-{ad}.json",
+                                        "".join(json.dumps(s) + "\n" for s in secilen)))
+            iste(rapor["levels"] == beklenen, f"{ad}: seviyeler {rapor['levels']}, beklenen {beklenen}")
 
     def kubectl_klog(self):
         """klog, the library of the components of Kubernetes."""
