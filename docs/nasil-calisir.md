@@ -1365,6 +1365,10 @@ yazılır: `C:\\Users\\İrem\\Herd\\magaza\\vendor\\...`. Yol okunurken kaçış
 konumu böylece migration dosyası olarak bulundu; önceden vendor'daki `Connection.php:822`
 görünüyordu.
 
+Monolog 3.10'dan beri satır biçimi yığın izindeki yolları Windows'ta da `/` ile yazar, mesajdaki
+`(View: C:\...\vitrin.blade.php)` ise `\` ile kalır. Şablonun kökün altında olup olmadığına bu yüzden
+iki ayraç aynı sayılarak bakılır.
+
 ## Saat dilimleri
 
 Laravel'in varsayılan biçimi saat dilimi yazmaz (`2026-10-24 14:03:11`); zaman uygulamanın

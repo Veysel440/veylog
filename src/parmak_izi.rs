@@ -1191,13 +1191,25 @@ fn sablon_konumu<'b>(sablon: &'b str, kok: Option<&str>) -> Option<Konum<'b>> {
         return None;
     }
     let dosya = match kok {
-        Some(kok) => sablon.strip_prefix(kok)?,
+        Some(kok) => koksuz_sablon(sablon, kok)?,
         None => sablon_klasorunden(sablon).unwrap_or(sablon),
     };
     Some(Konum {
         dosya: Cow::Borrowed(dosya),
         satir: None,
     })
+}
+
+/// Şablonun yolu, başındaki kök olmadan; kökün dışındaysa None. `/` ile `\` aynı sayılır: kök yığın
+/// izinden, şablon mesajdan gelir ve Windows'ta Monolog (3.10'dan beri) yalnızca yığın izindeki
+/// ayraçları `/` yapar. Kalan yolun ayraçları logdaki gibidir.
+fn koksuz_sablon<'b>(sablon: &'b str, kok: &str) -> Option<&'b str> {
+    let (bas, kalan) = sablon.split_at_checked(kok.len())?;
+    let ayrac_mi = |bayt: u8| matches!(bayt, b'/' | b'\\');
+    bas.bytes()
+        .zip(kok.bytes())
+        .all(|(a, b)| a == b || ayrac_mi(a) && ayrac_mi(b))
+        .then_some(kalan)
 }
 
 /// İstisna bir view hatası mı? Laravel'inki `Illuminate\View\ViewException`; Ignition kendi
@@ -2572,6 +2584,46 @@ mod testler {
         );
     }
 
+    /// Monolog 3.10'dan beri Windows'ta satır biçiminin yığın izinde ve ` at ` yerinde ters bölüler
+    /// (sınıf adlarındakiler de) `/` olur; mesajdaki `(View: ...)` olduğu gibi kalır.
+    #[test]
+    fn windowsta_sablonun_ayraci_kokunkinden_farkli_olabilir() {
+        let kayit = |sablon: &str, kok: &str| {
+            let kacisli = sablon.replace('\\', r"\\");
+            format!(
+                r#"[2026-12-28 09:12:40] local.ERROR: Undefined variable $urun (View: {sablon}) {{"exception":"[object] (Illuminate\\View\\ViewException(code: 0): Undefined variable $urun (View: {kacisli}) at {kok}storage/framework/views/83012915d91cdfaaefee3b54235ba486.php:2)
+[stacktrace]
+#0 {kok}vendor/laravel/framework/src/Illuminate/View/Engines/PhpEngine.php(59): Illuminate/View/Engines/CompilerEngine->handleViewException(Object(ErrorException), 1)
+#1 {kok}public/index.php(20): Illuminate/Foundation/Application->handleRequest(Object(Illuminate/Http/Request))
+#2 {{main}}
+"}} "#
+            )
+        };
+        let kok = "C:/Users/İrem/Herd/magaza/";
+        let metin = kayit(
+            r"C:\Users\İrem\Herd\magaza\resources\views\vitrin.blade.php",
+            kok,
+        );
+        let beklenen = Some("resources/views/vitrin.blade.php (ViewException)".to_string());
+        assert_eq!(iz(&metin).map(|iz| iz.to_string()), beklenen);
+
+        // Vendor'dan geçmeyen kayıtta kök, dağıtımın klasörüdür
+        let vendorsuz = r#"[2026-12-28 09:12:40] local.ERROR: x {"exception":"[object] (Illuminate\\View\\ViewException(code: 0): x (View: D:\\site\\releases\\41\\resources\\views\\vitrin.blade.php) at D:/site/releases/41/app/Fiyat.php:5)"}"#;
+        assert_eq!(iz(vendorsuz).map(|iz| iz.to_string()), beklenen);
+
+        // Kökün dışındaki şablon uygulamanın değildir: adı kökünkiyle başlayan komşu klasör de
+        for disarida in [
+            r"C:\Users\İrem\Herd\magaza2\resources\views\vitrin.blade.php",
+            r"D:\ortak\resources\views\vitrin.blade.php",
+        ] {
+            assert_eq!(
+                ozet(&iz(&kayit(disarida, kok))),
+                Some(("ViewException", None)),
+                "{disarida}"
+            );
+        }
+    }
+
     #[test]
     fn ic_ice_sablonda_hatanin_oldugu_sablon_alinir() {
         // Hata vitrin'in içindeki ürün kartında: Laravel önce içteki şablonu ekler
@@ -2836,6 +2888,25 @@ mod testler {
         );
         assert_eq!(
             sablon_klasorunden("/srv/magaza/sablonlar/a.blade.php"),
+            None
+        );
+
+        // Köke göre yol: `/` ile `\` aynı ayraçtır, yolun kendi ayraçları değişmez
+        let koke_gore =
+            |sablon, kok| sablon_konumu(sablon, Some(kok)).map(|konum| konum.dosya.into_owned());
+        let windows = r"C:\Çarşı\resources\views\a.blade.php";
+        let beklenen = Some(r"resources\views\a.blade.php".to_string());
+        assert_eq!(koke_gore(windows, r"C:\Çarşı\"), beklenen);
+        assert_eq!(koke_gore(windows, "C:/Çarşı/"), beklenen);
+        assert_eq!(
+            koke_gore("/srv/magaza/resources/views/a.blade.php", "/srv/magaza/"),
+            Some("resources/views/a.blade.php".to_string())
+        );
+        for kok in ["C:/Çarşi/", "C:/Çar/", "D:/Çarşı/", "/srv/magaza/"] {
+            assert_eq!(koke_gore(windows, kok), None, "{kok}");
+        }
+        assert_eq!(
+            koke_gore("C:\\a.blade.php", "C:/Çarşı/uzun/bir/klasor/"),
             None
         );
     }
