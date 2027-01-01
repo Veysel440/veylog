@@ -271,7 +271,7 @@ veylog --desen '(?P<zaman>\S+ \S+) (?P<seviye>\w+) +(?P<mesaj>.*)' app.log
   satırlı mesajlar), Laravel'in biçimindeki gibi. JSON satırları her biçimde tanınır.
 - Seviye büyük küçük harf ayrımı olmadan okunur. Laravel'in adlarından başka şunlar da olur:
   başka araçların adları ve kısaltmaları (`WARN`, `WRN`; `ERR`, `FAIL`, `SEVERE`; `CRIT`,
-  `FATAL`, `FTL`, `PANIC` CRITICAL; `EMERG`; `INFORMATION`, `CONFIG` INFO; `TRACE`,
+  `FATAL`, `FTL`, `PANIC` CRITICAL; `EMERG`; `INFORMATION`, `CONFIG`, `LOG` INFO; `TRACE`,
   `VERBOSE`, `VRB`, `DBG`, `FINE` DEBUG), bütün bu adların en az üç harflik başları (`INF`,
   `ERRO`, `WARNI`: Monolog'un `setMaxLevelNameLength`'i ve logrus böyle yazar) ve Monolog'un
   sayıları (100 DEBUG … 600 EMERGENCY). Desene ve zamana uyup bilinmeyen bir seviye yakalayan
@@ -436,6 +436,12 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     ve iş parçacığı her satırda başkadır, okunmaz. Ada yapışık satır numarası da (`odeme.py:42`) atılır.
   - Seviyesi yazmayan satır bir önceki kaydın devamıdır: yığın izleri, PostgreSQL'in `DETAIL` satırları.
   - PostgreSQL'in `LOG`'u ve loguru'nun `SUCCESS`'i INFO'dur.
+  - PostgreSQL seviyeden önce oturumu da yazabilir; hangi alanları yazacağı `log_line_prefix`ten gelir.
+    Debian ve Ubuntu'da `[812] magaza@magaza ERROR:  ...`, pgBadger'ın önerdiği ayarda
+    `[812]: user=magaza,db=magaza ERROR:  ...`, Amazon RDS'te `:10.0.0.5(51234):magaza@magaza:[812]:ERROR:  ...`.
+    Alanlar tek tek okunmaz. Satır, köşeli parantezde süreç numarası yazıyorsa ve PostgreSQL'in seviyelerinden
+    birinin ardında iki nokta ile iki boşluk varsa kayıttır; numarasız bir ayarda hatalar okunmaz.
+  - MariaDB tek haneli saati boşlukla doldurur: `2026-12-29  9:00:01`.
   - `java.util.logging` kaydı iki satıra yazar: zaman ve yer, altında seviye ve metin. İkisi birlikte bir
     kayıttır; ikinci satır beklenen gibi değilse ilki de kayıt sayılmaz.
   - .NET'in terminal biçimi metni alttaki satıra yazar: kaydın mesajı modülün adı ve o satırdır.

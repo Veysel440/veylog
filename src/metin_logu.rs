@@ -18,7 +18,8 @@
 //! parantezli bir metin, bir sayı ya da ayraçlar (`-`, `|`, sekme) arasında tek bir kelime.
 //! Seviyeden önce bunlardan başka bir şey varsa satır kayıt sayılmaz: `10:00:01 Yedek alındı,
 //! ERROR yok` bir cümledir. Seviyesi yazmayan satır da kayıt değildir, bir öncekinin devamıdır:
-//! Java ve Python'un yığın izleri böyle ayrılır.
+//! Java ve Python'un yığın izleri böyle ayrılır. Tek ayrık durum PostgreSQL'dir: seviyeden önce
+//! oturumu da yazabilir (`postgresql`).
 //!
 //! **Mesaj** kaydı yazan modülün adı ve metindir: `magaza.odeme: baglanti koptu`. Sürecin ve iş
 //! parçacığının adı her satırda başkadır, modül adının önündeyse okunmaz.
@@ -129,9 +130,53 @@ fn zamanla_baslayan<'a>(
     if let Some((seviye, modul, metin)) = python_varsayilani(kalan) {
         return Some(kayit(zaman, seviye, Some(modul), metin));
     }
-    let (seviye, onceki, kalan) = seviyeyi_bul(kalan)?;
+    let Some((seviye, onceki, kalan)) = seviyeyi_bul(kalan) else {
+        let (seviye, metin) = postgresql(kalan)?;
+        return Some(kayit(zaman, seviye, None, metin));
+    };
     let (modul, metin) = modulu_ayir(kalan);
     Some(kayit(zaman, seviye, modul.or(onceki), metin))
+}
+
+/// PostgreSQL seviyeden önce oturumu da yazabilir (`log_line_prefix`). Zamandan sonrası:
+///
+/// ```text
+///  [812] magaza@magaza ERROR:  a                    Debian ve Ubuntu
+///  [812]: [3-1] user=magaza,db=magaza ERROR:  a     pgBadger, Google Cloud
+/// :10.0.0.5(51234):magaza@magaza:[812]:ERROR:  a    Amazon RDS
+/// ```
+///
+/// Hangi alanların yazıldığı ayara bağlıdır ve bir alanda boşluk olabilir (programın adı); bu yüzden
+/// tek tek okunmazlar. Kaydı ele veren, köşeli parantezdeki süreç numarası ve seviyenin ardındaki iki
+/// nokta ile iki boşluktur. Arada `: ` varsa satır bir cümledir, PostgreSQL'in hatasını aktarıyordur:
+/// `[812] Odeme alinamadi: SQLSTATE[42P01]: Undefined table: 7 ERROR:  ...`. `DETAIL`, `STATEMENT`
+/// gibi satırların seviyesi yoktur, kaydın devamıdırlar.
+fn postgresql(metin: &str) -> Option<(Seviye, &str)> {
+    const SEVIYELER: [&str; 8] = [
+        "DEBUG", "LOG", "INFO", "NOTICE", "WARNING", "ERROR", "FATAL", "PANIC",
+    ];
+    // `812`, satırın sırasıyla `812-3`, oturumun numarası `672c8a1f.4b1`
+    let numara_mi = |alan: &str| {
+        !alan.is_empty()
+            && (alan.bytes()).all(|bayt| bayt.is_ascii_hexdigit() || b"-.".contains(&bayt))
+    };
+    let (bas, mesaj) = metin.split_once(":  ")?;
+    let (onek, ad) = bas.split_at(bas.rfind([' ', ':'])? + 1);
+    let (surec, oturum) = match onek.strip_prefix(':') {
+        Some(geri) => {
+            let (oturum, surec) = geri.trim_end_matches([' ', ':']).rsplit_once(":[")?;
+            (surec.strip_suffix(']')?, oturum)
+        }
+        None => {
+            let geri = onek.trim_start_matches(' ').strip_prefix('[')?;
+            let (surec, oturum) = geri.split_once(']')?;
+            (surec, oturum.strip_prefix(':').unwrap_or(oturum))
+        }
+    };
+    if !SEVIYELER.contains(&ad) || !numara_mi(surec) || oturum.contains(": ") {
+        return None;
+    }
+    Some((seviye_adi(ad)?, mesaj))
 }
 
 /// .NET'in terminal biçimi, zamandan sonrası: `fail: Magaza.Odeme[0]` ve, tek satıra yazıyorsa,
@@ -543,8 +588,8 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
     if ad.len() == 3 && !KISA.iter().any(|kisa| ad.eq_ignore_ascii_case(kisa)) {
         return None;
     }
-    // PostgreSQL'in ve loguru'nun olağan kayıtları
-    if ad.eq_ignore_ascii_case("log") || ad.eq_ignore_ascii_case("success") {
+    // loguru'nun olağan kaydı
+    if ad.eq_ignore_ascii_case("success") {
         return Some(Seviye::Info);
     }
     seviye_oku(ad)
@@ -577,6 +622,8 @@ pub fn zaman_oku(metin: &str) -> ZamanSonucu<'_> {
             "/" => Cow::Owned(an.replacen('/', "-", 2)),
             // ClickHouse
             "." => Cow::Owned(an.replacen('.', "-", 2)),
+            // MariaDB tek haneli saati boşlukla doldurur: `2026-12-29  9:00:01`
+            _ if an.as_bytes()[10..12] == *b"  " => Cow::Owned(an.replacen("  ", " 0", 1)),
             _ => Cow::Borrowed(an),
         };
         (an, metin.get(19..)?)
@@ -1043,6 +1090,19 @@ mod testler {
                 Seviye::Warning,
                 "[MY-010068] [Server] CA kendi imzali",
             ),
+            // MariaDB gece yarısından sonra da
+            (
+                "2026-12-29  0:00:01 31 [Warning] Access denied for user 'a'@'b'",
+                "2026-12-29 00:00:01",
+                Seviye::Warning,
+                "Access denied for user 'a'@'b'",
+            ),
+            (
+                "2026-12-29  9:00:01 0 [ERROR] InnoDB: disk dolu",
+                "2026-12-29 09:00:01",
+                Seviye::Error,
+                "InnoDB: disk dolu",
+            ),
             (
                 "2026-12-29 10:00:01,123 INFO spawned: 'kuyruk' with pid 12",
                 "2026-12-29 10:00:01",
@@ -1192,6 +1252,72 @@ mod testler {
         }
     }
 
+    /// `log_line_prefix`in yaygın ayarlarının hepsinde aynı kayıt okunur.
+    #[test]
+    fn postgresql_onekleri() {
+        for onek in [
+            // Varsayılan, Debian ve Ubuntu (yenisi ve eskisi), belgedeki örnek
+            " [812] ",
+            " [812] magaza@magaza ",
+            " [812-3] magaza@magaza ",
+            " [672c8a1f.4b1] magaza@magaza ",
+            " [812] [unknown]@[unknown] ",
+            " [812] magaza@magaza/PostgreSQL JDBC Driver ",
+            // pgBadger, Google Cloud, Zalando'nun Kubernetes imajı
+            " [812]: user=magaza,db=magaza,app=[unknown],client=10.0.0.5 ",
+            " [812]: [3-1] db=,user= ",
+            " [812]: [3-1] 672c8a1f.4b1 0 magaza magaza psql 10.0.0.5 ",
+            " [812]: [3-1] 672c8a1f.32c 0     ",
+            // Amazon RDS
+            ":10.0.0.5(51234):magaza@magaza:[812]:",
+            ":[local]:rdsadmin@rdsadmin:[812]: ",
+            "::@:[812]:",
+        ] {
+            let satir = |ad| {
+                format!("2026-12-29 10:00:01.123 UTC{onek}{ad}:  relation \"a: b\" does not exist")
+            };
+            for (ad, seviye) in [
+                ("DEBUG", Seviye::Debug),
+                ("LOG", Seviye::Info),
+                ("INFO", Seviye::Info),
+                ("NOTICE", Seviye::Notice),
+                ("WARNING", Seviye::Warning),
+                ("ERROR", Seviye::Error),
+                ("FATAL", Seviye::Critical),
+                ("PANIC", Seviye::Critical),
+            ] {
+                denetle(&[(
+                    &satir(ad),
+                    "2026-12-29 10:00:01Z",
+                    seviye,
+                    "relation \"a: b\" does not exist",
+                )]);
+            }
+            // Kaydın devamı
+            for ad in [
+                "DETAIL",
+                "HINT",
+                "QUERY",
+                "CONTEXT",
+                "STATEMENT",
+                "LOCATION",
+            ] {
+                assert_eq!(oku(&satir(ad)), None, "{}", satir(ad));
+            }
+        }
+        for satir in [
+            "2026-12-29 10:00:01 [812] magaza@magaza ERROR: a",
+            "2026-12-29 10:00:01 [812] magaza@magaza Error:  a",
+            "2026-12-29 10:00:01 [main] magaza@magaza ERROR:  a",
+            "2026-12-29 10:00:01 [] magaza@magaza ERROR:  a",
+            "2026-12-29 10:00:01:10.0.0.5:magaza@magaza:[main]:ERROR:  a",
+            "2026-12-29 10:00:01 Yedek alindi, ERROR:  yok",
+            "2026-12-29 10:00:01 [812] SQLSTATE[42P01]: Undefined table: 7 ERROR:  a",
+        ] {
+            assert_eq!(oku(satir), None, "{satir}");
+        }
+    }
+
     #[test]
     fn php_hata_logu() {
         denetle(&[
@@ -1294,6 +1420,9 @@ mod testler {
             "2026-12-29 10:00:01. ERROR a",
             "2026-12-29 10:00:01+99:00 ERROR a",
             "2026-12-29 10:00:0ş ERROR a",
+            "2026-12-29  :00:01 ERROR a",
+            "2026-12-29   9:00:01 ERROR a",
+            "2026-12-29T 9:00:01 ERROR a",
             "10:00:01.123 [main] ERROR com.magaza.Odeme - a",
             "\tat com.magaza.Odeme.al(Odeme.java:42)",
             "Traceback (most recent call last):",
@@ -1359,6 +1488,8 @@ mod testler {
             "[29-Dec-2026 10:00:01 UTC] PHP Fatal error:  Uncaught a",
             "[Tue Dec 29 10:00:01.123456 2026] [core:error] [pid 12] [client 1] a, referer: b",
             "ERROR [2026-12-29 10:00:01 +0300] a.b: c",
+            "2026-12-29  9:00:01.123 UTC [812]: [3-1] a@b ERROR:  c",
+            "2026-12-29 10:00:01 UTC:10.0.0.5(5):a@b:[812]:ERROR:  c",
         ] {
             for yer in 0..=satir.len() {
                 oku(&satir[..yer]);

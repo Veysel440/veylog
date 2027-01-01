@@ -270,7 +270,7 @@ fn nginx_hatasi(satir: &str) -> Option<GenelKayit<'_>> {
 /// `time`: logrus, slog, pino, bunyan; `ts`: zap; `timestamp`: structlog, winston, Google Cloud;
 /// `@timestamp`: Logstash ve Elastic; `asctime`: Python; `@t`: Serilog; büyük harfle başlayanlar .NET
 /// ve OpenTelemetry; `time_iso8601`, `time_local`: nginx; `__REALTIME_TIMESTAMP`, `MESSAGE`: systemd;
-/// `short_message`: GELF; `textPayload`: Google Cloud.
+/// `short_message`: GELF; `textPayload`: Google Cloud; `error_severity`: PostgreSQL.
 pub const ZAMAN: [&str; 11] = [
     "time",
     "timestamp",
@@ -298,7 +298,7 @@ pub const MESAJ: [&str; 12] = [
     "Body",
     "textPayload",
 ];
-pub const SEVIYE: [&str; 10] = [
+pub const SEVIYE: [&str; 11] = [
     "level",
     "severity",
     "levelname",
@@ -309,6 +309,7 @@ pub const SEVIYE: [&str; 10] = [
     "Level",
     "LogLevel",
     "SeverityText",
+    "error_severity",
 ];
 /// Yığın izinin metni. `exc_info`: Python; `exception`: structlog; `stack_trace`: Logback ve
 /// Log4j'nin JSON'u; `error.stack_trace`: Elastic; `@x`: Serilog; `stack`: winston;
@@ -497,13 +498,18 @@ fn json_seviyesi(deger: &Deger<'_>) -> Option<Seviye> {
     }
 }
 
-/// ISO 8601 benzeri bir metin ya da 1970'ten bu yana geçen süre.
+/// ISO 8601 benzeri bir metin, 1970'ten bu yana geçen süre ya da metin loglarındaki gibi bir zaman
+/// (PostgreSQL ve Ruby: `2026-12-29 10:00:01 UTC`).
 fn zaman_oku<'a>(deger: &Deger<'a>) -> Option<Cow<'a, str>> {
     match deger {
         // Başı rakam olan her metin bir tarih değildir: `"1798538400000000"`
         Deger::Metin(metin) => metin_zamani(metin)
             .or_else(|| unix_zamani(metin).map(Cow::Owned))
-            .or_else(|| erisim_zamani(metin).map(Cow::Owned)),
+            .or_else(|| erisim_zamani(metin).map(Cow::Owned))
+            .or_else(|| {
+                let (zaman, kalan) = metin_logu::zaman_oku(metin)?;
+                kalan.is_empty().then_some(zaman)
+            }),
         Deger::Sayi(sayi) => unix_zamani(sayi).map(Cow::Owned),
         _ => None,
     }
@@ -811,6 +817,27 @@ mod testler {
                 "2026-12-29T07:00:01Z",
                 Seviye::Alert,
             ),
+            // PostgreSQL'in `jsonlog`u, Ruby, Go
+            (
+                r#"{"timestamp":"2026-12-29 10:00:01.123 UTC","pid":812,"error_severity":"FATAL","state_code":"28P01","message":"a"}"#,
+                "2026-12-29 10:00:01Z",
+                Seviye::Critical,
+            ),
+            (
+                r#"{"timestamp":"2026-12-29 10:00:01.123 +03","error_severity":"LOG","message":"a"}"#,
+                "2026-12-29 10:00:01+0300",
+                Seviye::Info,
+            ),
+            (
+                r#"{"time":"2026-12-29 10:00:01 +0300","level":"error","message":"a"}"#,
+                "2026-12-29 10:00:01+0300",
+                Seviye::Error,
+            ),
+            (
+                r#"{"time":"2026/12/29 10:00:01","level":"error","msg":"a"}"#,
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+            ),
             // Zaman olmayan bir `time`'dan sonra gerçek zaman
             (
                 r#"{"time":12,"timestamp":"2026-12-29T07:00:01Z","msg":"a"}"#,
@@ -829,6 +856,7 @@ mod testler {
             r#"{"msg":"zaman yok"}"#,
             r#"{"time":"2026-12-29T07:00:01Z"}"#,
             r#"{"time":"dün","msg":"a"}"#,
+            r#"{"time":"2026-12-29 10:00:01 dolaylarında","msg":"a"}"#,
             r#"{"time":12,"msg":"a"}"#,
             r#"{"time":1e999,"msg":"a"}"#,
             r#"{"time":-1798527601,"msg":"a"}"#,
@@ -841,15 +869,15 @@ mod testler {
 
     #[test]
     fn taninmayan_seviye_sayilir() {
-        let kayit = ayristir(
-            r#"{"time":"2026-12-29T07:00:01Z","level":"SUCCESS","msg":"a"}"#,
-            None,
-        );
-        let kayit = kayit.unwrap();
-        assert_eq!(
-            (kayit.seviye, kayit.taninmayan_seviye),
-            (Seviye::Info, true)
-        );
+        for (ad, taninmayan) in [("SUCCESS", true), ("log", false)] {
+            let satir = format!(r#"{{"time":"2026-12-29T07:00:01Z","level":"{ad}","msg":"a"}}"#);
+            let kayit = ayristir(&satir, None).unwrap();
+            assert_eq!(
+                (kayit.seviye, kayit.taninmayan_seviye),
+                (Seviye::Info, taninmayan),
+                "{ad}"
+            );
+        }
     }
 
     /// Alan adları iki yerde yazılıdır: okuyucu burada bakılan her alanı seçmelidir.
