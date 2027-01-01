@@ -1387,6 +1387,11 @@ yazılır: `C:\\Users\\İrem\\Herd\\magaza\\vendor\\...`. Yol okunurken kaçış
 konumu böylece migration dosyası olarak bulundu; önceden vendor'daki `Connection.php:822`
 görünüyordu.
 
+Monolog 3.10 (Ocak 2026) ve sonrası, Windows'ta istisnanın yerindeki ve yığın izindeki her ters bölüyü `/` yapar,
+sınıf adlarındakileri de: `C:/Users/İrem/Herd/magaza/app/Services/Sepet.php(12): App/Models/Urun->fiyat()`.
+Mesajdaki `(View: C:\Users\...)` olduğu gibi kalır. Bu yüzden şablonun yolu kökle ayraçların yazılışına bakılmadan
+karşılaştırılır; sınıf ve fonksiyon adlarındaki `/` de `\` sayılır: PHP'de bir adda `/` olamaz.
+
 ## Saat dilimleri
 
 Laravel'in varsayılan biçimi saat dilimi yazmaz (`2026-10-24 14:03:11`); zaman uygulamanın
