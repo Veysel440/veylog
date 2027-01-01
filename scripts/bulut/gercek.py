@@ -243,6 +243,16 @@ class Denetim:
         iste(not notsuz or not hata, f"uyarı: {hata[:80]}")
         return json.loads(sonuc.stdout)
 
+    @staticmethod
+    def arsivdeki(rapor, alan):
+        """A field of the report, with each pattern's files named as they are inside the archive."""
+        if alan != "patterns":
+            return rapor[alan]
+        satirlar = [dict(satir, files=[dict(d, file=os.path.basename(d["file"]).removesuffix(".gz"))
+                                       for d in satir.get("files") or []])
+                    for satir in rapor[alan]["rows"]]
+        return dict(rapor[alan], rows=satirlar)
+
     def magaza(self, yol, onek="", sinif=None, dosya=None, info=1, debug=1, notsuz=True):
         """What every little shop program logs: five numbered errors, a warning, a start."""
         rapor = self.rapor(yol, notsuz=notsuz)
@@ -696,7 +706,8 @@ class Denetim:
             rapor = self.rapor(yol)
             iste([d["records"] for d in rapor["files"]] == [3000] * 3, f"{yol}: dosyalar")
             for alan in ("records", "levels", "time_range", "patterns"):
-                iste(rapor[alan] == beklenen[alan], f"{os.path.basename(yol)}: {alan}")
+                iste(self.arsivdeki(rapor, alan) == self.arsivdeki(beklenen, alan),
+                     f"{os.path.basename(yol)}: {alan}")
         iste(len(paketler) >= 5, f"{len(paketler)} zip")
 
     def tar_dosyalari(self):
@@ -726,7 +737,8 @@ class Denetim:
                     ad = os.path.basename(yol)
                     iste([d["records"] for d in rapor["files"]] == [3000] * 3, f"{ad}: dosyalar")
                     for alan in ("records", "levels", "time_range", "patterns"):
-                        iste(rapor[alan] == beklenen[alan], f"{ad}: {alan}")
+                        iste(self.arsivdeki(rapor, alan) == self.arsivdeki(beklenen, alan),
+                             f"{ad}: {alan}")
                     if sira != "karisik":
                         boru = self.boru(yol)
                         iste(boru["records"] == 9000, f"{ad}: borudan {boru['records']}")
