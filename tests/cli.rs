@@ -3790,6 +3790,57 @@ fn isaretler_ani_artisin_satirini_kaydirmaz() {
     fs::remove_file(log).unwrap();
 }
 
+/// İşaretli satır sona geçince karşılaştırmanın dört listesi de kendi satırlarını göstermeyi sürdürür.
+#[test]
+fn isaretler_karsilastirmanin_satirlarini_kaydirmaz() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-degisim.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let mut log = String::new();
+    for dakika in 0..360 {
+        let (saat, dk) = (9 + dakika / 60, dakika % 60);
+        let mut kayit = |varsa: bool, seviye: &str, mesaj: &str| {
+            if varsa {
+                log += &format!("[2026-10-25 {saat:02}:{dk:02}:00] local.{seviye}: {mesaj}\n");
+            }
+        };
+        let sonra = dakika >= 180;
+        kayit(true, "INFO", "Nabiz");
+        kayit(dakika % 180 == 60, "CRITICAL", "Disk dolu");
+        kayit(!sonra && dk == 10, "ERROR", "Eski hata");
+        kayit(sonra && dk == 30, "ERROR", "Yeni hata");
+        kayit(
+            dakika == 5 || sonra && dk % 15 == 5,
+            "ERROR",
+            "Kargo servisi",
+        );
+        kayit(
+            dakika == 200 || !sonra && dk % 15 == 5,
+            "ERROR",
+            "Stok servisi",
+        );
+    }
+    let log = gecici_dosya("degisim.log", log.as_bytes());
+    let degisimler = |secenekler: &[&str]| {
+        let dosyalar = ["--hafiza", hafiza.to_str().unwrap(), log.to_str().unwrap()];
+        let cikti = veylog(&[&["--karsilastir", "12:00"], secenekler, &dosyalar].concat());
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        let yazi = metin(&cikti.stdout);
+        let bolum = &yazi[yazi.find("\nKarşılaştırma").unwrap()..yazi.find("\nHafıza").unwrap()];
+        bolum.to_owned()
+    };
+    let isaretsiz = degisimler(&[]);
+    let sirayla = ["Yeni hata", "Eski hata", "Kargo servisi", "Stok servisi"];
+    let satirlar = isaretsiz.lines().filter_map(|satir| {
+        let kalip = |kalip: &&&str| satir.ends_with(**kalip);
+        sirayla.iter().find(kalip).copied()
+    });
+    assert!(satirlar.eq(sirayla), "{isaretsiz}");
+    // "Disk dolu" ilk satırdı; sona geçince ötekiler onun yerine kayar
+    assert_eq!(degisimler(&["--biliniyor", "Disk"]), isaretsiz);
+    fs::remove_file(hafiza).unwrap();
+    fs::remove_file(log).unwrap();
+}
+
 /// Hafıza ilk çalıştırmada oluşur; sonrakiler yalnızca daha önce görülmeyenleri bildirir.
 #[test]
 fn hafiza_ilk_kez_gorulenleri_bildirir() {

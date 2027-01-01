@@ -1453,7 +1453,7 @@ fn hafiza_listesi_yaz(
     gizlenen_yaz(cikti, ozet.disarida_kalan(liste))
 }
 
-/// Karşılaştırma bölümü: iki yarının özeti, sonra yeni çıkan, kaybolan ve artan kalıplar.
+/// Karşılaştırma bölümü: iki yarının özeti, sonra yeni çıkan, kaybolan, artan ve azalan kalıplar.
 fn karsilastirma_yaz(
     cikti: &mut impl Write,
     ozet: &Ozet,

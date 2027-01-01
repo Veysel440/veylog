@@ -903,8 +903,9 @@ Options:
   -s, --sort <key>        Order of the table. [default: {siralama}]
 {siralamalar}  -b, --format <name>     Output format. [default: {bicim}]
 {bicimler}  -k, --compare <time>    Split the log at this moment and compare the two halves: new,
-                          gone and increased patterns. Time: 15:00, 15:00:30, 2026-10-24
-                          or \"2026-10-24 15:00\". A time alone means the log's last day.
+                          gone, increased and decreased patterns. Time: 15:00, 15:00:30,
+                          2026-10-24 or \"2026-10-24 15:00\". A time alone means the
+                          log's last day.
   -a, --spikes <minutes>  Split the log into slices of this length; find the moments when a
                           pattern's {seviye} and above records jump above their usual
                           level. Slices of 1 to {EN_UZUN_DILIM} minutes; with 1, every
@@ -1057,8 +1058,9 @@ Seçenekler:
 {siralamalar}  -b, --bicim <ad>        Çıktının biçimi. [varsayılan: {bicim}]
 {bicimler}  -k, --karsilastir <zaman>
                           Logu bu anda ikiye böl ve iki yarıyı karşılaştır: yeni çıkan,
-                          kaybolan ve artan kalıplar. Zaman: 15:00, 15:00:30, 2026-10-24
-                          ya da \"2026-10-24 15:00\". Yalnızca saat verilirse logun son günü.
+                          kaybolan, artan ve azalan kalıplar. Zaman: 15:00, 15:00:30,
+                          2026-10-24 ya da \"2026-10-24 15:00\". Yalnızca saat verilirse
+                          logun son günü.
   -a, --ani-artis <dakika>
                           Logu bu uzunlukta dilimlere böl; her kalıbın
                           {seviye} ve üstündeki kayıtlarının olağan seviyesinden sıçradığı

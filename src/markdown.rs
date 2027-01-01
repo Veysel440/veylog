@@ -233,7 +233,7 @@ fn kalip_basliklari() -> &'static str {
     )
 }
 
-/// Karşılaştırma bölümü: iki yarının özeti ve yeni çıkan, kaybolan, artan kalıpların tabloları.
+/// Karşılaştırma bölümü: iki yarının özeti ve yeni çıkan, kaybolan, artan, azalan kalıpların tabloları.
 fn karsilastirma_yaz(
     cikti: &mut impl Write,
     ozet: &Ozet,
