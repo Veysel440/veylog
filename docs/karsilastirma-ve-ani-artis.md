@@ -368,8 +368,8 @@ Sonuç, dağıtımın anını bilip vermekle aynıdır: değişmemiş satırlard
 ve kaybolan hatalardan kanıtı güçlü olanların payı da en çok 1,2 puan ayrılır. X, T ve aradaki kayıtların sayısı betikte ayrıca hesaplanır; 490 logun
 hepsinde programınkiyle aynıydı ([`surum-gecisi.mjs`](../scripts/arastirma/surum-gecisi.mjs)).
 
-Süresi (yerel, 5–7 tekrarın ortancası): 3 milyon kayıtlık 369 MB'lık logda 2,6 → 5,2 sn; 28.590 kaydının hepsinde uzun bir yığın izi
-olan 300 MB'lık logda 0,5 → 2,4 sn. Ek okumalar tek çekirdektedir. En yüksek bellek aynıdır (40 ve 58 MB).
+Süresi (yerel, 5–7 tekrarın ortancası): 3 milyon kayıtlık 369 MB'lık logda 1,9 → 4,4 sn; 28.590 kaydının hepsinde uzun bir yığın izi
+olan 300 MB'lık logda 0,5 → 1,7 sn. Ek okumalar tek çekirdektedir. En yüksek bellek aynıdır (40 ve 58 MB).
 
 ### Zaman
 

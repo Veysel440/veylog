@@ -722,6 +722,7 @@ bir karşılaştırmada, yaklaşık 5.800 durumda 3,7·10⁻⁸. Hatanın kurams
 | Yavaş gelişen ve periyodik olaylar | PR 58'in 19 durumu, ayrı tohumlar | Yavaş yükselen %2–23'ten %100'e; saatlik ve günlük işler olay sayılmaz; dalgalı kalıplar zayıf yan |
 | Zamanlanmış işlerin hataları | [`duzenli.mjs`](../scripts/arastirma/duzenli.mjs): 22 düzenli, 17 düzensiz durum | Düzenlerin %95'i bulunur; uzun süre sık yazan bir gece işi bulunmaz |
 | İki yarıda hiçbir şey değişmedi | [`kanit.mjs`](../scripts/arastirma/kanit.mjs): 26 durum, durum başına 100 log | Tesadüfen listelenen 46 yeni ve kaybolan satırdan 0,04'ü güçlü |
+| Log bir dağıtımı içeriyor | [`surum-gecisi.mjs`](../scripts/arastirma/surum-gecisi.mjs): 7 durum, durum başına 50 log | Yeni hataların en az %99,9'u, kaybolanların en az %99,5'i doğru listede |
 | Henüz görülmemiş hatalar | [`kapsam.mjs`](../scripts/arastirma/kapsam.mjs): 17 uygulama, durum başına 200 log çifti | 15 durumda üst sınır logların en az %97,5'inde tutar; toplu kesintide ve değişen sıklıkta %86 |
 
 ## 1, 10 ve 100 GB
@@ -831,6 +832,7 @@ node scripts/arastirma/kapsam.mjs 200 son              # henüz görülmemiş ha
 node scripts/arastirma/kanit.mjs ayni 100 son          # karşılaştırmanın kanıtı: hiçbir şey değişmeyen 26 durum
 node scripts/arastirma/kanit.mjs degisen 100 son       # 40 kalıp gerçekten yeni ya da kaybolmuş
 node scripts/arastirma/kanit.mjs program target/release/veylog 20 son  # programla karşılaştırma
+node scripts/arastirma/surum-gecisi.mjs target/release/veylog 50 son   # dağıtımı kendi bulan karşılaştırma: 7 durum
 ```
 
 Bulut komutları ilk sürümü ikincisiyle karşılaştırır; ikisi de GitHub'a gönderilmiş olmalıdır ([ayrıntı](CLOUD-TEST-MIMARISI.md)). Ani artışların, karşılaştırma
