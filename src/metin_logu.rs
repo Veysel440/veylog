@@ -47,6 +47,11 @@ const ALAN_SINIRI: usize = 6;
 
 /// Satır bu loglardan birinin kaydıysa kayıt.
 pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
+    seviyeli(satir).or_else(|| go_kaydi(satir))
+}
+
+/// `ayristir` gibi, ama seviyesini yazmayan Go kayıtları olmadan.
+pub fn seviyeli(satir: &str) -> Option<GenelKayit<'_>> {
     match satir.as_bytes().first()? {
         b'[' if fpm_devami(satir) => None,
         b'[' => php(satir)
@@ -54,7 +59,7 @@ pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
             .or_else(|| php_sunucusu(satir))
             .or_else(|| zamanla_baslayan(satir, zaman_oku))
             .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
-        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku).or_else(|| go_kaydi(satir)),
+        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku),
         _ => ruby(satir).or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
     }
 }
@@ -152,16 +157,12 @@ fn zamanla_baslayan<'a>(
 /// `[812] Odeme alinamadi: SQLSTATE[42P01]: Undefined table: 7 ERROR:  ...`. `DETAIL`, `STATEMENT`
 /// gibi satırların seviyesi yoktur, kaydın devamıdırlar.
 fn postgresql(metin: &str) -> Option<(Seviye, &str)> {
-    const SEVIYELER: [&str; 8] = [
-        "DEBUG", "LOG", "INFO", "NOTICE", "WARNING", "ERROR", "FATAL", "PANIC",
-    ];
     // `812`, satırın sırasıyla `812-3`, oturumun numarası `672c8a1f.4b1`
     let numara_mi = |alan: &str| {
         !alan.is_empty()
             && (alan.bytes()).all(|bayt| bayt.is_ascii_hexdigit() || b"-.".contains(&bayt))
     };
-    let (bas, mesaj) = metin.split_once(":  ")?;
-    let (onek, ad) = bas.split_at(bas.rfind([' ', ':'])? + 1);
+    let (onek, seviye, mesaj) = postgresql_seviyesi(metin)?;
     let (surec, oturum) = match onek.strip_prefix(':') {
         Some(geri) => {
             let (oturum, surec) = geri.trim_end_matches([' ', ':']).rsplit_once(":[")?;
@@ -173,10 +174,18 @@ fn postgresql(metin: &str) -> Option<(Seviye, &str)> {
             (surec, oturum.strip_prefix(':').unwrap_or(oturum))
         }
     };
-    if !SEVIYELER.contains(&ad) || !numara_mi(surec) || oturum.contains(": ") {
-        return None;
-    }
-    Some((seviye_adi(ad)?, mesaj))
+    (numara_mi(surec) && !oturum.contains(": ")).then_some((seviye, mesaj))
+}
+
+/// Seviyeden öncesi, PostgreSQL'in seviyesi ve mesaj: `magaza@magaza ERROR:  a`.
+pub fn postgresql_seviyesi(metin: &str) -> Option<(&str, Seviye, &str)> {
+    const SEVIYELER: [&str; 8] = [
+        "DEBUG", "LOG", "INFO", "NOTICE", "WARNING", "ERROR", "FATAL", "PANIC",
+    ];
+    let (bas, mesaj) = metin.split_once(":  ")?;
+    let (onek, ad) = bas.split_at(bas.rfind([' ', ':']).map_or(0, |yer| yer + 1));
+    let seviye = seviye_adi(ad).filter(|_| SEVIYELER.contains(&ad))?;
+    Some((onek, seviye, mesaj))
 }
 
 /// .NET'in terminal biçimi, zamandan sonrası: `fail: Magaza.Odeme[0]` ve, tek satıra yazıyorsa,
@@ -201,11 +210,7 @@ fn dotnet(metin: &str) -> Option<(Seviye, &str, &str)> {
 /// Ruby'nin `Logger`ı: `E, [2026-12-29T10:00:01.123456 #12] ERROR -- magaza: baglanti koptu`.
 /// Programın adı boş olabilir.
 fn ruby(satir: &str) -> Option<GenelKayit<'_>> {
-    let (harf, kalan) = satir.split_once(", [")?;
-    if harf.len() != 1 {
-        return None;
-    }
-    let (zaman, kalan) = zaman_oku(kalan)?;
+    let (zaman, kalan) = zaman_oku(satir.get(1..)?.strip_prefix(", [")?)?;
     let (surec, kalan) = kalan.split_once(']')?;
     if !surec.trim().starts_with('#') {
         return None;
@@ -297,7 +302,7 @@ fn pm2(satir: &str) -> Option<GenelKayit<'_>> {
 }
 
 /// Redis ve Valkey: `123:M 29 Dec 2026 10:00:01.123 # mesaj`. Sürecin rolü okunmaz.
-fn redis(satir: &str) -> Option<GenelKayit<'_>> {
+pub fn redis(satir: &str) -> Option<GenelKayit<'_>> {
     let (surec, kalan) = satir.split_once(' ')?;
     let (no, rol) = surec.split_once(':')?;
     if !no.bytes().all(|bayt| bayt.is_ascii_digit()) || !["M", "S", "C", "X"].contains(&rol) {
@@ -736,7 +741,7 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
 }
 
 /// PHP-FPM'in bir yığın izinin satırını taşıyan satırı kayıt değildir.
-fn fpm_devami(satir: &str) -> bool {
+pub fn fpm_devami(satir: &str) -> bool {
     satir.as_bytes().get(3) == Some(&b'-')
         && satir
             .split_once("] ")
