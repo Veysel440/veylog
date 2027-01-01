@@ -15,6 +15,7 @@ use crate::datetime::DateTime;
 use crate::duzenli::{Duzen, DuzenliHata, Duzenliler};
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
+use crate::hafiza::isaret::Durum;
 use crate::kalite::{Kalite, Kapsam, en_cok};
 use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Kanit, Karsilastirma, Pencere, YANLIS_PAYI,
@@ -700,11 +701,17 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
     }
     // Yalnızca kayıtlarında kullanıcı yazıyorsa
     if let Some(isaret) = satir.isaret {
-        let isaret = vec![
+        let guc = isaret
+            .guclu
+            .map(|guclu| if guclu { "strong" } else { "weak" });
+        let mut alanlari = vec![
             ("state", metin(isaret.json_adi())),
             ("as_of", zaman(isaret.zaman)),
         ];
-        alanlar.push(("mark", Json::Nesne(isaret)));
+        if isaret.durum == Durum::Duzeltildi {
+            alanlari.push(("confidence", guc.map_or(Json::Yok, metin)));
+        }
+        alanlar.push(("mark", Json::Nesne(alanlari)));
     }
     if let Some(sayi) = satir.kullanicilar {
         let sayi = vec![

@@ -3631,6 +3631,79 @@ fn kendi_maskeleme_kurali() {
     fs::remove_file(yol).unwrap();
 }
 
+/// Düzeltilen bir hatanın o zamandan beri görülmemesinin ne söylediği de yazılır: saatte bir görülen için bir gün
+/// çok uzundur, haftada iki kez görülen için değil.
+#[test]
+fn duzeltilenlerin_kaniti() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-susma.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let yol = hafiza.to_str().unwrap();
+    // Ekimin 5'inden başlayarak, ilki gecenin ilk dakikasında, `saat`te bir
+    let kayitlar = |seviye: &str, mesaj: &str, saat: usize, gun: usize| -> String {
+        (0..gun * 24)
+            .step_by(saat)
+            .map(|an| {
+                let (gun, saat) = (5 + an / 24, an % 24);
+                format!("[2026-10-{gun:02} {saat:02}:00:00] local.{seviye}: {mesaj}\n")
+            })
+            .collect()
+    };
+    let hatalar = kayitlar("ERROR", "Disk dolu", 1, 9) + &kayitlar("ERROR", "Kargo kapali", 90, 9);
+    let log = |gun| hatalar.clone() + &kayitlar("INFO", "Sepet acildi", 1, gun);
+    let dosya = gecici_dosya("susma.log", log(9).as_bytes());
+    let dosya = dosya.to_str().unwrap();
+    let calistir = |secenekler: &[&str]| {
+        let cikti = veylog(&[&["--hafiza", yol], secenekler, &[dosya]].concat());
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        metin(&cikti.stdout)
+    };
+    let yazi = calistir(&["--duzeltildi", "Disk", "--duzeltildi", "Kargo"]);
+    let yok = "durum: düzeltildi; raporda 2026-10-13 23:00:00 sonrasına ait kayıt yok\n";
+    assert_eq!(yazi.matches(yok).count(), 2, "{yazi}");
+
+    // Log bir gün daha sürer
+    fs::write(dosya, log(10)).unwrap();
+    let yazi = calistir(&[]);
+    // Her satırın durumu, kalıbından sonradır
+    let durumu = |yazi: &str, kalip: &str| {
+        let yazi = &yazi[yazi.find(kalip).expect("kalıp")..];
+        let durum = yazi
+            .lines()
+            .find_map(|satir| satir.trim().strip_prefix("durum: "));
+        durum.expect("durum").to_owned()
+    };
+    let gorulmedi = "düzeltildi, 2026-10-13 23:00:00 sonrasında görülmedi; kanıtı";
+    assert_eq!(
+        durumu(&yazi, "Disk dolu"),
+        format!("{gorulmedi} güçlü (sürseydi büyük olasılıkla görülürdü)")
+    );
+    assert_eq!(
+        durumu(&yazi, "Kargo kapali"),
+        format!("{gorulmedi} zayıf (sürüyor da olabilir)")
+    );
+    let yazi = calistir(&["--lang", "en"]);
+    for beklenen in [
+        "status: fixed, not seen after 2026-10-13 23:00:00; strong evidence (it would very likely have been seen)\n",
+        "status: fixed, not seen after 2026-10-13 23:00:00; weak evidence (it may still be there)\n",
+    ] {
+        assert!(yazi.contains(beklenen), "{yazi}");
+    }
+    let json: serde_json::Value = serde_json::from_str(&calistir(&["--bicim", "json"])).unwrap();
+    let isaretler: Vec<_> = (json["patterns"]["rows"].as_array().unwrap().iter())
+        .map(|satir| (satir["pattern"].as_str().unwrap(), &satir["mark"]))
+        .collect();
+    let isaret = |guc: &str| serde_json::json!({"state": "fixed", "as_of": "2026-10-13 23:00:00", "confidence": guc});
+    assert_eq!(isaretler[0], ("Sepet acildi", &serde_json::Value::Null));
+    assert_eq!(isaretler[1], ("Disk dolu", &isaret("strong")));
+    assert_eq!(isaretler[2], ("Kargo kapali", &isaret("weak")));
+    for bicim in ["markdown", "html"] {
+        let yazi = calistir(&["--bicim", bicim]);
+        assert_eq!(yazi.matches("kanıtı güçlü (sürseydi").count(), 1, "{yazi}");
+    }
+    fs::remove_file(hafiza).unwrap();
+    fs::remove_file(dosya).unwrap();
+}
+
 /// Bilinen ve düzeltilen hatalar tablonun sonundadır; düzeltilen dönerse CI durur.
 #[test]
 fn hafizadaki_isaretler() {
@@ -3686,7 +3759,7 @@ fn hafizadaki_isaretler() {
     let yazi = metin(&cikti.stdout);
     assert_eq!(sirasi(&yazi), ["Yavas", "Disk", "Kargo"], "{yazi}");
     for beklenen in [
-        "durum: düzeltildi, 2026-10-25 09:00:02 sonrasında görülmedi\n",
+        "durum: düzeltildi; raporda 2026-10-25 09:00:02 sonrasına ait kayıt yok\n",
         "durum: biliniyor\n",
         "İşaretler: 1 bilinen, 1 düzeltilen grup;",
         "Geri gelenler: yok\n",

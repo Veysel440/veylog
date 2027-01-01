@@ -637,7 +637,7 @@ fn kanitla(
 
 /// Kalıplar genel olarak sonra ne kadar sıklaştı ya da seyrekleşti? `sure_payi`: sonranın süredeki
 /// payı. Ölçülebildiyse kayıtların sonradaki payının sınırları da döner (`genel_pay`).
-fn genel(
+pub fn genel(
     analiz: &KalipAnalizi,
     once_adetleri: &[usize],
     sonra_adetleri: &[usize],

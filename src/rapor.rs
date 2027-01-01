@@ -44,6 +44,7 @@ use crate::okuyucu::OrnekKaynagi;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
 use crate::surum::Suren;
+use crate::susma::Susanlar;
 use crate::tanik::Tanik;
 
 /// Tabloda varsayılan olarak gösterilecek satır sayısı.
@@ -185,6 +186,9 @@ pub struct RaporAyarlari {
     pub duzenli: bool,
     /// Logda yazmayanlar ve logun kapsamı yazılsın mı (`--kalite`).
     pub kalite: bool,
+    /// Hafızadaki `--duzeltildi` işaretlerinin zamanları, eskiden yeniye: o zamandan beri görülmeyen satırların
+    /// sessizliği sınanır.
+    pub duzeltilmeler: Vec<DateTime>,
     /// Hangi kayıtların özetleneceği; boşsa hepsi.
     pub filtre: Filtre,
     /// Raporun saat dilimi (`--saat-dilimi`); None ise logda saat dilimi yazılı ilk kaydınki.
@@ -212,6 +216,7 @@ impl Default for RaporAyarlari {
             ani_artis: None,
             duzenli: false,
             kalite: false,
+            duzeltilmeler: Vec::new(),
             filtre: Filtre::default(),
             saat_dilimi: None,
             satir_bicimi: SatirBicimi::default(),
@@ -957,6 +962,9 @@ pub struct Ozet {
     pub duzenliler: Option<Duzenliler>,
     /// `--kalite` verildiyse logda yazmayanlar ve logun kapsamı.
     pub kalite: Option<Kalite>,
+    /// Her düzeltilme zamanından (`RaporAyarlari::duzeltilmeler`) beri görülmeyen satırlar; log o zamandan
+    /// sonrasını içermiyorsa yoktur. Satırlara işaretleriyle birlikte konur (`isaretle`).
+    pub susanlar: Vec<Susanlar>,
     /// `--hafiza` verildiyse önceki raporlarla karşılaştırma; özet çıkarıldıktan sonra konur.
     pub hafiza: Option<HafizaOzeti>,
     pub ayarlar: RaporAyarlari,
@@ -1002,6 +1010,7 @@ impl Ozet {
             .map_err(OzetHatasi::Okuma)?;
         let duzenliler = (ayarlar.duzenli).then(|| Duzenliler::hesapla(depo, &analiz));
         let kalite = (ayarlar.kalite).then(|| Kalite::hesapla(depo, &analiz, ayarlar));
+        let susanlar = Susanlar::hesapla(depo, &analiz, &ayarlar.duzeltilmeler);
         let sayilar = depo.sayilar();
         Ok(Ozet {
             dosya,
@@ -1030,6 +1039,7 @@ impl Ozet {
             ani_artislar,
             duzenliler,
             kalite,
+            susanlar,
             hafiza: None,
             ayarlar: ayarlar.clone(),
         })
@@ -1056,7 +1066,13 @@ impl Ozet {
 
     /// Satırlara hafızadaki işaretlerini koyar. Bilinenler ve düzeltilenler, kendi aralarındaki
     /// sıraları bozulmadan tablonun sonuna geçer.
-    pub fn isaretle(&mut self, isaretler: Vec<Option<SatirIsareti>>) {
+    pub fn isaretle(&mut self, mut isaretler: Vec<Option<SatirIsareti>>) {
+        let susanlar = std::mem::take(&mut self.susanlar);
+        for (satir, isaret) in isaretler.iter_mut().enumerate() {
+            let Some(isaret) = isaret else { continue };
+            let susanlar = susanlar.iter().find(|susanlar| susanlar.an == isaret.zaman);
+            isaret.guclu = susanlar.map(|susanlar| susanlar.guclu.binary_search(&satir).is_ok());
+        }
         let sona = |isaret: &Option<SatirIsareti>| isaret.is_some_and(SatirIsareti::sona);
         let (sonda, basta): (Vec<usize>, Vec<usize>) =
             (0..isaretler.len()).partition(|&sira| sona(&isaretler[sira]));
