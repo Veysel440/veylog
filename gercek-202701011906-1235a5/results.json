@@ -1,0 +1,24 @@
+{
+ "benzer": [],
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "laravel": [],
+ "ornekleme": [],
+ "run_id": "gercek-202701011906-1235a5",
+ "sema": 1,
+ "talimat": [],
+ "testler": [
+  {
+   "ad": "gercek-programlar",
+   "gecen": 24,
+   "gecti": true,
+   "kalan": 0,
+   "kalan_adlar": [],
+   "sure_sn": 108.1
+  }
+ ],
+ "yerlesim": []
+}
