@@ -114,7 +114,7 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
 }
 
 fn anahtarda_olur(bayt: u8) -> bool {
-    bayt.is_ascii_alphanumeric() || b"_.-@/".contains(&bayt)
+    matches!(bayt, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'@' | b'/')
 }
 
 /// Satırın çiftleri. Değeri olmayan bir kelimenin değeri boştur.

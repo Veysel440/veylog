@@ -122,6 +122,31 @@ impl DateTime {
         self.year == other.year
     }
 
+    /// The same time on the next day, as `from_epoch_seconds(self.epoch_seconds() + 86_400)` but
+    /// without its divisions. The moment must be valid.
+    pub fn next_day(self) -> DateTime {
+        if self.day < days_in_month(self.year, self.month) {
+            return DateTime {
+                day: self.day + 1,
+                ..self
+            };
+        }
+        match (self.year, self.month) {
+            (9999, 12) => LATEST,
+            (year, 12) => DateTime {
+                year: year + 1,
+                month: 1,
+                day: 1,
+                ..self
+            },
+            (_, month) => DateTime {
+                month: month + 1,
+                day: 1,
+                ..self
+            },
+        }
+    }
+
     /// The inverse of `epoch_seconds`: the moment from the seconds since 1970-01-01 00:00:00.
     ///
     /// The year stays four digits: a second before 0000-01-01 00:00:00 is clamped to that
@@ -682,6 +707,23 @@ mod tests {
             let length = i64::from(days_in_month(field(year), field(month)));
             assert!((1..=length).contains(&day_of_month), "{days}");
             assert_eq!(days_from_civil(year, month, day_of_month), days);
+        }
+    }
+
+    #[test]
+    fn next_day_is_a_day_later() {
+        let later =
+            |datetime: DateTime| DateTime::from_epoch_seconds(datetime.epoch_seconds() + 86_400);
+        // Includes the three kinds of February: 1900, 2000 and the ordinary leap years
+        let mut datetime = DateTime::from_record("1899-12-30 23:59:59");
+        while datetime.year() < 2101 {
+            let next = datetime.next_day();
+            assert_eq!(next, later(datetime), "{datetime}");
+            datetime = next;
+        }
+        for text in ["9999-12-30 10:00:01", "9999-12-31 10:00:01"] {
+            let datetime = DateTime::from_record(text);
+            assert_eq!(datetime.next_day(), later(datetime), "{text}");
         }
     }
 

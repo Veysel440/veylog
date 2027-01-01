@@ -452,16 +452,16 @@ fn yigin_satiri_mi(metin: &str) -> bool {
 /// İki satırlık bir istisna mesajının Laravel'in yazdığı sonu mu: `... at /app/Odeme.php:12)`?
 /// Parantezi önceki satırda açılmıştır.
 fn istisna_sonu_mu(metin: &str) -> bool {
-    let Some((mesaj, satir_no)) = metin
-        .strip_suffix(')')
-        .and_then(|metin| metin.rsplit_once(".php:"))
-    else {
+    let Some(metin_ici) = metin.strip_suffix(')') else {
         return false;
     };
+    // Sondan okunur: parantezle biten her mesajda `.php:` aranmaz
+    let numarasiz = metin_ici.trim_end_matches(|harf: char| harf.is_ascii_digit());
     let say = |parantez: u8| metin.bytes().filter(|bayt| *bayt == parantez).count();
-    !satir_no.is_empty()
-        && satir_no.bytes().all(|bayt| bayt.is_ascii_digit())
-        && mesaj.contains(" at /")
+    numarasiz.len() < metin_ici.len()
+        && numarasiz
+            .strip_suffix(".php:")
+            .is_some_and(|mesaj| mesaj.contains(" at /"))
         && say(b')') > say(b'(')
 }
 
@@ -581,9 +581,12 @@ pub fn onem_seviyesi(onem: u16) -> Option<Seviye> {
 
 /// `sshd[812]: Failed` → (`sshd`, ` Failed`)
 fn program(metin: &str) -> Option<(&str, &str)> {
-    let (ad, kalan) = metin
-        .split_once(": ")
-        .or_else(|| Some((metin.strip_suffix(':')?, "")))?;
+    // Ayraç ilk baytlardadır: bu döngü orada `split_once(": ")`ten çabuktur
+    let ayrac = metin.as_bytes().windows(2).position(|ikili| ikili == b": ");
+    let (ad, kalan) = match ayrac {
+        Some(yer) => (&metin[..yer], &metin[yer + 2..]),
+        None => (metin.strip_suffix(':')?, ""),
+    };
     let ad = match ad.split_once('[') {
         Some((ad, surec)) if surec.ends_with(']') => ad,
         Some(_) => return None,
@@ -618,26 +621,32 @@ pub fn bastaki_seviye(metin: &str) -> Option<Seviye> {
 /// Yalnızca tam adlar: `seviye_oku`nun kabul ettiği sayılar ve üç harflik başlar (`not`, `all`)
 /// bir cümlenin başında seviye değildir.
 fn seviye_adi(ad: &str) -> Option<Seviye> {
-    const ADLAR: [(&str, Seviye); 16] = [
-        ("debug", Seviye::Debug),
-        ("info", Seviye::Info),
-        ("notice", Seviye::Notice),
-        ("warn", Seviye::Warning),
-        ("warning", Seviye::Warning),
-        ("err", Seviye::Error),
-        ("error", Seviye::Error),
-        // .NET'in ve Java'nın terminale yazdığı
-        ("fail", Seviye::Error),
-        ("severe", Seviye::Error),
-        ("crit", Seviye::Critical),
-        ("critical", Seviye::Critical),
-        ("fatal", Seviye::Critical),
-        ("alert", Seviye::Alert),
-        ("emerg", Seviye::Emergency),
-        ("emergency", Seviye::Emergency),
-        ("panic", Seviye::Critical),
-    ];
-    ADLAR
+    // Her satırda programın adına da bakılır: yalnızca aynı uzunluktakilerle karşılaştırılır
+    let adlar: &[(&str, Seviye)] = match ad.len() {
+        3 => &[("err", Seviye::Error)],
+        4 => &[
+            ("info", Seviye::Info),
+            ("warn", Seviye::Warning),
+            // .NET'in terminale yazdığı
+            ("fail", Seviye::Error),
+            ("crit", Seviye::Critical),
+        ],
+        5 => &[
+            ("error", Seviye::Error),
+            ("debug", Seviye::Debug),
+            ("fatal", Seviye::Critical),
+            ("panic", Seviye::Critical),
+            ("alert", Seviye::Alert),
+            ("emerg", Seviye::Emergency),
+        ],
+        // İkincisi Java'nın
+        6 => &[("notice", Seviye::Notice), ("severe", Seviye::Error)],
+        7 => &[("warning", Seviye::Warning)],
+        8 => &[("critical", Seviye::Critical)],
+        9 => &[("emergency", Seviye::Emergency)],
+        _ => return None,
+    };
+    adlar
         .iter()
         .find(|(bilinen, _)| ad.eq_ignore_ascii_case(bilinen))
         .map(|&(_, seviye)| seviye)
@@ -675,7 +684,7 @@ pub fn en_yeni_yil(
     [saat, dakika, saniye]: [u16; 3],
     tarih: DateTime,
 ) -> Option<DateTime> {
-    let sinir = DateTime::from_epoch_seconds(tarih.epoch_seconds() + 86_400);
+    let sinir = tarih.next_day();
     (0..=8)
         .filter_map(|geri| sinir.year().checked_sub(geri))
         .filter_map(|yil| DateTime::from_parts(yil, ay, gun, saat, dakika, saniye))
@@ -1260,6 +1269,50 @@ mod testler {
             ("a\nb#012c\n", &["a", "b", "c", ""]),
         ] {
             assert_eq!(satirlari(metin).collect::<Vec<_>>(), beklenen, "{metin}");
+        }
+    }
+
+    #[test]
+    fn bastaki_seviyenin_adlari() {
+        for (ad, seviye) in [
+            ("debug", Seviye::Debug),
+            ("info", Seviye::Info),
+            ("notice", Seviye::Notice),
+            ("warn", Seviye::Warning),
+            ("warning", Seviye::Warning),
+            ("err", Seviye::Error),
+            ("error", Seviye::Error),
+            ("fail", Seviye::Error),
+            ("severe", Seviye::Error),
+            ("crit", Seviye::Critical),
+            ("critical", Seviye::Critical),
+            ("fatal", Seviye::Critical),
+            ("panic", Seviye::Critical),
+            ("alert", Seviye::Alert),
+            ("emerg", Seviye::Emergency),
+            ("emergency", Seviye::Emergency),
+        ] {
+            let buyuk = ad.to_uppercase();
+            for metin in [
+                format!("{ad}: a"),
+                format!("<{ad}> a"),
+                format!("{buyuk} a"),
+            ] {
+                assert_eq!(bastaki_seviye(&metin), Some(seviye), "{metin}");
+            }
+        }
+        for ad in [
+            "",
+            "not",
+            "note",
+            "debut",
+            "severa",
+            "warnign",
+            "critique",
+            "emergence",
+            "emergencies",
+        ] {
+            assert_eq!(bastaki_seviye(&format!("{ad}: a")), None, "{ad}");
         }
     }
 

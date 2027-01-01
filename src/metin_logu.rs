@@ -60,7 +60,10 @@ pub fn seviyeli(satir: &str) -> Option<GenelKayit<'_>> {
             .or_else(|| php_sunucusu(satir))
             .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
         [b'0'..=b'9', ..] => zamanla_baslayan(satir, zaman_oku),
-        _ => ruby(satir).or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
+        // Bir cümlenin ikinci harfi küçüktür
+        [b'A'..=b'Z', b',', ..] => ruby(satir),
+        [b'A'..=b'Z', b'A'..=b'Z', ..] => seviyeyle_baslayan(satir, zaman_oku),
+        _ => None,
     }
 }
 
@@ -625,8 +628,8 @@ pub fn zaman_oku(metin: &str) -> ZamanSonucu<'_> {
         let an = metin.get(..19)?;
         let an = match an.get(4..5)? {
             "/" => Cow::Owned(an.replacen('/', "-", 2)),
-            // ClickHouse
-            "." => Cow::Owned(an.replacen('.', "-", 2)),
+            // ClickHouse; `1234.567890] ` çekirdeğin syslog'daki satırıdır
+            "." if an.as_bytes()[7] == b'.' => Cow::Owned(an.replacen('.', "-", 2)),
             // MariaDB tek haneli saati boşlukla doldurur: `2026-12-29  9:00:01`
             _ if an.as_bytes()[10..12] == *b"  " => Cow::Owned(an.replacen("  ", " 0", 1)),
             _ => Cow::Borrowed(an),
