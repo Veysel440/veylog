@@ -649,7 +649,7 @@ class Kosu:
         if self.sonuc["laravel"]:
             adlar = ["kayit", "ga", "fga", "pa", "kesinlik", "duyarlilik", "f1", "yanlis_birlesme",
                      "yanlis_ayrilma", "sizan", "duzenli_hata", "duzenli_bulunan", "duzenli_yanlis",
-                     "gecis_dogru", "surum_hata", "surum_bulunan", "surum_yanlis"]
+                     "artis_hata", "artis_bulunan", "artis_yanlis", "gecis_dogru", "surum_hata", "surum_bulunan", "surum_yanlis"]
             satirlar += ["", "| Laravel logu | " + " | ".join(adlar) + " |",
                          "|---|" + "---:|" * len(adlar)]
         for l in self.sonuc["laravel"]:

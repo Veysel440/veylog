@@ -1,21 +1,26 @@
-//! Laboratuvarda `--duzenli` ve `--karsilastir surum`: ne demeleri gerektiği loglar üretilmeden önce
-//! `scripts/bulut/laravel/beklenen.txt`'e yazılmıştır. Burada raporun dediği aynı dille yazılır ve ikisi
-//! karşılaştırılır.
+//! Laboratuvarda `--duzenli`, `--ani-artis` ve `--karsilastir surum`: ne demeleri gerektiği loglar
+//! üretilmeden önce `scripts/bulut/laravel/beklenen.txt`'e yazılmıştır. Burada raporun dediği aynı dille
+//! yazılır ve ikisi karşılaştırılır.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Cursor;
+use std::ops::Range;
 
 use super::Dogru;
+use crate::ani_artis::{AniArtis, AniArtislar};
 use crate::datetime::DateTime;
 use crate::depo::Depo;
 use crate::duzenli::{Duzen, DuzenliHata, Duzenliler};
 use crate::karsilastirma::{Karsilastirma, Nokta};
-use crate::okuyucu;
+use crate::okuyucu::{self, YenidenOkuyucu};
 use crate::rapor::KalipAnalizi;
 use crate::satir_bicimi::SatirBicimi;
 use crate::surum::{self, Gecis};
 
 /// Dağıtımların durduğu klasör (`magaza.py`).
 const KLASOR: &str = "/srv/magaza/releases";
+/// Logların başı, 19 Ekim 2026 00:00 (`laboratuvar/Takvim.php`).
+const BASLANGIC: i64 = 1_792_368_000;
 /// Beklenmeyen: düzenli denmemeli, hiçbir listede olmamalı.
 const YOK: &str = "-";
 
@@ -89,6 +94,16 @@ pub fn denetle(
             duzeni(&duzenliler, hata, yalniz)
         });
     }
+    if let Some(cevaplar) = beklenenler.get("artis") {
+        let mut kaynak = YenidenOkuyucu::new(
+            Cursor::new(log.as_bytes()),
+            depo.dizin().clone(),
+            depo.filtre().copied(),
+            depo.saat_dilimi(),
+        );
+        let bulunan = AniArtislar::hesapla(depo, analiz, 5, &mut kaynak).expect("bellekten okuma");
+        denetleyen.artislar(&bulunan.artislar, cevaplar);
+    }
     if let Some(cevaplar) = beklenenler.get("gecis") {
         let gecis = denetleyen.gecis(log, dogrular, cevaplar);
         let cevaplar = &beklenenler["surum"];
@@ -146,6 +161,67 @@ impl Denetleyen<'_> {
         }
     }
 
+    /// `--ani-artis 5`in bulduğu artışlar. Bilinen her artış kendi satırında, bütün kayıtlarıyla bulunmalı;
+    /// başka bir artış bulunmamalı. Artışın başı ve sonu dilimlerinkidir, dakikası karşılaştırılmaz.
+    fn artislar(&mut self, bulunan: &[AniArtis], cevaplar: &BTreeMap<String, String>) {
+        let sinirlari = |artis: &AniArtis| artis.ilk.epoch_seconds()..artis.son.epoch_seconds() + 1;
+        let mut farklar = Vec::new();
+        let mut bilinen = vec![false; bulunan.len()];
+        let [mut beklenen_sayisi, mut dogru] = [0_u32; 2];
+        for (grup, cevap) in cevaplar {
+            let hata = (self.hatalar.get(&**grup)).unwrap_or_else(|| panic!("{grup} logda yok"));
+            let adet =
+                |anlar: &Range<i64>| hata.anlar.iter().filter(|an| anlar.contains(an)).count();
+            for beklenen in cevap.split(", ") {
+                beklenen_sayisi += 1;
+                let (kayit, anlar) = artis_oku(beklenen);
+                assert!(adet(&anlar) >= kayit, "{grup}: takvim tutmuyor: {beklenen}");
+                let ortagi = |artis: &AniArtis| {
+                    let sinirlar = sinirlari(artis);
+                    sinirlar.start.max(anlar.start)..sinirlar.end.min(anlar.end)
+                };
+                let artis = bulunan.iter().enumerate().find(|(_, artis)| {
+                    hata.satirlar.contains(&artis.satir) && !ortagi(artis).is_empty()
+                });
+                let denen = match artis {
+                    None => "bulunmadı".to_owned(),
+                    Some((sira, artis)) => {
+                        bilinen[sira] = true;
+                        let tam = adet(&ortagi(artis)) == adet(&anlar);
+                        if tam && artis.kayit_sayisi == adet(&sinirlari(artis)) {
+                            dogru += 1;
+                            continue;
+                        }
+                        artis_metni(artis)
+                    }
+                };
+                farklar.push(format!("artis: {grup}: beklenen {beklenen}; denen {denen}"));
+            }
+        }
+        let yanlislar = bulunan
+            .iter()
+            .zip(&bilinen)
+            .filter(|(_, bilinen)| !**bilinen);
+        let yanlis = yanlislar.clone().count();
+        farklar.extend(yanlislar.map(|(artis, _)| {
+            let gruplar: Vec<&str> = (self.hatalar.iter())
+                .filter(|(_, hata)| hata.satirlar.contains(&artis.satir))
+                .map(|(grup, _)| *grup)
+                .collect();
+            format!(
+                "artis: {}: beklenen -; denen {}",
+                gruplar.join(" + "),
+                artis_metni(artis)
+            )
+        }));
+        self.denetim.farklar.extend(farklar);
+        self.denetim.olculer.extend([
+            ("artis_hata", f64::from(beklenen_sayisi)),
+            ("artis_bulunan", f64::from(dogru)),
+            ("artis_yanlis", yanlis as f64),
+        ]);
+    }
+
     /// Logda bulunan geçiş. Doğrusu, kayıtlar yazılırken bilinen sürümlerden hesaplanır: yeninin ilk, eskinin
     /// ondan önceki son istisnası; yayın anı ikisinin arasındadır.
     fn gecis(
@@ -195,6 +271,24 @@ impl Denetleyen<'_> {
         self.denetim.olculer.extend(olculer);
         bulunan.ok()
     }
+}
+
+/// `60 kayıt 2g11:20 5dk`: 2. gün (ilki 0'dır) 11:20'de başlayan beş dakikada 60 kayıt.
+fn artis_oku(metin: &str) -> (usize, Range<i64>) {
+    let oku = || {
+        let (kayit, an) = metin.split_once(" kayıt ")?;
+        let (gun, an) = an.split_once('g')?;
+        let (saat, an) = an.split_once(':')?;
+        let (dakika, sure) = an.strip_suffix("dk")?.split_once(' ')?;
+        let sayi = |metin: &str| metin.parse::<i64>().ok();
+        let bas = BASLANGIC + ((sayi(gun)? * 24 + sayi(saat)?) * 60 + sayi(dakika)?) * 60;
+        Some((kayit.parse().ok()?, bas..bas + sayi(sure)? * 60))
+    };
+    oku().unwrap_or_else(|| panic!("artış anlaşılmadı: {metin}"))
+}
+
+fn artis_metni(artis: &AniArtis) -> String {
+    format!("{} kayıt {} → {}", artis.kayit_sayisi, artis.ilk, artis.son)
 }
 
 /// `--duzenli`nin bu hata için dediği, `beklenen.txt`'in diliyle.
@@ -290,8 +384,7 @@ mod testler {
     use crate::rapor::{RaporAyarlari, kaliplari_cikar};
 
     const GUN: i64 = 86_400;
-    /// 19 Ekim 2026 00:00.
-    const BAS: i64 = 1_792_368_000;
+    const BAS: i64 = BASLANGIC;
 
     /// Kayıtlar: (zaman, grup, sürüm); sürümü olanın yığın izi vardır.
     fn denet(kayitlar: &[(i64, &str, Option<&str>)], beklenen: &str) -> Denetim {
@@ -353,6 +446,50 @@ mod testler {
         let denetim = denet(&kayitlar, "a | duzenli | Rastgele | -");
         assert_eq!(sayilar(&denetim), [0.0, 0.0, 1.0]);
         assert_eq!(denetim.farklar.len(), 1);
+    }
+
+    #[test]
+    fn artisin_zamani_satiri_ve_kayitlari_denetlenir() {
+        let an = |gun: i64, dakika: i64| BAS + gun * GUN + dakika * 60;
+        let mut kayitlar = Vec::new();
+        for gun in 0..7 {
+            kayitlar.push((an(gun, 200 + 150 * gun), "Sel", None));
+            kayitlar.push((an(gun, 1_300 - 140 * gun), "Baska", None));
+        }
+        // 2. gün 11:20'den başlayarak altı dakika; son dakikası başka bir dilimdedir
+        kayitlar.extend((0..60).map(|sira| (an(2, 11 * 60 + 20) + sira * 6, "Sel", None)));
+        let dogru =
+            "a | artis | Sel | 60 kayıt 2g11:20 6dk\nb | artis | Baska | 9 kayıt 0g00:00 1dk";
+        let denetim = denet(&kayitlar, dogru);
+        assert_eq!(denetim.farklar, [""; 0]);
+        assert_eq!(sayilar(&denetim), [1.0, 1.0, 0.0]);
+
+        // Bulunmayan bir artış ve aynı gün başka bir satırda, beklenmeyen bir artış
+        kayitlar.extend((0..40).map(|sira| (an(4, 9 * 60) + sira * 4, "Baska", None)));
+        let yanlis = "a | artis | Sel | 60 kayıt 2g11:20 6dk, 1 kayıt 4g00:00 1440dk";
+        let denetim = denet(&kayitlar, yanlis);
+        assert_eq!(sayilar(&denetim), [2.0, 1.0, 1.0]);
+        assert!(
+            denetim.farklar[0].ends_with("denen bulunmadı"),
+            "{:?}",
+            denetim.farklar
+        );
+        assert!(denetim.farklar[1].starts_with("artis: Baska: beklenen -; denen 40 kayıt"));
+
+        // Artış bulunmuş, ama kayıtlarının bir bölümü dışarıda
+        let denetim = denet(&kayitlar, "a | artis | Sel | 60 kayıt 2g00:00 1440dk");
+        assert_eq!(sayilar(&denetim), [1.0, 0.0, 1.0]);
+
+        // Aynı satırda başka bir hatanın kayıtları da var
+        let kollar = ["Kol 1", "Kol 2"];
+        kayitlar.extend((0..60).map(|sira| (an(3, 600) + sira, kollar[sira as usize % 2], None)));
+        let denetim = denet(&kayitlar, "a | artis | Kol 1 | 30 kayıt 3g10:00 1dk");
+        assert_eq!(sayilar(&denetim), [1.0, 0.0, 2.0]);
+        assert!(
+            denetim.farklar[0].contains("denen 60 kayıt"),
+            "{:?}",
+            denetim.farklar
+        );
     }
 
     #[test]

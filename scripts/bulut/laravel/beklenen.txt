@@ -1,6 +1,7 @@
 # veylog'un ne demesi gerektiği; loglar üretilmeden önce, senaryolar.txt'teki takvimden yazıldı.
 # set | seçenek | grup | beklenen
 #   duzenli: "her 60dk 17dk, 120 kez" ya da "47dk arayla, 200 kez"; "-": düzenli denmemeli
+#   artis: --ani-artis'in bulması gereken artışlar, "60 kayıt 2g11:20 5dk"; başka artış bulunmamalı
 #   surum: bulunduğu liste ve kanıtı; "-": hiçbir listede olmamalı
 #   gecis: eski ve yeni sürüm | yayın anı
 # Setin burada yazmayan hataları için beklenen "-"dir.
@@ -26,6 +27,13 @@ son | duzenli | dosya-gece-raporu | her 1440dk 182dk, 7 kez
 son | duzenli | zaman-nabiz | her 5dk 0dk, 260 kez
 kapali | duzenli | kz-sepet-is | her 360dk 20dk, 28 kez
 kapali | duzenli | kz-sepet | her 360dk 20dk, 28 kez
+ayar | artis | redis-oturum | 60 kayıt 2g11:20 5dk
+ayar | artis | redis-dolu | 30 kayıt 5g20:10 10dk
+ayar | artis | api-kargo-500 | 80 kayıt 1g16:00 8dk
+son | artis | vt-kilitli | 20 kayıt 4g10:05 3dk
+son | artis | vt-rapor-baglanti | 45 kayıt 3g09:30 4dk
+son | artis | api-odeme-502 | 25 kayıt 6g13:40 5dk
+kapali | artis | ka-takip | 30 kayıt 3g17:00 6dk
 surum | gecis | 41 42 | 2026-10-23 14:00:00
 surum | surum | dagitim-sinif | yeni güçlü
 surum | surum | dagitim-baglama | yeni güçlü

@@ -167,6 +167,12 @@ test("Laravel ölçümü istenir ve yazılır; yanlış birleşme ve sızıntı 
   assert.throws(() => dogrula(g, laravel(hepsi({})), { ...p, laravel_setleri: ["ayar", "son", "kapali"] }), /eksik ya da fazla/);
   assert.throws(() => dogrula(g, laravel(hepsi({ ga: 1.2 })), p), /0 ile 1/);
 
+  // Ani artışlar
+  const a = { artis_hata: 3, artis_bulunan: 3, artis_yanlis: 0 };
+  const kotu = (ek) => karsilastir(dogrula(g, laravel(hepsi({ ...a, ...ek })), p)).filter((x) => x.startsWith("KUSUR Laravel")).length;
+  assert.deepEqual([kotu({}), kotu({ artis_bulunan: 2 }), kotu({ artis_yanlis: 1 })], [0, 4, 4]);
+  assert.throws(() => kotu({ artis_bulunan: 4 }), /artis sayıları tutmuyor/);
+
   // Düzenler ve sürüm geçişi
   const yeni = { ...p, laravel_setleri: ["duzen", "surum"] };
   const d = { duzenli_hata: 8, duzenli_bulunan: 8, duzenli_yanlis: 0 };
@@ -187,10 +193,16 @@ test("Laravel senaryolarının beklenenleri takvimle tutuyor", () => {
   const tablo = (ad) => readFileSync(new URL(`./laravel/${ad}`, import.meta.url), "utf8").split("\n").filter((s) => s && !s.startsWith("#")).map((s) => s.split(" | "));
   const senaryolar = new Map(tablo("senaryolar.txt").map(([set, , grup, seviye, , kayit, zaman]) => [`${set} ${grup}`, { seviye, kayit: Number(kayit), zaman }]));
   const beklenen = tablo("beklenen.txt");
+  // "dagilmis 4, artis 60 2g11:20 5dk" → "60 kayıt 2g11:20 5dk"
+  const artislari = (zaman) => zaman.split(", ").filter((z) => z.startsWith("artis ")).map((z) => z.replace(/^artis (\d+) /, "$1 kayıt ")).join(", ");
   for (const [set, secenek, grup, cevap] of beklenen) {
     if (secenek === "gecis") continue;
     let s = senaryolar.get(`${set} ${grup}`);
     assert.ok(s, `${set} ${grup} senaryolarda yok`);
+    if (secenek === "artis") {
+      assert.equal(cevap, artislari(s.zaman), `${set} ${grup}`);
+      continue;
+    }
     if (s.zaman.startsWith("ile ")) s = senaryolar.get(`${set} ${s.zaman.slice(4)}`);
     const her = s.zaman.match(/^her (\d+dk \d+dk)/), arayla = s.zaman.match(/^arayla (\d+) (\d+dk)/);
     if (secenek === "duzenli") {
@@ -203,10 +215,11 @@ test("Laravel senaryolarının beklenenleri takvimle tutuyor", () => {
       assert.equal(cevap.split(" ")[0], liste, `${set} ${grup}`);
     }
   }
-  // Yeni setlerin her hatası için bir cevap yazılıdır
-  for (const [ad, { seviye }] of senaryolar) {
+  // Yeni setlerin her hatası, öteki setlerin her artışı için bir cevap yazılıdır
+  for (const [ad, { seviye, zaman }] of senaryolar) {
     const [set, grup] = ad.split(" "), secenek = { duzen: "duzenli", surum: "surum" }[set];
     if (secenek && !(set === "duzen" && seviye === "INFO")) assert.ok(beklenen.some(([s, o, g]) => s === set && o === secenek && g === grup), ad);
+    if (!secenek && artislari(zaman)) assert.ok(beklenen.some(([s, o, g]) => s === set && o === "artis" && g === grup), ad);
   }
 });
 
