@@ -192,8 +192,9 @@ bir iştir.
   hataları ancak orada görünür.
 - Bir servisin syslog'daki ya da systemd'nin günlüğündeki kaydı tek satırdan okunur. Java'nın ve Python'un yığın
   izleri ayrı INFO kayıtları olur: kaydın seviyesi ve mesajı bulunur, istisnanın sınıfı ve yeri bulunmaz. Kaydını iki
-  satıra yazan .NET'in terminal günlüğünde seviye de okunmaz. PostgreSQL'in, syslog'a değil ekrana yazdığı `DETAIL`
-  ve `STATEMENT` satırları da INFO'dur.
+  satıra yazan .NET'in terminal günlüğünde seviye, modülün adını yazan satırındır (`fail: Magaza.Odeme[0]`); hatanın
+  metni ayrı bir INFO kaydı olur. PostgreSQL'in, syslog'a değil ekrana yazdığı `DETAIL` ve `STATEMENT` satırları da
+  INFO'dur.
 - `journalctl -o json`da Laravel'in JSON yazan kayıtlarının (`JsonFormatter`) seviyesi ve mesajı okunur, istisnası
   okunmaz.
 - Laravel'in syslog'a yazdığı çok satırlı bir mesajı PHP satır satır gönderir: ilk satırından sonrası ayrı INFO

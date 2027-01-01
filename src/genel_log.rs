@@ -119,7 +119,7 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
 /// Bir servisin syslog'a, kendi dosyasındaki gibi zamanı ve seviyesiyle yazdığı satır. Zamanını
 /// kullanan olmaz: kaydınki syslog'unkidir.
 pub fn servis_satiri(metin: &str) -> Option<GenelKayit<'_>> {
-    let kayit = match metin.as_bytes().first()? {
+    match metin.as_bytes().first()? {
         b'0'..=b'9' => nginx_hatasi(metin)
             .or_else(|| metin_logu::seviyeli(metin))
             .or_else(|| erisim(metin))
@@ -130,8 +130,7 @@ pub fn servis_satiri(metin: &str) -> Option<GenelKayit<'_>> {
             .or_else(|| metin_logu::seviyeli(metin))
             .or_else(|| erisim(metin))
             .or_else(|| yilsiz::ayristir(metin, DateTime::from_parts(2028, 1, 1, 0, 0, 0))),
-    }?;
-    (!kayit.metin_altta).then_some(kayit)
+    }
 }
 
 /// Rakamla ya da parantezle başlamayan satırlar. Adres yerine makine adı ya da IPv6 (`::1`) de

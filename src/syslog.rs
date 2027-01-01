@@ -249,7 +249,7 @@ fn servis_kaydi<'a>(program: &str, metin: &'a str) -> Option<GenelKayit<'a>> {
             let (_, seviye, mesaj) = metin_logu::postgresql_seviyesi(kalan)?;
             Some(GenelKayit {
                 seviye,
-                mesaj: Cow::Borrowed(mesaj.trim()),
+                mesaj: Cow::Borrowed(mesaj),
                 ..GenelKayit::yeni(Cow::Borrowed(""))
             })
         }
@@ -276,7 +276,6 @@ pub fn gunluk_kaydi<'a>(
     });
     Some(GenelKayit {
         zaman,
-        devamli: kayit.devamli,
         syslog,
         ..kayit.sahiplen()
     })
@@ -619,7 +618,7 @@ pub fn bastaki_seviye(metin: &str) -> Option<Seviye> {
 /// Yalnızca tam adlar: `seviye_oku`nun kabul ettiği sayılar ve üç harflik başlar (`not`, `all`)
 /// bir cümlenin başında seviye değildir.
 fn seviye_adi(ad: &str) -> Option<Seviye> {
-    const ADLAR: [(&str, Seviye); 14] = [
+    const ADLAR: [(&str, Seviye); 16] = [
         ("debug", Seviye::Debug),
         ("info", Seviye::Info),
         ("notice", Seviye::Notice),
@@ -627,6 +626,9 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
         ("warning", Seviye::Warning),
         ("err", Seviye::Error),
         ("error", Seviye::Error),
+        // .NET'in ve Java'nın terminale yazdığı
+        ("fail", Seviye::Error),
+        ("severe", Seviye::Error),
         ("crit", Seviye::Critical),
         ("critical", Seviye::Critical),
         ("fatal", Seviye::Critical),
@@ -770,6 +772,12 @@ mod testler {
                 "2026-12-29 10:00:01",
                 Seviye::Error,
                 "app: a",
+            ),
+            (
+                "Dec 29 10:00:01 web1 warning: a",
+                "2026-12-29 10:00:01",
+                Seviye::Warning,
+                "warning: a",
             ),
         ] {
             assert_eq!(
@@ -999,6 +1007,25 @@ mod testler {
                 "odeme: WARNING [odeme] yavas",
             ),
             ("odeme", "FATAL", Seviye::Critical, "odeme: FATAL"),
+            // Kaydı iki satıra yazanların seviyeyi yazan satırı
+            (
+                "magaza",
+                "fail: Magaza.Odeme[0]",
+                Seviye::Error,
+                "magaza: fail: Magaza.Odeme[0]",
+            ),
+            (
+                "magaza",
+                "2026-12-29 09:16:02 fail: Magaza.Odeme[0]",
+                Seviye::Error,
+                "magaza: Magaza.Odeme",
+            ),
+            (
+                "java",
+                "SEVERE: kopuk",
+                Seviye::Error,
+                "java: SEVERE: kopuk",
+            ),
             (
                 "uvicorn",
                 "INFO:     hazir",
@@ -1010,14 +1037,17 @@ mod testler {
                 assert_eq!(okunan, Some((seviye, mesaj.to_owned())), "{metin}");
             }
         }
+        let oku = |satir| ayristir(satir, Some(an("2026-12-29 12:00:00"))).unwrap();
         let istek = "Dec 29 10:00:01 web1 nginx: fe80::1 - - [29/Dec/2026:09:16:03 +0300] \"GET /a HTTP/1.1\" 502 0";
-        let kayit = ayristir(istek, Some(an("2026-12-29 12:00:00"))).unwrap();
-        assert_eq!(kayit.hata_durumu, Some(502));
+        assert_eq!(oku(istek).hata_durumu, Some(502));
+        // Ardından gelen satırların kendi başlıkları vardır
+        assert!(!oku("Dec 29 10:00:01 web1 a[8]: 2026-12-29 10:00:01 ERROR a").devamli);
         // Seviyesi yazmayan satırın önceliği kalır, metni kısaltılmaz
         for metin in [
             "2026/12/29 09:16:11 kopuk",
             "2026-12-29 09:16:11 kopuk",
             "time=2026-12-29T09:15:46Z msg=kopuk",
+            "level=garip msg=kopuk",
             "A start job is running",
             "Error 500",
             "ERRORS 3",
@@ -1057,9 +1087,13 @@ mod testler {
                 "{metin}"
             );
         }
-        for metin in ["[3-2] a", "[a-2] b", "[3-] b"] {
-            let beklenen = format!("app: {metin}");
-            assert_eq!(her_yerde("app", metin)[0], Some((Seviye::Info, beklenen)));
+        for (program, metin) in [
+            ("app", "[3-2] a"),
+            ("postgres", "[a-2] b"),
+            ("postgres", "[3-] b"),
+        ] {
+            let beklenen = format!("{program}: {metin}");
+            assert_eq!(her_yerde(program, metin)[0], Some((Seviye::Info, beklenen)));
         }
         // Heroku: `[3-1]`in önünde veritabanının adı
         let heroku =
@@ -1075,6 +1109,35 @@ mod testler {
             heroku("source=DATABASE a=1").unwrap().2,
             "postgres: source=DATABASE a=1"
         );
+    }
+
+    /// nginx ya da PHP-FPM'in kendi satırına sardığı bir PHP kaydının yığın izi, etiketi aynı olan
+    /// satırlardadır.
+    #[test]
+    fn sarilmis_php_kayitlarinin_etiketi() {
+        for (program, metin, seviye, mesaj, etiket) in [
+            (
+                "nginx",
+                r#"2026/12/29 09:16:03 [error] 12#12: *5 FastCGI sent in stderr: "PHP message: [2026-12-29 09:16:03] production.ALERT: kopuk" while reading upstream, client: 203.0.113.7"#,
+                Seviye::Alert,
+                "kopuk",
+                "nginx[8]: ",
+            ),
+            (
+                "php-fpm8.4",
+                r#"[29-Dec-2026 09:16:04] WARNING: [pool www] child 12 said into stderr: "PHP message: PHP Fatal error:  kopuk""#,
+                Seviye::Critical,
+                "Fatal error: kopuk",
+                "[pool www] child 12 said into stderr: \"",
+            ),
+        ] {
+            let satir = format!("Dec 29 10:00:01 web1 {program}[8]: {metin}");
+            let kayit = ayristir(&satir, Some(an("2026-12-29 12:00:00"))).unwrap();
+            assert_eq!((kayit.seviye, &*kayit.mesaj), (seviye, mesaj));
+            assert_eq!(kayit.zaman, "2026-12-29 10:00:01");
+            assert_eq!(kayit.syslog.unwrap().etiket, etiket);
+            assert!(kayit.devamli);
+        }
     }
 
     #[test]
