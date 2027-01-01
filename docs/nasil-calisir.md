@@ -111,8 +111,9 @@ gider: başlık, devam ya da yetim.
   - `--desen` verilmişse yalnızca UTF-16 çözülür: desen satırın dosyadaki haline göre yazılmıştır.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
   `--zaman-bicimi` ile tanıtılır ([log biçimleri](#log-biçimleri)). Satırlardan hiçbiri bir
-  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (7z, rar; ilk
-  baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
+  kayıt başlatmıyorsa bir uyarı yazılır; biçim satırlardan çıkarılabiliyorsa uyarı okuyan seçenekleri
+  de söyler ([biçimi bilinmeyen loglar](#biçimi-bilinmeyen-loglar)). Dosya başka bir yolla
+  sıkıştırılmışsa (7z, rar; ilk baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
 - Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın mesajıdır
   ([PHP istisna metni](#php-istisna-metni)).
 - Laravel bağlamı mesajın arkasına JSON olarak yazar: `Mesaj {"bağlam":"..."}`. Bağlam ` {"`
@@ -312,7 +313,8 @@ Yıl, ay, gün, saat ve dakikadan biri eksikse (ya da `U` yoksa) ve 12 saatlik s
 İngilizce okunur. Saat dilimi kısaltmalarından yalnızca `UTC`, `GMT` ve sayıyla yazılanlar
 (`+03`) çevrilir: `CET`, `EST` gibi kısaltmalar birden çok dilime karşılık gelebilir. Dilimin
 adı (`Europe/Istanbul`) yaz saatini bilmeden farka çevrilemez. İkisi de dilimi yazılmamış
-sayılır ([saat dilimleri](#saat-dilimleri)).
+sayılır ([saat dilimleri](#saat-dilimleri)). Bir ya da iki basamaklı harfler (`j`, `n`, `G`, `g`), C'nin
+yaptığı gibi sıfır yerine boşlukla doldurulmuş tek rakamı da okur: `Nov  7`.
 
 Laravel'in satır biçimindeki ama tarih biçimi değiştirilmiş bir log için `--zaman-bicimi` yeter:
 `[27.10.2026 14:03:11] production.ERROR: ...`. Zaman biçimi verilince zamanlar yalnızca o
@@ -328,6 +330,64 @@ Laravel'in biçimi, `JsonFormatter` ve yukarıdaki özel biçim. Laravel'in biç
 raporu baştan sona aynıdır; JSON'un raporunda yalnızca devam satırı sayısı (JSON kaydı tek
 satırdır) ve saat dilimi satırı farklıdır, kalıp tablosu aynıdır. 500 MB'lık sentetik log,
 Laravel'in biçimini tarif eden bir desenle okununca da varsayılanla aynı raporu verir.
+
+### Biçimi bilinmeyen loglar
+
+Hiçbir satırı tanınan bir biçimde olmayan bir dosyada veylog biçimi satırlardan çıkarmayı dener
+(`src/bicim_onerisi.rs`). Çıkarabilirse uyarıya, o satırlarda denenmiş seçenekleri yazar
+([ornekler/depo.log](../ornekler/depo.log)):
+
+```text
+$ veylog ornekler/depo.log > rapor.txt
+Uyarı: ornekler/depo.log içinde tanınan bir biçimde kayıt yok. Şu seçenekler okuyor (denenen 13 satırda 11 kayıt):
+  --desen "%datetime% | %level_name%%extra%| %message%" --zaman-bicimi "j.n.Y H:i:s,v"
+```
+
+Öneri kendiliğinden uygulanmaz, rapor yine boştur: günle ay karışsa bütün tarihler sessizce yanlış çıkardı.
+
+- **Nereye bakılır?** Dosyanın ilk 256 KB'ından en çok 400, son 64 KB'ından en çok 200 satıra; bir satırın ilk
+  240 baytına. Sıkıştırılmış bir dosyanın sonuna gidilemez, yalnızca başına bakılır. Borudan gelen logda ve
+  `--izle`'de öneri yapılmaz. Tek bir kaydı bile okunan dosyada bunların hiçbiri çalışmaz.
+- **Zaman.** 34 tarih ve 5 saat yazımı, aralarında 9 ayraçla, satırın her yerinde denenir; yanlarında yedi bütün
+  yazım daha (`Sat Nov  7 14:03:11 2026`, Unix saniyesi…). Takvimde var olan bir zamanı en çok satırda okuyan
+  seçilir. Eşitlikte sırasıyla yalnızca rakamlardan oluşmayan, satırın başına en yakın olan ve zamanın en uzununu
+  okuyan öne geçer; saniyenin kesri, `AM`/`PM` ve saat dilimi biçime böyle girer. ISO 8601 zamanlar için
+  `--zaman-bicimi` gerekmez, yazılmaz. Yılı ya da günü yazmayan zamanlar (`27 Oct 14:03:11`) okunmaz.
+- **Yeri.** Logun zamanı satırlarda hep aynı yerdedir: kendinden önce aynı sayıda sözcük ve aynı işaret vardır. Bir
+  kaydın devamındaki `"at": "2026-10-27 …"` bu yüzden deseni bozmaz.
+- **Gün mü önce, ay mı?** `13/10/2026` ay önce okunamaz: 12'den büyük tek bir gün sırayı belirler. Öyle bir satır
+  yoksa sırayla şunlara bakılır: log, dosyanın son yazıldığı andan 26 saatten sonraki bir zamanı taşıyamaz; kayıtlar
+  zamanda en az geri giden sıradadır; son kayıt dosyanın son yazıldığı ana yakındır; log ötekinin beş katı uzun sürmemiştir.
+  Yine ayrılmıyorsa önce gün (12 saatlik saatte ay) seçilir, öteki yazım da uyarıda söylenir.
+- **Seviye.** En çok satırda aynı iki işaretin arasında duran, bilinen bir seviye adıdır. Yerini içeren desen kayıtların
+  %95'ini okumuyorsa seviye desene girmez; uyarı, kayıtların hepsinin INFO sayılacağını söyler.
+- **Deneme.** Desen ve zaman aynı satırlarda programın kendi ayrıştırıcısıyla çalıştırılır; uyarıdaki sayılar bunun
+  sonucudur. Şu durumlarda hiçbir şey önerilmez:
+  - üçten az satırda zaman varsa ya da o satırlar, zamandan önceki sözcüklerden çok değilse (mesajlarda geçen zamanlar),
+  - logun zamanlarının %5'inden çoğu kayıt olmuyorsa ya da bir o kadar başka satır kayıt oluyorsa,
+  - zamanların %5'inden çoğu beş dakikadan fazla geri gidiyorsa,
+  - aynı yerde, okunanların %5'inden çok satırda başka biçimli ya da takvimde olmayan bir zaman yazıyorsa,
+  - zaman yazan satırlardan okunmayanlar okunanlardan çoksa,
+  - seviyesiz kayıtların beşte ikisinde bile iki sözcük yoksa (ölçüm tablosu).
+- **Okunmayanlar.** Zaman yazdığı halde kayıt olmayan satırlar uyarıda sayılır: dosyaya ikinci bir program yazıyor ya da
+  bir seviyenin adı tanınmıyor olabilir.
+- **Gizlilik.** Öneriye logdan yalnızca noktalama işaretleri geçer, sözcüklerle sayıların yerinde `%extra%` yazar.
+  Kabukların çift tırnak içinde yorumladığı işaretler (`$`, `"`, `\`, `!`, `%` ve ters tırnak) hiç alınmaz.
+
+Birden çok dosyada her dosyaya ayrı bakılır; bir öncekinin seçenekleri onu da okuyorsa yinelenmez.
+
+**Ölçüm.** Yapay loglarla ([betik](../scripts/arastirma/bicim-onerisi.mjs)): 122 satır biçimi, çoğu bilinen bir yazılımınkine
+benzer. Kurallar ilk 34 biçime bakılarak yazıldı, sonraki 48 biçimde görülen hatalar düzeltildi. Son 40 biçim, kurallar bittikten
+sonra ayrıca hazırlandı ve bir kez çalıştırıldı:
+
+| Son 40 biçim | Log | Doğru | Seviyesi kaçtı | Öneri yok | Yanlış |
+|---|---:|---:|---:|---:|---:|
+| `--desen` ile anlatılabilen 34 biçim | 170 | 126 | 10 | 32 | 2 |
+| Anlatılamayan 6 biçim (zamanı, yılı ya da günü yazmıyor; ay adı Türkçe) | 30 | | | 29 | 1 |
+
+İki yanlışta gün ile ay yer değiştirdi; uyarı doğru yazımı da söylüyordu. Üçüncüsünde yılı yazılmamış bir zamanın saati yıl
+sanıldı; bu sonradan düzeltildi. Log olmayan 24 tür dosyadan (takvim, dizin listesi, veritabanı dökümü…) üretilen 408 dosyanın
+40'ına da öneri yapıldı: hepsi, her satırında zaman yazan iki türdendi (sözcüklü ölçüm tablosu, GPX izi).
 
 ### Laravel'in yazmadığı loglar
 

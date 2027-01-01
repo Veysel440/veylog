@@ -12,6 +12,13 @@ grows with the number of records.
 
 ### Added
 
+- A log in an unknown format gets a proposal: if no line of a file is recognized, the warning now contains options that
+  veylog has tried on the lines at its beginning and its end, such as
+  `--pattern "%datetime% | %level_name%%extra%| %message%" --time-format "j.n.Y H:i:s,v"`, and how many records they
+  read there. The order of day and month comes from the dates themselves (there is no month 13), then from the time the
+  file was last written; if both orders remain, the warning names the other one too. Nothing is applied on its own and
+  the report does not change. Only punctuation of the log can enter the proposal. Files that do not look like a log, and
+  formats without a year or a day, get the old warning.
 - `--compare release` (`--karsilastir surum`) finds the last deployment by itself: zero-downtime tools keep each
   release in a folder of its own, and stack traces name it (`releases/42/`). The records up to the old release's last
   trace are compared with those from the new one's first; the ones in between, which either may have written, are
@@ -249,6 +256,8 @@ grows with the number of records.
 
 ### Changed
 
+- `j`, `n`, `G` and `g` in `--time-format` also read a single digit that is padded with a space instead of a zero, as C
+  programs write it (`Nov  7`).
 - In the JSON of `--compare`, the `p_value` of `new` and `gone` rows is now the chance by time slices. It was the
   chance that all records fall into one half if each of them came on its own, which is far too small for records that
   come together.
