@@ -567,13 +567,13 @@ fn an_increase_has_its_ratio_and_no_ratio_is_invented() {
     let elements = elements(&document);
     let periods = texts(&elements, "td", "period");
     assert_eq!(periods.len(), 2, "{periods:?}");
-    // A pattern seen in only one half has evidence, not a ratio
+    // A pattern seen in only one half has no ratio
     assert_eq!(
         periods[0],
         "zayıf, tesadüf olabilir (4 zaman diliminin 1 tanesinde görüldü)"
     );
     assert!(periods[1].starts_with("saatte 2,0 → "), "{periods:?}");
-    assert!(periods[1].ends_with(" kat)"), "{periods:?}");
+    assert!(periods[1].ends_with(" kat); kanıtı güçlü"), "{periods:?}");
     for infinite in ["inf kat", "NaN", "∞"] {
         assert!(!document.contains(infinite), "{infinite}");
     }

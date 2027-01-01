@@ -17,7 +17,7 @@ use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::kalite::{Kalite, Kapsam, en_cok};
 use crate::karsilastirma::{
-    ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere, YANLIS_PAYI,
+    ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Kanit, Karsilastirma, Pencere, YANLIS_PAYI,
 };
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
@@ -343,6 +343,7 @@ fn saat_dilimi_json(dilim: &SaatDilimiOzeti) -> Json {
 /// hepsini sayar.
 fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
     // `yari`: yalnızca bir yarıda görülen kalıpların yarısı; kanıtları onun dilimleriyle ölçülür
+    let guclu = |degisimler: &[Degisim]| degisimler.iter().filter(|d| d.guclu()).count();
     let liste = |degisimler: &[Degisim], yari: Option<&Pencere>| {
         let satirlar = ozet
             .sinirla(degisimler)
@@ -352,11 +353,10 @@ fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
         let mut alanlar = vec![
             ("count", Json::Sayi(degisimler.len())),
             ("omitted", Json::Sayi(ozet.disarida_kalan(degisimler))),
+            ("strong", Json::Sayi(guclu(degisimler))),
         ];
         if let Some(yari) = yari {
-            let guclu = degisimler.iter().filter(|degisim| degisim.guclu()).count();
             alanlar.extend([
-                ("strong", Json::Sayi(guclu)),
                 ("slices", Json::Sayi(yari.dilim_sayisi)),
                 ("slice_seconds", Json::Sayi(yari.dilim_saniye)),
             ]);
@@ -412,7 +412,15 @@ fn pencere_json(pencere: &Pencere) -> Json {
 }
 
 /// Karşılaştırmadaki bir satır: kalıp satırının alanları ve iki yarıdaki sayıları.
+///
+/// "weak_reason" kanıtı güçlü bir değişimde null'dır.
 fn degisim_json(ozet: &Ozet, degisim: &Degisim) -> Json {
+    let (guven, neden) = match degisim.kanit {
+        Kanit::Guclu => ("strong", Json::Yok),
+        Kanit::Tesaduf => ("weak", metin("chance")),
+        Kanit::Genel => ("weak", metin("overall_change")),
+        Kanit::Olaylar => ("weak", metin("few_events")),
+    };
     let mut alanlar = satir_alanlari(&ozet.analiz.satirlar[degisim.satir]);
     alanlar.extend([
         ("before", Json::Sayi(degisim.once)),
@@ -420,13 +428,11 @@ fn degisim_json(ozet: &Ozet, degisim: &Degisim) -> Json {
         // Yenilerde kat sonsuzdur; JSON'da sonsuz olmadığı için null yazılır
         ("factor", Json::Ondalik(degisim.kat)),
         ("p_value", Json::Ondalik(degisim.p_degeri)),
+        ("confidence", metin(guven)),
+        ("weak_reason", neden),
     ]);
-    if let Some(kanit) = degisim.kanit {
-        let guven = if kanit.guclu { "strong" } else { "weak" };
-        alanlar.extend([
-            ("confidence", metin(guven)),
-            ("slices_seen", Json::Sayi(kanit.dolu)),
-        ]);
+    if let Some(dolu) = degisim.dolu {
+        alanlar.push(("slices_seen", Json::Sayi(dolu)));
     }
     Json::Nesne(alanlar)
 }
@@ -1078,10 +1084,12 @@ mod testler {
                 (&satir["confidence"], &satir["slices_seen"]),
                 (&"weak".into(), &1.into())
             );
+            assert_eq!(satir["weak_reason"], "chance");
         }
         for liste in ["increased", "decreased"] {
             let liste = &karsilastirma[liste];
-            assert!(liste.get("strong").is_none() && liste.get("slices").is_none());
+            assert_eq!(liste["strong"], 0);
+            assert!(liste.get("slices").is_none() && liste.get("slice_seconds").is_none());
         }
         assert_eq!(karsilastirma["decreased"]["count"], 0);
         for (alan, kat) in [("overall_factor", 1.0), ("required_factor", 2.0)] {
@@ -1099,6 +1107,10 @@ mod testler {
             (&artan["count"], &artan["before"], &artan["after"]),
             (&6.into(), &1.into(), &5.into())
         );
+        // Beş kayıt altı dakikada: tek bir olaydır
+        assert_eq!(artan["confidence"], "weak");
+        assert_eq!(artan["weak_reason"], "few_events");
+        assert!(artan.get("slices_seen").is_none());
         // scipy.stats.binom.sf(4, 6, 8408 / 34270)
         let p_degeri = artan["p_value"].as_f64().unwrap();
         assert!((p_degeri - 0.00424335232204597).abs() < 1e-15);

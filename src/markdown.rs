@@ -278,12 +278,16 @@ fn karsilastirma_yaz(
         writeln!(cikti, "| {once} | {sonra} | {} |", kalip_basliklari())?;
         writeln!(cikti, "|---:|---:|---|---|---|---|---|---|---|")?;
         for degisim in ozet.sinirla(degisimler) {
-            // Sık yarının sayısının yanına artan ve azalanlarda kaç kat sık görüldüğü, ötekilerde
-            // kanıtın gücü yazılır
-            let not = match degisim.kanit {
-                Some(kanit) if kanit.guclu => lang::pick("güçlü", "strong").to_owned(),
-                Some(_) => lang::pick("zayıf", "weak").to_owned(),
-                None => kat_yaz(degisim.kat.max(degisim.kat.recip())),
+            // Sık yarının sayısının yanına kanıtın gücü, artan ve azalanlarda kaç kat sık görüldüğü de
+            // yazılır
+            let guc = if degisim.guclu() {
+                lang::pick("güçlü", "strong")
+            } else {
+                lang::pick("zayıf", "weak")
+            };
+            let not = match degisim.dolu {
+                Some(_) => guc.to_owned(),
+                None => format!("{}, {guc}", kat_yaz(degisim.sik_kat())),
             };
             let [once, sonra] = if degisim.kat > 1.0 {
                 [
@@ -645,11 +649,11 @@ mod testler {
 
 … 9 satır daha; tümünü görmek için `--hepsi`
 
-#### Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
+#### Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 1 | 5 (15,4 kat) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` *kullanıcı:* 5 |
+| 1 | 5 (15,4 kat, zayıf) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` *kullanıcı:* 5 |
 
 #### Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
 "#;
@@ -799,7 +803,7 @@ mod testler {
         assert!(metin.contains(beklenen), "{metin}");
         assert!(metin.contains("\n… 1 more row; use `--all` to see them all\n"));
         assert!(metin.contains(
-            "| 1 | 5 (15.4×) | ERROR | 16:10:02 | 16:16:02 | `cURL error <NUM>: Operation timed out"
+            "| 1 | 5 (15.4×, weak) | ERROR | 16:10:02 | 16:16:02 | `cURL error <NUM>: Operation timed out"
         ));
         assert!(
             karsilastirmali("15:00")

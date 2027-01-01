@@ -23,7 +23,9 @@
 //!   Logda onlar yoksa genel bir artış bir olay da olabilir: iki kata ulaşırsa hesaba katılmaz.
 //! - **Kümeli geliş (`dalgalar`).** Hatalar çoğu zaman birlikte gelir: bir kesinti aynı mesajı on kez
 //!   yazdırır, o on kayıt tek bir olaydır. Kalıbın sayıları önceki yarıda Poisson'dan kaç kat çok
-//!   oynadıysa test o kadar az kayıtla yapılır (McCullagh ve Nelder, 1989, `quasi-likelihood`).
+//!   oynadıysa test o kadar az kayıtla yapılır (McCullagh ve Nelder, 1989, `quasi-likelihood`). Sonraki
+//!   yarının oynaması listeyi değiştirmez, kanıtı değiştirir: onunla da %1'in altında kalan artışların
+//!   kanıtı güçlüdür, ötekiler birkaç olaydan gelmiş olabilir.
 //! - **Çok sayıda kalıp.** Yüz kalıptan birinde ihtimal kendiliğinden %1'in altına iner. Artanların en
 //!   çok `YANLIS_PAYI` kadarının tesadüf olması beklenir (Benjamini ve Hochberg, 1995).
 //!
@@ -77,11 +79,11 @@ pub const EN_AZ_TRAFIK: usize = 6 * 2 * OBEK_KAYDI;
 /// ya da kaybolmuştur; geneli göstermez.
 const TEK_YARIDA: f64 = 0.05;
 
-/// Önceki yarıda bu kadar dilim (`columns::burst_slice`) yoksa dalga ölçülemez.
+/// Bir yarıda bu kadar dilim (`columns::burst_slice`) yoksa dalgası ölçülemez.
 const EN_AZ_DILIM: usize = 4;
 /// Dilimler en çok bu kadar kutuda toplanır.
 const KUTU: usize = 24;
-/// Önceki yarıda bundan az kaydı olan bir kalıbın kendi dalgası ölçülemez...
+/// Yarıda bundan az kaydı olan bir kalıbın kendi dalgası ölçülemez...
 const EN_AZ_OLCULEN: usize = 5;
 /// ...bundan az olanınki de iyi ölçülemez: dalgası en az öteki kalıplarınki kadar sayılır.
 const COK_KAYIT: usize = 20;
@@ -134,15 +136,6 @@ impl Pencere {
     }
 }
 
-/// Yalnızca bir yarıda görülen bir kalıbın kanıtı: gerçekten yeni çıkmış ya da kaybolmuş mu?
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Kanit {
-    /// Kalıbın görüldüğü dilimler, yarının `Pencere::dilim_sayisi` diliminden.
-    pub dolu: usize,
-    /// Güçlü değilse hiçbir şey değişmeden de böyle görünebilirdi; değişmediği anlamına gelmez.
-    pub guclu: bool,
-}
-
 /// Bir kalıp satırının iki yarı arasındaki değişimi.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Degisim {
@@ -155,15 +148,34 @@ pub struct Degisim {
     pub kat: f64,
     /// Sıklık değişmeseydi en az bu kadar büyük bir değişimi tesadüfen görme ihtimali.
     pub p_degeri: f64,
-    /// Kalıp yalnızca bir yarıda görüldüyse kanıtı.
-    pub kanit: Option<Kanit>,
+    pub kanit: Kanit,
+    /// Kalıp yalnızca bir yarıda görüldüyse, o yarının `Pencere::dilim_sayisi` diliminden kaçında
+    /// görüldüğü.
+    pub dolu: Option<usize>,
 }
 
 impl Degisim {
-    /// Kalıp yalnızca bir yarıda görüldü ve kanıtı güçlü mü?
-    pub fn guclu(&self) -> bool {
-        self.kanit.is_some_and(|kanit| kanit.guclu)
+    /// Kalıp sık görüldüğü yarıda ötekinden kaç kat sık; yalnızca birinde görüldüyse sonsuz.
+    pub fn sik_kat(&self) -> f64 {
+        self.kat.max(self.kat.recip())
     }
+
+    pub fn guclu(&self) -> bool {
+        self.kanit == Kanit::Guclu
+    }
+}
+
+/// Bir değişimin kanıtı. Zayıfsa kalıp, kendisinde hiçbir şey değişmeden de böyle görünebilirdi;
+/// değişmediği anlamına gelmez.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kanit {
+    Guclu,
+    /// Zayıf: az görülen bir kalıp tesadüfen de yalnızca bir yarıda görülebilir.
+    Tesaduf,
+    /// Zayıf: kalıpların geneli de o kadar değişmiş; nedeni trafik de olabilir, bir olay da.
+    Genel,
+    /// Zayıf: kayıtlar yalnızca birkaç olaydan gelmiş olabilir.
+    Olaylar,
 }
 
 /// Kalıpların genelindeki değişim.
@@ -327,8 +339,8 @@ impl Karsilastirma {
         // arttıysa o kadar daha çok
         let sure_payi = sonra.saniye as f64 / (once.saniye + sonra.saniye) as f64;
         let (genel, trafik_payi) = genel(analiz, &sonra_adetleri, sure_payi);
-        let mut artan = Yon::yeni(genel.sayilan(genel.kat), sure_payi);
-        let mut azalan = Yon::yeni(genel.sayilan(genel.azalis), 1.0 - sure_payi);
+        let mut artan = Yon::yeni(genel, genel.kat, sure_payi);
+        let mut azalan = Yon::yeni(genel, genel.azalis, 1.0 - sure_payi);
 
         let (mut yeni, mut kaybolan) = (Vec::new(), Vec::new());
         for (sira, (satir, &sonra_adet)) in analiz.satirlar.iter().zip(&sonra_adetleri).enumerate()
@@ -343,10 +355,8 @@ impl Karsilastirma {
                 // Önce 0 ise sonsuz, sonra 0 ise 0
                 kat: sonra_siklik / once_siklik,
                 p_degeri: 1.0,
-                kanit: tek_yarida.then(|| Kanit {
-                    dolu: dilimler[sira].count_ones() as usize,
-                    guclu: false,
-                }),
+                kanit: Kanit::Tesaduf,
+                dolu: tek_yarida.then(|| dilimler[sira].count_ones() as usize),
             };
             // Test, sınırı belirleyen kayıtlar çıkarılarak yapılır: rastgele düşmezler
             let rastgele_once = once_adet - usize::from(ilk_satiri == Some(sira));
@@ -357,12 +367,10 @@ impl Karsilastirma {
                 kaybolan.push(degisim);
             } else {
                 if sonra_adet >= EN_AZ_KAYIT {
-                    let adetler = [rastgele_sonra, rastgele_once];
-                    artan.sina(degisim, sonra_siklik / once_siklik, adetler);
+                    artan.sina(degisim, [rastgele_sonra, rastgele_once]);
                 }
                 if once_adet >= EN_AZ_KAYIT {
-                    let adetler = [rastgele_once, rastgele_sonra];
-                    azalan.sina(degisim, once_siklik / sonra_siklik, adetler);
+                    azalan.sina(degisim, [rastgele_once, rastgele_sonra]);
                 }
             }
         }
@@ -392,9 +400,14 @@ impl Karsilastirma {
         let once_adetleri: Vec<usize> = (analiz.satirlar.iter().zip(&sonra_adetleri))
             .map(|(satir, sonra)| satir.adet - sonra)
             .collect();
-        let dalgalar = dalgalar(depo, analiz, &once_adetleri, nokta, aralik);
-        sonuc.artan = artan.degisenler(&dalgalar);
-        sonuc.azalan = azalan.degisenler(&dalgalar);
+        let son_saniye = son.epoch_seconds() + 1;
+        let once = [ilk.epoch_seconds(), nokta_saniye];
+        let once = dalgalar(depo, analiz, &once_adetleri, once, en_kisa as i64);
+        let sonra = [nokta_saniye, son_saniye];
+        let sonra = dalgalar(depo, analiz, &sonra_adetleri, sonra, en_kisa as i64);
+        let dalgalar = [once.as_deref(), sonra.as_deref()];
+        sonuc.artan = artan.degisenler(dalgalar, sonra.is_some());
+        sonuc.azalan = azalan.degisenler(dalgalar, once.is_some());
         Ok(sonuc)
     }
 }
@@ -402,10 +415,11 @@ impl Karsilastirma {
 /// Bir yönde değişen kalıpların aranması. Sık yarı, kalıbın daha sık görüldüğü yarıdır: artanlarda sonra,
 /// azalanlarda önce.
 struct Yon {
-    /// Sık yarıdaki sıklık ötekinin en az bu kadar katı olmalı.
-    gereken: f64,
-    /// Sıklık değişmediyse bir kaydın sık yarıya düşme ihtimali.
-    pay: f64,
+    /// Sık yarıdaki sıklık ötekinin en az bu kadar katı olmalı; sıklık değişmediyse bir kaydın sık yarıya
+    /// düşme ihtimali.
+    gereken: (f64, f64),
+    /// Nedeni bilinmeyen bir genel değişim de sayılırsa aynı ikisi: güçlü bir kanıt ona göre de güçlüdür.
+    genelle: (f64, f64),
     sinanan: usize,
     /// Kayıtlar bağımsız gelseydi değişmiş sayılacaklar; iki yarıdaki rastgele kayıtları, önce sık
     /// yarınınki.
@@ -413,26 +427,31 @@ struct Yon {
 }
 
 impl Yon {
-    /// `genel`: bütün kalıplar sık yarıda bu kadar kat sık; `sure_payi`: o yarının süredeki payı.
-    fn yeni(genel: f64, sure_payi: f64) -> Yon {
-        Yon {
-            gereken: ARTIS_KATI * genel,
-            pay: if genel > 1.0 {
-                genel * sure_payi / (1.0 - sure_payi + genel * sure_payi)
+    /// `genel_kat`: bütün kalıplar sık yarıda bu kadar kat sık; `sure_payi`: o yarının süredeki payı.
+    fn yeni(genel: Genel, genel_kat: f64, sure_payi: f64) -> Yon {
+        let sartlar = |genel_kat: f64| {
+            let pay = if genel_kat > 1.0 {
+                genel_kat * sure_payi / (1.0 - sure_payi + genel_kat * sure_payi)
             } else {
                 sure_payi
-            },
+            };
+            (ARTIS_KATI * genel_kat, pay)
+        };
+        Yon {
+            gereken: sartlar(genel.sayilan(genel_kat)),
+            genelle: sartlar(genel_kat),
             sinanan: 0,
             adaylar: Vec::new(),
         }
     }
 
-    fn sina(&mut self, degisim: Degisim, kat: f64, [sik, seyrek]: [usize; 2]) {
+    fn sina(&mut self, degisim: Degisim, [sik, seyrek]: [usize; 2]) {
         self.sinanan += 1;
-        if kat < self.gereken {
+        let (gereken, pay) = self.gereken;
+        if degisim.sik_kat() < gereken {
             return;
         }
-        let p_degeri = binomial_upper_tail(sik + seyrek, sik, self.pay);
+        let p_degeri = binomial_upper_tail(sik + seyrek, sik, pay);
         if p_degeri < ANLAMLILIK {
             (self.adaylar).push((
                 Degisim {
@@ -444,31 +463,71 @@ impl Yon {
         }
     }
 
-    /// Adaylardan, dalgaları ve sınanan kalıpların sayısı hesaba katılınca da tesadüf sayılmayanlar.
-    fn degisenler(self, dalgalar: &[f64]) -> Vec<Degisim> {
-        let mut degisenler: Vec<Degisim> = (self.adaylar.into_iter())
-            .map(|(mut degisim, [sik, seyrek])| {
-                let dalga = dalgalar[degisim.satir];
-                if dalga > 1.0 {
-                    // Yuvarlama değişimi büyütmez: sık yarının olayları aşağı, ötekininkiler yukarı.
-                    // Tam çıkması gereken bir bölümün küsuratı onu değiştirmesin
-                    let sik = (sik as f64 / dalga * (1.0 + 1e-9)) as usize;
-                    let seyrek = (seyrek as f64 / dalga * (1.0 - 1e-9)).ceil() as usize;
-                    let p_degeri = binomial_upper_tail(sik + seyrek, sik, self.pay);
-                    degisim.p_degeri = degisim.p_degeri.max(p_degeri);
+    /// Adaylardan, önceki yarının dalgası ve sınanan kalıpların sayısı hesaba katılınca da tesadüf
+    /// sayılmayanlar. Kanıtı güçlü olanlar, genel değişim ve sonraki yarının dalgası sayılınca da öyledir.
+    /// `dalgalar`: önceki ve sonraki yarınınkiler; `sik_olculdu`: sık yarınınki ölçülebildi mi?
+    fn degisenler(self, dalgalar: [Option<&[f64]>; 2], sik_olculdu: bool) -> Vec<Degisim> {
+        let [once, sonra] = dalgalar;
+        let p_degeri = |pay: f64, dalgalar: Option<&[f64]>, aday: &(Degisim, [usize; 2])| {
+            let (degisim, [sik, seyrek]) = *aday;
+            let dalga = dalgalar.map_or(1.0, |dalgalar| dalgalar[degisim.satir]);
+            if dalga <= 1.0 {
+                return binomial_upper_tail(sik + seyrek, sik, pay);
+            }
+            // Yuvarlama değişimi büyütmez: sık yarının olayları aşağı, ötekininkiler yukarı. Tam çıkması
+            // gereken bir bölümün küsuratı onu değiştirmesin
+            let sik = (sik as f64 / dalga * (1.0 + 1e-9)) as usize;
+            let seyrek = (seyrek as f64 / dalga * (1.0 - 1e-9)).ceil() as usize;
+            binomial_upper_tail(sik + seyrek, sik, pay)
+        };
+        let gecenler = |p_degerleri: &[f64]| -> Vec<bool> {
+            let sinir = tesaduf_siniri(p_degerleri.iter().copied(), self.sinanan);
+            (p_degerleri.iter())
+                .map(|&p_degeri| p_degeri < ANLAMLILIK && p_degeri <= sinir)
+                .collect()
+        };
+
+        let mut adaylar = self.adaylar;
+        for aday in &mut adaylar {
+            aday.0.p_degeri = (aday.0.p_degeri).max(p_degeri(self.gereken.1, once, aday));
+        }
+        let p_degerleri: Vec<f64> = adaylar.iter().map(|(d, _)| d.p_degeri).collect();
+        let mut kalan = gecenler(&p_degerleri).into_iter();
+        adaylar.retain(|_| kalan.next() == Some(true));
+
+        let (gereken, pay) = self.genelle;
+        let genelle: Vec<f64> = (adaylar.iter())
+            .map(|aday| {
+                if aday.0.sik_kat() < gereken {
+                    return 1.0;
                 }
-                degisim
+                p_degeri(pay, None, aday).max(p_degeri(pay, once, aday))
             })
             .collect();
-        let sinir = tesaduf_siniri(&degisenler, self.sinanan);
-        degisenler.retain(|degisim| degisim.p_degeri < ANLAMLILIK && degisim.p_degeri <= sinir);
-        degisenler
+        let olaylarla: Vec<f64> = (adaylar.iter().zip(&genelle))
+            .map(|(aday, &genelle)| genelle.max(p_degeri(pay, sonra, aday)))
+            .collect();
+        (adaylar
+            .into_iter()
+            .zip(gecenler(&genelle))
+            .zip(gecenler(&olaylarla)))
+        .map(|(((degisim, _), genelle), olaylarla)| Degisim {
+            kanit: if !genelle {
+                Kanit::Genel
+            } else if !(olaylarla && sik_olculdu) {
+                Kanit::Olaylar
+            } else {
+                Kanit::Guclu
+            },
+            ..degisim
+        })
+        .collect()
     }
 }
 
 /// `sinanan` kalıptan bulunan değişimlerin en büyük p değeri: bundan büyük olanlar tesadüf olabilir.
-fn tesaduf_siniri(degisimler: &[Degisim], sinanan: usize) -> f64 {
-    let mut p_degerleri: Vec<f64> = degisimler.iter().map(|degisim| degisim.p_degeri).collect();
+fn tesaduf_siniri(p_degerleri: impl Iterator<Item = f64>, sinanan: usize) -> f64 {
+    let mut p_degerleri: Vec<f64> = p_degerleri.collect();
     discovery_threshold(&mut p_degerleri, sinanan, YANLIS_PAYI)
 }
 
@@ -488,20 +547,17 @@ fn kanitla(
         return;
     }
     let rastgele = |degisim: &Degisim| {
-        let dolu = degisim.kanit.map_or(0, |kanit| kanit.dolu);
-        dolu - usize::from(sinir_satiri == Some(degisim.satir))
+        degisim.dolu.unwrap_or(0) - usize::from(sinir_satiri == Some(degisim.satir))
     };
     let p_degerleri = one_sided_p_values(yari.dilim_sayisi, pay);
     for degisim in &mut *degisimler {
         degisim.p_degeri = p_degerleri[rastgele(degisim)];
     }
-    let sinir = tesaduf_siniri(degisimler, sinanan);
+    let sinir = tesaduf_siniri(degisimler.iter().map(|degisim| degisim.p_degeri), sinanan);
     for degisim in degisimler {
-        let guclu = rastgele(degisim) >= EN_AZ_DOLU
-            && degisim.p_degeri < ANLAMLILIK
-            && degisim.p_degeri <= sinir;
-        if let Some(kanit) = &mut degisim.kanit {
-            kanit.guclu = guclu;
+        let p_degeri = degisim.p_degeri;
+        if rastgele(degisim) >= EN_AZ_DOLU && p_degeri < ANLAMLILIK && p_degeri <= sinir {
+            degisim.kanit = Kanit::Guclu;
         }
     }
 }
@@ -583,9 +639,12 @@ fn genel_pay(satirlar: &[(usize, usize)]) -> Option<(f64, f64)> {
     Some(sinirlar(&mut paylar(Some(ortanca))).unwrap_or(ilk))
 }
 
-/// Her satırın sayıları önceki yarıda Poisson'dan kaç kat çok oynuyor; en az 1.
+/// Her satırın sayıları bir yarıda Poisson'dan kaç kat çok oynuyor; en az 1. Yarı kısaysa ölçülemez: None.
+/// `adetler`: satırların o yarıdaki kayıtları; yarı `bas`tan `son`a sürer, `son` içinde değildir.
+/// `uzunluk`: sütunların dilimi (`columns::burst_slice`), özetlenmiş kayıtlar da tam olarak bir
+/// dilimdedir.
 ///
-/// Önceki yarı kutulara bölünür. Bir kalıbın kayıtlarının, birbirinden bağımsız gelselerdi kutulara
+/// Yarı kutulara bölünür. Bir kalıbın kayıtlarının, birbirinden bağımsız gelselerdi kutulara
 /// nasıl dağılacağını öteki kalıplar söyler: gece herkes susar. Pearson'ın χ² istatistiğinin
 /// serbestlik derecesine oranı o zaman 1 çevresindedir; kayıtlar onarlı kümelerle gelirse 10
 /// çevresinde. Kaydı az olan kalıpların kendi oranı güvenilmezdir, onlar için bütün kalıplarınkinin
@@ -593,27 +652,24 @@ fn genel_pay(satirlar: &[(usize, usize)]) -> Option<(f64, f64)> {
 fn dalgalar(
     depo: &Depo,
     analiz: &KalipAnalizi,
-    once_adetleri: &[usize],
-    nokta: DateTime,
-    aralik: Aralik,
-) -> Vec<f64> {
-    let [ilk, nokta, son] = [aralik.ilk, nokta, aralik.son].map(DateTime::epoch_seconds);
-    // Sütunların dilimleriyle aynı: özetlenmiş kayıtlar da tam olarak bir dilimdedir
-    let uzunluk = burst_slice(son - ilk);
+    adetler: &[usize],
+    [bas, son]: [i64; 2],
+    uzunluk: i64,
+) -> Option<Vec<f64>> {
     let dilim = |saniye: i64| saniye.div_euclid(uzunluk);
-    let ilk_dilim = dilim(ilk);
-    let dilim_sayisi = (dilim(nokta - 1) - ilk_dilim) as usize + 1;
+    let ilk_dilim = dilim(bas);
+    let dilim_sayisi = (dilim(son - 1) - ilk_dilim) as usize + 1;
     if dilim_sayisi < EN_AZ_DILIM {
-        return vec![1.0; once_adetleri.len()];
+        return None;
     }
     let kutu_sayisi = dilim_sayisi.min(KUTU);
-    let mut sayilar: Vec<Option<Box<[usize; KUTU]>>> = once_adetleri
+    let mut sayilar: Vec<Option<Box<[usize; KUTU]>>> = adetler
         .iter()
         .map(|&adet| (adet >= EN_AZ_OLCULEN).then(Box::default))
         .collect();
     let mut azlar = [0; KUTU];
     for kayitlar in depo.kayit_ozetleri() {
-        if kayitlar.min_time < nokta {
+        if (bas..son).contains(&kayitlar.min_time) {
             let kutu = (dilim(kayitlar.min_time) - ilk_dilim) as usize * kutu_sayisi / dilim_sayisi;
             match &mut sayilar[analiz.alt_grup_satiri[kayitlar.subgroup as usize]] {
                 Some(sayilar) => sayilar[kutu] += kayitlar.count,
@@ -624,7 +680,7 @@ fn dalgalar(
 
     let agirlik = |adet: usize| adet.min(EN_COK_AGIRLIK) as f64 / adet as f64;
     let mut profil = azlar.map(|adet| adet as f64);
-    for (&adet, sayilar) in once_adetleri.iter().zip(&sayilar) {
+    for (&adet, sayilar) in adetler.iter().zip(&sayilar) {
         for (profil, &sayi) in (profil.iter_mut()).zip(sayilar.iter().flat_map(|s| s.iter())) {
             *profil += agirlik(adet) * sayi as f64;
         }
@@ -634,7 +690,7 @@ fn dalgalar(
     for (kutu, sure) in sureler[..kutu_sayisi].iter_mut().enumerate() {
         let basi = |kutu: usize| {
             let dilimler = (kutu * dilim_sayisi).div_ceil(kutu_sayisi) as i64;
-            ((ilk_dilim + dilimler) * uzunluk).clamp(ilk, nokta)
+            ((ilk_dilim + dilimler) * uzunluk).clamp(bas, son)
         };
         *sure = (basi(kutu + 1) - basi(kutu)) as f64;
     }
@@ -658,7 +714,7 @@ fn dalgalar(
         // Kayıtların hepsi tek bir olaysa oran sayılarıdır
         (ki_kare / serbestlik).min(adet as f64)
     };
-    let kendileri: Vec<Option<f64>> = (once_adetleri.iter().zip(&sayilar))
+    let kendileri: Vec<Option<f64>> = (adetler.iter().zip(&sayilar))
         .map(|(&adet, sayilar)| sayilar.as_ref().map(|sayilar| olc(adet, sayilar)))
         .collect();
 
@@ -669,13 +725,14 @@ fn dalgalar(
     let ortak = (olculenler.get(olculenler.len() / 2).copied())
         .filter(|&oran| oran > 1.0 + 4.0 * sapma / (olculenler.len().max(4) as f64).sqrt())
         .unwrap_or(1.0);
-    (once_adetleri.iter().zip(kendileri))
+    let dalgalar = (adetler.iter().zip(kendileri))
         .map(|(&adet, kendi)| {
             let kendi = kendi.filter(|&oran| oran > 1.0 + 2.0 * sapma);
             let ortak = if adet < COK_KAYIT { ortak } else { 1.0 };
             kendi.unwrap_or(1.0).max(ortak)
         })
-        .collect()
+        .collect();
+    Some(dalgalar)
 }
 
 /// `bas`'tan `son`'a kadar geçen saniye.
@@ -835,10 +892,9 @@ mod testler {
         assert!(yaklasik(sonuc.kaybolan[0].p_degeri, P_SEKIZDE_IKI));
         assert_eq!(sonuc.kaybolan[0].kat, 0.0);
         for (degisim, dolu) in [(sonuc.yeni[0], 3), (sonuc.kaybolan[0], 2)] {
-            let kanit = Kanit { dolu, guclu: false };
-            assert_eq!(degisim.kanit, Some(kanit));
+            assert_eq!((degisim.dolu, degisim.kanit), (Some(dolu), Kanit::Tesaduf));
         }
-        assert_eq!(sonuc.artan[0].kanit, None);
+        assert_eq!(sonuc.artan[0].dolu, None);
         // Artan: P(X ≥ 10), X ~ Binom(11; 0,5) = 12/2048
         assert!(yakin(sonuc.artan[0].p_degeri, 12.0 / 2048.0));
         assert_eq!(sonuc.artan[0].kat, 10.0);
@@ -969,7 +1025,7 @@ mod testler {
             assert!(yaklasik(p_degeri(&sonuc.kaybolan, kalip), P_SEKIZDE_IKI));
             let satir = |degisim: &&Degisim| analiz.satirlar[degisim.satir].kalip == kalip;
             let degisim = sonuc.kaybolan.iter().find(satir).unwrap();
-            assert_eq!(degisim.kanit.unwrap().dolu, dolu, "{kalip}");
+            assert_eq!(degisim.dolu, Some(dolu), "{kalip}");
         }
         // Artan: 1 → 11; son kayıt çıkarılınca 1 → 10: P(X ≥ 10), X ~ Binom(11; 0,5) = 12/2048
         assert!(yakin(p_degeri(&sonuc.artan, "Disk doluyor"), 12.0 / 2048.0));
@@ -1065,12 +1121,21 @@ mod testler {
         assert_eq!(sonuc.genel.gereken_kat(), 2.0 * sonuc.genel.kat);
         assert_eq!(artanlar(&metin, &sonuc), [mesaj(16)]);
 
-        // Trafiği gösterecek kayıt yoksa bu bir kesinti de olabilir: hepsi listelenir
+        // Trafiği gösterecek kayıt yoksa bu bir kesinti de olabilir: hepsi listelenir ama yalnızca genel
+        // artışı da aşanın kanıtı güçlüdür
         let metin = kaliplar("ERROR", 3);
         let sonuc = karsilastir(&metin, "14:00").unwrap();
         assert!(!sonuc.genel.trafik && sonuc.genel.kat > 2.9);
         assert_eq!(sonuc.genel.gereken_kat(), ARTIS_KATI);
         assert_eq!(sonuc.artan.len(), 17);
+        for ((kalip, _, _), degisim) in ozetle(&metin, &sonuc.artan).iter().zip(&sonuc.artan) {
+            let beklenen = if *kalip == mesaj(16) {
+                Kanit::Guclu
+            } else {
+                Kanit::Genel
+            };
+            assert_eq!(degisim.kanit, beklenen, "{kalip}");
+        }
 
         // Genel bir artış yok
         let metin = kaliplar("INFO", 1);
@@ -1121,7 +1186,7 @@ mod testler {
                     for ((kalip, once, sonra), degisim) in ozetle(metin, liste).iter().zip(liste) {
                         let ters = bul(kalip);
                         assert_eq!((ters.sonra, ters.once), (*once, *sonra));
-                        assert_eq!(ters.kanit, degisim.kanit);
+                        assert_eq!((ters.dolu, ters.kanit), (degisim.dolu, degisim.kanit));
                         assert!(
                             (ters.p_degeri / degisim.p_degeri - 1.0).abs() < 1e-9,
                             "{kalip}: {} {}",
@@ -1133,7 +1198,7 @@ mod testler {
                 // Dördü de listelenir. 8 dilimde görülenin kanıtı güçlüdür, ama trafik de üç kat arttıysa
                 // ya da INFO kaydı olmadığı için artıp artmadığı belli değilse o da zayıf
                 let mut dolu: Vec<_> = (duz.yeni.iter())
-                    .map(|degisim| (degisim.kanit.unwrap().dolu, degisim.guclu()))
+                    .map(|degisim| (degisim.dolu.unwrap(), degisim.guclu()))
                     .collect();
                 dolu.sort_unstable();
                 let guclu = bilgi == "INFO" && kat == 1;
@@ -1163,26 +1228,23 @@ mod testler {
         );
         let kanitlar = |liste: &[Degisim]| {
             (ozetle(&metin, liste).into_iter().zip(liste))
-                .map(|((kalip, _, _), degisim)| (kalip, degisim.kanit.unwrap(), degisim.p_degeri))
+                .map(|((kalip, _, _), d)| (kalip, d.dolu.unwrap(), d.guclu(), d.p_degeri))
                 .collect::<Vec<_>>()
         };
-        for (kalip, kanit, p_degeri) in kanitlar(&sonuc.yeni) {
+        for (kalip, dolu, guclu, p_degeri) in kanitlar(&sonuc.yeni) {
             // Bir dakikada gelen kırk kayıt tek bir olaydır
-            let (dolu, guclu, beklenen) = match kalip.as_str() {
+            let (beklenen_dolu, beklenen_guclu, beklenen) = match kalip.as_str() {
                 "Yeni hata" => (6, true, 0.001_745_67),
                 _ => (1, false, 21_601.0 / 43_201.0),
             };
-            assert_eq!(kanit, Kanit { dolu, guclu }, "{kalip}");
+            assert_eq!((dolu, guclu), (beklenen_dolu, beklenen_guclu), "{kalip}");
             assert!(
                 (p_degeri / beklenen - 1.0).abs() < 1e-3,
                 "{kalip}: {p_degeri}"
             );
         }
-        let (kalip, kanit, p_degeri) = kanitlar(&sonuc.kaybolan).remove(0);
-        assert_eq!(
-            (kalip.as_str(), kanit.dolu, kanit.guclu),
-            ("Eski hata", 7, true)
-        );
+        let (kalip, dolu, guclu, p_degeri) = kanitlar(&sonuc.kaybolan).remove(0);
+        assert_eq!((kalip.as_str(), dolu, guclu), ("Eski hata", 7, true));
         assert!((p_degeri / 0.000_534_89 - 1.0).abs() < 1e-3, "{p_degeri}");
     }
 
@@ -1195,7 +1257,58 @@ mod testler {
                      [2026-10-24 10:00:00] local.INFO: Görev bitti";
         let sonuc = karsilastir(metin, "2026-10-24 09:40").unwrap();
         let yeni = sonuc.yeni[0];
-        assert!(yeni.p_degeri < 0.002 && !yeni.guclu(), "{yeni:?}");
+        assert!(
+            yeni.p_degeri < 0.002 && yeni.kanit == Kanit::Tesaduf,
+            "{yeni:?}"
+        );
+    }
+
+    /// Kayıtları tek bir olayda toplanan bir artış da listelenir ama kanıtı zayıftır. Sonra yarısı
+    /// `EN_AZ_DILIM` dilimden kısaysa olaylar ayırt edilemez: kanıt orada hiçbir zaman güçlü değildir.
+    #[test]
+    fn artanin_kaniti_sonraki_yarinin_olaylarina_da_bakar() {
+        let etiketler = |metin: &str| -> Vec<(String, Kanit)> {
+            let sonuc = karsilastir(metin, "14:00").unwrap();
+            let mut etiketler: Vec<_> = (ozetle(metin, &sonuc.artan).into_iter())
+                .zip(&sonuc.artan)
+                .map(|((kalip, _, _), degisim)| (kalip, degisim.kanit))
+                .collect();
+            etiketler.sort_by(|(a, _), (b, _)| a.cmp(b));
+            etiketler
+        };
+        let once = [
+            ("08:00:00", "INFO", "Kuyruk dolu", 12, 30),
+            ("08:10:00", "ERROR", "Ödeme reddedildi", 6, 60),
+            ("08:20:00", "ERROR", "Bağlantı koptu", 6, 60),
+        ];
+        let yayilan = ("Ödeme reddedildi".to_string(), Kanit::Guclu);
+        let toplu = ("Bağlantı koptu".to_string(), Kanit::Olaylar);
+
+        // İki kalıp da altı saatte 6 kayıttan 30 kayda çıkıyor
+        let uzun = log_metni(
+            &[
+                &once[..],
+                &[
+                    ("14:05:00", "ERROR", "Ödeme reddedildi", 30, 11),
+                    ("15:05:00", "ERROR", "Bağlantı koptu", 30, 0),
+                    ("19:59:59", "INFO", "Kuyruk dolu", 1, 0),
+                ],
+            ]
+            .concat(),
+        );
+        assert_eq!(etiketler(&uzun), [toplu, yayilan.clone()]);
+
+        let kisa = log_metni(
+            &[
+                &once[..],
+                &[
+                    ("14:00:00", "ERROR", "Ödeme reddedildi", 40, 1),
+                    ("14:40:00", "INFO", "Kuyruk dolu", 1, 0),
+                ],
+            ]
+            .concat(),
+        );
+        assert_eq!(etiketler(&kisa), [(yayilan.0, Kanit::Olaylar)]);
     }
 
     #[test]

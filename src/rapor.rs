@@ -1508,22 +1508,12 @@ fn karsilastirma_yaz(
         for (degisim, sayilar) in gosterilenler.iter().zip(&sayilar) {
             let satir = &ozet.analiz.satirlar[degisim.satir];
             // Artan ve azalanlarda sıklığın nasıl değiştiği, ötekilerde kanıtın gücü de yazılır
-            let aciklama = match degisim.kanit {
-                Some(kanit) => format!(
-                    "{}: {}",
-                    lang::pick("kanıt", "evidence"),
-                    kanit_metni(kanit, degisim, karsilastirma)
-                ),
-                None => format!(
-                    "{}: {}",
-                    if degisim.kat < 1.0 {
-                        lang::pick("azalış", "decrease")
-                    } else {
-                        lang::pick("artış", "increase")
-                    },
-                    siklik_yaz(degisim, &karsilastirma.once, &karsilastirma.sonra)
-                ),
+            let etiket = match degisim.dolu {
+                Some(_) => lang::pick("kanıt", "evidence"),
+                None if degisim.kat < 1.0 => lang::pick("azalış", "decrease"),
+                None => lang::pick("artış", "increase"),
             };
+            let aciklama = format!("{etiket}: {}", kanit_metni(degisim, karsilastirma));
             satir_yaz(
                 cikti,
                 sayilar,
@@ -1606,33 +1596,54 @@ pub fn genel_degisim_cumlesi(karsilastirma: &Karsilastirma) -> Option<String> {
     })
 }
 
-/// Bir bölümdeki değişimlerin sayısı: "yok", "3" ya da kanıtı da yazılan bölümlerde "3 (1 güçlü)".
-/// Metin, Markdown ve HTML aynı sayıyı kullanır.
+/// Bir bölümdeki değişimlerin sayısı: "yok" ya da "3 (1 güçlü)". Metin, Markdown ve HTML aynı sayıyı
+/// kullanır.
 pub fn degisim_sayisi(degisimler: &[Degisim]) -> String {
     if degisimler.is_empty() {
         return lang::pick("yok", "none").to_owned();
     }
     let sayi = degisimler.len();
-    if degisimler.iter().all(|degisim| degisim.kanit.is_none()) {
-        return sayi.to_string();
-    }
     let guclu = degisimler.iter().filter(|degisim| degisim.guclu()).count();
     format!("{sayi} ({guclu} {})", lang::pick("güçlü", "strong"))
 }
 
-/// Yalnızca bir yarıda görülen bir kalıbın kanıtı: "zayıf, tesadüf olabilir (10 zaman diliminin 1
-/// tanesinde görüldü)"; İngilizcede "weak, may be chance (seen in 1 of 10 time slices)".
-pub fn kanit_metni(kanit: Kanit, degisim: &Degisim, karsilastirma: &Karsilastirma) -> String {
-    let yari = if degisim.once == 0 {
-        &karsilastirma.sonra
-    } else {
-        &karsilastirma.once
+/// Bir değişimin yanına yazılan açıklama. İki yarıda da görülen kalıplarda sıklık ve kanıt: "saatte 0,1 →
+/// 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)". Yalnızca birinde görülenlerde kanıt: "zayıf,
+/// tesadüf olabilir (10 zaman diliminin 1 tanesinde görüldü)". İngilizcede "0.1 → 2.1 per hour (15.4×);
+/// weak evidence (may be a few bursts)" ve "weak, may be chance (seen in 1 of 10 time slices)".
+pub fn kanit_metni(degisim: &Degisim, karsilastirma: &Karsilastirma) -> String {
+    let (once, sonra) = (&karsilastirma.once, &karsilastirma.sonra);
+    let Some(dolu) = degisim.dolu else {
+        let kanit = match degisim.kanit {
+            Kanit::Guclu => lang::pick("kanıtı güçlü", "strong evidence"),
+            Kanit::Tesaduf => lang::pick(
+                "kanıtı zayıf (tesadüf olabilir)",
+                "weak evidence (may be chance)",
+            ),
+            Kanit::Genel if degisim.kat > 1.0 => lang::pick(
+                "kanıtı zayıf (genel artıştan olabilir)",
+                "weak evidence (may be the general increase)",
+            ),
+            Kanit::Genel => lang::pick(
+                "kanıtı zayıf (genel azalıştan olabilir)",
+                "weak evidence (may be the general decrease)",
+            ),
+            Kanit::Olaylar => lang::pick(
+                "kanıtı zayıf (birkaç olaydan gelebilir)",
+                "weak evidence (may be a few bursts)",
+            ),
+        };
+        return format!("{}; {kanit}", siklik_yaz(degisim, once, sonra));
     };
-    let (dolu, dilim) = (kanit.dolu, yari.dilim_sayisi);
-    let guc = if kanit.guclu {
+    let guc = if degisim.guclu() {
         lang::pick("güçlü", "strong")
     } else {
         lang::pick("zayıf, tesadüf olabilir", "weak, may be chance")
+    };
+    let dilim = if degisim.once == 0 {
+        sonra.dilim_sayisi
+    } else {
+        once.dilim_sayisi
     };
     match lang::current() {
         Lang::Tr => format!("{guc} ({dilim} zaman diliminin {dolu} tanesinde görüldü)"),
@@ -1688,11 +1699,11 @@ pub fn karsilastirma_bolumleri(karsilastirma: &Karsilastirma) -> [(String, &[Deg
 /// İki yarıda da görülen bir kalıbın sıklığı: "saatte 0,1 → 2,1 (15,4 kat)"; İngilizcede
 /// "0.1 → 2.1 per hour (15.4×)". Azalanlarda da sık yarının ötekine oranı yazılır: "saatte 2,1 → 0,1
 /// (15,4 kat)"
-pub fn siklik_yaz(degisim: &Degisim, once: &Pencere, sonra: &Pencere) -> String {
+fn siklik_yaz(degisim: &Degisim, once: &Pencere, sonra: &Pencere) -> String {
     let (once, sonra, kat) = (
         ondalik_kisa(once.saatlik(degisim.once)),
         ondalik_kisa(sonra.saatlik(degisim.sonra)),
-        kat_yaz(degisim.kat.max(degisim.kat.recip())),
+        kat_yaz(degisim.sik_kat()),
     );
     match lang::current() {
         Lang::Tr => format!("saatte {once} → {sonra} ({kat})"),
@@ -2760,7 +2771,7 @@ mod testler {
         let metin = metin_raporu(ORNEK_LOG, &ayarlar);
 
         // Normal rapor değişmeden başta, karşılaştırma sonda. --ilk her bölüme ayrı uygulanır.
-        // Artanın altında sıklığın değişimi, ötekilerin altında kanıtları yazılır; açıklama satırları
+        // Her değişimin altında kanıtı, artanınkinde sıklığın değişimi de yazılır; açıklama satırları
         // kalıp sütununun hizasında başlar.
         let beklenen = r#"
   … 22 satır daha; tümünü görmek için --hepsi
@@ -2789,10 +2800,10 @@ Kaybolanlar (yalnızca önce): 11 (0 güçlü)
                                               konum: uygulama kodunda bulunamadı (MaxAttemptsExceededException)
   … 9 satır daha; tümünü görmek için --hepsi
 
-Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
+Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      1      5  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
-                                              artış: saatte 0,1 → 2,1 (15,4 kat)
+                                              artış: saatte 0,1 → 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
@@ -3224,10 +3235,10 @@ Gone (only before): 11 (0 strong)
                                                 location: not found in application code (MaxAttemptsExceededException)
   … 9 more rows; use --all to see them all
 
-Increased (after ≥ 2× as frequent, chance < 1%): 1
+Increased (after ≥ 2× as frequent, chance < 1%): 1 (0 strong)
   before  after  level      first     last      pattern
        1      5  ERROR      16:10:02  16:16:02  cURL error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes…
-                                                increase: 0.1 → 2.1 per hour (15.4×)
+                                                increase: 0.1 → 2.1 per hour (15.4×); weak evidence (may be a few bursts)
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                 users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)

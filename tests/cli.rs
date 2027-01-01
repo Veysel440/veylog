@@ -528,8 +528,8 @@ fn trafik_azalinca_yalnizca_ondan_cok_azalanlar_listelenir() {
         // Kayıtların dörtte üçü zaten önce yazılmış: 12 dilimin 8'i tesadüf de olabilir
         "Kupon kodu çözülemedi\n                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 8 tanesinde görüldü)\n",
         "Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n",
-        "Azalanlar (önce ≥ 5,8 kat sık, tesadüf ihtimali < %1): 1\n",
-        "    48      4  ERROR      08:02:00  15:02:00  Ödeme zaman aşımına uğradı\n                                              azalış: saatte 12,0 → 1,0 (11,6 kat)\n",
+        "Azalanlar (önce ≥ 5,8 kat sık, tesadüf ihtimali < %1): 1 (1 güçlü)\n",
+        "    48      4  ERROR      08:02:00  15:02:00  Ödeme zaman aşımına uğradı\n                                              azalış: saatte 12,0 → 1,0 (11,6 kat); kanıtı güçlü\n",
     ] {
         assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
     }
@@ -540,8 +540,8 @@ fn trafik_azalinca_yalnizca_ondan_cok_azalanlar_listelenir() {
         "New (only after): 2 (1 strong)\n",
         " evidence: strong (seen in 12 of 12 time slices)\n",
         " evidence: weak, may be chance (seen in 1 of 12 time slices)\n",
-        "Decreased (before ≥ 5.8× as frequent, chance < 1%): 1\n",
-        " decrease: 12.0 → 1.0 per hour (11.6×)\n",
+        "Decreased (before ≥ 5.8× as frequent, chance < 1%): 1 (1 strong)\n",
+        " decrease: 12.0 → 1.0 per hour (11.6×); strong evidence\n",
     ] {
         assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
     }
@@ -552,7 +552,7 @@ fn trafik_azalinca_yalnizca_ondan_cok_azalanlar_listelenir() {
         "| 0 | 16 (güçlü) | ERROR |",
         "| 0 | 1 (zayıf) | WARNING |",
         "| 16 (güçlü) | 0 | ERROR |",
-        "| 48 (11,6 kat) | 4 | ERROR |",
+        "| 48 (11,6 kat, güçlü) | 4 | ERROR |",
     ] {
         assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
     }
@@ -577,11 +577,13 @@ fn trafik_azalinca_yalnizca_ondan_cok_azalanlar_listelenir() {
     let azalan = &karsilastirma["decreased"];
     assert_eq!(
         (&azalan["count"], &azalan["strong"]),
-        (&1.into(), &serde_json::Value::Null)
+        (&1.into(), &1.into())
     );
     let satir = &azalan["rows"][0];
     assert_eq!((&satir["before"], &satir["after"]), (&48.into(), &4.into()));
-    assert!(satir["factor"].as_f64().unwrap() < 0.1 && satir["confidence"].is_null());
+    assert!(satir["factor"].as_f64().unwrap() < 0.1);
+    assert_eq!(satir["confidence"], "strong");
+    assert!(satir.get("slices_seen").is_none());
 }
 
 #[test]

@@ -35,7 +35,7 @@ use crate::rapor::{
     ani_artis_basligi, bellek_aciklamasi, degerler_metni, degisim_sayisi, dosya_adi,
     genel_degisim_cumlesi, guven_metni, guvenli_aciklamasi, istisna_etiketi, kanit_metni,
     karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
-    karsilastirma_bolumleri, kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa, siklik_yaz,
+    karsilastirma_bolumleri, kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa,
     tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
@@ -745,8 +745,8 @@ fn write_comparison(
             continue;
         }
         write_left_out(cikti, ozet, changes)?;
-        // A pattern seen in only one half has no ratio, but evidence
-        let one_half = changes.iter().any(|change| change.kanit.is_some());
+        // A pattern seen in only one half has no ratio
+        let one_half = changes.iter().any(|change| change.dolu.is_some());
         let last = if one_half {
             pick("Kanıt", "Evidence")
         } else {
@@ -764,10 +764,7 @@ fn write_comparison(
                 "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td>\n<td class=\"period\">{}</td>",
                 change.once,
                 change.sonra,
-                text(match change.kanit {
-                    Some(evidence) => kanit_metni(evidence, change, comparison),
-                    None => siklik_yaz(change, &comparison.once, &comparison.sonra),
-                })
+                text(kanit_metni(change, comparison))
             )?;
             write_cells(
                 cikti,
