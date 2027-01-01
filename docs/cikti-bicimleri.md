@@ -300,9 +300,9 @@ kayıtları en üstteki `records`tır.
 `comparison` alanı yalnızca `--karsilastir` verilince eklenir; normal raporun biçimi
 değişmez.
 
-<!-- denetim: veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.increased.rows[] | {pattern, before, after, factor, p_value}' -->
+<!-- denetim: veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.increased.rows[] | {pattern, before, after, factor, p_value, confidence, weak_reason}' -->
 ```bash
-veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.increased.rows[] | {pattern, before, after, factor, p_value}'
+veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.increased.rows[] | {pattern, before, after, factor, p_value, confidence, weak_reason}'
 ```
 
 ```json
@@ -311,7 +311,9 @@ veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.i
   "before": 1,
   "after": 5,
   "factor": 15.379400570884872,
-  "p_value": 0.004243352322045974
+  "p_value": 0.004243352322045974,
+  "confidence": "weak",
+  "weak_reason": "few_events"
 }
 ```
 
@@ -323,9 +325,15 @@ veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.i
   WARNING'in altındaki kalıplardan ölçülüp ölçülmediğini söyler. `required_factor`: artan sayılmak için gereken en
   küçük kat, trafik arttıysa `min_factor`'dan büyüktür
   ([trafik de artmış olabilir](karsilastirma-ve-ani-artis.md#trafik-de-artmış-olabilir)).
-- `new`, `gone`, `increased`: her biri `count`, `omitted` ve `rows` içerir. Satırlar tablo
-  satırının alanlarına ek olarak `before`, `after`, `factor` ve `p_value` taşır. Yenilerde
-  kat sonsuzdur; JSON'da sonsuz olmadığı için `null` yazılır.
+  `overall_decrease_factor` ve `required_decrease_factor` aynısının azalışı: kalıpların geneli önce kaç kat sıktı?
+- `new`, `gone`, `increased`, `decreased`: her biri `count`, `omitted`, `strong` (kanıtı güçlü satırlar, yazılmayanlar
+  da sayılır) ve `rows` içerir. Satırlar tablo satırının alanlarına ek olarak `before`, `after`, `factor` (sonraki
+  sıklığın öncekine oranı) ve `p_value` taşır. Yenilerde kat sonsuzdur; JSON'da sonsuz olmadığı için `null` yazılır.
+- `confidence`: değişimin [kanıtı](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-kanıt), `strong` ya da `weak`.
+  `weak_reason` zayıfsa `chance` (tesadüfen de yalnızca bir yarıda görülebilirdi), `few_events` (birkaç olaydan
+  gelebilir) ya da `overall_change` (genel artış ya da azalıştan olabilir), güçlüyse `null`'dır.
+- `new` ve `gone`, yarının kaç zaman dilimine bölündüğünü (`slices`) ve bir dilimin süresini (`slice_seconds`) de
+  yazar; satırlarında `slices_seen` kalıbın kaçında görüldüğüdür. `p_value` orada bu dilimlerle hesaplanır.
 
 ### Ani artışlar
 
@@ -645,7 +653,7 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
   anı bütün şeritleri kesen dik çizgidir.
 - Karttaki bir gruba ya da çizelgedeki bir sayıya basmak o grubu listede gösterir; grup arama ya da
   bir filtre yüzünden gizliyse hepsi sıfırlanır.
-- `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar;
+- `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan`, `Azalan` ya da `Kaybolan` yazar;
   `--hafiza` ile ilk kez görülen ve geri gelen gruplar da işaretlenir ve kendi düğmeleri olur.
 - `--kalite` ile sayıların altında eksik bilgi sayısı ve sayfanın sonundaki `Log kalitesi` bölümüne bir bağlantı durur.
 - Birden çok dosya okunduysa dosyalar satır ve kayıt sayılarıyla bir tabloda durur; her grupta hangilerinden
@@ -660,7 +668,7 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
   de aynı harf sayılır; bir kelimenin hangi dilde olduğu bilinemez.
 - Seviye düğmeleri birebir eşleşir: `ERROR`, en yüksek seviyesi ERROR olan gruplardır. Komut
   satırındaki `--seviye error` ise ERROR ve üstündeki kayıtları seçer. Birkaç seviye birlikte
-  seçilebilir. `--karsilastir` ile `Yeni`, `Artan` ve `Kaybolan` düğmeleri de gelir; seviyeyle
+  seçilebilir. `--karsilastir` ile `Yeni`, `Artan`, `Azalan` ve `Kaybolan` düğmeleri de gelir; seviyeyle
   birlikte seçilince ikisine de uyan gruplar kalır. Düğmedeki sayı, dosyadaki grupların sayısıdır.
 - Çizelgenin üstündeki iki tutamak bir zaman seçer. İlk ve son kaydının arası bu zamana değen gruplar
   kalır; arada kaydı olmayan bir grup da kalabilir, çünkü dosyada aradaki anlar yoktur. Ölçeğe

@@ -12,14 +12,17 @@ arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--
 
 Log bir anda ikiye bölünür: `--karsilastir 15:00`. Önce yarısı ilk kayıttan o ana kadar, sonra
 yarısı o andan son kayda kadar sürer; tam o andaki kayıt sonraya sayılır. Kalıplar bütün log
-üzerinde bir kez çıkarılır, sonra her tablo satırının kayıtları iki yarıya sayılır ve satır
-üç bölümden birine girer:
+üzerinde bir kez çıkarılır, sonra her tablo satırının kayıtları iki yarıya sayılır. Değişenler
+dört bölümde listelenir:
 
 | Bölüm | Şart |
 |---|---|
 | Yeni çıkanlar | Yalnızca sonra görülen kalıplar |
 | Kaybolanlar | Yalnızca önce görülen kalıplar |
 | Artanlar | İkisinde de görülen ve sonra en az 2 kat sık görülen kalıplar; sonra yarısında en az 2 kaydı olmalı ve artış tesadüf olmamalı. Trafik de arttıysa onun da en az 2 katı artmalı |
+| Azalanlar | Aynı şartlar, yarıların yerleri değiştirilerek |
+
+Her satırın yanında [kanıtının](#güçlü-ve-zayıf-kanıt) güçlü mü zayıf mı olduğu yazar.
 
 Örnek logda 15:00'te bölünce dağıtımdan sonra başlayan `kargo_ucreti` hatası "yeni
 çıkanlar" arasındadır. Ödeme zaman aşımlarının hepsi 15:00'ten sonra olduğu için onlar da
@@ -28,10 +31,10 @@ yenidir; zaman aşımlarının ortasında, 16:11'de bölünce artan olarak gör�
 ```text
 $ veylog --karsilastir 16:11 --ilk 1 ornekler/laravel.log
 ...
-Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
+Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      1      5  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
-                                              artış: saatte 0,1 → 2,1 (15,4 kat)
+                                              artış: saatte 0,1 → 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
@@ -135,7 +138,8 @@ artanlar listelenir ve rapor nedeninin bilinmediğini söyler:
 
 [`--kalite`](log-kalitesi.md) kayıtların 60'tan az olduğunu karşılaştırma yapmadan da söyler.
 
-Trafik azaldıysa hesaba katılmaz: aynı kalan bir hata artan sayılmaz.
+Azalanlarda aynı hesap ters yönde yapılır: kalıpların geneli önce kaç kat sıktı? Artanlarda genel bir azalış,
+azalanlarda genel bir artış hesaba katılmaz: trafik üçte bire inerken aynı kalan bir hata artan sayılmaz.
 
 ### Birlikte gelen kayıtlar
 
@@ -149,8 +153,8 @@ Hatalar çoğu zaman birlikte gelir: bir kesinti aynı mesajı on kez yazdırır
 3. Test kayıtlarla değil a / φ ve b / φ olayla yapılır (önceki yukarı, sonraki aşağı yuvarlanarak). Kaydı 20'den az
    olan kalıplarda φ en az bütün kalıplarınkinin ortancasıdır.
 
-Yöntem quasi-Poisson modelindendir (Wedderburn, 1974; McCullagh ve Nelder, 1989). Önce yarısı bir saatten kısaysa dalga
-ölçülemez, kayıtlar bağımsız sayılır.
+Yöntem quasi-Poisson modelindendir (Wedderburn, 1974; McCullagh ve Nelder, 1989). Önce yarısı en az dört çeyrek saate
+değmiyorsa (yaklaşık 45 dakikadan kısaysa) dalga ölçülemez, kayıtlar bağımsız sayılır.
 
 ### Yüzlerce kalıp
 
@@ -174,9 +178,7 @@ aynı yönde bağlıyken geçerlidir
   gibi görünür. Son kayıt ise pencerenin sonunu kendisi belirlediği için sonraya her zaman
   düşer.
 
-Yeni çıkan ve kaybolanlar için ek şart yoktur: ilk kez görülen bir hata tek kayıtla bile
-önemlidir. Onların p değeri de hesaplanıp JSON'a yazılır (yeni için p₀ᵇ, kaybolan için
-(1 − p₀)ᵃ; sınırı belirleyen kayıt yine çıkarılarak), ama listeyi filtrelemez.
+Yeni çıkan ve kaybolanlar için ek şart yoktur: ilk kez görülen bir hata tek kayıtla bile önemlidir.
 
 İstatistik için kütüphane kullanılmadı. Binom dağılımının kuyruğu terim terim toplanır; çok
 küçük olasılıklar (yaklaşık 10⁻³⁰⁸'in altı) `f64`'te sıfıra yuvarlanacağı için terimlerin
@@ -184,9 +186,54 @@ logaritmaları tutulur. Sonuçlar [scipy](https://scipy.org)'nin `binom.sf` fonk
 karşılaştırılarak test edilir; yaklaşık 5 800 rastgele durumda (n bir milyona kadar) en büyük
 göreli fark 3,7 × 10⁻⁸'dir ve %1 eşiğinde hiçbir karar değişmez.
 
+### Güçlü ve zayıf kanıt
+
+Az görülen bir hata tesadüfen de yalnızca bir yarıda olabilir: günde iki kez gelen bir hatanın ikisinin birden öğleden
+sonraya düşme ihtimali dörtte birdir. Listeler bu yüzden hiçbir satırı atmaz ama her birinin kanıtını tartar:
+
+```text
+kanıt: güçlü (12 zaman diliminin 12 tanesinde görüldü)
+kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 1 tanesinde görüldü)
+artış: saatte 0,1 → 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)
+azalış: saatte 12,0 → 1,0 (11,6 kat); kanıtı güçlü
+```
+
+**Zayıf, "önemsiz" ya da "değişmedi" demek değildir.** Kalıpta hiçbir şey değişmeden de böyle görünebilirdi demektir.
+Dağıtımdan on dakika sonra bakılan bir logda her yeni hatanın kanıtı zayıftır: o sürede tek bir kesinti ile kalıcı bir
+hata ayırt edilemez. Karşılaştırma birkaç saat sonra yinelenirse kalıcı olanın kanıtı güçlenir.
+
+**Yeni çıkan ve kaybolanlarda** kayıtlar değil, kalıbın görüldüğü zamanlar sayılır:
+
+1. Kalıbın görüldüğü yarı, karşılaştırma noktasından başlayarak en çok 12 eşit dilime bölünür. Bir dilim 15 dakikadan,
+   uzun loglarda logun yaklaşık yüzde birinden kısa olmaz. Bir kesintinin on dakikada yazdırdığı 300 kayıt böylece tek
+   bir olay sayılır. Yarısına kesin düşen ilk ve son kaydın dilimi testte sayılmaz.
+2. Kalıbın gerçek sıklığı bilinmez. Öteki yarıda hiç ve bu yarının en az o kadar diliminde görülme ihtimali **her
+   sıklık için** hesaplanır, en büyüğü alınır. Sıklık ne olursa olsun tesadüf ihtimali bunu aşmaz
+   ([ispatı](ALGORITMA-MATEMATIK-RAPORU.md#karşılaştırma-karsilastirmars)).
+3. Trafik iki yarıda farklıysa hesap hem süreye hem trafiğe göre yapılır, ikisinden temkinli olanı geçerlidir.
+4. İhtimal %1'in altındaysa, [yüzlerce kalıp](#yüzlerce-kalıp) için sıkılaşan eşiği de geçiyorsa ve kalıp en az iki ayrı
+   dilimde görüldüyse kanıt güçlüdür.
+
+12 dilimde tesadüf ihtimali en çok:
+
+| Yarının logdaki payı | 1 dilimde | 2 | 3 | 4 | 5 | 6 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1/2 | %50 | %11 | %3,9 | %1,4 | %0,52 | %0,17 | %0,015 |
+| 1/4 | %25 | %2,2 | %0,36 | %0,061 | %0,010 | %0,0015 | %0,00002 |
+| 1/6 | %17 | %0,91 | %0,098 | %0,011 | %0,0011 | %0,0001 | ≈ 0 |
+
+**Artan ve azalanlarda** liste [yukarıdaki](#birlikte-gelen-kayıtlar) gibi önce yarısının dalgasıyla bulunur. Etiket iki
+şeyi daha sorar:
+
+- **Sonra yarısının dalgasıyla da öyle mi?** Önce az kaydı olan bir kalıbın kümelerle gelip gelmediği orada ölçülemez,
+  sonra yarısında ölçülebilir. Olayları sayınca artış kalmıyorsa kayıtlar *birkaç olaydan gelebilir*. Sık yarı yaklaşık
+  45 dakikadan kısaysa olaylar sayılamaz, kanıt güçlü denmez.
+- **Kalıpların geneli de o kadar arttı mı?** Trafiği gösterecek INFO kaydı yoksa genel bir artış hiçbir satırı gizlemez,
+  ama onunla açıklanabilen satırlar *genel artıştan olabilir*.
+
 ### Nasıl sınandı?
 
-Doğru cevabı bilinen sentetik loglarla: bir gün, 300 kalıp, kalıp başına günde 3–900 kayıt, kayıtların %30'u INFO. Bazı
+**Listeler.** Doğru cevabı bilinen sentetik loglarla: bir gün, 300 kalıp, kalıp başına günde 3–900 kayıt, kayıtların %30'u INFO. Bazı
 senaryolarda 20 hata karşılaştırma noktasından sonra gerçekten 4 kat sıklaşır. "Yanlış", artan diye listelenen ama sıklığı değişmemiş
 satırlardır. Her sayı 10 logun ortalamasıdır; loglar yöntem seçilirken kullanılmadı.
 
@@ -210,6 +257,49 @@ satırlardır. Her sayı 10 logun ortalamasıdır; loglar yöntem seçilirken ku
 Bedeli gerçek artışların bir kısmıdır. Trafik üç kat arttığında bir hatanın "dört kat" artışı için saatte on iki kat
 sıklaşması gerekir ve elde o kadar kayıt olmayabilir. Beşerli kümelerle gelen hatalarda ise sayılacak olay beşte bire
 iner. Kaçan artışlar az kayıtlı kalıplardır; onların artışı tesadüften ayırt edilemez.
+
+**Kanıt.** Listelenen bir kalıbın gerçekten değişip değişmediği yine sentetik loglarla ölçüldü: 150 hata ve 40 INFO kalıbı,
+hataların yarısı tek tek, ötekiler birkaç dakikalık ya da yarım saatlik olaylarla gelir. İkinci bir deneyde 40 kalıp
+gerçekten yeni çıkar ya da kaybolur. "Kayıtlar sayılsaydı", her kaydı ayrı bir olay sayan eski p değeridir (p₀ᵇ). Her satır
+100 logun ortalamasıdır; loglar kural seçildikten sonra bir kez çalıştırıldı.
+
+| Yeni çıkan ve kaybolanlar | Tesadüfen listelenen | Yanlış "güçlü", kayıtlar sayılsaydı → şimdi | Gerçek değişimlerden güçlü denen |
+|---|---:|---:|---:|
+| Bir gün, ortadan bölünmüş | 26,4 | 6,78 → 0,16 | %66 → %49 |
+| … bütün hatalar yarım saatlik olaylarla | 26,2 | 21,14 → 0,36 | %95 → %55 |
+| Gündüz trafiği gecenin 10 katı, ortadan | 35,5 | 7,31 → 0,01 | %57 → %27 |
+| … 20:00'de bölünmüş | 60,5 | 6,62 → 0,13 | %45 → %24 |
+| … 400 hata kalıbı | 88,5 | 18,49 → 0,00 | %55 → %20 |
+| … 30 kalıp yalnızca mesai saatlerinde, 18:00 | 54,2 | 15,68 → 0,08 | %61 → %29 |
+| … INFO kaydı yok | 34,0 | 7,09 → 0,02 | %55 → %21 |
+| Son bir saat | 88,1 | 4,07 → 0,03 | %34 → %20 |
+| Son on dakika | 133,0 | 0,18 → 0,00 | %9 → %0 |
+| 3 gün, son 6 saat | 45,3 | 6,60 → 0,03 | %64 → %36 |
+| 7 gün, son gün | 15,4 | 3,85 → 0,00 | %87 → %48 |
+| 14 gün, son 2 gün | 7,5 | 2,02 → 0,00 | %94 → %83 |
+| Bir saatlik log, ortadan | 33,3 | 5,39 → 0,00 | %48 → %0 |
+
+Tesadüfen listelenen onlarca satırın hemen hepsine "zayıf" denir. Bedeli, seyrek görülen gerçek değişikliklerin de zayıf
+kalmasıdır: sonra yarısında iki üç kez görülen yeni bir hata, gerçekten yeni olsa da kanıtlanamaz. Log uzunsa çoğu
+bulunur. Yarım saatlik olaylar en zor durumdur: bir olay iki dilime yayılabilir, iki olay dört dilim gibi görünür.
+
+Artanlarda liste aynı kaldı, etiket yanlışları ayırdı (20'şer log):
+
+| Artanlar | Yanlış satır, listede → güçlü | Gerçek artışlar, listede → güçlü |
+|---|---:|---:|
+| Bir gün, ortadan bölünmüş | 2,10 → 0,00 | %51 → %43 |
+| … bütün hatalar yarım saatlik olaylarla | 2,95 → 0,05 | %67 → %55 |
+| Gündüz trafiği gecenin 10 katı, ortadan | 3,35 → 0,10 | %58 → %45 |
+| … 400 hata kalıbı | 6,90 → 0,00 | %46 → %33 |
+| … INFO kaydı yok | 15,50 → 0,00 | %54 → %38 |
+| 7 gün, ortadan | 1,00 → 0,00 | %89 → %86 |
+| Bir saatlik log, ortadan | 11,00 → 0,00 | %68 → %0 |
+
+Azalanlarda yanlış satırlar azdır (listede 0–0,15; bir saatlik logda 4,40 → 0,00). Yanıldığı yer, yalnızca mesai
+saatlerinde görülen hatalardır: 18:00'den sonra gerçekten görülmezler, log başına 0,75'i güçlü "azalan" sayıldı.
+
+Bütün durumlar ve ikinci bir yazımla programın karşılaştırılması (57.471 satırda fark yok)
+[`scripts/arastirma/kanit.mjs`](../scripts/arastirma/kanit.mjs) ile yinelenir.
 
 ### Zaman
 

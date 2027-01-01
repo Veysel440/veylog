@@ -357,10 +357,15 @@ bir iştir.
 - Karşılaştırmadaki "artanların" ortalama en çok %5'i tesadüftür, sıfır değil. Yöntem kaçırır da: kayıtları kümelerle
   gelen az kayıtlı bir kalıbın gerçek artışı tesadüften ayırt edilemez
   ([ölçümler](karsilastirma-ve-ani-artis.md#nasıl-sınandı)).
-- "Yeni çıkanlar" ve "kaybolanlar" sınanmaz: az görülen bir kalıp tesadüfen de yalnızca bir yarıda olabilir. Tesadüf
-  ihtimali JSON'daki `p_value` alanındadır.
-- Kayıtların kümelerle gelip gelmediği önce yarısından ölçülür. O yarı bir saatten kısaysa ölçülemez; yalnızca sonra
-  kümelenmeye başlayan bir kalıp da artmış sayılabilir.
+- "Yeni çıkanlar" ve "kaybolanlar" elenmez: az görülen bir kalıp tesadüfen de yalnızca bir yarıda olabilir. Çoğunun
+  kanıtına bu yüzden ["zayıf"](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-kanıt) denir. Zayıf kanıt "değişmedi" demek
+  değildir: iki üç kez görülen gerçekten yeni bir hata da zayıftır, bir saatlik bir logda ise her yeni hata.
+- "Güçlü" kanıt da yanılabilir. Bir zaman diliminden (15 dakika – 1 saat, uzun loglarda daha fazla) uzun süren tek bir
+  olay birkaç dilimi doldurur. Yalnızca mesai saatlerinde görülen bir hata akşam gerçekten "kaybolur" ya da "azalır".
+  Karşılaştırma bir şeyin değiştiğini gösterir, nedeninin dağıtım olduğunu değil: aynı anda başlayan bir dış kesinti
+  aynı görünür.
+- Artanlar bulunurken kayıtların kümelerle gelip gelmediği önce yarısından ölçülür; yalnızca sonra kümelenmeye başlayan
+  bir kalıp da listelenir, kanıtı zayıftır. Yaklaşık 45 dakikadan kısa bir yarıda kümeler ölçülemez.
 - Ani artışlar kayıtları sayar. Trafik iki katına çıkarsa her kalıp iki kat sık görünür.
 - Log tek bir noktada ikiye bölünür; iki keyfi aralık karşılaştırılamaz. Ayrı günlerin logları
   birlikte okunup aralarından bölünebilir; önceki çalıştırmalarla fark için `--hafiza` vardır.

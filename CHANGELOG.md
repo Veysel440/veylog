@@ -19,6 +19,16 @@ grows with the number of records.
   follow the busy hours or the opening hours of a site are not listed. In a log whose errors come at random, the
   chance that any row is listed is meant to be at most 1%. Markdown and HTML have a section for it, JSON a
   `periodic` object. Without the option nothing is computed.
+- How sure a change is: in `--compare` each row says whether its evidence is strong or weak. A pattern with few records
+  falls into one half of the log by chance, so most of the rows listed as new or gone never changed: in synthetic logs
+  of one day in which nothing changes, 26 to 133 rows are listed on average, and 0 to 0.4 of them are called strong.
+  Time slices are counted instead of records, so that the 300 records of one outage count once, and the chance is the
+  largest one over all frequencies the pattern can have. For increased patterns the bursts of the later half are now counted as well: of 3.4
+  wrong rows per log 0.1 is called strong. No row is left out. In JSON the lists have `strong`, their rows
+  `confidence` and `weak_reason`; `new` and `gone` also have `slices`, `slice_seconds` and, in the rows, `slices_seen`.
+- `--compare` also lists the decreased patterns, those at least twice as frequent before. If there is less traffic in
+  general, only what fell at least twice beyond it is listed, and the report says so. In JSON `decreased`,
+  `overall_decrease_factor` and `required_decrease_factor`.
 - What the log leaves out: `--quality` lists the information missing from the log and what that does to the report: errors
   without an exception, without a line of the application's code or without a user, records without a time zone or
   with an unknown level, lines of another program, lines that belong to no record, and too few records below WARNING
@@ -223,6 +233,9 @@ grows with the number of records.
 
 ### Changed
 
+- In the JSON of `--compare`, the `p_value` of `new` and `gone` rows is now the chance by time slices. It was the
+  chance that all records fall into one half if each of them came on its own, which is far too small for records that
+  come together.
 - The estimated number of distinct messages (`≈`, above 262,144 of them) is never higher than the number of records
   or lower than the number of masked messages.
 - An error in a view that was published from a package (`resources/views/vendor/...`) has that view as its place.
