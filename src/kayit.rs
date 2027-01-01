@@ -785,7 +785,7 @@ impl KayitToplayici {
                     self.genel_metni_altta = kayit.metin_altta;
                     self.genel_syslog = kayit
                         .syslog
-                        .map(|ek| (ek.etiket.to_owned(), ek.kalan.to_owned()));
+                        .map(|ek| (ek.etiket.to_owned(), ek.kalan.into_owned()));
                     self.bekleyen = Bekleyen::Genel(bilgi, kayit.seviye);
                 } else {
                     alici.kayit(&Kayit::genelden(kayit), bilgi);

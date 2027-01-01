@@ -24,9 +24,15 @@
 //! ortasından okumak da aynı yılı verir. Bir yıldan eski kayıtlar bir sonraki yıla kayar: satırda
 //! bunu gösteren bir şey yoktur.
 //!
-//! **Seviye.** RFC 5424'te ve `<34>` gibi bir önekle gönderilenlerde yazar. Dosyalarda çoğu zaman
-//! yazmaz: mesaj bir seviye adıyla başlıyorsa (`error: ...`, `<warn> ...`) o, yoksa INFO.
-//! "failed" gibi kelimelerden seviye çıkarılmaz.
+//! **Seviye.** Mesaj bir seviye adıyla başlıyorsa (`error: ...`, `<warn> ...`, `ERROR ...`) odur. RFC
+//! 5424'te ve `<34>` gibi bir önekle gönderilenlerde öncelikten gelir; dosyalarda öncelik yazmaz,
+//! INFO sayılır. "failed" gibi kelimelerden seviye çıkarılmaz.
+//!
+//! **Servislerin kendi kayıtları.** systemd'nin başlattığı bir servis ekrana ne yazıyorsa günlüğe o
+//! girer, INFO önceliğiyle: `mariadbd[812]: 2026-12-29 10:00:01 0 [ERROR] disk dolu`. Metnin tamamı,
+//! kendi dosyasında bir kayıt olacak ve seviyesi yazan bir satırsa (`genel_log::servis_satiri`) seviyesi
+//! ve mesajı ondan okunur, zamanı syslog'unkidir: `mariadbd: disk dolu`, ERROR. Kendi seviyesi
+//! önceliğinden kesindir: Docker ekrana yazılanların hepsini aynı öncelikle gönderir.
 //!
 //! **Laravel ve PHP.** Laravel'in `syslog` sürücüsü kendi satırını syslog'a verir: `laravel[3]:
 //! [2026-12-29 10:00:01] production.ERROR: ...`; Monolog'un ve Symfony'nin varsayılanında zaman
@@ -55,13 +61,13 @@ use crate::metin_logu;
 use crate::satir_bicimi::laravel_mesaji;
 
 /// Laravel'in ya da PHP'nin bir kaydının mesajından sonrası.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ek<'a> {
     /// Programın adı ve sürecin numarası, satırdaki haliyle: `laravel[3]: `. Ardından gelen
     /// satırlardan yalnızca etiketi aynı olanlar bu kaydındır (`devami`).
     pub etiket: &'a str,
-    /// Bağlam ve rsyslog'un aynı satıra yazdığı devam satırları (`satirlari`).
-    pub kalan: &'a str,
+    /// Bağlam ve aynı metindeki devam satırları (`satirlari`).
+    pub kalan: Cow<'a, str>,
 }
 
 /// Satır bir syslog kaydıysa kayıt. `tarih`: log en geç ne zaman yazıldı; bilinmiyorsa yılı
@@ -109,6 +115,9 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
         && let Some((ad, _)) = program(makine)
     {
         let etiket = &kalan[..=makine.len()];
+        // Veritabanı da bir süreçtir: `app[postgres.812]: `
+        let veritabani = etiket.starts_with("app[postgres");
+        let ad = if veritabani { "postgres" } else { ad };
         let oncelik = oncelik.or_else(|| yonlendirici(metin));
         return kayit(zaman, oncelik, ad, etiket, metin);
     }
@@ -151,7 +160,7 @@ fn kayit<'a>(
     zaman: Cow<'a, str>,
     oncelik: Option<Seviye>,
     program: &'a str,
-    etiket: &'a str,
+    satirin_etiketi: &'a str,
     metin: &'a str,
 ) -> Option<GenelKayit<'a>> {
     let metin = metin.trim();
@@ -165,7 +174,11 @@ fn kayit<'a>(
     {
         return Some(kayit);
     }
-    if yigin_satiri_mi(metin) || istisna_sonu_mu(metin) {
+    if yigin_satiri_mi(metin)
+        || istisna_sonu_mu(metin)
+        || metin_logu::fpm_devami(metin)
+        || postgresql_devami(program, metin)
+    {
         return None;
     }
     // systemd'nin çalıştırdığı bir `queue:work`
@@ -178,25 +191,115 @@ fn kayit<'a>(
             seviye,
             mesaj,
             devamli: true,
-            syslog: Some(Ek { etiket, kalan }),
+            syslog: Some(Ek {
+                etiket: satirin_etiketi,
+                kalan: Cow::Borrowed(kalan),
+            }),
             ..GenelKayit::yeni(zaman)
         });
     }
-    let mesaj = match (program, metin) {
-        ("", "") => return None,
-        ("", metin) => Cow::Borrowed(metin),
+    if let Some(kayit) = servis_kaydi(program, metin) {
+        let Some(ek) = kayit.syslog else {
+            return Some(GenelKayit {
+                zaman,
+                mesaj: programli(program, kayit.mesaj),
+                devamli: false,
+                syslog: None,
+                ..kayit
+            });
+        };
+        // nginx ya da PHP-FPM, PHP'nin bir kaydını kendi satırlarına sarmış
+        let etiket = match ek.etiket {
+            "" => satirin_etiketi,
+            etiket => etiket,
+        };
+        return Some(GenelKayit {
+            zaman,
+            syslog: Some(Ek { etiket, ..ek }),
+            ..kayit
+        });
+    }
+    if program.is_empty() && metin.is_empty() {
+        return None;
+    }
+    Some(GenelKayit {
+        seviye: bastaki_seviye(metin)
+            .or(oncelik)
+            .or_else(|| seviye_adi(program))
+            .unwrap_or(Seviye::Info),
+        mesaj: programli(program, Cow::Borrowed(metin)),
+        ..GenelKayit::yeni(zaman)
+    })
+}
+
+/// Programın adı ve metni; biri boş olabilir.
+fn programli<'a>(program: &'a str, metin: Cow<'a, str>) -> Cow<'a, str> {
+    match (program, &*metin) {
+        ("", _) => metin,
         (program, "") => Cow::Borrowed(program),
         // `format!` her satırda ölçülebilir bir süredir
         (program, metin) => Cow::Owned([program, ": ", metin].concat()),
-    };
+    }
+}
+
+/// Bir servisin kendi biçimiyle yazdığı kayıt. Zamanı kendisininkidir.
+fn servis_kaydi<'a>(program: &str, metin: &'a str) -> Option<GenelKayit<'a>> {
+    match postgresql_parcasi(program, metin) {
+        Some((_, kalan)) => {
+            let (_, seviye, mesaj) = metin_logu::postgresql_seviyesi(kalan)?;
+            Some(GenelKayit {
+                seviye,
+                mesaj: Cow::Borrowed(mesaj),
+                ..GenelKayit::yeni(Cow::Borrowed(""))
+            })
+        }
+        None => genel_log::servis_satiri(metin).or_else(|| {
+            // rsyslog sekmeyi böyle yazar; zap'ın kayıtları sekmeyle ayrılır
+            let sekmeli = metin.as_bytes().first()?.is_ascii_digit() && metin.contains("#011");
+            let kayit = sekmeli.then(|| metin.replace("#011", "\t"))?;
+            genel_log::servis_satiri(&kayit).map(GenelKayit::sahiplen)
+        }),
+    }
+}
+
+/// systemd'nin günlüğündeki bir kayıt (`journalctl -o json`): syslog'daki bir satır gibi okunur.
+pub fn gunluk_kaydi<'a>(
+    zaman: Cow<'a, str>,
+    oncelik: Option<Seviye>,
+    program: &str,
+    metin: &str,
+) -> Option<GenelKayit<'a>> {
+    let kayit = kayit(Cow::Borrowed(""), oncelik, program, "", metin)?;
+    let syslog = kayit.syslog.as_ref().map(|ek| Ek {
+        etiket: "",
+        kalan: Cow::Owned(ek.kalan.to_string()),
+    });
     Some(GenelKayit {
-        seviye: oncelik
-            .or_else(|| seviye_adi(program))
-            .or_else(|| bastaki_seviye(metin))
-            .unwrap_or(Seviye::Info),
-        mesaj,
-        ..GenelKayit::yeni(zaman)
+        zaman,
+        syslog,
+        ..kayit.sahiplen()
     })
+}
+
+/// PostgreSQL bir kaydı syslog'a parça parça gönderir, her birinin başına kaydın ve parçanın sırasını
+/// yazar: `[3-1] ERROR:  ...`, `[3-2] STATEMENT:  ...`. Heroku'da önünde veritabanının adı da olabilir:
+/// `[DATABASE] [3-1]  ...`. Parçanın sırası ve metni.
+fn postgresql_parcasi<'a>(program: &str, metin: &'a str) -> Option<(&'a str, &'a str)> {
+    fn sirali(metin: &str) -> Option<(&str, &str)> {
+        let sayi = |metin: &str| !metin.is_empty() && metin.bytes().all(|b| b.is_ascii_digit());
+        let (sira, kalan) = metin.strip_prefix('[')?.split_once("] ")?;
+        let (kayit, parca) = sira.split_once('-')?;
+        (sayi(kayit) && sayi(parca)).then_some((parca, kalan))
+    }
+    if !program.starts_with("postgres") {
+        return None;
+    }
+    sirali(metin).or_else(|| sirali(metin.split_once("] ")?.1))
+}
+
+/// PostgreSQL'in bir kaydının sonraki parçalarından biri mi?
+fn postgresql_devami(program: &str, metin: &str) -> bool {
+    postgresql_parcasi(program, metin).is_some_and(|(parca, _)| parca != "1")
 }
 
 /// Mesajın tamamı bir JSON kaydıysa: Laravel'in `JsonFormatter`ı ya da seviyesini yazan başka bir
@@ -229,7 +332,10 @@ pub fn fastcgi(metin: &str) -> Option<(Seviye, Cow<'_, str>, Ek<'_>)> {
         .split("PHP message: ")
         .filter_map(|parca| php_metni(parca.trim_end().trim_end_matches(';')))
         .reduce(|agir, parca| if parca.0 > agir.0 { parca } else { agir })
-        .map(|(seviye, mesaj, kalan)| (seviye, mesaj, Ek { etiket: "", kalan }))
+        .map(|(seviye, mesaj, kalan)| {
+            let kalan = Cow::Borrowed(kalan);
+            (seviye, mesaj, Ek { etiket: "", kalan })
+        })
 }
 
 /// PHP-FPM'in `catch_workers_output` ile kendi loguna yazdığı bir satır, zamanından ve
@@ -249,6 +355,7 @@ pub fn fpm(metin: &str) -> Option<FpmSatiri<'_>> {
     }
     let ic = ic.strip_prefix("NOTICE: ").unwrap_or(ic);
     let (seviye, mesaj, kalan) = php_metni(ic.strip_prefix("PHP message: ").unwrap_or(ic))?;
+    let kalan = Cow::Borrowed(kalan);
     Some(FpmSatiri::Kayit(seviye, mesaj, Ek { etiket, kalan }))
 }
 
@@ -293,8 +400,14 @@ fn php_kaydi(metin: &str) -> Option<(Seviye, Cow<'_, str>, &str)> {
 /// rsyslog satır sonunu böyle yazar.
 const SATIR_SONU: &str = "#012";
 
-/// rsyslog'un tek satırda yazdığı bir metnin satırları. Ardında rakam gelen (`#0123`) bir numaradır.
+/// syslog'a tek seferde verilmiş bir metnin satırları: rsyslog hepsini bir satıra yazar, systemd'nin
+/// JSON'unda satır sonları durur.
 pub fn satirlari(metin: &str) -> impl Iterator<Item = &str> {
+    metin.split('\n').flat_map(rsyslog_satirlari)
+}
+
+/// Ardında rakam gelen (`#0123`) bir numaradır.
+fn rsyslog_satirlari(metin: &str) -> impl Iterator<Item = &str> {
     let mut kalan = Some(metin);
     iter::from_fn(move || {
         let metin = kalan?;
@@ -321,10 +434,16 @@ fn yigin_satiri_mi(metin: &str) -> bool {
                     .any(|bas| cagri.starts_with(bas))
         }
         Some(b'[' | b'"' | b'S' | b'P' | b't') => {
+            // Sonuncusu: nginx'in sardığı bir Laravel kaydının sonu
             TAMAMI.contains(&metin)
-                || ["[previous exception] ", "PHP   ", "thrown in /"]
-                    .iter()
-                    .any(|bas| metin.starts_with(bas))
+                || [
+                    "[previous exception] ",
+                    "PHP   ",
+                    "thrown in /",
+                    "\"} \" while ",
+                ]
+                .iter()
+                .any(|bas| metin.starts_with(bas))
         }
         _ => false,
     }
@@ -333,16 +452,16 @@ fn yigin_satiri_mi(metin: &str) -> bool {
 /// İki satırlık bir istisna mesajının Laravel'in yazdığı sonu mu: `... at /app/Odeme.php:12)`?
 /// Parantezi önceki satırda açılmıştır.
 fn istisna_sonu_mu(metin: &str) -> bool {
-    let Some((mesaj, satir_no)) = metin
-        .strip_suffix(')')
-        .and_then(|metin| metin.rsplit_once(".php:"))
-    else {
+    let Some(metin_ici) = metin.strip_suffix(')') else {
         return false;
     };
+    // Sondan okunur: parantezle biten her mesajda `.php:` aranmaz
+    let numarasiz = metin_ici.trim_end_matches(|harf: char| harf.is_ascii_digit());
     let say = |parantez: u8| metin.bytes().filter(|bayt| *bayt == parantez).count();
-    !satir_no.is_empty()
-        && satir_no.bytes().all(|bayt| bayt.is_ascii_digit())
-        && mesaj.contains(" at /")
+    numarasiz.len() < metin_ici.len()
+        && numarasiz
+            .strip_suffix(".php:")
+            .is_some_and(|mesaj| mesaj.contains(" at /"))
         && say(b')') > say(b'(')
 }
 
@@ -370,6 +489,8 @@ fn baslikli(satir: &str) -> bool {
         [b'<', b'0'..=b'9', ..] => true,
         // PHP-FPM: `[29-Dec-2026 10:00:01] `
         [b'[', b'0'..=b'9', b'0'..=b'9', b'-', ..] => true,
+        // systemd'nin JSON'u: `{"_PID":"812","MESSAGE":...`
+        [b'{', b'"', b'_' | b'A'..=b'Z', ..] => true,
         [b'0'..=b'9', ..] => satir
             .split_once(' ')
             .is_some_and(|(zaman, _)| datetime::is_record_time(zaman)),
@@ -460,9 +581,12 @@ pub fn onem_seviyesi(onem: u16) -> Option<Seviye> {
 
 /// `sshd[812]: Failed` → (`sshd`, ` Failed`)
 fn program(metin: &str) -> Option<(&str, &str)> {
-    let (ad, kalan) = metin
-        .split_once(": ")
-        .or_else(|| Some((metin.strip_suffix(':')?, "")))?;
+    // Ayraç ilk baytlardadır: bu döngü orada `split_once(": ")`ten çabuktur
+    let ayrac = metin.as_bytes().windows(2).position(|ikili| ikili == b": ");
+    let (ad, kalan) = match ayrac {
+        Some(yer) => (&metin[..yer], &metin[yer + 2..]),
+        None => (metin.strip_suffix(':')?, ""),
+    };
     let ad = match ad.split_once('[') {
         Some((ad, surec)) if surec.ends_with(']') => ad,
         Some(_) => return None,
@@ -471,9 +595,18 @@ fn program(metin: &str) -> Option<(&str, &str)> {
     (!ad.is_empty() && ad.len() <= 64 && !ad.contains(char::is_whitespace)).then_some((ad, kalan))
 }
 
-/// Mesajın başındaki seviye: `error: ...`, `[ERROR] ...`, `<warn> ...`
+/// Mesajın başındaki seviye: `error: ...`, `[ERROR] ...`, `<warn> ...`. Büyük harfle yazılmış bir ad
+/// ayraç istemez: `ERROR magaza: ...`; Python'un varsayılanı `ERROR:magaza.odeme:...` yazar.
 pub fn bastaki_seviye(metin: &str) -> Option<Seviye> {
-    let ilk = metin.split(' ').next()?;
+    let baytlar = metin.as_bytes();
+    let buyuk = (baytlar.iter().take_while(|bayt| bayt.is_ascii_uppercase())).count();
+    if let None | Some(b' ' | b'\t' | b':') = baytlar.get(buyuk)
+        && let Some(seviye) = seviye_adi(&metin[..buyuk])
+    {
+        return Some(seviye);
+    }
+    let bosluk = baytlar.iter().position(|&bayt| bayt == b' ');
+    let ilk = &metin[..bosluk.unwrap_or(metin.len())];
     let ciplak = ilk.strip_suffix(':').unwrap_or(ilk);
     let sarili = [('[', ']'), ('<', '>'), ('(', ')')]
         .into_iter()
@@ -488,23 +621,32 @@ pub fn bastaki_seviye(metin: &str) -> Option<Seviye> {
 /// Yalnızca tam adlar: `seviye_oku`nun kabul ettiği sayılar ve üç harflik başlar (`not`, `all`)
 /// bir cümlenin başında seviye değildir.
 fn seviye_adi(ad: &str) -> Option<Seviye> {
-    const ADLAR: [(&str, Seviye); 14] = [
-        ("debug", Seviye::Debug),
-        ("info", Seviye::Info),
-        ("notice", Seviye::Notice),
-        ("warn", Seviye::Warning),
-        ("warning", Seviye::Warning),
-        ("err", Seviye::Error),
-        ("error", Seviye::Error),
-        ("crit", Seviye::Critical),
-        ("critical", Seviye::Critical),
-        ("fatal", Seviye::Critical),
-        ("alert", Seviye::Alert),
-        ("emerg", Seviye::Emergency),
-        ("emergency", Seviye::Emergency),
-        ("panic", Seviye::Critical),
-    ];
-    ADLAR
+    // Her satırda programın adına da bakılır: yalnızca aynı uzunluktakilerle karşılaştırılır
+    let adlar: &[(&str, Seviye)] = match ad.len() {
+        3 => &[("err", Seviye::Error)],
+        4 => &[
+            ("info", Seviye::Info),
+            ("warn", Seviye::Warning),
+            // .NET'in terminale yazdığı
+            ("fail", Seviye::Error),
+            ("crit", Seviye::Critical),
+        ],
+        5 => &[
+            ("error", Seviye::Error),
+            ("debug", Seviye::Debug),
+            ("fatal", Seviye::Critical),
+            ("panic", Seviye::Critical),
+            ("alert", Seviye::Alert),
+            ("emerg", Seviye::Emergency),
+        ],
+        // İkincisi Java'nın
+        6 => &[("notice", Seviye::Notice), ("severe", Seviye::Error)],
+        7 => &[("warning", Seviye::Warning)],
+        8 => &[("critical", Seviye::Critical)],
+        9 => &[("emergency", Seviye::Emergency)],
+        _ => return None,
+    };
+    adlar
         .iter()
         .find(|(bilinen, _)| ad.eq_ignore_ascii_case(bilinen))
         .map(|&(_, seviye)| seviye)
@@ -542,7 +684,7 @@ pub fn en_yeni_yil(
     [saat, dakika, saniye]: [u16; 3],
     tarih: DateTime,
 ) -> Option<DateTime> {
-    let sinir = DateTime::from_epoch_seconds(tarih.epoch_seconds() + 86_400);
+    let sinir = tarih.next_day();
     (0..=8)
         .filter_map(|geri| sinir.year().checked_sub(geri))
         .filter_map(|yil| DateTime::from_parts(yil, ay, gun, saat, dakika, saniye))
@@ -640,6 +782,12 @@ mod testler {
                 Seviye::Error,
                 "app: a",
             ),
+            (
+                "Dec 29 10:00:01 web1 warning: a",
+                "2026-12-29 10:00:01",
+                Seviye::Warning,
+                "warning: a",
+            ),
         ] {
             assert_eq!(
                 oku(satir),
@@ -717,6 +865,7 @@ mod testler {
                 let satir = [bas, metin].concat();
                 let kayit = ayristir(&satir, Some(an("2026-12-29 12:00:00"))).expect(&satir);
                 assert_eq!((kayit.seviye, &*kayit.mesaj), (seviye, mesaj), "{satir}");
+                let kalan = Cow::Borrowed(kalan);
                 assert_eq!(kayit.syslog, Some(Ek { etiket, kalan }), "{satir}");
                 assert!(kayit.devamli);
             }
@@ -734,6 +883,275 @@ mod testler {
             let satir = ["Dec 29 10:00:01 web1 app[3]: ", metin].concat();
             let (_, seviye, mesaj) = oku(&satir).expect(&satir);
             assert_eq!((seviye, mesaj), (Seviye::Info, format!("app: {metin}")));
+        }
+    }
+
+    /// Metnin `program`dan gelen bir satırdaki ve systemd'nin JSON'undaki kaydı. INFO ve ERROR
+    /// önceliğiyle de, önceliksiz de.
+    fn her_yerde(program: &str, metin: &str) -> Vec<Option<(Seviye, String)>> {
+        let satirlar = [
+            format!("Dec 29 10:00:01 web1 {program}[8]: {metin}"),
+            format!("<14>Dec 29 10:00:01 web1 {program}: {metin}"),
+            format!("2026-12-29T10:00:01+03:00 web1 {program}[8]: {metin}"),
+            format!("<11>1 2026-12-29T10:00:01Z web1 {program} 8 - - {metin}"),
+        ];
+        let satirdan = satirlar.iter().map(|satir| {
+            let (zaman, seviye, mesaj) = oku(satir)?;
+            assert!(zaman.contains("10:00:01"), "{satir}: {zaman}");
+            Some((seviye, mesaj))
+        });
+        let oncelikler = [None, Some(Seviye::Info), Some(Seviye::Error)];
+        let gunlukten = oncelikler.into_iter().map(|oncelik| {
+            let kayit = gunluk_kaydi(Cow::Borrowed("an"), oncelik, program, metin)?;
+            assert_eq!(kayit.zaman, "an", "{metin}");
+            Some((kayit.seviye, kayit.mesaj.into_owned()))
+        });
+        satirdan.chain(gunlukten).collect()
+    }
+
+    #[test]
+    fn servislerin_kayitlari_kendi_seviyeleriyle_okunur() {
+        for (program, metin, seviye, mesaj) in [
+            (
+                "mariadbd",
+                "2026-12-29  3:15:44 0 [ERROR] disk dolu",
+                Seviye::Error,
+                "mariadbd: disk dolu",
+            ),
+            (
+                "dockerd",
+                r#"time="2026-12-29T09:15:46.123456789+03:00" level=error msg="kapsayici yok""#,
+                Seviye::Error,
+                "dockerd: kapsayici yok",
+            ),
+            (
+                "promtail",
+                "level=warn ts=2026-12-29T06:15:46.123Z caller=a.go:4 msg=yavas",
+                Seviye::Warning,
+                "promtail: yavas",
+            ),
+            (
+                "kubelet",
+                r#"E1229 09:15:48.123456     812 pod.go:965] "Pod baslamadi""#,
+                Seviye::Error,
+                r#"kubelet: pod.go: "Pod baslamadi""#,
+            ),
+            (
+                "java",
+                "2026-12-29T09:16:01.123+03:00  WARN 812 --- [main] c.m.Odeme : yavas",
+                Seviye::Warning,
+                "java: c.m.Odeme: yavas",
+            ),
+            (
+                "gunicorn",
+                "[2026-12-29 09:16:02 +0300] [812] [CRITICAL] kopuk",
+                Seviye::Critical,
+                "gunicorn: kopuk",
+            ),
+            (
+                "odeme",
+                "2026-12-29 09:16:01,123 - magaza.odeme - DEBUG - kopuk",
+                Seviye::Debug,
+                "odeme: magaza.odeme: kopuk",
+            ),
+            (
+                "sidekiq",
+                "E, [2026-12-29T09:16:10.123456 #88] ERROR -- : kopuk",
+                Seviye::Error,
+                "sidekiq: kopuk",
+            ),
+            (
+                "redis-server",
+                "123:M 29 Dec 2026 09:16:08.123 # disk dolu",
+                Seviye::Warning,
+                "redis-server: disk dolu",
+            ),
+            (
+                "nginx",
+                r#"2026/12/29 09:16:03 [crit] 12#12: *5 open() "/a" failed, client: 203.0.113.7"#,
+                Seviye::Critical,
+                r#"nginx: open() "/a" failed"#,
+            ),
+            (
+                "nginx",
+                r#"203.0.113.7 - - [29/Dec/2026:09:16:03 +0300] "GET /a HTTP/1.1" 502 157 "-" "b""#,
+                Seviye::Error,
+                "nginx: GET /a",
+            ),
+            (
+                "etcd",
+                "2026-12-29T09:16:02.123+0300#011error#011odeme/al.go:42#011kopuk",
+                Seviye::Error,
+                "etcd: odeme/al.go: kopuk",
+            ),
+            (
+                "postgres",
+                "[3-1] 2026-12-29 09:05:11.500 UTC [812] a@b ERROR:  tablo yok",
+                Seviye::Error,
+                "postgres: tablo yok",
+            ),
+            (
+                "postgres",
+                "[3-1] FATAL:  parola yanlis",
+                Seviye::Critical,
+                "postgres: parola yanlis",
+            ),
+            (
+                "postgres",
+                "2026-12-29 09:05:11.500 UTC [812] a@b WARNING:  tablo yok",
+                Seviye::Warning,
+                "postgres: tablo yok",
+            ),
+            // Zamanı yazmayan
+            (
+                "odeme",
+                "ERROR:magaza.odeme:kopuk",
+                Seviye::Error,
+                "odeme: ERROR:magaza.odeme:kopuk",
+            ),
+            (
+                "odeme",
+                "WARNING [odeme] yavas",
+                Seviye::Warning,
+                "odeme: WARNING [odeme] yavas",
+            ),
+            ("odeme", "FATAL", Seviye::Critical, "odeme: FATAL"),
+            (
+                "odeme",
+                "ERROR\todeme/al.go:42\tkopuk",
+                Seviye::Error,
+                "odeme: ERROR\todeme/al.go:42\tkopuk",
+            ),
+            // Kaydı iki satıra yazanların seviyeyi yazan satırı
+            (
+                "magaza",
+                "fail: Magaza.Odeme[0]",
+                Seviye::Error,
+                "magaza: fail: Magaza.Odeme[0]",
+            ),
+            (
+                "magaza",
+                "2026-12-29 09:16:02 fail: Magaza.Odeme[0]",
+                Seviye::Error,
+                "magaza: Magaza.Odeme",
+            ),
+            (
+                "java",
+                "SEVERE: kopuk",
+                Seviye::Error,
+                "java: SEVERE: kopuk",
+            ),
+            (
+                "uvicorn",
+                "INFO:     hazir",
+                Seviye::Info,
+                "uvicorn: INFO:     hazir",
+            ),
+        ] {
+            for okunan in her_yerde(program, metin) {
+                assert_eq!(okunan, Some((seviye, mesaj.to_owned())), "{metin}");
+            }
+        }
+        let oku = |satir| ayristir(satir, Some(an("2026-12-29 12:00:00"))).unwrap();
+        let istek = "Dec 29 10:00:01 web1 nginx: fe80::1 - - [29/Dec/2026:09:16:03 +0300] \"GET /a HTTP/1.1\" 502 0";
+        assert_eq!(oku(istek).hata_durumu, Some(502));
+        // Ardından gelen satırların kendi başlıkları vardır
+        assert!(!oku("Dec 29 10:00:01 web1 a[8]: 2026-12-29 10:00:01 ERROR a").devamli);
+        // Seviyesi yazmayan satırın önceliği kalır, metni kısaltılmaz
+        for metin in [
+            "2026/12/29 09:16:11 kopuk",
+            "2026-12-29 09:16:11 kopuk",
+            "time=2026-12-29T09:15:46Z msg=kopuk",
+            "level=garip msg=kopuk",
+            "A start job is running",
+            "Error 500",
+            "ERRORS 3",
+            "ERROR-3 a",
+            "odeme ERROR: a",
+        ] {
+            let beklenen: Vec<_> = [
+                Seviye::Info,
+                Seviye::Info,
+                Seviye::Info,
+                Seviye::Error,
+                Seviye::Info,
+                Seviye::Info,
+                Seviye::Error,
+            ]
+            .map(|seviye| Some((seviye, format!("app: {metin}"))))
+            .into();
+            assert_eq!(her_yerde("app", metin), beklenen, "{metin}");
+        }
+    }
+
+    #[test]
+    fn postgresqlin_sonraki_parcalari_ve_fpmin_yigin_izi_kayit_degildir() {
+        for (program, metin) in [
+            (
+                "postgres",
+                "[3-2] 2026-12-29 09:05:11.500 UTC [812] a@b STATEMENT:  select 1",
+            ),
+            ("postgres-17", "[12-10] #011from stoklar"),
+            (
+                "php-fpm8.4",
+                r##"[29-Dec-2026 09:16:04] WARNING: [pool www] child 12 said into stderr: "#1 {main}""##,
+            ),
+        ] {
+            assert!(
+                her_yerde(program, metin).iter().all(Option::is_none),
+                "{metin}"
+            );
+        }
+        for (program, metin) in [
+            ("app", "[3-2] a"),
+            ("postgres", "[a-2] b"),
+            ("postgres", "[3-] b"),
+        ] {
+            let beklenen = format!("{program}: {metin}");
+            assert_eq!(her_yerde(program, metin)[0], Some((Seviye::Info, beklenen)));
+        }
+        // Heroku: `[3-1]`in önünde veritabanının adı
+        let heroku =
+            |metin: &str| oku(&["2026-12-29T10:00:01+00:00 app[postgres.812]: ", metin].concat());
+        let (_, seviye, mesaj) =
+            heroku("[DATABASE] [5-1]  sql_error_code = 42P01 ERROR:  tablo yok").unwrap();
+        assert_eq!(
+            (seviye, mesaj.as_str()),
+            (Seviye::Error, "postgres: tablo yok")
+        );
+        assert_eq!(heroku("[DATABASE] [5-2]  STATEMENT:  select 1"), None);
+        assert_eq!(
+            heroku("source=DATABASE a=1").unwrap().2,
+            "postgres: source=DATABASE a=1"
+        );
+    }
+
+    /// nginx ya da PHP-FPM'in kendi satırına sardığı bir PHP kaydının yığın izi, etiketi aynı olan
+    /// satırlardadır.
+    #[test]
+    fn sarilmis_php_kayitlarinin_etiketi() {
+        for (program, metin, seviye, mesaj, etiket) in [
+            (
+                "nginx",
+                r#"2026/12/29 09:16:03 [error] 12#12: *5 FastCGI sent in stderr: "PHP message: [2026-12-29 09:16:03] production.ALERT: kopuk" while reading upstream, client: 203.0.113.7"#,
+                Seviye::Alert,
+                "kopuk",
+                "nginx[8]: ",
+            ),
+            (
+                "php-fpm8.4",
+                r#"[29-Dec-2026 09:16:04] WARNING: [pool www] child 12 said into stderr: "PHP message: PHP Fatal error:  kopuk""#,
+                Seviye::Critical,
+                "Fatal error: kopuk",
+                "[pool www] child 12 said into stderr: \"",
+            ),
+        ] {
+            let satir = format!("Dec 29 10:00:01 web1 {program}[8]: {metin}");
+            let kayit = ayristir(&satir, Some(an("2026-12-29 12:00:00"))).unwrap();
+            assert_eq!((kayit.seviye, &*kayit.mesaj), (seviye, mesaj));
+            assert_eq!(kayit.zaman, "2026-12-29 10:00:01");
+            assert_eq!(kayit.syslog.unwrap().etiket, etiket);
+            assert!(kayit.devamli);
         }
     }
 
@@ -796,6 +1214,7 @@ mod testler {
             "#11 [internal function]: a()",
             "#2 {main}",
             "\"} ",
+            "\"} \" while reading response header from upstream, client: 203.0.113.7",
             "[previous exception] [object] (X(code: 0): a at /a.php:3)",
             "Stack trace:",
             "  thrown in /app/Odeme.php on line 12",
@@ -820,6 +1239,10 @@ mod testler {
             // Satır sonunu olduğu gibi yazan syslog-ng
             assert_eq!(devami(metin, "php[3]: "), Some(metin));
         }
+        // systemd'nin JSON'unda sonraki satır başka bir kayıttır
+        assert_eq!(devami(r##"{"_PID":"3","MESSAGE":"#0 {main}"}"##, ""), None);
+        assert_eq!(devami(r#"{"PRIORITY":"6"}"#, "php[3]: "), None);
+        assert_eq!(devami(r#"{"a":1}"#, ""), Some(r#"{"a":1}"#));
         for metin in [
             "#12 kapandi",
             "# a",
@@ -843,8 +1266,53 @@ mod testler {
             ("a#012#0 {main}", &["a", "#0 {main}"]),
             // Numara
             ("siparis #0123 #0124#012b", &["siparis #0123 #0124", "b"]),
+            ("a\nb#012c\n", &["a", "b", "c", ""]),
         ] {
             assert_eq!(satirlari(metin).collect::<Vec<_>>(), beklenen, "{metin}");
+        }
+    }
+
+    #[test]
+    fn bastaki_seviyenin_adlari() {
+        for (ad, seviye) in [
+            ("debug", Seviye::Debug),
+            ("info", Seviye::Info),
+            ("notice", Seviye::Notice),
+            ("warn", Seviye::Warning),
+            ("warning", Seviye::Warning),
+            ("err", Seviye::Error),
+            ("error", Seviye::Error),
+            ("fail", Seviye::Error),
+            ("severe", Seviye::Error),
+            ("crit", Seviye::Critical),
+            ("critical", Seviye::Critical),
+            ("fatal", Seviye::Critical),
+            ("panic", Seviye::Critical),
+            ("alert", Seviye::Alert),
+            ("emerg", Seviye::Emergency),
+            ("emergency", Seviye::Emergency),
+        ] {
+            let buyuk = ad.to_uppercase();
+            for metin in [
+                format!("{ad}: a"),
+                format!("<{ad}> a"),
+                format!("{buyuk} a"),
+            ] {
+                assert_eq!(bastaki_seviye(&metin), Some(seviye), "{metin}");
+            }
+        }
+        for ad in [
+            "",
+            "not",
+            "note",
+            "debut",
+            "severa",
+            "warnign",
+            "critique",
+            "emergence",
+            "emergencies",
+        ] {
+            assert_eq!(bastaki_seviye(&format!("{ad}: a")), None, "{ad}");
         }
     }
 
@@ -1010,6 +1478,11 @@ mod testler {
             "Tue 2026-12-29 10:00:01 +03 ş ş[8]: ş",
             "2026-12-29T10:00:01.1+00:00 ş[ş.1]: at=ş ş",
             r#"<34>1 2026-12-29T10:00:01Z ş su 812 ID47 [ş a="\ş"] ş"#,
+            "Dec 29 10:00:01 ş postgres[8]: [3-1] ş ERROR:  ş",
+            "2026-12-29T10:00:01+00:00 app[postgres.1]: [ş] [5-1]  ş ERROR:  ş",
+            "Dec 29 10:00:01 ş ş[8]: E1229 10:00:01.123456     812 ş.go:965] ş",
+            "Dec 29 10:00:01 ş ş[8]: 2026-12-29T10:00:01.1Z#011error#011ş#011ş",
+            "Dec 29 10:00:01 ş ş[8]: 2026/12/29 10:00:01 [error] 1#1: *1 ş, client: ş",
         ] {
             for (yer, _) in satir.char_indices() {
                 oku(&satir[..yer]);

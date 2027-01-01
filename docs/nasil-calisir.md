@@ -276,7 +276,7 @@ veylog --desen '(?P<zaman>\S+ \S+) (?P<seviye>\w+) +(?P<mesaj>.*)' app.log
   satırlı mesajlar), Laravel'in biçimindeki gibi. JSON satırları her biçimde tanınır.
 - Seviye büyük küçük harf ayrımı olmadan okunur. Laravel'in adlarından başka şunlar da olur:
   başka araçların adları ve kısaltmaları (`WARN`, `WRN`; `ERR`, `FAIL`, `SEVERE`; `CRIT`,
-  `FATAL`, `FTL`, `PANIC` CRITICAL; `EMERG`; `INFORMATION`, `CONFIG` INFO; `TRACE`,
+  `FATAL`, `FTL`, `PANIC` CRITICAL; `EMERG`; `INFORMATION`, `CONFIG`, `LOG` INFO; `TRACE`,
   `VERBOSE`, `VRB`, `DBG`, `FINE` DEBUG), bütün bu adların en az üç harflik başları (`INF`,
   `ERRO`, `WARNI`: Monolog'un `setMaxLevelNameLength`'i ve logrus böyle yazar) ve Monolog'un
   sayıları (100 DEBUG … 600 EMERGENCY). Desene ve zamana uyup bilinmeyen bir seviye yakalayan
@@ -438,7 +438,8 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   bunyan'ınkidir (10 … 60). Seviyesi yazmayan kayıt INFO'dur (Serilog olağan seviyeyi yazmaz).
   Yazılı olup da tanınmayan da INFO sayılır, ama kaç tane olduğu bir uyarıyla söylenir.
 
-  systemd'nin `PRIORITY`si ve GELF'in `level`ı syslog'un derecesidir (3 ERROR'dur). MongoDB'nin kayıtları
+  systemd'nin `PRIORITY`si ve GELF'in `level`ı syslog'un derecesidir (3 ERROR'dur). systemd'nin `MESSAGE`ı bir syslog
+  satırının metni gibi okunur: içinde yazan seviye `PRIORITY`den önce gelir. MongoDB'nin kayıtları
   `t`, `s`, `c` ve `msg` alanlarından okunur. Mesajı olmayan, ya da mesajı her istekte aynı olan
   (`handled request`) bir kayıtta yöntem, yol ve durum varsa kayıt bir istektir: Caddy, Traefik ve
   nginx'in JSON `log_format`ı.
@@ -461,12 +462,27 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     satırıyla başlıyorsa veylog bunun için uyarır.
 - **syslog** (`src/syslog.rs`) üç yazılışıyla okunur: geleneksel (RFC 3164, `Dec 29 10:00:01`), rsyslog'un
   ISO 8601 zamanlısı ve RFC 5424. Mesaj programın adı ve metnidir; makinenin adı ve sürecin numarası
-  okunmaz. Seviye `<34>` gibi bir önekten ya da mesajın başındaki seviye adından (`error: `, `<warn> `)
-  gelir, yoksa INFO'dur: "failed" gibi kelimelerden seviye çıkarılmaz.
+  okunmaz. Seviye mesajın başındaki seviye adından (`error: `, `<warn> `, `ERROR `), o yoksa `<34>` gibi bir
+  önekten gelir, o da yoksa INFO'dur: "failed" gibi kelimelerden seviye çıkarılmaz.
 
   `journalctl`in öteki yazılışları da okunur: `-o short-precise` (`Dec 29 10:00:01.123456`) ve `-o short-full`
   (`Tue 2026-12-29 10:00:01 +03`). Heroku'nun logu (`2026-12-29T10:00:01.123456+00:00 app[web.1]: ...`) makinenin
   adı olmayan bir syslog satırıdır; yönlendiricisinin seviyesi `at=error`dan gelir.
+
+  **Servislerin kendi kayıtları.** systemd'nin başlattığı bir servisin ekrana yazdığı her satır günlüğe aynı (INFO)
+  öncelikle girer; zamanı ve seviyesi metnin içinde kalır:
+
+  ```text
+  Dec 29 10:00:01 web1 mariadbd[812]: 2026-12-29 10:00:01 0 [ERROR] InnoDB: disk dolu
+  Dec 29 10:00:01 web1 dockerd[742]: time="2026-12-29T10:00:01.123Z" level=error msg="kapsayici yok"
+  ```
+
+  Metnin tamamı, servisin kendi dosyasında seviyesi yazan bir kayıt olacaksa öyle okunur: `mariadbd: InnoDB: disk
+  dolu`, ERROR. Zaman syslog'unkidir. Seviyesi syslog'un önceliğinden kesindir: Docker, kapsayıcının standart
+  hataya yazdığı her satırı hata önceliğiyle gönderir. Bu sayfadaki biçimlerin yalnızca seviyesi yazanlarına bakılır,
+  sunucuların `combined` erişim loguna da; Go'nun `log`u gibi seviyesiz bir metnin önceliği geçerli kalır.
+  PostgreSQL bir kaydı syslog'a parça parça gönderir: kayıt ilk parçadır (`[3-1] ERROR:  ...`), ötekiler
+  (`[3-2] STATEMENT:  ...`) onun devamıdır.
 
   **Laravel ve PHP.** Laravel'in `syslog` sürücüsünün (`laravel[3]: [2026-12-29 10:00:01] production.ERROR: ...`),
   Monolog'un ve Symfony'nin zamansız yazdığı (`app.ERROR: ...`) ve PHP'nin (`php-fpm[12]: PHP Fatal error: ...`)
@@ -500,6 +516,12 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     ve iş parçacığı her satırda başkadır, okunmaz. Ada yapışık satır numarası da (`odeme.py:42`) atılır.
   - Seviyesi yazmayan satır bir önceki kaydın devamıdır: yığın izleri, PostgreSQL'in `DETAIL` satırları.
   - PostgreSQL'in `LOG`'u ve loguru'nun `SUCCESS`'i INFO'dur.
+  - PostgreSQL seviyeden önce oturumu da yazabilir; hangi alanları yazacağı `log_line_prefix`ten gelir.
+    Debian ve Ubuntu'da `[812] magaza@magaza ERROR:  ...`, pgBadger'ın önerdiği ayarda
+    `[812]: user=magaza,db=magaza ERROR:  ...`, Amazon RDS'te `:10.0.0.5(51234):magaza@magaza:[812]:ERROR:  ...`.
+    Alanlar tek tek okunmaz. Satır, köşeli parantezde süreç numarası yazıyorsa ve PostgreSQL'in seviyelerinden
+    birinin ardında iki nokta ile iki boşluk varsa kayıttır; numarasız bir ayarda hatalar okunmaz.
+  - MariaDB tek haneli saati boşlukla doldurur: `2026-12-29  9:00:01`.
   - `java.util.logging` kaydı iki satıra yazar: zaman ve yer, altında seviye ve metin. İkisi birlikte bir
     kayıttır; ikinci satır beklenen gibi değilse ilki de kayıt sayılmaz.
   - .NET'in terminal biçimi metni alttaki satıra yazar: kaydın mesajı modülün adı ve o satırdır.
