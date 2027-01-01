@@ -171,6 +171,7 @@ const TIME: u16 = 1 << 6;
 const IP: u16 = 1 << 7;
 const NUMBER: u16 = 1 << 8;
 const IPV6: u16 = 1 << 9;
+const IN_LIST: u16 = 1 << 10;
 
 /// The kinds of bytes `signs` stops at.
 const SIGN_START: u8 = 1;
@@ -241,6 +242,7 @@ fn signs(message: &str) -> u16 {
                 }
             }
             b'(' if bytes[i..].starts_with(b"(View: ") => found |= VIEW,
+            b'(' if after_in(bytes, i) => found |= IN_LIST,
             // A path starts at the beginning or after one of these; a byte that is not ASCII
             // can be the end of a Unicode space
             b'/' if before.is_none_or(|before| {
@@ -259,6 +261,76 @@ fn signs(message: &str) -> u16 {
         }
     }
     found
+}
+
+/// Is the parenthesis at `open` the start of a query's list: `in (`, `IN(`?
+fn after_in(bytes: &[u8], open: usize) -> bool {
+    let before = &bytes[..open];
+    let before = before.strip_suffix(b" ").unwrap_or(before);
+    before.len() > 2
+        && before[before.len() - 2..].eq_ignore_ascii_case(b"in")
+        && !is_word_byte(&before[before.len() - 3])
+}
+
+/// The text with the lists of its queries shortened to one value; None if there is nothing to
+/// shorten. How many values a query was run with is part of the variable, not of the event:
+///
+/// ```text
+/// where "id" in (<NUM>, <NUM>, <NUM>)  →  where "id" in (<NUM>)
+/// where "id" in (?, ?)                 →  where "id" in (?)
+/// ```
+///
+/// Only a list whose values are all the same placeholder. Anything else can be part of the query
+/// itself (`in ('new', 'paid')`) and stays as it is.
+#[inline(never)]
+fn shorten_lists(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut shorter = String::new();
+    let (mut last, mut from) = (0, 0);
+    while let Some(open) = bytes[from..].iter().position(|&byte| byte == b'(') {
+        let start = from + open + 1;
+        from = start;
+        if !after_in(bytes, start - 1) {
+            continue;
+        }
+        let rest = &text[start..];
+        let Some(value) = rest.find([',', ')']).map(|end| &rest[..end]) else {
+            break;
+        };
+        if !is_list_value(value) {
+            continue;
+        }
+        let first_end = start + value.len();
+        let mut end = first_end;
+        while let Some(next) = text[end..].strip_prefix(',') {
+            let next = next.strip_prefix(' ').unwrap_or(next);
+            if !next.starts_with(value) {
+                break;
+            }
+            end = text.len() - next.len() + value.len();
+        }
+        if end > first_end && bytes.get(end) == Some(&b')') {
+            shorter.push_str(&text[last..first_end]);
+            last = end;
+        }
+        from = end;
+    }
+    (last > 0).then(|| shorter + &text[last..])
+}
+
+/// Is this value of a list only a placeholder: `?`, `$<NUM>`, `<UUID>`, `'<EMAIL>'`?
+fn is_list_value(value: &str) -> bool {
+    let quoted = |quote: char| value.strip_prefix(quote)?.strip_suffix(quote);
+    let value = quoted('\'').or_else(|| quoted('"')).unwrap_or(value);
+    let name = value.strip_prefix('$').unwrap_or(value).strip_prefix('<');
+    value == "?"
+        || name
+            .and_then(|name| name.strip_suffix('>'))
+            .is_some_and(|name| {
+                let in_name =
+                    |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_';
+                !name.is_empty() && name.bytes().all(in_name)
+            })
 }
 
 fn is_word_byte(byte: &u8) -> bool {
@@ -509,6 +581,22 @@ pub fn mask_semantic(message: &str, detect: semantic::Detect) -> Cow<'_, str> {
 /// still one `<URL>` or `<PATH>`; before the numbers, so that they see the digits.
 fn mask_all<'t>(message: &'t str, detect: semantic::Detect, custom: &[CustomMask]) -> Cow<'t, str> {
     let signs = signs(message);
+    let masked = mask_values(message, signs, detect, custom);
+    if signs & IN_LIST != 0
+        && let Some(shorter) = shorten_lists(&masked)
+    {
+        return Cow::Owned(shorter);
+    }
+    masked
+}
+
+/// `mask_all` without the lists of a query (`shorten_lists`).
+fn mask_values<'t>(
+    message: &'t str,
+    signs: u16,
+    detect: semantic::Detect,
+    custom: &[CustomMask],
+) -> Cow<'t, str> {
     let mut result = apply(Cow::Borrowed(message), signs);
     for rule in custom {
         if let Cow::Owned(replaced) = rule.apply(&result) {
@@ -823,6 +911,43 @@ mod tests {
             ..Masker::default()
         };
         masker.mask(message).into_owned()
+    }
+
+    #[test]
+    fn lists_of_a_query_are_one_value() {
+        for (message, expected) in [
+            (
+                "select * from \"t\" where \"id\" in (5, 17, 230) and \"open\" = 1",
+                "select * from \"t\" where \"id\" in (<NUM>) and \"open\" = <NUM>",
+            ),
+            ("id in (5)", "id in (<NUM>)"),
+            ("id IN(1,2,3)", "id IN(<NUM>)"),
+            (
+                "a in (?, ?) or b not in (?, ?, ?)",
+                "a in (?) or b not in (?)",
+            ),
+            ("id in ($1, $2, $3)", "id in ($<NUM>)"),
+            ("mail in ('a@b.test', 'c@d.test')", "mail in ('<EMAIL>')"),
+            (
+                "k in (0192f0c1-2b3a-4c5d-8e6f-0123456789ab, 0192f0c1-2b3a-4c5d-8e6f-0123456789ac)",
+                "k in (<UUID>)",
+            ),
+            // The values can be part of the query
+            ("state in ('new', 'paid')", "state in ('new', 'paid')"),
+            ("state in (new, new)", "state in (new, new)"),
+            ("id in (1, 2, null)", "id in (<NUM>, <NUM>, null)"),
+            ("id in (1, 2", "id in (<NUM>, <NUM>"),
+            // Not a list of a query
+            ("values (1, 2)", "values (<NUM>, <NUM>)"),
+            ("min (1, 2)", "min (<NUM>, <NUM>)"),
+            ("add(1, 2)", "add(<NUM>, <NUM>)"),
+            ("ş in (", "ş in ("),
+            ("x in (ş, ş)", "x in (ş, ş)"),
+        ] {
+            assert_eq!(mask(message), expected);
+            // Masking what is masked changes nothing
+            assert_eq!(mask(expected), expected);
+        }
     }
 
     #[test]

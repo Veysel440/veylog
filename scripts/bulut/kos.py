@@ -25,6 +25,7 @@ import time
 import benzerler
 import gercek
 import kararlilik
+import magaza
 
 BURASI = os.path.dirname(os.path.abspath(__file__))
 DAL = "bulut-sonuclari"
@@ -227,7 +228,7 @@ class Kosu:
         self.programlar = {}
         self.sonuc = {"hacim": [], "talimat": [], "iz": [], "dogruluk": [], "diger": [],
                       "kararlilik": [], "yerlesim": [], "ornekleme": [], "benzer": [],
-                      "testler": []}
+                      "laravel": [], "testler": []}
         self.derleme = {}
 
     def kalan(self):
@@ -563,6 +564,13 @@ class Kosu:
             for k in self.sonuc["kararlilik"][-2:]:
                 print(json.dumps({a: v for a, v in k.items() if a != "bellek_egrisi"}), flush=True)
 
+    def laravel(self):
+        """How a real Laravel's logs are read; every record's true group is known (magaza.py)."""
+        if turler := self.plan.get("laravel"):
+            dukkan = magaza.Magaza(f"{CALISMA}/test/scripts/bulut/laravel", self.kalan)
+            self.sonuc["laravel"] = dukkan.olc(self.programlar["test"], f"{CALISMA}/test", turler)
+            print(json.dumps(self.sonuc["laravel"], ensure_ascii=False), flush=True)
+
     def testler(self):
         komutlar = {
             "birim": ["--bin", "veylog", "--test", "accuracy", "--test", "cli", "--test", "html",
@@ -638,6 +646,15 @@ class Kosu:
         for k in self.sonuc["kararlilik"]:
             satirlar += ["", f"- Kararlılık {k['dakika']} dk, {k['surum']}: {k['sayilan']}/{k['yazilan']} "
                          f"kayıt, {k['artis_mb_saat']} MB/saat"]
+        if self.sonuc["laravel"]:
+            adlar = ["kayit", "ga", "fga", "pa", "kesinlik", "duyarlilik", "f1", "yanlis_birlesme",
+                     "yanlis_ayrilma", "sizan"]
+            satirlar += ["", "| Laravel logu | " + " | ".join(adlar) + " |",
+                         "|---|" + "---:|" * len(adlar)]
+        for l in self.sonuc["laravel"]:
+            olculer = dict(l["olculer"])
+            satirlar.append(f"| {l['ad']} {l['bicim']} | " +
+                            " | ".join(f"{olculer[ad]:g}" for ad in adlar) + " |")
         for t in self.sonuc["testler"]:
             satirlar += ["", f"- {t['ad']}: {t['gecen']} geçti, {t['kalan']} kaldı"]
         return "\n".join(satirlar) + "\n"
@@ -657,6 +674,7 @@ class Kosu:
             self.dogruluk()
             self.diger()
             self.kararlilik()
+            self.laravel()
             self.testler()
         except (SureDoldu, subprocess.TimeoutExpired):
             durum, hata = "TIMED_OUT", "süre sınırı doldu"

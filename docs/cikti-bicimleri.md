@@ -27,7 +27,7 @@ JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer 
 | `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)) |
 | `<*>` | aynı | Drain'in değişken konumu; güvenli raporda listede olmayan kelimeler |
 | `<OTHER>` | `<DIGER>` | bellek sınırından sonra hiçbir yere sığmayan kayıtların satırı ([bellek sınırı](nasil-calisir.md#bellek-sınırı)) |
-| `<FILE-1>`, `<CLASS-1>` | aynı | güvenli raporda dosya ve sınıf adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |
+| `<FILE-1>`, `<CLASS-1>`, `<RELEASE-1>` | aynı | güvenli raporda dosya, sınıf ve sürüm adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |
 
 Canlı izlemede (`--izle`) yalnızca metin biçimi vardır. Her çizim, olağan metin raporunun
 başına bir durum satırı eklenmiş halidir:
@@ -241,8 +241,11 @@ Yalnızca `--hafiza` ile vardır.
 - Dosyada [işaret](karsilastirma-ve-ani-artis.md#bilinen-ve-düzeltilen-hatalar) varsa iki alan daha yazılır:
   `marks` (`{"known": 1, "fixed": 2}`, dosyadaki işaretlerin sayısı) ve `came_back` (`first_seen` gibi;
   düzeltilmişken yeniden görülenler).
-- İşaretli bir tablo satırında `mark` vardır: `{"state": "fixed", "as_of": "2026-10-24 18:31:07"}`. `state`
+- İşaretli bir tablo satırında `mark` vardır: `{"state": "known", "as_of": "2026-10-24 18:31:07"}`. `state`
   `known`, `fixed` ya da `came_back`tir; `as_of` işaretin konduğu raporun son kaydının zamanıdır.
+  `fixed` satırlarında `confidence` da vardır: hatanın o zamandan beri görülmemesinin
+  [kanıtı](karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu) `strong` ya da `weak`; log `as_of`tan
+  sonrasını içermiyorsa `null`.
 
 Hafıza dosyasının kendisi de JSON'dur. `groups` içindeki `pattern` kalıbın metni, `wildcards`
 kalıptaki jokerlerin başladıkları baytlardır (0'dan, UTF-8). Listede olmayan bir `<*>` mesajda
@@ -300,9 +303,9 @@ kayıtları en üstteki `records`tır.
 `comparison` alanı yalnızca `--karsilastir` verilince eklenir; normal raporun biçimi
 değişmez.
 
-<!-- denetim: veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.increased.rows[] | {pattern, before, after, factor, p_value}' -->
+<!-- denetim: veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.increased.rows[] | {pattern, before, after, factor, p_value, confidence, weak_reason}' -->
 ```bash
-veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.increased.rows[] | {pattern, before, after, factor, p_value}'
+veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.increased.rows[] | {pattern, before, after, factor, p_value, confidence, weak_reason}'
 ```
 
 ```json
@@ -311,7 +314,9 @@ veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.i
   "before": 1,
   "after": 5,
   "factor": 15.379400570884872,
-  "p_value": 0.004243352322045974
+  "p_value": 0.004243352322045974,
+  "confidence": "weak",
+  "weak_reason": "few_events"
 }
 ```
 
@@ -323,9 +328,40 @@ veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.i
   WARNING'in altındaki kalıplardan ölçülüp ölçülmediğini söyler. `required_factor`: artan sayılmak için gereken en
   küçük kat, trafik arttıysa `min_factor`'dan büyüktür
   ([trafik de artmış olabilir](karsilastirma-ve-ani-artis.md#trafik-de-artmış-olabilir)).
-- `new`, `gone`, `increased`: her biri `count`, `omitted` ve `rows` içerir. Satırlar tablo
-  satırının alanlarına ek olarak `before`, `after`, `factor` ve `p_value` taşır. Yenilerde
-  kat sonsuzdur; JSON'da sonsuz olmadığı için `null` yazılır.
+  `overall_decrease_factor` ve `required_decrease_factor` aynısının azalışı: kalıpların geneli önce kaç kat sıktı?
+- `new`, `gone`, `increased`, `decreased`: her biri `count`, `omitted`, `strong` (kanıtı güçlü satırlar, yazılmayanlar
+  da sayılır) ve `rows` içerir. Satırlar tablo satırının alanlarına ek olarak `before`, `after`, `factor` (sonraki
+  sıklığın öncekine oranı) ve `p_value` taşır. Yenilerde kat sonsuzdur; JSON'da sonsuz olmadığı için `null` yazılır.
+- `confidence`: değişimin [kanıtı](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-kanıt), `strong` ya da `weak`.
+  `weak_reason` zayıfsa `chance` (tesadüfen de yalnızca bir yarıda görülebilirdi), `few_events` (birkaç olaydan
+  gelebilir) ya da `overall_change` (genel artış ya da azalıştan olabilir), güçlüyse `null`'dır.
+- `new` ve `gone`, yarının kaç zaman dilimine bölündüğünü (`slices`) ve bir dilimin süresini (`slice_seconds`) de
+  yazar; satırlarında `slices_seen` kalıbın kaçında görüldüğüdür. `p_value` orada bu dilimlerle hesaplanır.
+
+`--karsilastir surum` logu [sürümün değiştiği yerden](karsilastirma-ve-ani-artis.md#sürüm-değişikliğinden-bölmek) böler ve
+`point`ten sonra `release` nesnesini ekler:
+
+```json
+{
+  "directory": "/srv/magaza/releases",
+  "from": "41",
+  "to": "42",
+  "uncounted": 15,
+  "still_writing": [
+    {
+      "release": "41",
+      "records": 1,
+      "last": "2026-10-24 13:20:00"
+    }
+  ]
+}
+```
+
+- `point` yeni sürümün ilk kaydıdır, `before.end` eskisinin ondan önceki son kaydı. `uncounted` ikisinin arasındaki, hiçbir
+  yarıya sayılmayan kayıtların sayısıdır; her satırda da yazar.
+- `still_writing`: yenisinden sonra da yazan eski sürümler, `point`ten sonraki kayıtlarının sayısı ve sonuncusu.
+- Sürüm değişikliği bulunamazsa `comparison` `null`'dır, nedeni standart hataya yazılır. Güvenli raporda `directory` `null`'dır,
+  sürümlerin yerine `<RELEASE-1>`, `<RELEASE-2>` yazar.
 
 ### Ani artışlar
 
@@ -380,6 +416,105 @@ veylog --bicim json --ani-artis 10 ornekler/laravel.log | jq '.spikes.rows[] | {
   alanları bütün kalıbındır; artışta yalnızca WARNING ve üstündeki kayıtlar sayıldığı için ikisi farklı
   olabilir.
 
+### Düzenli tekrarlayan hatalar
+
+`periodic` alanı yalnızca `--duzenli` verilince eklenir.
+
+<!-- denetim: veylog --bicim json --duzenli ornekler/zamanlayici.log | jq '.periodic.rows[] | {pattern, schedule}' -->
+```bash
+veylog --bicim json --duzenli ornekler/zamanlayici.log | jq '.periodic.rows[] | {pattern, schedule}'
+```
+
+```json
+{
+  "pattern": "Yedek diske yazılamadı: No space left on device",
+  "schedule": {
+    "kind": "calendar",
+    "period_seconds": 86400,
+    "offset_seconds": 10804,
+    "spread_seconds": 2,
+    "seen": 7,
+    "cycles": 7,
+    "records": 7,
+    "scheduled_records": 7
+  }
+}
+{
+  "pattern": "Stok servisi yanıt vermedi, eski stoklar kullanılıyor",
+  "schedule": {
+    "kind": "calendar",
+    "period_seconds": 3600,
+    "offset_seconds": 421,
+    "spread_seconds": 3,
+    "seen": 30,
+    "cycles": 48,
+    "records": 30,
+    "scheduled_records": 30
+  }
+}
+```
+
+- `min_level`: bakılan en düşük seviye. `longest_period_seconds`: logun süresinin yettiği en uzun dönem; log üç
+  dakikadan kısaysa `null`'dır ve hiçbir düzen aranmamıştır.
+- `count` düzenli satırların, `omitted` `--ilk` yüzünden yazılmayanların sayısıdır. `rows`, tablo satırının alanlarına
+  ek olarak düzeni (`schedule`) taşır.
+- `kind` saate bağlı bir düzende `calendar`, [sabit aralıkta](karsilastirma-ve-ani-artis.md#saate-bağlı-olmayan-işler)
+  `interval`'dır. `period_seconds`, iki çalışma arasındaki süredir.
+- `offset_seconds`: çalışmanın dönemin başından kaç saniye sonra başladığı. 86400 saniyelik dönemde 10804, 03:00:04'tür;
+  hafta pazartesi 00:00'da başlar. `spread_seconds`: en geç başlayan çalışma bundan kaç saniye sonra. Sabit aralıkta ikisi
+  de `null`'dır.
+- `seen` ve `cycles`: düzenin görüldüğü turlar ve ilk görüldüğünden sonuncusuna bütün turlar. Sabit aralıkta: çalışmaların
+  aralarından kaçının bu uzunlukta olduğu ve hepsi.
+- `records`: satırın WARNING ve üstündeki kayıtları, `scheduled_records`: bunlardan düzenli çalışmalarda olanlar.
+
+### Log kalitesi
+
+`quality` alanı yalnızca `--kalite` verilince eklenir. Ne anlattığı [ayrı belgededir](log-kalitesi.md).
+
+<!-- denetim: veylog --bicim json --kalite ornekler/laravel.log | jq .quality -->
+```bash
+veylog --bicim json --kalite ornekler/laravel.log | jq .quality
+```
+
+```json
+{
+  "error_records": 18,
+  "errors_without_exception": 0,
+  "errors_without_location": 1,
+  "errors_without_user": 6,
+  "records_below_warning": 35,
+  "records_without_zone": 0,
+  "unrecognized_levels": 0,
+  "other_program_lines": 0,
+  "orphan_lines": 3,
+  "coverage": {
+    "log_seconds": 34269,
+    "error_kinds": 7,
+    "seen_once": 5,
+    "expected_new_events": 5,
+    "expected_new_events_max": 14,
+    "records_of_unknown_kind": 0
+  }
+}
+```
+
+- `error_records`: ERROR ve üstündeki kayıtlar. `errors_without_exception`, `errors_without_location` ve
+  `errors_without_user` bunların içindendir: istisnası yazılmamış, istisnasında uygulama kodundan satır olmayan,
+  kullanıcısı yazılmamış olanlar.
+- `errors_without_user` rapor kullanıcı saymıyorsa `null`'dır: logda hiç yazmıyor, rapor `--guvenli` ya da canlı
+  izlemenin kayan penceresi.
+- `records_below_warning`: trafiği gösterecek kayıtlar. Metin raporu 60'tan azsa yazar, JSON hep. `--seviye` onları
+  ayırdıysa ya da rapora hiç kayıt girmediyse `null`'dır.
+- `records_without_zone`: öteki kayıtlarda yazarken saat dilimi yazılmamış kayıtlar; hiçbirinde yazmıyorsa 0'dır.
+- `unrecognized_levels`: seviyesi tanınmayan kayıtlar, `--desen` ile satırlar. `other_program_lines`: bir Laravel
+  kaydının devamı sayılan, başka bir programın kaydına benzeyen satırlar. `orphan_lines` raporun başındakiyle aynıdır.
+- `coverage` hesaplanamayınca `null`'dır: türü belli bir hata yok ya da log bir saatten kısa. `log_seconds`, iki ucundaki
+  birkaç aykırı kayıt sayılmadan logun süresidir. `error_kinds` hata satırlarının, `seen_once` bunlardan tek seferde
+  görülenlerin sayısıdır.
+- `expected_new_events`: aynı koşullarda, aynı uzunlukta bir sonraki logda, bu logda hiç görülmemiş hatalardan beklenen
+  olaylar; `expected_new_events_max` büyük olasılıkla aşılmayacak sınırı. `records_of_unknown_kind`: karışık satırlardaki
+  ya da bellek sınırından sonraki, hangi tür olduğu bilinmeyen hata kayıtları.
+
 ### jq ile
 
 [jq](https://jqlang.org) ile birkaç kullanım:
@@ -402,6 +537,10 @@ veylog --bicim json --ani-artis 5 laravel.log | jq -e '.spikes.count == 0'
 
 # Yalnızca güçlü artışlar için
 veylog --bicim json --ani-artis 5 laravel.log | jq -e '.spikes.strong == 0'
+
+# Her saat ya da daha sık gelen düzenli hatalar
+veylog --bicim json --duzenli --hepsi laravel.log | jq -r '.periodic.rows[]
+  | select(.schedule.period_seconds <= 3600) | "\(.schedule.period_seconds)\t\(.pattern)"'
 ```
 
 ### Eski alan adları
@@ -484,7 +623,7 @@ $ veylog --bicim markdown --ilk 2 ornekler/laravel.log
 
 Karşılaştırmanın her bölümü ayrı bir tablodur ve artanların "Sonra" sütununda kat da yazar: `5 (15,4 kat)`. Ani
 artışlar da ayrı bir tablodur; `Zirve` hücresine zirve dilimin aralığı yazılır: `6 (16:10–16:20)`, `Puan`
-hücresine de güveni: `4,0 (güçlü)`, `6,1 (güçlü, süren)`. `Değerler` sütunu kalıptaki `<*>` konumlarının en sık
+hücresine de güveni: `4,0 (güçlü)`, `6,1 (güçlü, süren)`. `--kalite` bölümü bir listedir. `Değerler` sütunu kalıptaki `<*>` konumlarının en sık
 değerlerini taşır, her değer kod olarak: `` `giriş` ×8, `çıkış` ×1 ``; birden çok `<*>` varsa konum sırasıyla
 (`` 2: `ahmet` ×4; 4: `giriş` ×5 ``). Kalıpta `<*>` yoksa hücre boştur.
 
@@ -542,8 +681,9 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
   anı bütün şeritleri kesen dik çizgidir.
 - Karttaki bir gruba ya da çizelgedeki bir sayıya basmak o grubu listede gösterir; grup arama ya da
   bir filtre yüzünden gizliyse hepsi sıfırlanır.
-- `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar;
+- `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan`, `Azalan` ya da `Kaybolan` yazar;
   `--hafiza` ile ilk kez görülen ve geri gelen gruplar da işaretlenir ve kendi düğmeleri olur.
+- `--kalite` ile sayıların altında eksik bilgi sayısı ve sayfanın sonundaki `Log kalitesi` bölümüne bir bağlantı durur.
 - Birden çok dosya okunduysa dosyalar satır ve kayıt sayılarıyla bir tabloda durur; her grupta hangilerinden
   geldiği yazar. Klasörler yazılmadığı için aynı adlı dosyalar numaralanır: `laravel.log (2)`.
 - 1200 piksel ve üstünde seçili grubun ayrıntısı listenin sağında sabit durur. Daha dar ekranda,
@@ -556,7 +696,7 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
   de aynı harf sayılır; bir kelimenin hangi dilde olduğu bilinemez.
 - Seviye düğmeleri birebir eşleşir: `ERROR`, en yüksek seviyesi ERROR olan gruplardır. Komut
   satırındaki `--seviye error` ise ERROR ve üstündeki kayıtları seçer. Birkaç seviye birlikte
-  seçilebilir. `--karsilastir` ile `Yeni`, `Artan` ve `Kaybolan` düğmeleri de gelir; seviyeyle
+  seçilebilir. `--karsilastir` ile `Yeni`, `Artan`, `Azalan` ve `Kaybolan` düğmeleri de gelir; seviyeyle
   birlikte seçilince ikisine de uyan gruplar kalır. Düğmedeki sayı, dosyadaki grupların sayısıdır.
 - Çizelgenin üstündeki iki tutamak bir zaman seçer. İlk ve son kaydının arası bu zamana değen gruplar
   kalır; arada kaydı olmayan bir grup da kalabilir, çünkü dosyada aradaki anlar yoktur. Ölçeğe

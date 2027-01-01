@@ -94,6 +94,7 @@ impl<'a> Ruby<'a> {
             sinif,
             mesaj,
             yer: self.yer,
+            dagitim: None,
         })
     }
 }

@@ -32,10 +32,13 @@
 //!
 //! **3. Nothing else depends on the log.** The rest of the report is computed from the times, the
 //! levels, the numbers of lines, ρ(m), ρ(e) of the exception's own text e, and which records share an exception class and a place
-//! (their numbers, not their names: `<CLASS-1>`, `<FILE-1>`). So two logs that agree in these give
+//! (their numbers, not their names: `<CLASS-1>`, `<FILE-1>`). With `--compare release` it is also
+//! computed from which records name the folder of a release, which of these folders are in the same
+//! one, and how their names sort (`<RELEASE-1>`, `<RELEASE-2>`). So two logs that agree in these give
 //! the same report, byte for byte: from the report nobody can tell which of the two it was, however
-//! much they know or compute. The property test `safe_report_does_not_depend_on_the_rest` replaces
-//! everything outside the list by something else and compares the reports.
+//! much they know or compute. The property tests `safe_report_does_not_depend_on_the_rest` and
+//! `safe_report_names_no_release` replace everything outside the list by something else and compare
+//! the reports.
 //!
 //! Here m is the message as it is read: only up to 64 KB, or 1 KB of a damaged JSON line. How many
 //! words of a longer one are in m also depends on the length of what is hidden. Its last word may be

@@ -435,22 +435,24 @@ fn karsilastirma_raporu() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("\nYeni çıkanlar (yalnızca sonra): 7\n"),
+        stdout.contains("\nYeni çıkanlar (yalnızca sonra): 7 (0 güçlü)\n"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("\nKaybolanlar (yalnızca önce): 10\n"),
+        stdout.contains("\nKaybolanlar (yalnızca önce): 10 (0 güçlü)\n"),
         "{stdout}"
     );
-    // Yayından iki dakika sonra başlayan hata yeni çıkanlar arasında
+    // Yayından iki dakika sonra başlayan hata yeni çıkanlar arasında; dört kayıt tesadüf de olabilir
     assert!(
         stdout.contains(
-            "\n     0      4  ERROR      15:02:11  16:58:12  Undefined array key \"kargo_ucreti\"\n"
+            "\n     0      4  ERROR      15:02:11  16:58:12  Undefined array key \"kargo_ucreti\"\n                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 3 tanesinde görüldü)\n"
         ),
         "{stdout}"
     );
     assert!(
-        stdout.ends_with("\nArtanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n"),
+        stdout.ends_with(
+            "\nArtanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n\nAzalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n"
+        ),
         "{stdout}"
     );
 
@@ -464,6 +466,348 @@ fn karsilastirma_raporu() {
         (&artan["rows"][0]["before"], &artan["rows"][0]["after"]),
         (&1.into(), &5.into())
     );
+}
+
+/// Trafiği öğleden sonra üçte birine inen bir gün: sekiz INFO kalıbı, on iki kat seyrekleşen bir hata,
+/// yalnızca sonra görülen iki, yalnızca önce görülen iki hata.
+fn azalan_trafik_logu() -> String {
+    let bilgiler = [
+        "Stok eşitlendi",
+        "Sepet kaydedildi",
+        "Oturum açıldı",
+        "Fatura gönderildi",
+        "Kargo etiketi basıldı",
+        "Rapor hazırlandı",
+        "Önbellek yenilendi",
+        "Görsel küçültüldü",
+    ];
+    let mut kayitlar = Vec::new();
+    for dakika in 0..480 {
+        let sonra = dakika >= 240;
+        let mut yaz = |seviye: &str, mesaj: &str| {
+            let (saat, dakika) = (8 + dakika / 60, dakika % 60);
+            kayitlar.push(format!(
+                "[2026-10-24 {saat:02}:{dakika:02}:00] local.{seviye}: {mesaj}\n"
+            ));
+        };
+        if dakika % if sonra { 15 } else { 5 } == 0 {
+            bilgiler.iter().for_each(|mesaj| yaz("INFO", mesaj));
+        }
+        if dakika % if sonra { 60 } else { 5 } == 2 {
+            yaz("ERROR", "Ödeme zaman aşımına uğradı");
+        }
+        match (sonra, dakika % 30) {
+            (true, 7 | 21) => yaz("ERROR", "Kargo ücreti bulunamadı"),
+            (true, 9) if dakika == 309 => yaz("WARNING", "Disk neredeyse dolu"),
+            (false, 7 | 21) => yaz("ERROR", "Eski şablon eksik"),
+            (false, 9) => yaz("ERROR", "Kupon kodu çözülemedi"),
+            _ => {}
+        }
+    }
+    kayitlar.concat()
+}
+
+#[test]
+fn trafik_azalinca_yalnizca_ondan_cok_azalanlar_listelenir() {
+    let yol = gecici_dosya("azalan.log", azalan_trafik_logu().as_bytes());
+    let dosya = yol.to_str().unwrap();
+    let turkce = veylog(&["--karsilastir", "12:00", dosya]);
+    let ingilizce = veylog(&["--lang", "en", "--karsilastir", "12:00", dosya]);
+    let markdown = veylog(&["-b", "markdown", "--karsilastir", "12:00", dosya]);
+    let json = veylog(&["-b", "json", "--karsilastir", "12:00", dosya]);
+    fs::remove_file(&yol).ok();
+
+    let stdout = metin(&turkce.stdout);
+    for beklenen in [
+        "  Kalıpların geneli önce 2,9 kat sık: trafik azalmış. Azalanlar bunun da en az 2 katı azalanlardır.\n",
+        "Yeni çıkanlar (yalnızca sonra): 2 (1 güçlü)\n",
+        "Kargo ücreti bulunamadı\n                                              kanıt: güçlü (12 zaman diliminin 12 tanesinde görüldü)\n",
+        "Disk neredeyse dolu\n                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 1 tanesinde görüldü)\n",
+        "Kaybolanlar (yalnızca önce): 2 (1 güçlü)\n",
+        "Eski şablon eksik\n                                              kanıt: güçlü (12 zaman diliminin 12 tanesinde görüldü)\n",
+        // Kayıtların dörtte üçü zaten önce yazılmış: 12 dilimin 8'i tesadüf de olabilir
+        "Kupon kodu çözülemedi\n                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 8 tanesinde görüldü)\n",
+        "Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n",
+        "Azalanlar (önce ≥ 5,8 kat sık, tesadüf ihtimali < %1): 1 (1 güçlü)\n",
+        "    48      4  ERROR      08:02:00  15:02:00  Ödeme zaman aşımına uğradı\n                                              azalış: saatte 12,0 → 1,0 (11,6 kat); kanıtı güçlü\n",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let stdout = metin(&ingilizce.stdout);
+    for beklenen in [
+        "  Patterns in general were 2.9× as frequent before: there is less traffic now. The decreased ones fell at least 2× beyond that.\n",
+        "New (only after): 2 (1 strong)\n",
+        " evidence: strong (seen in 12 of 12 time slices)\n",
+        " evidence: weak, may be chance (seen in 1 of 12 time slices)\n",
+        "Decreased (before ≥ 5.8× as frequent, chance < 1%): 1 (1 strong)\n",
+        " decrease: 12.0 → 1.0 per hour (11.6×); strong evidence\n",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let stdout = metin(&markdown.stdout);
+    for beklenen in [
+        "#### Yeni çıkanlar (yalnızca sonra): 2 (1 güçlü)\n",
+        "| 0 | 16 (güçlü) | ERROR |",
+        "| 0 | 1 (zayıf) | WARNING |",
+        "| 16 (güçlü) | 0 | ERROR |",
+        "| 48 (11,6 kat, güçlü) | 4 | ERROR |",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let rapor: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let karsilastirma = &rapor["comparison"];
+    assert_eq!(karsilastirma["overall_factor"], 1.0);
+    assert_eq!(karsilastirma["overall_is_traffic"], true);
+    let azalis = karsilastirma["overall_decrease_factor"].as_f64().unwrap();
+    assert!((2.8..2.9).contains(&azalis), "{azalis}");
+    assert_eq!(karsilastirma["required_decrease_factor"], 2.0 * azalis);
+    let yeni = &karsilastirma["new"];
+    assert_eq!((&yeni["count"], &yeni["strong"]), (&2.into(), &1.into()));
+    assert_eq!(yeni["slices"], 12);
+    let satirlar: Vec<_> = (yeni["rows"].as_array().unwrap().iter())
+        .map(|satir| (&satir["confidence"], &satir["slices_seen"]))
+        .collect();
+    assert_eq!(
+        satirlar,
+        [(&"strong".into(), &12.into()), (&"weak".into(), &1.into())]
+    );
+    let azalan = &karsilastirma["decreased"];
+    assert_eq!(
+        (&azalan["count"], &azalan["strong"]),
+        (&1.into(), &1.into())
+    );
+    let satir = &azalan["rows"][0];
+    assert_eq!((&satir["before"], &satir["after"]), (&48.into(), &4.into()));
+    assert!(satir["factor"].as_f64().unwrap() < 0.1);
+    assert_eq!(satir["confidence"], "strong");
+    assert!(satir.get("slices_seen").is_none());
+}
+
+/// Sıfır kesintili bir dağıtım: `current` bağlantısı 11:00'de 42'ye çevrildi. Yığın izleri sürümün klasörünü
+/// yazar; 42'nin ilk izi 11:20'dedir. Yeniden başlatılmayan kuyruk işçisi 41'den yazmayı sürdürür.
+fn surum_logu() -> String {
+    let mut log = String::new();
+    let mut yaz = |dakika: u32, seviye: &str, mesaj: &str, yer: Option<(u32, &str)>| {
+        let (saat, dakika) = (8 + dakika / 60, dakika % 60);
+        let bas = format!("[2026-10-24 {saat:02}:{dakika:02}:00] production.{seviye}: {mesaj}");
+        let Some((surum, dosya)) = yer else {
+            log.push_str(&format!("{bas}\n"));
+            return;
+        };
+        let kok = format!("/srv/magaza/releases/{surum}");
+        log.push_str(&format!(
+            "{bas} {{\"exception\":\"[object] (RuntimeException(code: 0): {mesaj} at {kok}/app/{dosya}.php:12)\n[stacktrace]\n#0 {kok}/vendor/laravel/framework/x.php(5): App\\\\{dosya}->handle()\n#1 {{main}}\n\"}}\n"
+        ));
+    };
+    for dakika in 0..360 {
+        let surum = if dakika < 200 { 41 } else { 42 };
+        if dakika % 3 == 0 {
+            yaz(dakika, "INFO", "Sepet kaydedildi", None);
+        }
+        if dakika % 40 == 10 && dakika != 170 {
+            yaz(dakika, "ERROR", "Ödeme reddedildi", Some((surum, "Odeme")));
+        }
+        // Yeni sürümün getirdikleri: biri iz yazmaz ve ilk izden önce başlar
+        if dakika >= 185 && dakika % 20 == 5 {
+            yaz(dakika, "ERROR", "Kargo ücreti bulunamadı", None);
+        }
+        if dakika == 200 || dakika == 290 {
+            yaz(
+                dakika,
+                "ERROR",
+                "Kupon kodu çözülemedi",
+                Some((42, "Kupon")),
+            );
+        }
+        // Yeni sürümle giden
+        if dakika < 180 && dakika % 15 == 7 {
+            yaz(dakika, "WARNING", "Eski şablon eksik", None);
+        }
+        // Yalnızca geçişte
+        if (181..184).contains(&dakika) {
+            yaz(dakika, "WARNING", "Önbellek boşaltılıyor", None);
+        }
+        if dakika % 150 == 20 {
+            yaz(
+                dakika,
+                "ERROR",
+                "Fatura gönderilemedi",
+                Some((41, "Fatura")),
+            );
+        }
+    }
+    log
+}
+
+/// `--karsilastir surum`: log, yığın izlerinde yazan sürüm klasörlerinin değiştiği yerden bölünür.
+#[test]
+fn surum_degisiminden_bolunur() {
+    let yol = gecici_dosya("surum.log", surum_logu().as_bytes());
+    let dosya = yol.to_str().unwrap();
+    let turkce = veylog(&["--karsilastir", "surum", dosya]);
+    let ingilizce = veylog(&["--lang", "en", "--compare", "release", dosya]);
+    let markdown = veylog(&["-b", "markdown", "-k", "sürüm", dosya]);
+    let html = veylog(&["-b", "html", "--karsilastir", "surum", dosya]);
+    let json = veylog(&["-b", "json", "--karsilastir", "surum", dosya]);
+    let aniyla = veylog(&["-b", "json", "--karsilastir", "11:20", dosya]);
+
+    let stdout = metin(&turkce.stdout);
+    for beklenen in [
+        "\nKarşılaştırma: sürüm 41 → 42\n  klasör: /srv/magaza/releases\n  önce  : 08:00:00 → 10:50:00   2 sa 50 dk ",
+        // 42'nin ilk izinden önceki yarım saat: 41'in son izi 10:50'dedir
+        "\n  arada : 15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor\n  sonra : 11:20:00 → ",
+        "\n  Eski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, sonuncusu 2026-10-24 13:20:00). Yeniden başlatılmamış bir kuyruk işçisi ya da eski sürümde kalmış bir sunucu olabilir.\n",
+        "\nYeni çıkanlar (yalnızca sonra): 3 (1 güçlü)\n",
+        "Kargo ücreti bulunamadı\n                                              kanıt: güçlü (11 zaman diliminin 8 tanesinde görüldü; arada 1 kez)\n",
+        "     0      0  WARNING    11:01:00  11:03:00  Önbellek boşaltılıyor\n                                              kanıt: zayıf, tesadüf olabilir (yalnızca arada 3 kez)\n",
+        "\nKaybolanlar (yalnızca önce): 1 (1 güçlü)\n",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let stdout = metin(&ingilizce.stdout);
+    for beklenen in [
+        "\nComparison: release 41 → 42\n  folder: /srv/magaza/releases\n  before: 08:00:00 → 10:50:00 ",
+        "\n  gap   : 15 records not counted; which release wrote them is not known\n  after : 11:20:00 → ",
+        "\n  The old release still wrote after the new one: 41 (1 record, the last at 2026-10-24 13:20:00). A queue worker may not have been restarted, or a server may still run it.\n",
+        " evidence: strong (seen in 8 of 11 time slices; 1 time in the gap)\n",
+        " evidence: weak, may be chance (only 3 times in the gap)\n",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let stdout = metin(&markdown.stdout);
+    for beklenen in [
+        "\n### Karşılaştırma: sürüm 41 → 42\n\n- **Klasör:** `/srv/magaza/releases`\n- **Önce:** ",
+        "\n- **Arada:** 15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor\n- **Sonra:** ",
+        "\n\nEski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, ",
+        "\n| 0 | 8 (güçlü; arada 1 kez) | ERROR |",
+        "\n| 0 | 0 (zayıf; arada 3 kez) | WARNING |",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let stdout = metin(&html.stdout);
+    for beklenen in [
+        "<h2>Karşılaştırma · 41 → 42</h2>",
+        ">Karşılaştırma: sürüm 41 → 42</h2>",
+        "<div><dt>Klasör</dt><dd>/srv/magaza/releases</dd></div>",
+        "<div><dt>Arada</dt><dd>15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor</dd></div>",
+        "<p>Eski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, ",
+    ] {
+        assert!(stdout.contains(beklenen), "{beklenen}\n{stdout}");
+    }
+
+    let karsilastirma = |cikti: &Output| -> serde_json::Value {
+        let rapor: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        rapor["comparison"].clone()
+    };
+    let surumlu = karsilastirma(&json);
+    assert_eq!(
+        surumlu["release"],
+        serde_json::json!({
+            "directory": "/srv/magaza/releases",
+            "from": "41",
+            "to": "42",
+            "uncounted": 15,
+            "still_writing": [{"release": "41", "records": 1, "last": "2026-10-24 13:20:00"}],
+        })
+    );
+    assert_eq!(surumlu["point"], "2026-10-24 11:20:00");
+    assert_eq!(surumlu["before"]["end"], "2026-10-24 10:50:00");
+    let sayilar: Vec<_> = (surumlu["new"]["rows"].as_array().unwrap().iter())
+        .map(|satir| (&satir["before"], &satir["uncounted"], &satir["after"]))
+        .collect();
+    assert_eq!(sayilar.len(), 3);
+    assert!(
+        sayilar.contains(&(&0.into(), &1.into(), &8.into())),
+        "{sayilar:?}"
+    );
+    assert!(
+        sayilar.contains(&(&0.into(), &3.into(), &0.into())),
+        "{sayilar:?}"
+    );
+
+    // Verilen bir anla karşılaştırmanın alanları değişmedi; iz yazmayan yeni hata ona göre yeni değildir
+    let aniyla = karsilastirma(&aniyla);
+    assert!(aniyla.get("release").is_none());
+    assert!(aniyla["new"]["rows"][0].get("uncounted").is_none());
+    assert_eq!(aniyla["new"]["count"], 1);
+
+    // Dosya, boru, parçaları ve arşivi aynı karşılaştırmayı verir; filtreyle ve `--hata-ver` ile de çalışır
+    let log = surum_logu();
+    let borudan = girdiyle(&["-b", "json", "--karsilastir", "surum", "-"], &log, &[]);
+    assert_eq!(karsilastirma(&borudan), surumlu);
+    let (bas, son) = log.split_at(log.find("[2026-10-24 11:09:00]").unwrap());
+    let parcalar = [
+        gecici_dosya("surum-2.log", son.as_bytes()),
+        gecici_dosya("surum-1.log", bas.as_bytes()),
+    ];
+    let yollar: Vec<&str> = parcalar.iter().map(|yol| yol.to_str().unwrap()).collect();
+    let parcali = veylog(&[&["-b", "json", "--karsilastir", "surum"], &yollar[..]].concat());
+    let (mut parcali, mut tek) = (karsilastirma(&parcali), surumlu.clone());
+    for rapor in [&mut parcali, &mut tek] {
+        for liste in ["new", "gone", "increased", "decreased"] {
+            for satir in rapor[liste]["rows"].as_array_mut().unwrap() {
+                satir.as_object_mut().unwrap().remove("files");
+            }
+        }
+    }
+    assert_eq!(parcali, tek);
+    for (argumanlar, kod) in [
+        (&["--hata-ver", "yeni"][..], Some(3)),
+        (&["--hata-ver", "artan"], Some(0)),
+        (&["--hata-ver", "yeni", "--son", "4sa"], Some(3)),
+        // 41'in 42'den önceki kayıtları elendi; işçinin 13:20'deki kaydı yeni bir sürüm değildir
+        (&["--hata-ver", "yeni", "--son", "3sa"], Some(0)),
+        (&["--hata-ver", "yeni", "--baslangic", "11:10"], Some(0)),
+    ] {
+        let cikti = veylog(&[argumanlar, &["--karsilastir", "surum", dosya]].concat());
+        assert_eq!(cikti.status.code(), kod, "{argumanlar:?}");
+    }
+    for yol in parcalar.iter().chain([&yol]) {
+        fs::remove_file(yol).unwrap();
+    }
+}
+
+/// Sürüm bulunamazsa rapor yine yazılır, neden yapılmadığı standart hatada söylenir.
+#[test]
+fn surum_degisimi_yoksa_karsilastirma_yapilmaz() {
+    let dosya = "ornekler/laravel.log";
+    let cikti = veylog(&["--karsilastir", "surum", "--hata-ver", "yeni", dosya]);
+    assert_eq!(cikti.status.code(), Some(0));
+    assert_eq!(
+        metin(&cikti.stderr),
+        "Uyarı: ornekler/laravel.log içinde bir sürüm değişikliği bulunamadı, karşılaştırma yapılmadı: yığın izlerinde bir sürüm klasörü (releases/42/) yazmıyor. Dağıtımın zamanını verebilirsiniz: --karsilastir 15:00.\n"
+    );
+    assert_eq!(cikti.stdout, veylog(&[dosya]).stdout);
+
+    let cikti = veylog(&["--lang", "en", "-b", "json", "--compare", "release", dosya]);
+    assert!(cikti.status.success());
+    assert_eq!(
+        metin(&cikti.stderr),
+        "Warning: no change of release found in ornekler/laravel.log, so nothing was compared: no stack trace names a release folder (releases/42/). You can give the time of the deployment: --compare 15:00.\n"
+    );
+    let rapor: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    assert_eq!(rapor.get("comparison"), Some(&serde_json::Value::Null));
+
+    let log = surum_logu().replace("/releases/41/", "/releases/42/");
+    for bicim in ["metin", "markdown", "html", "json"] {
+        let cikti = girdiyle(&["-b", bicim, "-k", "surum", "-"], &log, &[]);
+        assert!(cikti.status.success());
+        let stderr = metin(&cikti.stderr);
+        assert!(
+            stderr.contains("yığın izlerinde 42 sürümünden önce yazan bir sürüm yok"),
+            "{stderr}"
+        );
+        assert!(!metin(&cikti.stdout).contains("arşılaştırma"), "{bicim}");
+    }
+    let bos = girdiyle(&["-k", "surum", "-"], "", &[]);
+    assert!(bos.status.success());
+    assert!(metin(&bos.stderr).contains("bir sürüm klasörü (releases/42/) yazmıyor"));
 }
 
 #[test]
@@ -1440,11 +1784,11 @@ fn satirlar_kaysa_da_hata_ayni_kalir() {
     let stdout = metin(&satir.stdout);
     assert!(stdout.contains("→ parmak iziyle 4 grup\n"), "{stdout}");
     assert!(
-        stdout.contains("Yeni çıkanlar (yalnızca sonra): 2\n"),
+        stdout.contains("Yeni çıkanlar (yalnızca sonra): 2 (0 güçlü)\n"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("Kaybolanlar (yalnızca önce): 2\n"),
+        stdout.contains("Kaybolanlar (yalnızca önce): 2 (0 güçlü)\n"),
         "{stdout}"
     );
     assert!(
@@ -1497,6 +1841,128 @@ fn ozel_bicimde(log: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Uyarıdaki seçenek satırı, programın argümanlarına bölünmüş.
+fn onerilen_secenekler(uyari: &str) -> Vec<String> {
+    let satir = (uyari.lines())
+        .find_map(|satir| satir.strip_prefix("  --"))
+        .unwrap_or_else(|| panic!("öneri yok: {uyari}"));
+    let mut secenekler = Vec::new();
+    for (sira, parca) in format!("--{satir}").split('"').enumerate() {
+        match sira % 2 {
+            1 => secenekler.push(parca.to_string()),
+            _ => secenekler.extend(parca.split_whitespace().map(str::to_string)),
+        }
+    }
+    secenekler
+}
+
+/// Bilinmeyen bir biçimde yazılmış logun satırlarından seçenekler çıkarılır. Onlarla log, Laravel'in
+/// biçiminde yazılmış gibi okunur.
+#[test]
+fn taninmayan_bicime_secenek_onerilir() {
+    let log = kuyruk_artisi();
+    let laravel = gecici_dosya("onerisiz.log", log.as_bytes());
+    let yol = gecici_dosya("onerili.log", ozel_bicimde(&log).as_bytes());
+    let yol_metni = yol.to_str().unwrap();
+    let adet = log.lines().count();
+
+    let cikti = veylog(&[yol_metni]);
+    assert!(cikti.status.success());
+    let uyari = metin(&cikti.stderr);
+    assert_eq!(
+        uyari,
+        format!(
+            "Uyarı: {yol_metni} içinde tanınan bir biçimde kayıt yok. Şu seçenekler okuyor (denenen {adet} satırda {adet} kayıt):\n  --desen \"%datetime% [%level_name%] %message%\" --zaman-bicimi \"j.n.Y G:i:s\"\n"
+        )
+    );
+    // Öneri yalnızca uyarıdadır: rapor değişmez
+    assert!(metin(&cikti.stdout).contains("  Kayıt         : 0\n"));
+
+    let secenekler = onerilen_secenekler(&uyari);
+    let mut argumanlar: Vec<&str> = secenekler.iter().map(String::as_str).collect();
+    argumanlar.push(yol_metni);
+    let cikti = veylog(&argumanlar);
+    assert!(cikti.stderr.is_empty(), "{}", metin(&cikti.stderr));
+    assert_eq!(adsiz(&cikti), adsiz(&veylog(&[laravel.to_str().unwrap()])));
+
+    // İngilizce öneri İngilizce seçeneklerle
+    let cikti = veylog(&["--lang", "en", yol_metni]);
+    let uyari = metin(&cikti.stderr);
+    assert!(
+        uyari.contains(&format!(
+            "has no records in a known format. These options read it ({adet} records in the {adet} lines tried):\n  --pattern \"%datetime% [%level_name%] %message%\" --time-format \"j.n.Y G:i:s\"\n"
+        )),
+        "{uyari}"
+    );
+
+    // Borudan gelen log ikinci kez okunamaz
+    let cikti = girdiyle(&["-"], &ozel_bicimde(&log), &[]);
+    assert!(metin(&cikti.stderr).contains("--desen ile tanıtılabilir"));
+
+    // Aynı biçimdeki ikinci dosyada öneri yinelenmez; tanınan dosyada hiç yoktur
+    let ikinci = gecici_dosya("onerili-2.log", ozel_bicimde(&log).as_bytes());
+    let ikinci_metni = ikinci.to_str().unwrap();
+    let cikti = veylog(&[yol_metni, laravel.to_str().unwrap(), ikinci_metni]);
+    let uyari = metin(&cikti.stderr);
+    assert_eq!(uyari.matches("--desen").count(), 1, "{uyari}");
+    assert!(
+        uyari.contains(&format!(
+            "{ikinci_metni} içinde tanınan bir biçimde kayıt yok; onu da yukarıdaki seçenekler okuyor ({adet} satırda {adet} kayıt).\n"
+        )),
+        "{uyari}"
+    );
+    for yol in [&yol, &ikinci, &laravel] {
+        fs::remove_file(yol).ok();
+    }
+}
+
+/// Önerinin emin olmadığı her şey altında yazar.
+#[test]
+fn onerinin_belirsizlikleri_soylenir() {
+    let mut log = String::new();
+    for saat in 10..22 {
+        log += &format!("05/06/2026 {saat}:03:11 Worker {saat} started\n");
+        if saat % 3 == 0 {
+            log += &format!("<7> 2026-06-05T{saat}:03:12Z other program\n");
+        }
+    }
+    let yol = gecici_dosya("belirsiz.log", log.as_bytes());
+    // Dosyanın tarihi ikisinden de uzak: gün ile ayı o da ayırmaz
+    let sonra = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_830_000_000);
+    let dosya = fs::File::options().write(true).open(&yol).unwrap();
+    dosya.set_modified(sonra).unwrap();
+    drop(dosya);
+    let yol_metni = yol.to_str().unwrap();
+    for (dil, beklenen) in [
+        (
+            "tr",
+            [
+                "Şu seçenekler okuyor (denenen 16 satırda 12 kayıt):\n  --desen \"%datetime% %message%\" --zaman-bicimi \"d/m/Y G:i:s\"\n",
+                "  Günün mü ayın mı önce yazıldığı satırlardan anlaşılmıyor. Tarihler yanlış çıkarsa: --zaman-bicimi \"m/d/Y G:i:s\"\n",
+                "  Zaman yazan 4 satır daha var; onlar bir önceki kaydın devamı sayılır.\n",
+                "  Her satırda bulunan, okunabilir bir seviye yok: kayıtların hepsi INFO sayılır.\n",
+            ],
+        ),
+        (
+            "en",
+            [
+                "These options read it (12 records in the 16 lines tried):\n  --pattern \"%datetime% %message%\" --time-format \"d/m/Y G:i:s\"\n",
+                "  The lines do not tell whether the day or the month comes first. If the dates turn out wrong: --time-format \"m/d/Y G:i:s\"\n",
+                "  4 more lines contain a time; they count as continuation lines.\n",
+                "  There is no readable level that every line has: all records count as INFO.\n",
+            ],
+        ),
+    ] {
+        let uyari = metin(&veylog(&["--lang", dil, yol_metni]).stderr);
+        assert!(uyari.ends_with(&beklenen.concat()), "{uyari}");
+        if dil == "en" {
+            let adsiz = uyari.replace(yol_metni, "");
+            assert_eq!(turkce_kalintilar(&adsiz), Vec::<String>::new(), "{uyari}");
+        }
+    }
+    fs::remove_file(&yol).ok();
 }
 
 /// Raporun dosya adı dışındaki kısmı.
@@ -1648,21 +2114,25 @@ fn kayitsiz_logda_filtre_sinirlari_1970_olmaz() {
 #[test]
 fn kayit_bulunamazsa_uyarilir() {
     let yol = gecici_dosya("bicimsiz.log", ozel_bicimde(&kuyruk_artisi()).as_bytes());
-    let yol_metni = yol.to_str().unwrap();
-    for (secenekler, uyari) in [
+    let duz = gecici_dosya("duz-metin.log", "düz metin\n".repeat(20).as_bytes());
+    for (yol, secenekler, uyari) in [
         (
+            &duz,
             &[][..],
             "içinde tanınan bir biçimde kayıt yok; log başka bir biçimdeyse --desen ile tanıtılabilir.\n",
         ),
         (
+            &yol,
             &["--desen", "%datetime% <%level_name%> %message%"][..],
             "içinde --desen'e uyan satır yok; hiçbir kayıt okunmadı.\n",
         ),
         (
+            &yol,
             &["--zaman-bicimi", "Y.m.d H:i:s"][..],
             "içinde zamanı --zaman-bicimi'ne uyan kayıt yok; hiçbir kayıt okunmadı.\n",
         ),
     ] {
+        let yol_metni = yol.to_str().unwrap();
         let cikti = veylog(&[secenekler, &[yol_metni]].concat());
         assert!(cikti.status.success(), "{secenekler:?}");
         assert_eq!(
@@ -1673,6 +2143,7 @@ fn kayit_bulunamazsa_uyarilir() {
         assert!(metin(&cikti.stdout).contains("  Kayıt         : 0\n"));
     }
     fs::remove_file(&yol).ok();
+    fs::remove_file(&duz).ok();
     // Boş dosyada uyarı yok
     let bos = gecici_dosya("bos-uyarisiz.log", b"");
     let cikti = veylog(&[bos.to_str().unwrap()]);
@@ -2738,6 +3209,14 @@ fn arayuz_acilamiyorsa_terminale_dokunmaz() {
             "--spikes cannot be used with --tui",
         ),
         (
+            &["--periodic", "--tui", "ornekler/laravel.log"],
+            "--periodic cannot be used with --tui",
+        ),
+        (
+            &["ornekler/laravel.log", "--tui", "--quality"],
+            "--quality cannot be used with --tui",
+        ),
+        (
             &["--tui", "--watch", "ornekler/laravel.log"],
             terminal_ister,
         ),
@@ -2954,6 +3433,12 @@ fn ingilizce_arayuzde_turkce_kalmaz() {
             "-",
         ],
         &["--lang", "en", "--spikes", "120", "-"],
+        &["--lang", "en", "--periodic", "-"],
+        &["--lang", "en", "--periodic", "--format", "markdown", "-"],
+        &["--lang", "en", "--periodic", "--last", "1m", "-"],
+        &["--lang", "en", "--quality", "-"],
+        &["--lang", "en", "--quality", "--format", "markdown", "-"],
+        &["--lang", "en", "--quality", "--level", "emergency", "-"],
         &[
             "--lang",
             "en",
@@ -2969,6 +3454,7 @@ fn ingilizce_arayuzde_turkce_kalmaz() {
         &["--lang", "en", "--watch", "--format", "json", "-"],
         &["--lang", "en", "--watch", "--interval", "100ms", "-"],
         &["--lang", "en", "--compare", "2027-01-01", "-"],
+        &["--lang", "en", "--compare", "release", "-"],
         &["--lang", "en", "--help"],
     ] {
         let cikti = girdiyle(argumanlar, &log, &[]);
@@ -3272,6 +3758,79 @@ fn kendi_maskeleme_kurali() {
     fs::remove_file(yol).unwrap();
 }
 
+/// Düzeltilen bir hatanın o zamandan beri görülmemesinin ne söylediği de yazılır: saatte bir görülen için bir gün
+/// çok uzundur, haftada iki kez görülen için değil.
+#[test]
+fn duzeltilenlerin_kaniti() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-susma.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let yol = hafiza.to_str().unwrap();
+    // Ekimin 5'inden başlayarak, ilki gecenin ilk dakikasında, `saat`te bir
+    let kayitlar = |seviye: &str, mesaj: &str, saat: usize, gun: usize| -> String {
+        (0..gun * 24)
+            .step_by(saat)
+            .map(|an| {
+                let (gun, saat) = (5 + an / 24, an % 24);
+                format!("[2026-10-{gun:02} {saat:02}:00:00] local.{seviye}: {mesaj}\n")
+            })
+            .collect()
+    };
+    let hatalar = kayitlar("ERROR", "Disk dolu", 1, 9) + &kayitlar("ERROR", "Kargo kapali", 90, 9);
+    let log = |gun| hatalar.clone() + &kayitlar("INFO", "Sepet acildi", 1, gun);
+    let dosya = gecici_dosya("susma.log", log(9).as_bytes());
+    let dosya = dosya.to_str().unwrap();
+    let calistir = |secenekler: &[&str]| {
+        let cikti = veylog(&[&["--hafiza", yol], secenekler, &[dosya]].concat());
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        metin(&cikti.stdout)
+    };
+    let yazi = calistir(&["--duzeltildi", "Disk", "--duzeltildi", "Kargo"]);
+    let yok = "durum: düzeltildi; raporda 2026-10-13 23:00:00 sonrasına ait kayıt yok\n";
+    assert_eq!(yazi.matches(yok).count(), 2, "{yazi}");
+
+    // Log bir gün daha sürer
+    fs::write(dosya, log(10)).unwrap();
+    let yazi = calistir(&[]);
+    // Her satırın durumu, kalıbından sonradır
+    let durumu = |yazi: &str, kalip: &str| {
+        let yazi = &yazi[yazi.find(kalip).expect("kalıp")..];
+        let durum = yazi
+            .lines()
+            .find_map(|satir| satir.trim().strip_prefix("durum: "));
+        durum.expect("durum").to_owned()
+    };
+    let gorulmedi = "düzeltildi, 2026-10-13 23:00:00 sonrasında görülmedi; kanıtı";
+    assert_eq!(
+        durumu(&yazi, "Disk dolu"),
+        format!("{gorulmedi} güçlü (sürseydi büyük olasılıkla görülürdü)")
+    );
+    assert_eq!(
+        durumu(&yazi, "Kargo kapali"),
+        format!("{gorulmedi} zayıf (sürüyor da olabilir)")
+    );
+    let yazi = calistir(&["--lang", "en"]);
+    for beklenen in [
+        "status: fixed, not seen after 2026-10-13 23:00:00; strong evidence (it would very likely have been seen)\n",
+        "status: fixed, not seen after 2026-10-13 23:00:00; weak evidence (it may still be there)\n",
+    ] {
+        assert!(yazi.contains(beklenen), "{yazi}");
+    }
+    let json: serde_json::Value = serde_json::from_str(&calistir(&["--bicim", "json"])).unwrap();
+    let isaretler: Vec<_> = (json["patterns"]["rows"].as_array().unwrap().iter())
+        .map(|satir| (satir["pattern"].as_str().unwrap(), &satir["mark"]))
+        .collect();
+    let isaret = |guc: &str| serde_json::json!({"state": "fixed", "as_of": "2026-10-13 23:00:00", "confidence": guc});
+    assert_eq!(isaretler[0], ("Sepet acildi", &serde_json::Value::Null));
+    assert_eq!(isaretler[1], ("Disk dolu", &isaret("strong")));
+    assert_eq!(isaretler[2], ("Kargo kapali", &isaret("weak")));
+    for bicim in ["markdown", "html"] {
+        let yazi = calistir(&["--bicim", bicim]);
+        assert_eq!(yazi.matches("kanıtı güçlü (sürseydi").count(), 1, "{yazi}");
+    }
+    fs::remove_file(hafiza).unwrap();
+    fs::remove_file(dosya).unwrap();
+}
+
 /// Bilinen ve düzeltilen hatalar tablonun sonundadır; düzeltilen dönerse CI durur.
 #[test]
 fn hafizadaki_isaretler() {
@@ -3327,7 +3886,7 @@ fn hafizadaki_isaretler() {
     let yazi = metin(&cikti.stdout);
     assert_eq!(sirasi(&yazi), ["Yavas", "Disk", "Kargo"], "{yazi}");
     for beklenen in [
-        "durum: düzeltildi, 2026-10-25 09:00:02 sonrasında görülmedi\n",
+        "durum: düzeltildi; raporda 2026-10-25 09:00:02 sonrasına ait kayıt yok\n",
         "durum: biliniyor\n",
         "İşaretler: 1 bilinen, 1 düzeltilen grup;",
         "Geri gelenler: yok\n",
@@ -3384,6 +3943,245 @@ fn hafizadaki_isaretler() {
     fs::remove_file(log).unwrap();
 }
 
+/// Beş günlük bir log: her gece 03:02'de ve her saatin yedinci dakikasında çalışan iki iş (ikincisi dört
+/// saatte bir başarır), gelişigüzel gelen bir hata ve bilgi kayıtları.
+fn zamanlanmis_isler() -> String {
+    let mut kayitlar: Vec<(u32, &str)> = Vec::new();
+    for gun in 0..5 {
+        kayitlar.push((
+            gun * 86_400 + 10_920 + gun % 3,
+            "ERROR: Gece raporu yazilamadi",
+        ));
+    }
+    for saat in (0..120).filter(|saat| saat % 4 != 3) {
+        kayitlar.push((saat * 3_600 + 420 + saat % 5, "WARNING: Stok esitlenemedi"));
+    }
+    for sira in 0..200u32 {
+        let an = (sira * sira * 1_733 + sira * 90_007) % 432_000;
+        kayitlar.push((
+            an,
+            if sira % 5 == 0 {
+                "CRITICAL: Odeme alinamadi"
+            } else {
+                "INFO: Sepet acildi"
+            },
+        ));
+    }
+    kayitlar.sort_unstable();
+    kayitlar
+        .iter()
+        .map(|(an, mesaj)| {
+            let (gun, saat, dakika) = (19 + an / 86_400, an / 3_600 % 24, an / 60 % 60);
+            format!(
+                "[2026-10-{gun} {saat:02}:{dakika:02}:{:02}] local.{mesaj}\n",
+                an % 60
+            )
+        })
+        .collect()
+}
+
+/// Bir raporun düzenli hatalar bölümü; ondan sonra yalnızca hafıza bölümü gelebilir.
+fn duzenli_bolum(cikti: &Output) -> String {
+    assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+    let yazi = metin(&cikti.stdout);
+    let bolum = &yazi[yazi.rfind("\nDüzenli tekrarlayan hatalar").unwrap()..];
+    bolum[..bolum.find("\nHafıza").unwrap_or(bolum.len())].to_owned()
+}
+
+#[test]
+fn duzenli_hatalar_raporu() {
+    let log = zamanlanmis_isler();
+    let beklenen = "
+Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
+  adet  seviye     ilk             son             kalıp
+     5  ERROR      10-19 03:02:00  10-23 03:02:01  Gece raporu yazilamadi
+                                                   düzen: her gün, 03:02; 5 turda 5 kez
+    90  WARNING    10-19 00:07:00  10-23 22:07:03  Stok esitlenemedi
+                                                   düzen: her saat, :07; 119 turda 90 kez
+";
+    let yol = gecici_dosya("duzenli.log", log.as_bytes());
+    let yol_metni = yol.to_str().unwrap();
+    for secenek in ["--duzenli", "--periodic"] {
+        let cikti = veylog(&[secenek, yol_metni]);
+        assert_eq!(duzenli_bolum(&cikti), beklenen);
+        assert_eq!(metin(&cikti.stderr), "");
+    }
+    // Standart girdiden ve canlı izlerken de aynı
+    assert_eq!(
+        duzenli_bolum(&girdiyle(&["--duzenli", "-"], &log, &[])),
+        beklenen
+    );
+    let izlenen = girdiyle(&["--izle", "--duzenli", "-"], &log, &[]);
+    assert_eq!(duzenli_bolum(&izlenen), beklenen);
+    // Sırası ters verilmiş iki dosyada da; yalnızca her satırın hangi dosyalardan geldiği eklenir
+    let orta = log[..log.len() / 2].rfind('\n').unwrap() + 1;
+    let parcalar = [
+        ("duzenli-2.log", &log[orta..]),
+        ("duzenli-1.log", &log[..orta]),
+    ]
+    .map(|(ad, parca)| gecici_dosya(ad, parca.as_bytes()));
+    let [iki, bir] = parcalar.each_ref().map(|yol| yol.to_str().unwrap());
+    let bolum = duzenli_bolum(&veylog(&["--duzenli", iki, bir]));
+    let (dosyalar, otekiler): (Vec<&str>, Vec<&str>) =
+        (bolum.split_inclusive('\n')).partition(|satir| satir.trim_start().starts_with("log: "));
+    assert_eq!(dosyalar.len(), 2, "{bolum}");
+    assert_eq!(otekiler.concat(), beklenen);
+
+    // Öteki bölümlerle birlikte istenince hiçbiri değişmez: düzenler dakika dakika, ani artışlar yedi
+    // dakikalık dilimlerle, karşılaştırma tek bir anla bakar
+    let json = |secenekler: &[&str]| -> serde_json::Value {
+        let cikti = veylog(&[secenekler, &["--bicim", "json", yol_metni]].concat());
+        serde_json::from_slice(&cikti.stdout).unwrap()
+    };
+    let hepsi = json(&[
+        "--duzenli",
+        "--ani-artis",
+        "7",
+        "--karsilastir",
+        "2026-10-21",
+    ]);
+    assert_eq!(hepsi["periodic"], json(&["--duzenli"])["periodic"]);
+    assert_eq!(hepsi["spikes"], json(&["--ani-artis", "7"])["spikes"]);
+    assert_eq!(
+        hepsi["comparison"],
+        json(&["--karsilastir", "2026-10-21"])["comparison"]
+    );
+    assert_eq!(hepsi["periodic"]["count"], 2);
+    for yol in parcalar.iter().chain([&yol]) {
+        fs::remove_file(yol).unwrap();
+    }
+
+    let cikti = veylog(&["--duzenli=1", "ornekler/laravel.log"]);
+    assert_eq!(cikti.status.code(), Some(2));
+    let stderr = metin(&cikti.stderr);
+    assert!(
+        stderr.starts_with("veylog: --duzenli değer almaz\n"),
+        "{stderr}"
+    );
+}
+
+/// Bir raporun log kalitesi bölümü; her zaman sondadır.
+fn kalite_bolumu(cikti: &Output) -> String {
+    assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+    let yazi = metin(&cikti.stdout);
+    yazi[yazi.rfind("\nLog kalitesi").unwrap()..].to_owned()
+}
+
+#[test]
+fn log_kalitesi_raporu() {
+    let ornek = "ornekler/laravel.log";
+    let beklenen = "
+Log kalitesi: 4 eksik bilgi
+  İstisnasında uygulama kodundan satır olmayan hata: 1 / 18 (%5)
+      Uygulamanın neresinden geldikleri bilinmez.
+  Kullanıcısı yazılmamış hata: 6 / 18 (%33)
+      Satırların kullanıcı sayılarında yoklar.
+  Hiçbir kayda ait olmayan satır: 3
+      Raporda yoklar.
+  WARNING'in altındaki kayıt: 35
+      Trafiği ölçmeye yetmez: --karsilastir ile bulunan artışlar yalnızca trafiğin artışı olabilir.
+  Kapsam: 5 / 7 hata türü yalnızca tek seferde görüldü
+      Koşullar değişmezse sonraki 9 sa 31 dk içinde bu raporda olmayan hatalardan yaklaşık 5 olay beklenir (büyük olasılıkla en çok 14).
+";
+    for secenekler in [
+        &["--kalite"][..],
+        &["--quality", "--duzenli", "--ani-artis", "5", "--ilk", "1"],
+    ] {
+        let cikti = veylog(&[secenekler, &[ornek]].concat());
+        assert_eq!(kalite_bolumu(&cikti), beklenen);
+    }
+    assert!(!metin(&veylog(&[ornek]).stdout).contains("Log kalitesi"));
+    // Standart girdiden, canlı izlerken ve iki dosyaya bölünmüşken de aynı
+    let log = fs::read_to_string(ornek).unwrap();
+    for secenekler in [&["--kalite", "-"][..], &["--izle", "--kalite", "-"]] {
+        assert_eq!(kalite_bolumu(&girdiyle(secenekler, &log, &[])), beklenen);
+    }
+    let orta = log.find("[2026-10-24 14:55:00]").unwrap();
+    let parcalar = [
+        ("kalite-1.log", &log[..orta]),
+        ("kalite-2.log", &log[orta..]),
+    ]
+    .map(|(ad, parca)| gecici_dosya(ad, parca.as_bytes()));
+    let [bir, iki] = parcalar.each_ref().map(|yol| yol.to_str().unwrap());
+    assert_eq!(kalite_bolumu(&veylog(&["--kalite", bir, iki])), beklenen);
+    for yol in &parcalar {
+        fs::remove_file(yol).unwrap();
+    }
+
+    let json = |secenekler: &[&str]| -> serde_json::Value {
+        let cikti = veylog(&[&["--bicim", "json", ornek], secenekler].concat());
+        serde_json::from_slice(&cikti.stdout).unwrap()
+    };
+    assert!(json(&[]).get("quality").is_none());
+    let mut kalite = serde_json::json!({
+        "error_records": 18,
+        "errors_without_exception": 0,
+        "errors_without_location": 1,
+        "errors_without_user": 6,
+        "records_below_warning": 35,
+        "records_without_zone": 0,
+        "unrecognized_levels": 0,
+        "other_program_lines": 0,
+        "orphan_lines": 3,
+        "coverage": {
+            "log_seconds": 34_269,
+            "error_kinds": 7,
+            "seen_once": 5,
+            "expected_new_events": 5,
+            "expected_new_events_max": 14,
+            "records_of_unknown_kind": 0
+        }
+    });
+    assert_eq!(json(&["--kalite"])["quality"], kalite);
+    // Seviye filtresi trafiği ayırır; güvenli rapor kullanıcı saymaz
+    kalite["records_below_warning"] = serde_json::Value::Null;
+    kalite["errors_without_user"] = serde_json::Value::Null;
+    let suzulmus = json(&["--kalite", "--seviye", "error", "--guvenli"]);
+    assert_eq!(suzulmus["quality"], kalite);
+    let hatasiz = json(&["--kalite", "--seviye", "emergency"]);
+    assert_eq!(hatasiz["quality"]["error_records"], 0);
+    assert!(hatasiz["quality"]["coverage"].is_null());
+
+    let cikti = veylog(&["--kalite=1", ornek]);
+    assert_eq!(cikti.status.code(), Some(2));
+    let stderr = metin(&cikti.stderr);
+    assert!(
+        stderr.starts_with("veylog: --kalite değer almaz\n"),
+        "{stderr}"
+    );
+}
+
+/// İşaretli satırlar sona geçince düzenli hatalar kendi satırlarını, tablodaki sırayla gösterir.
+#[test]
+fn isaretler_duzenli_hatalarin_satirini_kaydirmaz() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-duzenli.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let log = gecici_dosya("duzenli-isaret.log", zamanlanmis_isler().as_bytes());
+    let bolumu = |secenekler: &[&str]| {
+        let dosyalar = ["--hafiza", hafiza.to_str().unwrap(), log.to_str().unwrap()];
+        duzenli_bolum(&veylog(&[&["--duzenli"], secenekler, &dosyalar].concat()))
+    };
+    let isaretsiz = bolumu(&[]);
+    assert_eq!(isaretsiz.matches("düzen: ").count(), 2, "{isaretsiz}");
+    // İlk satır (CRITICAL) düzenli değil: sona geçince düzenliler onun yerine kayar
+    assert_eq!(bolumu(&["--biliniyor", "Odeme"]), isaretsiz);
+    // Gece raporu sona geçince bu bölümde de stoktan sonra gelir
+    let isaretli = bolumu(&["--biliniyor", "Gece raporu"]);
+    let yeri = |bolum: &str, aranan: &str| bolum.find(aranan).unwrap();
+    assert!(yeri(&isaretsiz, "Gece raporu") < yeri(&isaretsiz, "Stok"));
+    assert!(
+        yeri(&isaretli, "Stok") < yeri(&isaretli, "Gece raporu"),
+        "{isaretli}"
+    );
+    let (_, sonra) = isaretli.split_once("Gece raporu yazilamadi\n").unwrap();
+    assert!(
+        sonra.contains("düzen: her gün, 03:02; 5 turda 5 kez\n"),
+        "{isaretli}"
+    );
+    fs::remove_file(hafiza).unwrap();
+    fs::remove_file(log).unwrap();
+}
+
 /// İşaretli satır sona geçince ani artış, sıçrayan kalıbı göstermeyi sürdürür.
 #[test]
 fn isaretler_ani_artisin_satirini_kaydirmaz() {
@@ -3413,6 +4211,57 @@ fn isaretler_ani_artisin_satirini_kaydirmaz() {
     assert!(isaretsiz.contains("Kargo servisi kapali"), "{isaretsiz}");
     // "Disk dolu" ilk satırdı; sona geçince sıçrayan satır onun yerine kayar
     assert_eq!(artislar(&["--biliniyor", "Disk"]), isaretsiz);
+    fs::remove_file(hafiza).unwrap();
+    fs::remove_file(log).unwrap();
+}
+
+/// İşaretli satır sona geçince karşılaştırmanın dört listesi de kendi satırlarını göstermeyi sürdürür.
+#[test]
+fn isaretler_karsilastirmanin_satirlarini_kaydirmaz() {
+    let hafiza = std::env::temp_dir().join(format!("veylog-{}-degisim.json", process::id()));
+    let _ = fs::remove_file(&hafiza);
+    let mut log = String::new();
+    for dakika in 0..360 {
+        let (saat, dk) = (9 + dakika / 60, dakika % 60);
+        let mut kayit = |varsa: bool, seviye: &str, mesaj: &str| {
+            if varsa {
+                log += &format!("[2026-10-25 {saat:02}:{dk:02}:00] local.{seviye}: {mesaj}\n");
+            }
+        };
+        let sonra = dakika >= 180;
+        kayit(true, "INFO", "Nabiz");
+        kayit(dakika % 180 == 60, "CRITICAL", "Disk dolu");
+        kayit(!sonra && dk == 10, "ERROR", "Eski hata");
+        kayit(sonra && dk == 30, "ERROR", "Yeni hata");
+        kayit(
+            dakika == 5 || sonra && dk % 15 == 5,
+            "ERROR",
+            "Kargo servisi",
+        );
+        kayit(
+            dakika == 200 || !sonra && dk % 15 == 5,
+            "ERROR",
+            "Stok servisi",
+        );
+    }
+    let log = gecici_dosya("degisim.log", log.as_bytes());
+    let degisimler = |secenekler: &[&str]| {
+        let dosyalar = ["--hafiza", hafiza.to_str().unwrap(), log.to_str().unwrap()];
+        let cikti = veylog(&[&["--karsilastir", "12:00"], secenekler, &dosyalar].concat());
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        let yazi = metin(&cikti.stdout);
+        let bolum = &yazi[yazi.find("\nKarşılaştırma").unwrap()..yazi.find("\nHafıza").unwrap()];
+        bolum.to_owned()
+    };
+    let isaretsiz = degisimler(&[]);
+    let sirayla = ["Yeni hata", "Eski hata", "Kargo servisi", "Stok servisi"];
+    let satirlar = isaretsiz.lines().filter_map(|satir| {
+        let kalip = |kalip: &&&str| satir.ends_with(**kalip);
+        sirayla.iter().find(kalip).copied()
+    });
+    assert!(satirlar.eq(sirayla), "{isaretsiz}");
+    // "Disk dolu" ilk satırdı; sona geçince ötekiler onun yerine kayar
+    assert_eq!(degisimler(&["--biliniyor", "Disk"]), isaretsiz);
     fs::remove_file(hafiza).unwrap();
     fs::remove_file(log).unwrap();
 }

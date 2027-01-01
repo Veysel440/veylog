@@ -442,6 +442,17 @@ impl Hafiza {
             .collect()
     }
 
+    /// Düzeltildi işaretlerinin zamanları, eskiden yeniye (`RaporAyarlari::duzeltilmeler`).
+    pub fn duzeltilmeler(&self) -> Vec<DateTime> {
+        let duzeltilen = |isaret: &&Isaret| isaret.karar == Karar::Duzeltildi;
+        let mut zamanlar: Vec<DateTime> = (self.isaretler.iter().filter(duzeltilen))
+            .map(|isaret| isaret.zaman)
+            .collect();
+        zamanlar.sort_unstable();
+        zamanlar.dedup();
+        zamanlar
+    }
+
     /// Raporun her satırının işareti, satırların sırasıyla; hiç işaret yoksa None.
     pub fn satir_isaretleri(&self, analiz: &KalipAnalizi) -> Option<Vec<Option<SatirIsareti>>> {
         (!self.isaretler.is_empty()).then(|| isaret::satir_isaretleri(&self.isaretler, analiz))

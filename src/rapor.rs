@@ -23,16 +23,18 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
-use crate::datetime::{DateTime, TimePoint, TimeZone, format_duration, format_duration_full};
+use crate::datetime::{DateTime, TimeZone, format_duration, format_duration_full};
 use crate::depo::{AltGrup, DIGER, Depo, DilimSayilari, EksikKayitlar};
 use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{Cluster, Settings, Wildcard};
+use crate::duzenli::Duzenliler;
 use crate::filtre::Filtre;
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
+use crate::kalite::Kalite;
 use crate::karsilastirma::{
-    ANLAMLILIK, ARTIS_KATI, Degisim, Karsilastirma, KarsilastirmaHatasi, Pencere,
+    ANLAMLILIK, ARTIS_KATI, Degisim, Kanit, Karsilastirma, KarsilastirmaHatasi, Nokta, Pencere,
 };
 use crate::kayit::{SatirSayilari, Seviye};
 use crate::kullanici::KullaniciSayisi;
@@ -41,6 +43,8 @@ use crate::mask::CustomMask;
 use crate::okuyucu::OrnekKaynagi;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
+use crate::surum::Suren;
+use crate::susma::Susanlar;
 use crate::tanik::Tanik;
 
 /// Tabloda varsayılan olarak gösterilecek satır sayısı.
@@ -51,6 +55,11 @@ pub const KALIP_GENISLIGI: usize = 80;
 pub const EN_COK_DEGER: usize = 5;
 /// Bir satırın istisnalarının gösterilecek en fazla farklı metni; kalanı "+N başka" olur.
 pub const EN_COK_ISTISNA_METNI: usize = 3;
+/// Yenisinden sonra da yazan eski sürümlerden adı yazılacak olanlar; kalanı "N sürüm daha" olur.
+const EN_COK_SUREN: usize = 3;
+/// PHP bir bağlantının nereye gittiğini bu kadar saniye saklar (`realpath_cache_ttl`): `current`
+/// yenisine çevrildikten sonra eski sürüm o sırada olağan olarak da yazar.
+const YOL_ONBELLEGI: i64 = 120;
 
 /// Tablonun sırası.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,10 +177,18 @@ pub struct RaporAyarlari {
     pub siralama: Siralama,
     /// Tabloda gösterilecek en fazla satır; None ise hepsi.
     pub ilk: Option<usize>,
-    /// Logun ikiye bölünüp karşılaştırılacağı an; None ise karşılaştırma yok.
-    pub karsilastir: Option<TimePoint>,
+    /// Logun ikiye bölünüp karşılaştırılacağı yer: bir an ya da bir sürümden yenisine geçiş. None ise
+    /// karşılaştırma yok.
+    pub karsilastir: Option<Nokta>,
     /// Ani artışların arandığı dilimlerin uzunluğu, dakika; None ise ani artış aranmaz.
     pub ani_artis: Option<u16>,
+    /// Düzenli tekrarlayan hatalar aransın mı (`--duzenli`).
+    pub duzenli: bool,
+    /// Logda yazmayanlar ve logun kapsamı yazılsın mı (`--kalite`).
+    pub kalite: bool,
+    /// Hafızadaki `--duzeltildi` işaretlerinin zamanları, eskiden yeniye: o zamandan beri görülmeyen satırların
+    /// sessizliği sınanır.
+    pub duzeltilmeler: Vec<DateTime>,
     /// Hangi kayıtların özetleneceği; boşsa hepsi.
     pub filtre: Filtre,
     /// Raporun saat dilimi (`--saat-dilimi`); None ise logda saat dilimi yazılı ilk kaydınki.
@@ -197,6 +214,9 @@ impl Default for RaporAyarlari {
             ilk: Some(VARSAYILAN_ILK),
             karsilastir: None,
             ani_artis: None,
+            duzenli: false,
+            kalite: false,
+            duzeltilmeler: Vec::new(),
             filtre: Filtre::default(),
             saat_dilimi: None,
             satir_bicimi: SatirBicimi::default(),
@@ -938,6 +958,13 @@ pub struct Ozet {
     pub karsilastirma: Option<Karsilastirma>,
     /// `--ani-artis` verildiyse kalıpların ani artışları.
     pub ani_artislar: Option<AniArtislar>,
+    /// `--duzenli` verildiyse düzenli tekrarlayan hatalar.
+    pub duzenliler: Option<Duzenliler>,
+    /// `--kalite` verildiyse logda yazmayanlar ve logun kapsamı.
+    pub kalite: Option<Kalite>,
+    /// Her düzeltilme zamanından (`RaporAyarlari::duzeltilmeler`) beri görülmeyen satırlar; log o zamandan
+    /// sonrasını içermiyorsa yoktur. Satırlara işaretleriyle birlikte konur (`isaretle`).
+    pub susanlar: Vec<Susanlar>,
     /// `--hafiza` verildiyse önceki raporlarla karşılaştırma; özet çıkarıldıktan sonra konur.
     pub hafiza: Option<HafizaOzeti>,
     pub ayarlar: RaporAyarlari,
@@ -969,9 +996,9 @@ impl Ozet {
         let analiz = kaliplari_cikar(depo, ayarlar);
         // Option<Result<K, H>> → Result<Option<K>, H>: `transpose`. Böylece `?` yalnızca
         // karşılaştırma istendiyse ve başarısız olduysa erken döner.
-        let karsilastirma = ayarlar
-            .karsilastir
-            .map(|nokta| Karsilastirma::hesapla(depo, &analiz, nokta))
+        let karsilastirma = (ayarlar.karsilastir.as_ref())
+            .and_then(Nokta::cozulmus)
+            .map(|(nokta, gecis)| Karsilastirma::hesapla(depo, &analiz, nokta, gecis))
             .transpose()
             .map_err(OzetHatasi::Karsilastirma)?;
         // Log kısaysa ani artış bölümü bunu söyler; yalnızca örnekler için girdi yeniden
@@ -981,6 +1008,9 @@ impl Ozet {
             .map(|dakika| AniArtislar::hesapla(depo, &analiz, dakika, ornekler))
             .transpose()
             .map_err(OzetHatasi::Okuma)?;
+        let duzenliler = (ayarlar.duzenli).then(|| Duzenliler::hesapla(depo, &analiz));
+        let kalite = (ayarlar.kalite).then(|| Kalite::hesapla(depo, &analiz, ayarlar));
+        let susanlar = Susanlar::hesapla(depo, &analiz, &ayarlar.duzeltilmeler);
         let sayilar = depo.sayilar();
         Ok(Ozet {
             dosya,
@@ -1007,6 +1037,9 @@ impl Ozet {
             analiz,
             karsilastirma,
             ani_artislar,
+            duzenliler,
+            kalite,
+            susanlar,
             hafiza: None,
             ayarlar: ayarlar.clone(),
         })
@@ -1033,7 +1066,13 @@ impl Ozet {
 
     /// Satırlara hafızadaki işaretlerini koyar. Bilinenler ve düzeltilenler, kendi aralarındaki
     /// sıraları bozulmadan tablonun sonuna geçer.
-    pub fn isaretle(&mut self, isaretler: Vec<Option<SatirIsareti>>) {
+    pub fn isaretle(&mut self, mut isaretler: Vec<Option<SatirIsareti>>) {
+        let susanlar = std::mem::take(&mut self.susanlar);
+        for (satir, isaret) in isaretler.iter_mut().enumerate() {
+            let Some(isaret) = isaret else { continue };
+            let susanlar = susanlar.iter().find(|susanlar| susanlar.an == isaret.zaman);
+            isaret.guclu = susanlar.map(|susanlar| susanlar.guclu.binary_search(&satir).is_ok());
+        }
         let sona = |isaret: &Option<SatirIsareti>| isaret.is_some_and(SatirIsareti::sona);
         let (sonda, basta): (Vec<usize>, Vec<usize>) =
             (0..isaretler.len()).partition(|&sira| sona(&isaretler[sira]));
@@ -1056,15 +1095,22 @@ impl Ozet {
             yeni,
             kaybolan,
             artan,
+            azalan,
             ..
         }) = &mut self.karsilastirma
         {
-            for degisim in [yeni, kaybolan, artan].into_iter().flatten() {
+            for degisim in [yeni, kaybolan, artan, azalan].into_iter().flatten() {
                 degisim.satir = yeri[degisim.satir];
             }
         }
         for artis in (self.ani_artislar.iter_mut()).flat_map(|artislar| &mut artislar.artislar) {
             artis.satir = yeri[artis.satir];
+        }
+        if let Some(Duzenliler { hatalar, .. }) = &mut self.duzenliler {
+            for hata in &mut *hatalar {
+                hata.satir = yeri[hata.satir];
+            }
+            hatalar.sort_unstable_by_key(|hata| hata.satir);
         }
     }
 
@@ -1347,8 +1393,18 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     if let Some(ani_artislar) = &ozet.ani_artislar {
         ani_artis_yaz(cikti, ozet, ani_artislar, gosterim)?;
     }
+    if let Some(duzenliler) = &ozet.duzenliler {
+        duzenli_yaz(cikti, ozet, duzenliler, gosterim)?;
+    }
     if let Some(hafiza) = &ozet.hafiza {
         hafiza_yaz(cikti, ozet, hafiza, gosterim)?;
+    }
+    if let Some(kalite) = &ozet.kalite {
+        let (baslik, satirlar) = kalite.bolum();
+        writeln!(cikti, "\n{baslik}")?;
+        for satir in satirlar {
+            writeln!(cikti, "  {}\n      {}", satir.baslik, satir.aciklama)?;
+        }
     }
     Ok(())
 }
@@ -1420,7 +1476,7 @@ fn hafiza_listesi_yaz(
     gizlenen_yaz(cikti, ozet.disarida_kalan(liste))
 }
 
-/// Karşılaştırma bölümü: iki yarının özeti, sonra yeni çıkan, kaybolan ve artan kalıplar.
+/// Karşılaştırma bölümü: iki yarının özeti, sonra yeni çıkan, kaybolan, artan ve azalan kalıplar.
 fn karsilastirma_yaz(
     cikti: &mut impl Write,
     ozet: &Ozet,
@@ -1429,10 +1485,21 @@ fn karsilastirma_yaz(
 ) -> io::Result<()> {
     writeln!(cikti)?;
     writeln!(cikti, "{}", karsilastirma_basligi(karsilastirma))?;
-    for (ad, pencere) in [
+    let klasor = (karsilastirma.gecis.as_ref()).and_then(|gecis| gecis.klasor.as_deref());
+    if let Some(klasor) = klasor {
+        let ad = lang::pick("klasör", "folder");
+        writeln!(cikti, "  {ad:<6}: {}", gorunur(klasor))?;
+    }
+    let yarilar = [
         (lang::pick("önce", "before"), &karsilastirma.once),
         (lang::pick("sonra", "after"), &karsilastirma.sonra),
-    ] {
+    ];
+    for (sira, (ad, pencere)) in yarilar.into_iter().enumerate() {
+        if sira == 1
+            && let Some(arada) = arada_metni(karsilastirma)
+        {
+            writeln!(cikti, "  {:<6}: {arada}", lang::pick("arada", "gap"))?;
+        }
         let saatlik = ondalik_kisa(pencere.saatlik(pencere.kayit_sayisi));
         let (bas, bit) = (
             zaman_goster(pencere.baslangic, gosterim),
@@ -1452,17 +1519,22 @@ fn karsilastirma_yaz(
             )?,
         }
     }
-    if let Some(genel) = genel_artis_cumlesi(karsilastirma) {
-        writeln!(cikti, "  {genel}")?;
+    for cumle in [
+        suren_cumlesi(karsilastirma),
+        genel_degisim_cumlesi(karsilastirma),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        writeln!(cikti, "  {cumle}")?;
     }
 
     for (baslik, degisimler) in karsilastirma_bolumleri(karsilastirma) {
         writeln!(cikti)?;
+        writeln!(cikti, "{baslik}: {}", degisim_sayisi(degisimler))?;
         if degisimler.is_empty() {
-            writeln!(cikti, "{baslik}: {}", lang::pick("yok", "none"))?;
             continue;
         }
-        writeln!(cikti, "{baslik}: {}", degisimler.len())?;
         let gosterilenler = ozet.sinirla(degisimler);
         let hucreler: Vec<[String; 2]> = gosterilenler
             .iter()
@@ -1475,20 +1547,19 @@ fn karsilastirma_yaz(
         baslik_yaz(cikti, &sutun_basligi, gosterim)?;
         for (degisim, sayilar) in gosterilenler.iter().zip(&sayilar) {
             let satir = &ozet.analiz.satirlar[degisim.satir];
-            // Artanlarda sıklığın nasıl değiştiği de yazılır
-            let artis = (degisim.once > 0 && degisim.sonra > 0).then(|| {
-                format!(
-                    "{}: {}",
-                    lang::pick("artış", "increase"),
-                    artis_yaz(degisim, &karsilastirma.once, &karsilastirma.sonra)
-                )
-            });
+            // Artan ve azalanlarda sıklığın nasıl değiştiği, ötekilerde kanıtın gücü de yazılır
+            let etiket = match degisim.dolu {
+                Some(_) => lang::pick("kanıt", "evidence"),
+                None if degisim.kat < 1.0 => lang::pick("azalış", "decrease"),
+                None => lang::pick("artış", "increase"),
+            };
+            let aciklama = format!("{etiket}: {}", kanit_metni(degisim, karsilastirma));
             satir_yaz(
                 cikti,
                 sayilar,
                 satir,
                 &Hucreler::satirdan(satir),
-                artis.as_deref(),
+                Some(&aciklama),
                 gosterim,
             )?;
         }
@@ -1497,65 +1568,227 @@ fn karsilastirma_yaz(
     Ok(())
 }
 
-/// Karşılaştırma bölümünün başlığı: "Karşılaştırma: 2026-10-24 15:00:00 öncesi ve sonrası".
-/// Metin ve Markdown aynı başlığı kullanır.
+/// Karşılaştırma bölümünün başlığı: "Karşılaştırma: 2026-10-24 15:00:00 öncesi ve sonrası", bir geçişte
+/// "Karşılaştırma: sürüm 41 → 42". Metin, Markdown ve HTML aynı başlığı kullanır.
 pub fn karsilastirma_basligi(karsilastirma: &Karsilastirma) -> String {
     let nokta = karsilastirma.nokta;
-    match lang::current() {
-        Lang::Tr => format!("Karşılaştırma: {nokta} öncesi ve sonrası"),
-        Lang::En => format!("Comparison: before and after {nokta}"),
+    match (&karsilastirma.gecis, lang::current()) {
+        (None, Lang::Tr) => format!("Karşılaştırma: {nokta} öncesi ve sonrası"),
+        (None, Lang::En) => format!("Comparison: before and after {nokta}"),
+        (Some(gecis), Lang::Tr) => {
+            format!("Karşılaştırma: sürüm {} → {}", gecis.eski, gecis.yeni)
+        }
+        (Some(gecis), Lang::En) => {
+            format!("Comparison: release {} → {}", gecis.eski, gecis.yeni)
+        }
     }
 }
 
-/// Kalıpların genelindeki artış ve artanlara etkisi; yuvarlanınca 1 kat görünüyorsa None. Metin,
-/// Markdown ve HTML aynı cümleyi kullanır.
-pub fn genel_artis_cumlesi(karsilastirma: &Karsilastirma) -> Option<String> {
-    let genel = karsilastirma.genel;
-    let kat = kat_yaz(genel.kat);
-    if kat == kat_yaz(1.0) {
-        return None;
+/// Bir geçişin iki yanı arasında kalan kayıtlar: "2 kayıt sayılmadı; hangi sürümün yazdığı
+/// bilinmiyor". Yoksa None.
+pub fn arada_metni(karsilastirma: &Karsilastirma) -> Option<String> {
+    let arada = karsilastirma.arada;
+    (arada > 0).then(|| match lang::current() {
+        Lang::Tr => format!("{arada} kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor"),
+        Lang::En => format!(
+            "{} not counted; which release wrote {} is not known",
+            lang::counted(arada, "", "record", "records"),
+            if arada == 1 { "it" } else { "them" }
+        ),
+    })
+}
+
+/// Yalnızca bir yarıda görülen bir kalıbın arada kalan kayıtları: "arada 2 kez"; yoksa boş.
+pub fn arada_kez(degisim: &Degisim) -> String {
+    match (degisim.arada, lang::current()) {
+        (0, _) => String::new(),
+        (arada, Lang::Tr) => format!("arada {arada} kez"),
+        (arada, Lang::En) => {
+            format!("{} in the gap", lang::counted(arada, "", "time", "times"))
+        }
     }
-    let esik = ondalik(ARTIS_KATI);
-    let katildi = genel.gereken_kat() > ARTIS_KATI;
+}
+
+/// Yenisinin ilk kaydından sonra da yazan eski sürümler; yoksa None. Metin, Markdown ve HTML aynı cümleyi
+/// kullanır.
+pub fn suren_cumlesi(karsilastirma: &Karsilastirma) -> Option<String> {
+    let gecis = karsilastirma.gecis.as_ref()?;
+    let son = gecis.surenler.first()?.son;
+    let mut adlar: Vec<String> = (gecis.surenler.iter().take(EN_COK_SUREN))
+        .map(|Suren { ad, adet, son }| {
+            let kayit = lang::counted(*adet, "kayıt", "record", "records");
+            match lang::current() {
+                Lang::Tr => format!("{ad} ({kayit}, sonuncusu {son})"),
+                Lang::En => format!("{ad} ({kayit}, the last at {son})"),
+            }
+        })
+        .collect();
+    let kalan = gecis.surenler.len() - adlar.len();
+    if kalan > 0 {
+        adlar.push(match lang::current() {
+            Lang::Tr => format!("{kalan} sürüm daha"),
+            Lang::En => format!("{kalan} more"),
+        });
+    }
+    let adlar = lang::list(&adlar);
+    let uzun = son.epoch_seconds() - gecis.yeninin_ilki.epoch_seconds() > YOL_ONBELLEGI;
     Some(match lang::current() {
         Lang::Tr => {
-            let neden = if genel.trafik {
-                ": trafik artmış"
+            let neden = if uzun {
+                " Yeniden başlatılmamış bir kuyruk işçisi ya da eski sürümde kalmış bir sunucu olabilir."
             } else {
                 ""
             };
-            let etki = if katildi {
-                format!("Artanlar bunun da en az {esik} katı artanlardır.")
-            } else {
-                "Trafiği gösterecek INFO kaydı az, nedeni bir olay da olabilir.".to_owned()
-            };
-            format!("Kalıpların geneli sonra {kat} sık{neden}. {etki}")
+            format!("Eski sürüm yenisinden sonra da yazmış: {adlar}.{neden}")
         }
         Lang::En => {
-            let neden = if genel.trafik {
-                ": there is more traffic"
+            let neden = if uzun {
+                " A queue worker may not have been restarted, or a server may still run it."
             } else {
                 ""
             };
-            let etki = if katildi {
-                format!("The increased ones rose at least {esik}× beyond that.")
-            } else {
-                "Too few INFO records show the traffic, the cause may be an incident.".to_owned()
-            };
-            format!("Patterns in general are {kat} as frequent after{neden}. {etki}")
+            format!("The old release still wrote after the new one: {adlar}.{neden}")
         }
     })
 }
 
-/// Karşılaştırmanın üç bölümü, başlıklarıyla. Metin ve Markdown aynı başlıkları kullanır.
-pub fn karsilastirma_bolumleri(karsilastirma: &Karsilastirma) -> [(String, &[Degisim]); 3] {
-    // Eşikler hesaplananlardır; metin onlarla çelişemez
-    let gereken = karsilastirma.genel.gereken_kat();
-    let kat = if gereken > ARTIS_KATI {
-        ondalik_kisa(gereken)
+/// Kalıpların genelindeki değişim ve artanlara ya da azalanlara etkisi; yuvarlanınca 1 kat görünüyorsa
+/// None. Metin, Markdown ve HTML aynı cümleyi kullanır.
+pub fn genel_degisim_cumlesi(karsilastirma: &Karsilastirma) -> Option<String> {
+    let genel = karsilastirma.genel;
+    // Artış payın alt, azalış üst sınırındandır: en çok biri 1'den büyüktür
+    let artti = genel.kat > 1.0;
+    let (kat, gereken) = if artti {
+        (genel.kat, genel.gereken_kat())
     } else {
-        ondalik(ARTIS_KATI)
+        (genel.azalis, genel.gereken_azalis())
     };
+    let kat = kat_yaz(kat);
+    if kat == kat_yaz(1.0) {
+        return None;
+    }
+    let esik = ondalik(ARTIS_KATI);
+    let katildi = gereken > ARTIS_KATI;
+    Some(match lang::current() {
+        Lang::Tr => {
+            let ne_zaman = if artti { "sonra" } else { "önce" };
+            let neden = match (genel.trafik, artti) {
+                (true, true) => ": trafik artmış",
+                (true, false) => ": trafik azalmış",
+                (false, _) => "",
+            };
+            let etki = match (katildi, artti) {
+                (true, true) => format!("Artanlar bunun da en az {esik} katı artanlardır."),
+                (true, false) => format!("Azalanlar bunun da en az {esik} katı azalanlardır."),
+                (false, _) => {
+                    "Trafiği gösterecek INFO kaydı az, nedeni bir olay da olabilir.".to_owned()
+                }
+            };
+            format!("Kalıpların geneli {ne_zaman} {kat} sık{neden}. {etki}")
+        }
+        Lang::En => {
+            let (fiil, yari) = if artti {
+                ("are", "after")
+            } else {
+                ("were", "before")
+            };
+            let neden = match (genel.trafik, artti) {
+                (true, true) => ": there is more traffic",
+                (true, false) => ": there is less traffic now",
+                (false, _) => "",
+            };
+            let etki = match (katildi, artti) {
+                (true, true) => format!("The increased ones rose at least {esik}× beyond that."),
+                (true, false) => format!("The decreased ones fell at least {esik}× beyond that."),
+                (false, _) => {
+                    "Too few INFO records show the traffic, the cause may be an incident."
+                        .to_owned()
+                }
+            };
+            format!("Patterns in general {fiil} {kat} as frequent {yari}{neden}. {etki}")
+        }
+    })
+}
+
+/// Bir bölümdeki değişimlerin sayısı: "yok" ya da "3 (1 güçlü)". Metin, Markdown ve HTML aynı sayıyı
+/// kullanır.
+pub fn degisim_sayisi(degisimler: &[Degisim]) -> String {
+    if degisimler.is_empty() {
+        return lang::pick("yok", "none").to_owned();
+    }
+    let sayi = degisimler.len();
+    let guclu = degisimler.iter().filter(|degisim| degisim.guclu()).count();
+    format!("{sayi} ({guclu} {})", lang::pick("güçlü", "strong"))
+}
+
+/// Bir değişimin yanına yazılan açıklama. İki yarıda da görülen kalıplarda sıklık ve kanıt: "saatte 0,1 →
+/// 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)". Yalnızca birinde görülenlerde kanıt: "zayıf,
+/// tesadüf olabilir (10 zaman diliminin 1 tanesinde görüldü)". İngilizcede "0.1 → 2.1 per hour (15.4×);
+/// weak evidence (may be a few bursts)" ve "weak, may be chance (seen in 1 of 10 time slices)".
+pub fn kanit_metni(degisim: &Degisim, karsilastirma: &Karsilastirma) -> String {
+    let (once, sonra) = (&karsilastirma.once, &karsilastirma.sonra);
+    let Some(dolu) = degisim.dolu else {
+        let kanit = match degisim.kanit {
+            Kanit::Guclu => lang::pick("kanıtı güçlü", "strong evidence"),
+            Kanit::Tesaduf => lang::pick(
+                "kanıtı zayıf (tesadüf olabilir)",
+                "weak evidence (may be chance)",
+            ),
+            Kanit::Genel if degisim.kat > 1.0 => lang::pick(
+                "kanıtı zayıf (genel artıştan olabilir)",
+                "weak evidence (may be the general increase)",
+            ),
+            Kanit::Genel => lang::pick(
+                "kanıtı zayıf (genel azalıştan olabilir)",
+                "weak evidence (may be the general decrease)",
+            ),
+            Kanit::Olaylar => lang::pick(
+                "kanıtı zayıf (birkaç olaydan gelebilir)",
+                "weak evidence (may be a few bursts)",
+            ),
+        };
+        return format!("{}; {kanit}", siklik_yaz(degisim, once, sonra));
+    };
+    let guc = if degisim.guclu() {
+        lang::pick("güçlü", "strong")
+    } else {
+        lang::pick("zayıf, tesadüf olabilir", "weak, may be chance")
+    };
+    let arada = arada_kez(degisim);
+    if (degisim.once, degisim.sonra) == (0, 0) {
+        return format!("{guc} ({} {arada})", lang::pick("yalnızca", "only"));
+    }
+    let arada = if arada.is_empty() {
+        arada
+    } else {
+        format!("; {arada}")
+    };
+    let dilim = if degisim.once == 0 {
+        sonra.dilim_sayisi
+    } else {
+        once.dilim_sayisi
+    };
+    match lang::current() {
+        Lang::Tr => format!("{guc} ({dilim} zaman diliminin {dolu} tanesinde görüldü{arada})"),
+        Lang::En => format!(
+            "{guc} (seen in {dolu} of {}{arada})",
+            lang::counted(dilim, "", "time slice", "time slices")
+        ),
+    }
+}
+
+/// Karşılaştırmanın dört bölümü, başlıklarıyla. Metin, Markdown ve HTML aynı başlıkları kullanır.
+pub fn karsilastirma_bolumleri(karsilastirma: &Karsilastirma) -> [(String, &[Degisim]); 4] {
+    // Eşikler hesaplananlardır; metin onlarla çelişemez
+    let kat = |gereken: f64| {
+        if gereken > ARTIS_KATI {
+            ondalik_kisa(gereken)
+        } else {
+            ondalik(ARTIS_KATI)
+        }
+    };
+    let artis = kat(karsilastirma.genel.gereken_kat());
+    let azalis = kat(karsilastirma.genel.gereken_azalis());
     let anlamlilik = lang::percent(&ondalik(ANLAMLILIK * 100.0));
     let ingilizce = lang::current() == Lang::En;
     [
@@ -1569,22 +1802,31 @@ pub fn karsilastirma_bolumleri(karsilastirma: &Karsilastirma) -> [(String, &[Deg
         ),
         (
             if ingilizce {
-                format!("Increased (after ≥ {kat}× as frequent, chance < {anlamlilik})")
+                format!("Increased (after ≥ {artis}× as frequent, chance < {anlamlilik})")
             } else {
-                format!("Artanlar (sonra ≥ {kat} kat sık, tesadüf ihtimali < {anlamlilik})")
+                format!("Artanlar (sonra ≥ {artis} kat sık, tesadüf ihtimali < {anlamlilik})")
             },
             karsilastirma.artan.as_slice(),
+        ),
+        (
+            if ingilizce {
+                format!("Decreased (before ≥ {azalis}× as frequent, chance < {anlamlilik})")
+            } else {
+                format!("Azalanlar (önce ≥ {azalis} kat sık, tesadüf ihtimali < {anlamlilik})")
+            },
+            karsilastirma.azalan.as_slice(),
         ),
     ]
 }
 
-/// Bir artışın açıklaması: "saatte 0,1 → 2,1 (15,4 kat)"; İngilizcede
-/// "0.1 → 2.1 per hour (15.4×)"
-pub fn artis_yaz(degisim: &Degisim, once: &Pencere, sonra: &Pencere) -> String {
+/// İki yarıda da görülen bir kalıbın sıklığı: "saatte 0,1 → 2,1 (15,4 kat)"; İngilizcede
+/// "0.1 → 2.1 per hour (15.4×)". Azalanlarda da sık yarının ötekine oranı yazılır: "saatte 2,1 → 0,1
+/// (15,4 kat)"
+fn siklik_yaz(degisim: &Degisim, once: &Pencere, sonra: &Pencere) -> String {
     let (once, sonra, kat) = (
         ondalik_kisa(once.saatlik(degisim.once)),
         ondalik_kisa(sonra.saatlik(degisim.sonra)),
-        kat_yaz(degisim.kat),
+        kat_yaz(degisim.sik_kat()),
     );
     match lang::current() {
         Lang::Tr => format!("saatte {once} → {sonra} ({kat})"),
@@ -1650,6 +1892,40 @@ fn ani_artis_yaz(
         )?;
     }
     gizlenen_yaz(cikti, ozet.disarida_kalan(&ani_artislar.artislar))
+}
+
+/// Düzenli tekrarlayan hatalar bölümü: satırlar tablodaki sırayla, her birinin düzeniyle.
+fn duzenli_yaz(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    duzenliler: &Duzenliler,
+    gosterim: ZamanGosterimi,
+) -> io::Result<()> {
+    writeln!(cikti)?;
+    writeln!(cikti, "{}", duzenliler.basligi())?;
+    if duzenliler.hatalar.is_empty() {
+        return Ok(());
+    }
+    let gosterilenler = ozet.sinirla(&duzenliler.hatalar);
+    let hucreler: Vec<[String; 1]> = gosterilenler
+        .iter()
+        .map(|hata| [hata.kayit.to_string()])
+        .collect();
+    let (baslik, sayilar) = sayi_sutunlari([lang::pick("adet", "count")], &hucreler);
+    baslik_yaz(cikti, &baslik, gosterim)?;
+    for (hata, sayilar) in gosterilenler.iter().zip(&sayilar) {
+        let satir = &ozet.analiz.satirlar[hata.satir];
+        let aciklama = format!("{}: {}", lang::pick("düzen", "schedule"), hata.aciklamasi());
+        satir_yaz(
+            cikti,
+            sayilar,
+            satir,
+            &Hucreler::satirdan(satir),
+            Some(&aciklama),
+            gosterim,
+        )?;
+    }
+    gizlenen_yaz(cikti, ozet.disarida_kalan(&duzenliler.hatalar))
 }
 
 /// Ani artış bölümünün başlığı; metin ve Markdown aynı başlığı kullanır. Eşikler sabitlerden
@@ -2312,6 +2588,7 @@ const EMOJILER: [(char, char); 22] = [
 mod testler {
     use super::*;
     use crate::ani_artis::{deneme_logu, ilgisiz_kelime, ilgisiz_sel, karisik_seviyeli_log};
+    use crate::datetime::TimePoint;
     use crate::depo::{self, DepoAyarlari};
     use crate::okuyucu::YenidenOkuyucu;
     use std::io::Cursor;
@@ -2611,15 +2888,15 @@ mod testler {
     #[test]
     fn karsilastirma_bolumu_yazilir() {
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("16:11"),
+            karsilastir: TimePoint::parse("16:11").map(Nokta::An),
             ilk: Some(2),
             ..RaporAyarlari::default()
         };
         let metin = metin_raporu(ORNEK_LOG, &ayarlar);
 
         // Normal rapor değişmeden başta, karşılaştırma sonda. --ilk her bölüme ayrı uygulanır.
-        // Yalnızca artanın altında sıklığın değişimi yazılır; açıklama satırları kalıp
-        // sütununun hizasında başlar.
+        // Her değişimin altında kanıtı, artanınkinde sıklığın değişimi de yazılır; açıklama satırları
+        // kalıp sütununun hizasında başlar.
         let beklenen = r#"
   … 22 satır daha; tümünü görmek için --hepsi
 
@@ -2627,29 +2904,35 @@ Karşılaştırma: 2026-10-24 16:11:00 öncesi ve sonrası
   önce  : 08:59:58 → 16:11:00   7 sa 11 dk    39 kayıt, saatte 5,4
   sonra : 16:11:00 → 18:31:07   2 sa 20 dk    20 kayıt, saatte 8,6
 
-Yeni çıkanlar (yalnızca sonra): 3
+Yeni çıkanlar (yalnızca sonra): 3 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      0      2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]
+                                              kanıt: zayıf, tesadüf olabilir (10 zaman diliminin 1 tanesinde görüldü)
                                               örnek: Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]
                                               konum: app/Http/Middleware/HizSiniri.php:22, handle() (RedisException)
      0      1  INFO       16:24:10  16:24:10  Ödeme sağlayıcısı yeniden yanıt veriyor
+                                              kanıt: zayıf, tesadüf olabilir (10 zaman diliminin 1 tanesinde görüldü)
   … 1 satır daha; tümünü görmek için --hepsi
 
-Kaybolanlar (yalnızca önce): 11
+Kaybolanlar (yalnızca önce): 11 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      1      0  ERROR      09:47:12  09:47:12  Attempt to read property "ad" on null
+                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 1 tanesinde görüldü)
                                               konum: app/Http/Controllers/KategoriController.php:54, goster() (ErrorException)
      1      0  ERROR      11:30:44  11:30:44  App\Jobs\FaturaGonder has been attempted too many times.
+                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 1 tanesinde görüldü)
                                               konum: uygulama kodunda bulunamadı (MaxAttemptsExceededException)
   … 9 satır daha; tümünü görmek için --hepsi
 
-Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
+Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      1      5  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
-                                              artış: saatte 0,1 → 2,1 (15,4 kat)
+                                              artış: saatte 0,1 → 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+
+Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
 "#;
         assert!(metin.ends_with(beklenen), "{metin}");
     }
@@ -2657,19 +2940,19 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
     #[test]
     fn bos_bolum_ve_cok_gunlu_karsilastirma() {
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("15:00"),
+            karsilastir: TimePoint::parse("15:00").map(Nokta::An),
             ..RaporAyarlari::default()
         };
         assert!(
             metin_raporu(ORNEK_LOG, &ayarlar)
-                .ends_with("\nArtanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n")
+                .ends_with("\nArtanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n\nAzalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n")
         );
 
         // İki güne yayılan logda zamanlar tarihle yazılır
         let metin = "[2026-10-24 23:00:00] local.ERROR: Gece hatası\n\
                      [2026-10-25 01:00:00] local.ERROR: Sabah hatası";
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("00:30"),
+            karsilastir: TimePoint::parse("00:30").map(Nokta::An),
             ..RaporAyarlari::default()
         };
         let ozet = Ozet::metinden("a.log", metin, &ayarlar).unwrap();
@@ -2801,7 +3084,7 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 120 dilim, puan > 3,5): 3 (2 gü
     fn karsilastirma_ve_ani_artis_birlikte() {
         // İki bölüm de istenirse karşılaştırma önce, ani artışlar sonra; --ilk ikisine de ayrı
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("16:11"),
+            karsilastir: TimePoint::parse("16:11").map(Nokta::An),
             ani_artis: Some(10),
             ilk: Some(1),
             ..RaporAyarlari::default()
@@ -2811,6 +3094,113 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 120 dilim, puan > 3,5): 3 (2 gü
         let ani_artis = metin.find("\nAni artışlar (").unwrap();
         assert!(karsilastirma < ani_artis, "{metin}");
         assert!(metin[ani_artis..].contains("cURL error <SAYI>"), "{metin}");
+    }
+
+    #[test]
+    fn duzenli_hatalar_bolumu_yazilir() {
+        let log = crate::duzenli::deneme_logu();
+        let raporu = |duzenli, ilk| {
+            let ayarlar = RaporAyarlari {
+                duzenli,
+                ilk,
+                ..RaporAyarlari::default()
+            };
+            metin_raporu(&log, &ayarlar)
+        };
+        // İstenmediyse bölüm yok, raporun öteki satırları aynı
+        let duz = raporu(false, None);
+        let beklenen = r#"
+Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
+  adet  seviye     ilk             son             kalıp
+    10  ERROR      10-19 03:02:03  10-23 03:02:06  Gece raporu yazılamadı
+                                                   düzen: her gün, 03:02; 5 turda 5 kez
+    90  WARNING    10-19 00:07:01  10-23 22:07:04  Stok eşitlenemedi
+                                                   düzen: her saat, :07; 119 turda 90 kez
+"#;
+        assert_eq!(raporu(true, None), format!("{duz}{beklenen}"));
+
+        // --ilk bu bölüme de ayrı uygulanır
+        let _dil = lang::scoped(Lang::En);
+        let beklenen = r#"
+Periodic errors (WARNING and above, periods up to 1 d): 2
+  count  level      first           last            pattern
+     10  ERROR      10-19 03:02:03  10-23 03:02:06  Gece raporu yazılamadı
+                                                    schedule: every day, 03:02; 5 of 5 times
+  … 1 more row; use --all to see them all
+"#;
+        let metin = raporu(true, Some(1));
+        assert!(metin.ends_with(beklenen), "{metin}");
+    }
+
+    #[test]
+    fn duzenli_hatalarin_basligi_durumu_soyler() {
+        let ayarlar = RaporAyarlari {
+            duzenli: true,
+            ..RaporAyarlari::default()
+        };
+        let iki_dakika = "[2026-10-24 10:00:00] local.ERROR: Kuyruk doldu\n\
+                          [2026-10-24 10:01:00] local.ERROR: Kuyruk doldu\n\
+                          [2026-10-24 10:02:59] local.ERROR: Kuyruk doldu\n";
+        for (log, beklenen) in [
+            (
+                ORNEK_LOG,
+                "\nDüzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 3 sa): yok\n",
+            ),
+            (
+                iki_dakika,
+                "\nDüzenli tekrarlayan hatalar (WARNING ve üstü): en az 3 dakikalık bir log gerekir\n",
+            ),
+            (
+                "",
+                "\nDüzenli tekrarlayan hatalar (WARNING ve üstü): en az 3 dakikalık bir log gerekir\n",
+            ),
+        ] {
+            let metin = metin_raporu(log, &ayarlar);
+            assert!(metin.ends_with(beklenen), "{metin}");
+        }
+    }
+
+    /// Kayıtların bir kısmı düzenliyse payı da yazılır; INFO kayıtlarında düzen aranmaz.
+    #[test]
+    fn duzenli_kayitlarin_payi_yazilir() {
+        let mut kayitlar = Vec::new();
+        for dakika in 0..600 {
+            let zaman = |saniye| {
+                format!(
+                    "[2026-10-24 {:02}:{:02}:{saniye:02}]",
+                    dakika / 60,
+                    dakika % 60
+                )
+            };
+            if dakika % 10 == 4 {
+                kayitlar.push(format!("{} local.ERROR: Fiyat listesi alınamadı", zaman(7)));
+                kayitlar.push(format!("{} local.INFO: Fiyat listesi istendi", zaman(9)));
+            }
+            // Gelişigüzel dakikalarda gelen 20 kayıt; altısı işin kayıtlarından 23 saniye sonradır
+            if (dakika * dakika) % 599 % 29 == 5 {
+                kayitlar.push(format!(
+                    "{} local.ERROR: Fiyat listesi alınamadı",
+                    zaman(30)
+                ));
+            }
+        }
+        let ayarlar = RaporAyarlari {
+            duzenli: true,
+            ..RaporAyarlari::default()
+        };
+        let metin = metin_raporu(&kayitlar.join("\n"), &ayarlar);
+        let (_, bolum) = metin.split_once("\nDüzenli tekrarlayan hatalar").unwrap();
+        assert!(
+            bolum.starts_with(" (WARNING ve üstü, en uzun dönem 3 sa): 1\n"),
+            "{bolum}"
+        );
+        assert!(
+            bolum.contains(
+                "düzen: 10 dakikada bir (:04, :14, :24…); 60 turda 60 kez; kayıtlardaki payı %82\n"
+            ),
+            "{bolum}"
+        );
+        assert!(!bolum.contains("istendi"), "{bolum}");
     }
 
     #[test]
@@ -2937,7 +3327,7 @@ Ani artışlar (WARNING ve üstü, 1 dakikalık 241 dilim, puan > 3,5): 1 (1 gü
     fn ingilizce_karsilastirma_ve_ani_artis() {
         let _dil = lang::scoped(Lang::En);
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("16:11"),
+            karsilastir: TimePoint::parse("16:11").map(Nokta::An),
             ilk: Some(2),
             ..RaporAyarlari::default()
         };
@@ -2949,29 +3339,35 @@ Comparison: before and after 2026-10-24 16:11:00
   before: 08:59:58 → 16:11:00   7 h 11 min    39 records, 5.4 per hour
   after : 16:11:00 → 18:31:07   2 h 20 min    20 records, 8.6 per hour
 
-New (only after): 3
+New (only after): 3 (0 strong)
   before  after  level      first     last      pattern
        0      2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<NUM>]
+                                                evidence: weak, may be chance (seen in 1 of 10 time slices)
                                                 sample: Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]
                                                 location: app/Http/Middleware/HizSiniri.php:22, handle() (RedisException)
        0      1  INFO       16:24:10  16:24:10  Ödeme sağlayıcısı yeniden yanıt veriyor
+                                                evidence: weak, may be chance (seen in 1 of 10 time slices)
   … 1 more row; use --all to see them all
 
-Gone (only before): 11
+Gone (only before): 11 (0 strong)
   before  after  level      first     last      pattern
        1      0  ERROR      09:47:12  09:47:12  Attempt to read property "ad" on null
+                                                evidence: weak, may be chance (seen in 1 of 12 time slices)
                                                 location: app/Http/Controllers/KategoriController.php:54, goster() (ErrorException)
        1      0  ERROR      11:30:44  11:30:44  App\Jobs\FaturaGonder has been attempted too many times.
+                                                evidence: weak, may be chance (seen in 1 of 12 time slices)
                                                 location: not found in application code (MaxAttemptsExceededException)
   … 9 more rows; use --all to see them all
 
-Increased (after ≥ 2× as frequent, chance < 1%): 1
+Increased (after ≥ 2× as frequent, chance < 1%): 1 (0 strong)
   before  after  level      first     last      pattern
        1      5  ERROR      16:10:02  16:16:02  cURL error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes…
-                                                increase: 0.1 → 2.1 per hour (15.4×)
+                                                increase: 0.1 → 2.1 per hour (15.4×); weak evidence (may be a few bursts)
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                 users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+
+Decreased (before ≥ 2× as frequent, chance < 1%): none
 "#;
         assert!(metin.ends_with(beklenen), "{metin}");
 

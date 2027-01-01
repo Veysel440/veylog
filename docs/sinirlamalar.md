@@ -8,6 +8,8 @@ bir iştir.
 - Drain sözdizimine bakar, anlama bakmaz: `Kullanıcı <SAYI> giriş yaptı` ile
   `Kullanıcı <SAYI> çıkış yaptı` aynı yapıda olduğu için `Kullanıcı <SAYI> <*> yaptı`
   kalıbında birleşir. Raporun `değerler` satırı birleşenleri gösterir (`giriş ×8, çıkış ×1`).
+  Bunları ayıracak iki kural denendi; yararları zararlarını ya da karmaşıklığını karşılamadı
+  ([ölçümler](arastirma-farkli-olaylar.md)).
 - Kısa mesajlarda sıradan bir kelime olan değişkenler (kuyruk adı `emails`, durum kelimesi
   `pending`, alt çizgisiz büyük harfli `FAILED`) aynı konumda 100'den fazla farklı değer
   görülene kadar her değer için ayrı kalıp oluşturur (`Kuyruk durdu: emails` ile
@@ -20,7 +22,12 @@ bir iştir.
   görülürse `Job queue stopped` ile `Job queue paused` da `Job queue <*>` olarak birleşir.
 - Mesajın ilk kelimesi değişkense ve sıradan bir kelimeyse (`ayşe giriş yaptı`) ilk 99 farklı
   kelimenin her biri ayrı kalıp olur. Mesajlar ilk kelimelerine göre ayrıldıktan sonra
-  birbirleriyle karşılaştırılmaz; daha çok değer görülmesi bu ayrımı kaldırmaz.
+  birbirleriyle karşılaştırılmaz; daha çok değer görülmesi bu ayrımı kaldırmaz. Değişen bir adla
+  başlayan `Çelik Termos stoğu azaldı: 3 adet kaldı` da her ürün için ayrı satırdır. Sonu aynı olan
+  mesajları birleştirmek denendi ve alınmadı: etiketli loglarda doğru birleştirdiğinden çok yanlış
+  birleştirdi (`User created successfully` ile `Order created successfully` iki olaydır). Çözümü adı
+  bir kuralla söylemektir: `--maskele 'URUN=^(.+) stoğu azaldı'`; ya da adı mesaja değil bağlama
+  yazmak.
 - Kalıplar kayıtların sırasına bağlıdır. İki farklı mesaja eşit derecede benzeyen bir mesajda
   hangisi önce geldiyse o belirleyicidir: `S3 upload failed for file <yol>` kayıtları loga göre
   olaya (`completed`, `failed`) ya da dosyaya göre gruplanabilir. Aynı log her zaman aynı raporu
@@ -53,7 +60,8 @@ bir iştir.
   maskelenir, ASCII bir harfe yapışık olan (`oauth2`) maskelenmez. Alt çizgiden sonraki numara
   en az altı rakamsa maskelenir (`is_1537864556`), kısaysa kalır (`siparis_42`).
 - Bir listedeki IP adresleri tek bir `<IP>` olur; kalıptan kaç adres olduğu görülmez, örnek
-  mesajda görülür.
+  mesajda görülür. Bir sorgunun `in (...)` listesi de böyledir. Değerleri metin olan ve sorguya
+  yazılmış liste (`in ('RAF-A', 'RAF-B')`, `in (RAF-17, RAF-4)`) kısalmaz: her uzunluğu ayrı kalıptır.
 - Mesajın kendisi ` {"` ile başlayan ve ardından kelime gelmeyen bir JSON içeriyorsa
   (`Yanıt: {"durum":"ok"}`) o JSON bağlam sayılır ve kalıba girmez.
 - Liste biçimindeki bağlam (`Log::info('Giriş', ['ali'])`) yalnızca ardından bir ek
@@ -80,7 +88,7 @@ bir iştir.
 - HTTP durumu yalnızca istisnanın kodundan okunur. İstisnası olmayan bir mesajdaki durum (`HTTP 404 for order 5`)
   maskelenir: 404 ile 500 tek satırda toplanır. PHP'nin istisna metninde (`Log::error($e)`) kod yazmaz, orada
   da böyledir. 400–599 arasındaki bir kodu başka bir anlamda kullanan uygulamanın hataları koda göre ayrılır.
-- `--guvenli` raporda HTTP durumu ve kuyruk işinin sınıfı gizlidir; yalnızca onlarla ayrılan hatalar orada tek
+- `--guvenli` raporda HTTP durumu, kuyruk işinin sınıfı ve veritabanının söylediği ad gizlidir; yalnızca onlarla ayrılan hatalar orada tek
   satırdadır.
 - `--hafiza` HTTP durumunu ve konuyu hatırlamaz: 404'ü bilinen bir hatanın 500'ü ilk kez görülmüş sayılmaz.
   `--biliniyor` ve `--duzeltildi` de yalnızca bunlarla ayrılan satırların hepsini birden işaretler.
@@ -122,8 +130,15 @@ bir iştir.
   sayılabilir.
 - JSON satırlarının yığın izinde çağrılar yazılmaz: middleware'in `$next($request)` satırı
   ayırt edilemez ve konum olarak seçilebilir. Satırın fonksiyonu da ancak logun başka bir
-  kaydının yığın izinde geçiyorsa bilinir; geçmiyorsa konum satırla belirlenir ve bir
-  dağıtımda satırı kayan hata başka bir hata gibi görünür.
+  kaydının yığın izinde geçiyorsa bilinir; geçmiyorsa konum satırla belirlenir. Bir
+  dağıtımda kayan satırlar ancak sürüm yolda yazıyorsa (`releases/42/`) ve sırası kuşku
+  bırakmıyorsa [eşlenir](nasil-calisir.md#satır-değil-fonksiyon); yoksa hata başka bir hata gibi görünür.
+  `--hafiza` hatanın ilk görülen satırını saklar: yalnızca yeni sürümün kayıtlarını içeren bir sonraki
+  logda hata bir kez yeni sayılır.
+- Kayan satırlar sıraya göre eşlenir. Bir sürümde bir hata düzeltilip aynı dosyada aynı sınıf ve kalıptan
+  başka bir hata çıktıysa ve dosyanın öteki hataları bunu ele vermiyorsa ikisi tek satır olur.
+- Yeri bilinmeyen veritabanı hataları kolon, tablo ya da kısıt adıyla ayrılır. Adı kullanıcıdan gelen
+  bir hata (adresteki `?sirala=...`) 100 farklı ada kadar her ad için ayrı satır olur.
 - Filtre verildiyse (`--seviye`, `--son`...) proje kökleri ve satırların fonksiyonları
   yalnızca filtreye uyan kayıtlardan öğrenilir: filtrenin dışında kalan bir metin kaydı,
   filtreye uyan bir JSON kaydının fonksiyonunu bildiremez.
@@ -226,6 +241,11 @@ bir iştir.
   kendisi de o sürece bekler.
 - Bir logda tek bir metin biçimi okunur: `--desen` verilince Laravel'in biçimindeki satırlar
   kayıt başlatmaz. JSON satırları her biçimde okunur.
+- Biçimi bilinmeyen bir log için [önerilen seçenekler](nasil-calisir.md#biçimi-bilinmeyen-loglar) dosyanın yalnızca başında
+  ve sonunda denenir; ortasında başka bir biçim varsa görülmez. Günle ay satırlardan ayrılamıyorsa iki yazım da söylenir,
+  doğrusunu siz seçersiniz. Yılı ya da günü yazmayan, ay adı İngilizce olmayan, tarihle saati ayrı sütunlarda olan ya da
+  Unix milisaniyesi olan zamanlara öneri yapılmaz. Borudan gelen logda ve `--izle`'de de yapılmaz. Her satırında zaman ve
+  sözcük olan bir veri dosyası log sanılabilir.
 - `--zaman-bicimi` yalnızca metin satırlarına uygulanır; JSON satırlarının zamanı ISO 8601
   olmalıdır (Laravel'in yazmadığı loglarda Unix zamanı da olur). Saat dilimi kısaltmaları (`CET`, `EST`) ve adları (`Europe/Istanbul`) farka
   çevrilmez; o kayıtlar dilimi yazılmamış sayılır.
@@ -302,7 +322,8 @@ bir iştir.
   Çok geniş bir desen farklı hataları tek kalıpta birleştirir.
 - `--son` ve yalnızca saat verilmiş filtre sınırları için log iki kez okunur: önce en yeni
   kaydı bulmak için taranır. Borudan gelen standart girdi bu yüzden geçici bir dosyaya
-  kopyalanır; girdi kadar disk yeri gerekir, yer yoksa rapor çıkmaz.
+  kopyalanır; girdi kadar disk yeri gerekir, yer yoksa rapor çıkmaz. `--karsilastir surum` için de böyledir; orada log
+  bir ya da iki kez fazladan okunur.
 - Filtreler yalnızca seviyeye ve zamana göredir; mesaja, kanala ya da bağlama göre süzmek için
   JSON çıktısı `jq` ile süzülebilir.
 
@@ -359,10 +380,22 @@ bir iştir.
 - Karşılaştırmadaki "artanların" ortalama en çok %5'i tesadüftür, sıfır değil. Yöntem kaçırır da: kayıtları kümelerle
   gelen az kayıtlı bir kalıbın gerçek artışı tesadüften ayırt edilemez
   ([ölçümler](karsilastirma-ve-ani-artis.md#nasıl-sınandı)).
-- "Yeni çıkanlar" ve "kaybolanlar" sınanmaz: az görülen bir kalıp tesadüfen de yalnızca bir yarıda olabilir. Tesadüf
-  ihtimali JSON'daki `p_value` alanındadır.
-- Kayıtların kümelerle gelip gelmediği önce yarısından ölçülür. O yarı bir saatten kısaysa ölçülemez; yalnızca sonra
-  kümelenmeye başlayan bir kalıp da artmış sayılabilir.
+- "Yeni çıkanlar" ve "kaybolanlar" elenmez: az görülen bir kalıp tesadüfen de yalnızca bir yarıda olabilir. Çoğunun
+  kanıtına bu yüzden ["zayıf"](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-kanıt) denir. Zayıf kanıt "değişmedi" demek
+  değildir: iki üç kez görülen gerçekten yeni bir hata da zayıftır, bir saatlik bir logda ise her yeni hata.
+- "Güçlü" kanıt da yanılabilir. Bir zaman diliminden (15 dakika – 1 saat, uzun loglarda daha fazla) uzun süren tek bir
+  olay birkaç dilimi doldurur. Yalnızca mesai saatlerinde görülen bir hata akşam gerçekten "kaybolur" ya da "azalır".
+  Karşılaştırma bir şeyin değiştiğini gösterir, nedeninin dağıtım olduğunu değil: aynı anda başlayan bir dış kesinti
+  aynı görünür.
+- Artanlar bulunurken kayıtların kümelerle gelip gelmediği önce yarısından ölçülür; yalnızca sonra kümelenmeye başlayan
+  bir kalıp da listelenir, kanıtı zayıftır. Yaklaşık 45 dakikadan kısa bir yarıda kümeler ölçülemez.
+- [`--karsilastir surum`](karsilastirma-ve-ani-artis.md#sürüm-değişikliğinden-bölmek) sürümü yalnızca yığın izindeki
+  `releases/<rakamlar>/` klasöründen tanır. Adı rakam olmayan klasörler, klasörsüz dağıtımlar (kapsayıcılar, `git pull`) ve yığın izi
+  yazmayan loglar için dağıtımın saati elle verilmelidir.
+  - Yeni sürüm ilk yığın izini yazana kadar görünmez. O zamana kadarki kayıtlar sayılmaz; hiç yazmadıysa bir önceki dağıtım bulunur.
+  - Sunucular sırayla güncelleniyorsa sürümün değiştiği tek bir an yoktur: yarılara öteki sürümün kayıtları da karışır. Rapor eski
+    sürümün yeniden sonra da yazdığını söyler ama onun kayıtlarını ayıramaz.
+  - Yeni sürüm geri alındıysa yine yeniye geçiş bulunur; log geri alınan sürümle başlıyorsa hiçbir geçiş bulunmaz.
 - Ani artışlar kayıtları sayar. Trafik iki katına çıkarsa her kalıp iki kat sık görünür.
 - Log tek bir noktada ikiye bölünür; iki keyfi aralık karşılaştırılamaz. Ayrı günlerin logları
   birlikte okunup aralarından bölünebilir; önceki çalıştırmalarla fark için `--hafiza` vardır.
@@ -383,6 +416,9 @@ bir iştir.
 - Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
   tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
 - Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.
+- Düzeltildi denen bir hatanın [güçlü kanıtı](karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu) ispat değildir, düzeltmenin
+  işe yaradığını da söylemez: hata, yazan işlev artık çağrılmadığı için de susar. Günlerce sürüp günlerce kesilen bir hata
+  yanıltabilir (ölçülen en kötü durumda %1,8). Seyrek hataların kanıtı haftalarca, kısa loglarda hafta sonu boyunca zayıf kalır.
 - Ani artışlarda bir dilimin karşılaştırıldığı olağan seviye bütün log için tektir; günlük döngü hesaba
   katılmaz. Gündüz sıklaşan bir kalıbın yoğun saatleri, özellikle uzun dilimlerde, artış gibi görünebilir.
   Bu yüzden yalnızca WARNING ve üstündeki kayıtlara bakılır; INFO ve DEBUG'daki artışlar aranmaz.
@@ -401,7 +437,7 @@ bir iştir.
     dilimlerde %99 ve %92'si, 10 dakikalıkta yalnızca %2'si bulundu.
 - Kayıtlarını toplu yazan kalıplar her seferinde artış sayılabilir: her çalıştığında 6–8
   uyarı yazan saatlik bir iş, dakikalık dilimlerde günde 24 artış verir. Medyan ve MAD
-  düzenli tekrarı tanımaz.
+  düzenli tekrarı tanımaz; [`--duzenli`](#düzenli-tekrarlayan-hatalar) tanır.
 - Artışların [güçlü ve zayıf](karsilastirma-ve-ani-artis.md#güçlü-ve-zayıf-artışlar) etiketi bir tahmindir,
   yapay loglarla ayarlandı. Kayıtları zaten kümeler hâlinde gelen bir kalıpta, o kümelerin yüksekliğindeki
   gerçek bir olay zayıf yazılır (benzetimde üçte biri, sert dalgalarda yarıdan çoğu); seyrek olarak olağan bir
@@ -420,6 +456,42 @@ bir iştir.
   kayıtla görünür.
 - Arka arkaya iki olay, aradaki dilimlerde sayı olağana inmezse tek bir artış olarak
   görünür.
+
+## Düzenli tekrarlayan hatalar
+
+- `--duzenli` en az üç tur ister: her gece çalışan bir iş için üç günlük, haftada bir çalışan için üç haftalık log. Aylık
+  işler aranmaz.
+- Bir satırın çalışmalarının yarısından azı düzenliyse düzen yazılmaz: çoğu gelişigüzel gelen bir hatanın içindeki iş
+  görünmez. Günde iki ayrı saatte çalışan bir işin yalnızca bir saati yazılır (`kayıtlardaki payı %50`), daha çok ayrı
+  saatte çalışan bir iş bulunmayabilir. Saati eşit bölmeyen aralıklar (`*/7`) sabit aralık olarak görünür: `yaklaşık 7 dk
+  arayla`.
+- Her çalışmasında uzun süre (dönemin onda birinden, her gece çalışan bir işte 2,4 saatten çok) ve sık yazan bir iş
+  bulunmaz: kayıtları, o saatte açılan bir sitedeki sık bir hatanınkine benzer. Yapay loglarda her gece 2.000 kaydı 5–10
+  saniyede bir yazan iş hiç bulunmadı ([ölçümler](karsilastirma-ve-ani-artis.md#yöntem-nasıl-sınandı)).
+- Tersine, yalnızca belli saatlerde gelen her hata düzenli görünebilir: her öğlen aynı kişinin elle yaptığı bir aktarım da
+  bir düzendir. Rapor saati söyler; o saatte neyin çalıştığını log göstermez.
+- Saatler logdakilerdir. Log UTC, iş yerel saatle kuruluysa yaz saati değişince iş bir saat kayar; değişimi içeren bir
+  logda düzenin yalnızca bir yanı görünebilir: `4 turda 4 kez; kayıtlardaki payı %57`.
+- `turda` ve `kez` sayıları bir eksik olabilir: gelişigüzel bir kayıt ilk ya da son çalışmadan hemen önce geldiyse o tur
+  sayılmaz. `kayıtlardaki payı`, işin çalışmaları sürerken gelen gelişigüzel kayıtları da içerir.
+- Kayıt sütunları 64 MB'ı geçen loglarda (on milyonlarca kayıt) sonraki kayıtlar dakika dakika özetlenir. Orada dakikada bir
+  ya da daha sık gelen bir düzen kaçabilir.
+
+## Log kalitesi
+
+- `--kalite` yalnızca logda iz bırakan eksikleri sayar. Boş bir `catch` bloğunda yutulan istisna ya da hiç yazılmamış bir
+  kayıt görünmez; logun içindeki sessiz saatler aranmaz.
+- Eksik bilgi her zaman bir kusur değildir: oturum açmamış bir ziyaretçinin hatasında kullanıcı, framework'ün kendi
+  istisnasında uygulama kodu olmaz.
+- Kapsam, sonraki logun bu loga benzediğini varsayar. Yeni bir sürüm, başka saatler ya da iki katına çıkan trafik için
+  geçerli değildir: benzetimde, sonraki logda sıklıklar iki kat değişince üst sınır logların %14'ünde aşıldı.
+- Hata türlerinin birbirinden bağımsız geldiği de varsayılır. Veritabanı durunca 40 ayrı hata yazan bir uygulamada üst sınır
+  logların %14,5'inde aşıldı.
+- Logun sekizde birinden uzun süren bir olay (bir günlük logda 3 saatten uzun) yinelenmiş sayılır; öyle olaylar çoksa
+  kestirim eksik kalır. Birbirine yakın iki ayrı olay ise tek olay sayılır; kestirim biraz fazla çıkar.
+- Türler tablonun satırlarıdır: aynı satırda birleşmiş iki farklı hata tek tür, iki satıra bölünmüş bir hata iki tür sayılır.
+- `--seviye` ile süzülen raporda logun uzunluğu ölçülürken uçlardaki aykırı kayıtlar ayrılamaz; aylar öncesinden kalmış tek
+  bir kayıt süreyi uzatır ve hataların çoğu "tek seferde" görünür.
 
 ## Arayüz dili
 

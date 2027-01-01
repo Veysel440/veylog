@@ -68,6 +68,7 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 
 | Durum | Neden |
 |---|---|
+| Bir kelimeyle ayrılan olaylar (`approved` / `declined`) tek satırda | Kelimeye bakan kural değerleri de böldü, seviyeye bakan kural gerçek kodda yalnızca %3 azalttı: [araştırma](../arastirma-farkli-olaylar.md) |
 | On kelimenin yalnızca sonuncusu farklı (`… zamanında yanıtlanmadı` / `reddedildi`) | Benzerlik eşiği (0,7) aşılır; eşiği yükseltmek olağan logları böler |
 | Benzersiz kelimeli büyük bir ERROR selinde bir kez görülen ERROR | Metinde ayıran bilgi yok |
 | Çok satırlı yığın izleri ve bellek sınırı dolmuş selde 10.000 nadir hata | Mesajlara bütçede yer kalmıyor (1.003 ve 2.203'ü korunuyor) |

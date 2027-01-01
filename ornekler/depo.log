@@ -1,0 +1,13 @@
+27.10.2026 08:02:14,118 | INFO  | [raf-3] Depo servisi başladı
+27.10.2026 08:02:15,402 | INFO  | [raf-3] Stok listesi yüklendi: 1840 ürün
+27.10.2026 08:14:51,077 | WARN  | [raf-1] Barkod okuyucu yavaş: 1260 ms
+27.10.2026 08:31:09,655 | ERROR | [raf-2] Sipariş 5012 hazırlanamadı: raf 14 boş
+27.10.2026 08:31:40,290 | INFO  | [raf-2] Sipariş 5013 hazırlandı
+27.10.2026 08:46:02,731 | INFO  | [raf-1] Sipariş 5014 hazırlandı
+27.10.2026 08:52:18,904 | ERROR | [raf-3] Sipariş 5017 hazırlanamadı: raf 9 boş
+27.10.2026 09:03:27,516 | ERROR | [raf-1] Yazıcıya bağlanılamadı: 10.20.0.15:9100
+    yeniden deneme 1: zaman aşımı
+    yeniden deneme 2: zaman aşımı
+27.10.2026 09:04:12,048 | INFO  | [raf-1] Yazıcı yeniden bağlandı
+27.10.2026 09:20:55,369 | ERROR | [raf-2] Sipariş 5021 hazırlanamadı: raf 14 boş
+27.10.2026 09:21:30,812 | INFO  | [raf-2] Sipariş 5022 hazırlandı

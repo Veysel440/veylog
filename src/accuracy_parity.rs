@@ -18,6 +18,10 @@
 #[allow(dead_code)]
 pub(crate) mod adapter;
 
+#[path = "../tests/support/accuracy_lab/loghub.rs"]
+#[allow(dead_code)]
+pub(crate) mod loghub;
+
 use std::collections::BTreeMap;
 
 use crate::depo;

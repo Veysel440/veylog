@@ -1,0 +1,119 @@
+[2026-10-19 03:00:06] production.ERROR: Yedek diske yazılamadı: No space left on device {"exception":"[object] (RuntimeException(code: 0): Yedek diske yazılamadı: No space left on device at /var/www/magaza/app/Console/Commands/GeceYedegi.php:38)
+[stacktrace]
+#0 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php(36): App\\Console\\Commands\\GeceYedegi->handle()
+#1 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Console/Command.php(210): Illuminate\\Container\\BoundMethod::call()
+#2 /var/www/magaza/artisan(16): Illuminate\\Foundation\\Application->handleCommand()
+#3 {main}
+"} 
+[2026-10-19 09:07:26] production.INFO: Kullanıcı 331 giriş yaptı  
+[2026-10-19 10:51:15] production.INFO: Kullanıcı 372 giriş yaptı  
+[2026-10-19 11:28:58] production.INFO: Kullanıcı 385 giriş yaptı  
+[2026-10-19 13:28:37] production.INFO: Kullanıcı 302 giriş yaptı  
+[2026-10-19 15:00:57] production.INFO: Kullanıcı 353 giriş yaptı  
+[2026-10-19 16:00:54] production.INFO: Kullanıcı 403 giriş yaptı  
+[2026-10-19 21:32:01] production.INFO: Kullanıcı 308 giriş yaptı  
+[2026-10-20 03:00:06] production.ERROR: Yedek diske yazılamadı: No space left on device {"exception":"[object] (RuntimeException(code: 0): Yedek diske yazılamadı: No space left on device at /var/www/magaza/app/Console/Commands/GeceYedegi.php:38)
+[stacktrace]
+#0 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php(36): App\\Console\\Commands\\GeceYedegi->handle()
+#1 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Console/Command.php(210): Illuminate\\Container\\BoundMethod::call()
+#2 /var/www/magaza/artisan(16): Illuminate\\Foundation\\Application->handleCommand()
+#3 {main}
+"} 
+[2026-10-20 09:30:50] production.INFO: Kullanıcı 331 giriş yaptı  
+[2026-10-20 12:02:38] production.INFO: Kullanıcı 382 giriş yaptı  
+[2026-10-20 14:19:03] production.ERROR: Sipariş 1098 için ödeme reddedildi: Kart limiti yetersiz {"userId":308} 
+[2026-10-21 03:00:05] production.ERROR: Yedek diske yazılamadı: No space left on device {"exception":"[object] (RuntimeException(code: 0): Yedek diske yazılamadı: No space left on device at /var/www/magaza/app/Console/Commands/GeceYedegi.php:38)
+[stacktrace]
+#0 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php(36): App\\Console\\Commands\\GeceYedegi->handle()
+#1 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Console/Command.php(210): Illuminate\\Container\\BoundMethod::call()
+#2 /var/www/magaza/artisan(16): Illuminate\\Foundation\\Application->handleCommand()
+#3 {main}
+"} 
+[2026-10-21 09:35:44] production.INFO: Kullanıcı 313 giriş yaptı  
+[2026-10-21 09:48:29] production.INFO: Kullanıcı 406 giriş yaptı  
+[2026-10-21 14:24:06] production.INFO: Kullanıcı 302 giriş yaptı  
+[2026-10-21 15:07:19] production.INFO: Kullanıcı 375 giriş yaptı  
+[2026-10-21 15:45:28] production.INFO: Kullanıcı 403 giriş yaptı  
+[2026-10-22 03:00:05] production.ERROR: Yedek diske yazılamadı: No space left on device {"exception":"[object] (RuntimeException(code: 0): Yedek diske yazılamadı: No space left on device at /var/www/magaza/app/Console/Commands/GeceYedegi.php:38)
+[stacktrace]
+#0 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php(36): App\\Console\\Commands\\GeceYedegi->handle()
+#1 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Console/Command.php(210): Illuminate\\Container\\BoundMethod::call()
+#2 /var/www/magaza/artisan(16): Illuminate\\Foundation\\Application->handleCommand()
+#3 {main}
+"} 
+[2026-10-22 11:16:09] production.INFO: Kullanıcı 378 giriş yaptı  
+[2026-10-22 12:57:58] production.ERROR: Sipariş 1032 için ödeme reddedildi: Kart limiti yetersiz {"userId":375} 
+[2026-10-22 19:50:55] production.ERROR: Sipariş 1040 için ödeme reddedildi: Kart limiti yetersiz {"userId":398} 
+[2026-10-23 03:00:06] production.ERROR: Yedek diske yazılamadı: No space left on device {"exception":"[object] (RuntimeException(code: 0): Yedek diske yazılamadı: No space left on device at /var/www/magaza/app/Console/Commands/GeceYedegi.php:38)
+[stacktrace]
+#0 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php(36): App\\Console\\Commands\\GeceYedegi->handle()
+#1 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Console/Command.php(210): Illuminate\\Container\\BoundMethod::call()
+#2 /var/www/magaza/artisan(16): Illuminate\\Foundation\\Application->handleCommand()
+#3 {main}
+"} 
+[2026-10-23 12:52:04] production.ERROR: Sipariş 1008 için ödeme reddedildi: Kart limiti yetersiz {"userId":361} 
+[2026-10-23 13:58:01] production.ERROR: Sipariş 1072 için ödeme reddedildi: Kart limiti yetersiz {"userId":324} 
+[2026-10-23 17:18:48] production.ERROR: Sipariş 1035 için ödeme reddedildi: Kart limiti yetersiz {"userId":334} 
+[2026-10-23 17:29:51] production.INFO: Kullanıcı 408 giriş yaptı  
+[2026-10-23 17:46:55] production.ERROR: Sipariş 1041 için ödeme reddedildi: Kart limiti yetersiz {"userId":397} 
+[2026-10-23 20:39:22] production.INFO: Kullanıcı 327 giriş yaptı  
+[2026-10-23 20:58:26] production.INFO: Kullanıcı 331 giriş yaptı  
+[2026-10-24 00:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 01:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 02:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 03:00:05] production.ERROR: Yedek diske yazılamadı: No space left on device {"exception":"[object] (RuntimeException(code: 0): Yedek diske yazılamadı: No space left on device at /var/www/magaza/app/Console/Commands/GeceYedegi.php:38)
+[stacktrace]
+#0 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php(36): App\\Console\\Commands\\GeceYedegi->handle()
+#1 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Console/Command.php(210): Illuminate\\Container\\BoundMethod::call()
+#2 /var/www/magaza/artisan(16): Illuminate\\Foundation\\Application->handleCommand()
+#3 {main}
+"} 
+[2026-10-24 03:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 04:07:02] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 07:07:01] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 09:23:07] production.ERROR: Sipariş 1074 için ödeme reddedildi: Kart limiti yetersiz {"userId":311} 
+[2026-10-24 11:07:01] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 12:07:02] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 13:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 15:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 15:53:01] production.INFO: Kullanıcı 334 giriş yaptı  
+[2026-10-24 17:16:18] production.INFO: Kullanıcı 359 giriş yaptı  
+[2026-10-24 17:39:29] production.ERROR: Sipariş 1039 için ödeme reddedildi: Kart limiti yetersiz {"userId":371} 
+[2026-10-24 18:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 19:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 19:31:05] production.ERROR: Sipariş 1090 için ödeme reddedildi: Kart limiti yetersiz {"userId":419} 
+[2026-10-24 20:05:22] production.ERROR: Sipariş 1052 için ödeme reddedildi: Kart limiti yetersiz {"userId":338} 
+[2026-10-24 20:07:02] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 22:07:02] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-24 23:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 00:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 01:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 03:00:04] production.ERROR: Yedek diske yazılamadı: No space left on device {"exception":"[object] (RuntimeException(code: 0): Yedek diske yazılamadı: No space left on device at /var/www/magaza/app/Console/Commands/GeceYedegi.php:38)
+[stacktrace]
+#0 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php(36): App\\Console\\Commands\\GeceYedegi->handle()
+#1 /var/www/magaza/vendor/laravel/framework/src/Illuminate/Console/Command.php(210): Illuminate\\Container\\BoundMethod::call()
+#2 /var/www/magaza/artisan(16): Illuminate\\Foundation\\Application->handleCommand()
+#3 {main}
+"} 
+[2026-10-25 03:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 05:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 06:07:02] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 07:07:02] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 09:19:07] production.ERROR: Sipariş 1095 için ödeme reddedildi: Kart limiti yetersiz {"userId":414} 
+[2026-10-25 10:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 11:27:23] production.INFO: Kullanıcı 355 giriş yaptı  
+[2026-10-25 12:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 13:07:04] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 13:31:53] production.INFO: Kullanıcı 417 giriş yaptı  
+[2026-10-25 14:56:31] production.INFO: Kullanıcı 359 giriş yaptı  
+[2026-10-25 15:06:34] production.ERROR: Sipariş 1044 için ödeme reddedildi: Kart limiti yetersiz {"userId":363} 
+[2026-10-25 15:19:34] production.ERROR: Sipariş 1026 için ödeme reddedildi: Kart limiti yetersiz {"userId":301} 
+[2026-10-25 17:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 17:07:20] production.ERROR: Sipariş 1059 için ödeme reddedildi: Kart limiti yetersiz {"userId":323} 
+[2026-10-25 18:07:03] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 19:07:01] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 19:25:41] production.INFO: Kullanıcı 335 giriş yaptı  
+[2026-10-25 20:07:01] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 21:10:45] production.ERROR: Sipariş 1081 için ödeme reddedildi: Kart limiti yetersiz {"userId":370} 
+[2026-10-25 22:07:02] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 
+[2026-10-25 23:07:02] production.WARNING: Stok servisi yanıt vermedi, eski stoklar kullanılıyor {"komut":"stok:esitle"} 

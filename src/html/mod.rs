@@ -22,19 +22,21 @@ use std::io::{self, Write};
 
 use crate::ani_artis::AniArtislar;
 use crate::datetime::{DateTime, format_duration};
+use crate::duzenli::Duzenliler;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
+use crate::kalite::Kalite;
 use crate::karsilastirma::{Degisim, Karsilastirma};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     DosyaAdlari, KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi,
-    ani_artis_basligi, artis_yaz, bellek_aciklamasi, degerler_metni, dosya_adi,
-    genel_artis_cumlesi, guven_metni, guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi,
-    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri,
-    kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa, tanik_etiketi, tanik_notu,
-    zaman_goster,
+    ani_artis_basligi, arada_metni, bellek_aciklamasi, degerler_metni, degisim_sayisi, dosya_adi,
+    genel_degisim_cumlesi, gorunur, guven_metni, guvenli_aciklamasi, istisna_etiketi, kanit_metni,
+    karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
+    karsilastirma_bolumleri, kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa,
+    suren_cumlesi, tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -44,7 +46,7 @@ const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "XBWEA0XoxYCx3RVe8mIIXIH8yxLUEawdV8G0Z2LSYOQ=";
+const STYLE_HASH: &str = "nfDlziCQB0FbInThEQFDCv0Groi8Z6WlwK2QVF9LUds=";
 const SCRIPT_HASH: &str = "6tGPRVuZJr5bBS6gBfQBlYAiwPW6DNTP6JgT3XDe4HE=";
 
 /// Groups named at the top of the page.
@@ -80,8 +82,14 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     if let Some(spikes) = &ozet.ani_artislar {
         write_spikes(cikti, ozet, spikes, &scale)?;
     }
+    if let Some(periodic) = &ozet.duzenliler {
+        write_periodic(cikti, ozet, periodic, &scale)?;
+    }
     if let Some(memory) = &ozet.hafiza {
         write_memory(cikti, ozet, memory, &scale)?;
+    }
+    if let Some(quality) = &ozet.kalite {
+        write_quality(cikti, quality)?;
     }
     if !ozet.dosyalar.is_empty() {
         write_files(cikti, ozet)?;
@@ -212,7 +220,7 @@ fn write_fact<'a>(
     )
 }
 
-/// The totals, what the comparison and the spikes found, where to start, and the timeline.
+/// The totals, what the sections below found, where to start, and the timeline.
 fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Result<()> {
     let records = |lowest: Seviye| -> usize {
         let levels = ozet.seviyeler.iter();
@@ -253,7 +261,12 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
         writeln!(cikti, "</dd></div>")?;
     }
     writeln!(cikti, "</dl>")?;
-    if ozet.karsilastirma.is_some() || ozet.ani_artislar.is_some() || ozet.hafiza.is_some() {
+    if ozet.karsilastirma.is_some()
+        || ozet.ani_artislar.is_some()
+        || ozet.duzenliler.is_some()
+        || ozet.hafiza.is_some()
+        || ozet.kalite.is_some()
+    {
         writeln!(cikti, "<div class=\"news\">")?;
         if let Some(memory) = &ozet.hafiza {
             writeln!(
@@ -281,9 +294,12 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
                 cikti,
                 "<h2>{} · {}</h2>\n<dl class=\"changes\">",
                 text(pick("Karşılaştırma", "Comparison")),
-                comparison.nokta
+                match &comparison.gecis {
+                    Some(change) => text(format!("{} → {}", change.eski, change.yeni)).to_string(),
+                    None => comparison.nokta.to_string(),
+                }
             )?;
-            for (name, changes) in changes_of(comparison) {
+            for (_, name, changes) in changes_of(comparison) {
                 writeln!(cikti, "<dt>{}</dt><dd>{}</dd>", text(name), changes.len())?;
             }
             writeln!(
@@ -304,6 +320,30 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
                     text(pick("ölçülemedi", "not measured"))
                 },
                 text(pick("Ani artışlara git", "Go to the spikes"))
+            )?;
+        }
+        if let Some(periodic) = &ozet.duzenliler {
+            writeln!(
+                cikti,
+                "<h2>{}</h2>\n<dl class=\"changes\"><dt>{}</dt><dd>{}</dd></dl>\n<p class=\"jump\"><a href=\"#periodic\">{}</a></p>",
+                text(pick("Düzenli hatalar", "Periodic errors")),
+                text(pick("Bulunan", "Found")),
+                if periodic.en_uzun.is_some() {
+                    text(periodic.hatalar.len().to_string())
+                } else {
+                    text(pick("ölçülemedi", "not measured"))
+                },
+                text(pick("Düzenli hatalara git", "Go to the periodic errors"))
+            )?;
+        }
+        if let Some(quality) = &ozet.kalite {
+            writeln!(
+                cikti,
+                "<h2>{}</h2>\n<dl class=\"changes\"><dt>{}</dt><dd>{}</dd></dl>\n<p class=\"jump\"><a href=\"#quality\">{}</a></p>",
+                text(pick("Log kalitesi", "Log quality")),
+                text(pick("Eksik bilgi", "Missing information")),
+                quality.bulgular().len(),
+                text(pick("Log kalitesine git", "Go to the log quality"))
             )?;
         }
         writeln!(cikti, "</div>")?;
@@ -389,21 +429,29 @@ fn write_first(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     writeln!(cikti, "</ol>\n</section>")
 }
 
-fn changes_of(comparison: &Karsilastirma) -> [(&'static str, &[Degisim]); 3] {
+/// The lists of the comparison: the number of their mark, their name and their groups.
+fn changes_of(comparison: &Karsilastirma) -> [(usize, &'static str, &[Degisim]); 4] {
     [
-        (pick("Yeni", "New"), &comparison.yeni),
-        (pick("Artan", "Increased"), &comparison.artan),
-        (pick("Kaybolan", "Gone"), &comparison.kaybolan),
+        (NEW, pick("Yeni", "New"), &comparison.yeni),
+        (INCREASED, pick("Artan", "Increased"), &comparison.artan),
+        (DECREASED, pick("Azalan", "Decreased"), &comparison.azalan),
+        (GONE, pick("Kaybolan", "Gone"), &comparison.kaybolan),
     ]
 }
 
 /// The place of a group in the report → its marks: their number in the page and their names.
 type Changes = HashMap<usize, Vec<(usize, &'static str)>>;
 
-/// The number of the memory's mark, after the three of `changes_of`.
+// The marks of the comparison
+const NEW: usize = 0;
+const INCREASED: usize = 1;
+const GONE: usize = 2;
+const DECREASED: usize = 5;
+// The marks of the memory: seen for the first time; marked as fixed, and seen again
 const FIRST_SEEN: usize = 3;
-/// Marked as fixed, and seen again.
 const CAME_BACK: usize = 4;
+/// Every mark, in the order of the filters.
+const MARKS: [usize; 6] = [NEW, INCREASED, DECREASED, GONE, FIRST_SEEN, CAME_BACK];
 
 fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Result<()> {
     let rows = ozet.gosterilecek_satirlar();
@@ -447,7 +495,7 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Resul
     // The place of a group in the report → what the comparison and the memory say about it
     let mut changes: Changes = HashMap::new();
     if let Some(comparison) = &ozet.karsilastirma {
-        for (kind, (name, list)) in changes_of(comparison).into_iter().enumerate() {
+        for (kind, name, list) in changes_of(comparison) {
             for change in list.iter().filter(|change| change.satir < rows.len()) {
                 changes.entry(change.satir).or_default().push((kind, name));
             }
@@ -609,10 +657,10 @@ fn write_filters(
         }
     }
     let mut heading = "";
-    for kind in 0..=CAME_BACK {
+    for kind in MARKS {
         let mut found = changes.values().flatten().filter(|(one, _)| *one == kind);
         if let Some((_, name)) = found.next() {
-            let of = if kind >= FIRST_SEEN {
+            let of = if matches!(kind, FIRST_SEEN | CAME_BACK) {
                 pick("Hafıza", "Memory")
             } else {
                 pick("Karşılaştırma", "Comparison")
@@ -666,8 +714,17 @@ fn write_comparison(
         "<section class=\"section\" id=\"comparison\" aria-labelledby=\"comparison-title\">\n<h2 id=\"comparison-title\">{}</h2>\n<dl class=\"facts\">",
         text(karsilastirma_basligi(comparison))
     )?;
+    let folder = (comparison.gecis.as_ref()).and_then(|change| change.klasor.as_deref());
+    if let Some(folder) = folder {
+        write_fact(cikti, pick("Klasör", "Folder"), gorunur(folder))?;
+    }
     let [before, after] = pick(["Önce", "Sonra"], ["Before", "After"]);
     for (name, window) in [(before, &comparison.once), (after, &comparison.sonra)] {
+        if name == after
+            && let Some(gap) = arada_metni(comparison)
+        {
+            write_fact(cikti, pick("Arada", "Gap"), gap)?;
+        }
         let records = lang::counted(window.kayit_sayisi, "kayıt", "record", "records");
         let hourly = ondalik_kisa(window.saatlik(window.kayit_sayisi));
         let rate = match lang::current() {
@@ -686,42 +743,42 @@ fn write_comparison(
         )?;
     }
     writeln!(cikti, "</dl>")?;
-    if let Some(overall) = genel_artis_cumlesi(comparison) {
-        writeln!(cikti, "<p>{}</p>", text(&*overall))?;
+    let sentences = [suren_cumlesi(comparison), genel_degisim_cumlesi(comparison)];
+    for sentence in sentences.into_iter().flatten() {
+        writeln!(cikti, "<p>{}</p>", text(&*sentence))?;
     }
     for (title, changes) in karsilastirma_bolumleri(comparison) {
-        let count = match changes.len() {
-            0 => pick("yok", "none").to_owned(),
-            count => count.to_string(),
-        };
-        writeln!(cikti, "<h3>{}: {count}</h3>", text(&*title))?;
+        writeln!(
+            cikti,
+            "<h3>{}: {}</h3>",
+            text(&*title),
+            text(degisim_sayisi(changes))
+        )?;
         if changes.is_empty() {
             continue;
         }
         write_left_out(cikti, ozet, changes)?;
         // A pattern seen in only one half has no ratio
-        let rates = changes
-            .iter()
-            .any(|change| change.once > 0 && change.sonra > 0);
-        let mut columns = vec![(true, before), (true, after)];
-        if rates {
-            columns.push((false, pick("Sıklık", "Frequency")));
-        }
-        open_table(cikti, &title, &columns)?;
+        let one_half = changes.iter().any(|change| change.dolu.is_some());
+        let last = if one_half {
+            pick("Kanıt", "Evidence")
+        } else {
+            pick("Sıklık", "Frequency")
+        };
+        open_table(
+            cikti,
+            &title,
+            &[(true, before), (true, after), (false, last)],
+        )?;
         for change in ozet.sinirla(changes) {
             let row = &ozet.analiz.satirlar[change.satir];
             writeln!(
                 cikti,
-                "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td>",
-                change.once, change.sonra
+                "<tr><td class=\"n\">{}</td><td class=\"n\">{}</td>\n<td class=\"period\">{}</td>",
+                change.once,
+                change.sonra,
+                text(kanit_metni(change, comparison))
             )?;
-            if rates {
-                writeln!(
-                    cikti,
-                    "<td class=\"period\">{}</td>",
-                    text(artis_yaz(change, &comparison.once, &comparison.sonra))
-                )?;
-            }
             write_cells(
                 cikti,
                 row,
@@ -786,6 +843,42 @@ fn write_spikes(
     writeln!(cikti, "</section>")
 }
 
+/// The groups that repeat on a schedule.
+fn write_periodic(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    periodic: &Duzenliler,
+    scale: &Scale,
+) -> io::Result<()> {
+    let title = periodic.basligi();
+    writeln!(
+        cikti,
+        "<section class=\"section\" id=\"periodic\" aria-labelledby=\"periodic-title\">\n<h2 id=\"periodic-title\">{}</h2>",
+        text(&*title)
+    )?;
+    if !periodic.hatalar.is_empty() {
+        write_left_out(cikti, ozet, &periodic.hatalar)?;
+        let columns = [
+            (true, pick("Adet", "Count")),
+            (false, pick("Düzen", "Schedule")),
+        ];
+        open_table(cikti, &title, &columns)?;
+        for one in ozet.sinirla(&periodic.hatalar) {
+            writeln!(
+                cikti,
+                "<tr><td class=\"n\">{}</td><td class=\"period\">{}</td>",
+                one.kayit,
+                text(one.aciklamasi()),
+            )?;
+            let row = &ozet.analiz.satirlar[one.satir];
+            let span = (row.ilk, row.son);
+            write_cells(cikti, row, row.seviye, row.adet, span, "", scale)?;
+        }
+        writeln!(cikti, "</tbody></table></div>")?;
+    }
+    writeln!(cikti, "</section>")
+}
+
 /// The groups that no earlier report has seen.
 fn write_memory(
     cikti: &mut impl Write,
@@ -823,6 +916,25 @@ fn write_memory(
         writeln!(cikti, "</tbody></table></div>")?;
     }
     writeln!(cikti, "</section>")
+}
+
+/// What the log does not say, and how much of its errors it has shown.
+fn write_quality(cikti: &mut impl Write, quality: &Kalite) -> io::Result<()> {
+    let (title, rows) = quality.bolum();
+    writeln!(
+        cikti,
+        "<section class=\"section\" id=\"quality\" aria-labelledby=\"quality-title\">\n<h2 id=\"quality-title\">{}</h2>\n<ul>",
+        text(title)
+    )?;
+    for row in rows {
+        writeln!(
+            cikti,
+            "<li>{}<p class=\"hint\">{}</p></li>",
+            text(row.baslik),
+            text(row.aciklama)
+        )?;
+    }
+    writeln!(cikti, "</ul>\n</section>")
 }
 
 /// The files of the report, if there is more than one: their names without directories and
@@ -873,7 +985,7 @@ fn write_footer(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     )
 }
 
-/// Opens the table of a comparison or of the spikes. `columns`: the columns before the level,
+/// Opens the table of a section. `columns`: the columns before the level,
 /// and whether each is a number.
 fn open_table(cikti: &mut impl Write, title: &str, columns: &[(bool, &str)]) -> io::Result<()> {
     write!(
@@ -1221,17 +1333,24 @@ mod tests {
     #[test]
     fn an_error_of_the_output_is_returned_wherever_it_happens() {
         let settings = RaporAyarlari {
-            karsilastir: crate::datetime::TimePoint::parse("15:00"),
+            karsilastir: crate::datetime::TimePoint::parse("15:00")
+                .map(crate::karsilastirma::Nokta::An),
             ani_artis: Some(10),
+            duzenli: true,
+            kalite: true,
             ..RaporAyarlari::default()
         };
-        let summary = Ozet::metinden("a.log", LOG, &settings).unwrap();
-        let mut whole = Vec::new();
-        yaz(&mut whole, &summary).unwrap();
-        for size in (0..whole.len()).step_by(97).chain([whole.len() - 1]) {
-            let error = yaz(&mut Full(size), &summary).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::StorageFull, "{size}");
+        // The first has exceptions and spikes, the second periodic errors
+        for (log, periodic) in [(LOG, 0), (&crate::duzenli::deneme_logu(), 2)] {
+            let summary = Ozet::metinden("a.log", log, &settings).unwrap();
+            assert_eq!(summary.duzenliler.as_ref().unwrap().hatalar.len(), periodic);
+            let mut whole = Vec::new();
+            yaz(&mut whole, &summary).unwrap();
+            for size in (0..whole.len()).step_by(97).chain([whole.len() - 1]) {
+                let error = yaz(&mut Full(size), &summary).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::StorageFull, "{size}");
+            }
+            yaz(&mut Full(whole.len()), &summary).unwrap();
         }
-        yaz(&mut Full(whole.len()), &summary).unwrap();
     }
 }

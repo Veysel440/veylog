@@ -1,7 +1,8 @@
 # Doğruluk raporu
 
 28 Aralık 2026. "Önce" her yerde 28 Aralık sabahındaki `main` (`28a3807`), "sonra" aynı günkü değişikliklerin
-birleşmiş hâlidir (`a548d33`). Bütün loglar yapaydır; gerçek Laravel logunda ölçüm yapılmadı.
+birleşmiş hâlidir (`a548d33`). Bütün loglar yapaydır. Çalışan bir şirketin logunda ölçüm yapılmadı; gerçek Laravel'in
+kurgusal bir uygulamada yazdığı loglar [6. bölümdedir](#6-gerçek-laravel).
 
 ## Özet
 
@@ -12,6 +13,7 @@ birleşmiş hâlidir (`a548d33`). Bütün loglar yapaydır; gerçek Laravel logu
 | Farklı Laravel hataları ayrı satırda mı? (kesinlik) | 0,928 | 0,992 | — | PR 33 |
 | "Güçlü" denen ani artışların yanlışı | %40–51 | %2,3–2,9 | < %5: ulaşıldı, yapay loglarda | PR 31, 48 |
 | Saatlerce süren olayların kaçı bulunuyor? | %21–41 | %81–89 | — | süren artışlar, [bölüm 4](#4-ani-artışlar) |
+| Gerçek Laravel'in yazdığı 29 hata kaç satır? | — | 29–36 | 29 | 31 Aralık, [bölüm 6](#6-gerçek-laravel) |
 
 ## 1. Nadir hatalar
 
@@ -139,3 +141,42 @@ Zayıf yan: kayıtları kümeler hâlinde gelen kalıplar. Orada bulunan olay 2�
 
 Programda yok. [Araştırma](https://github.com/Veysel440/veylog/pull/34): zaman yakınlığından kurulan bağların
 yalnızca %19–21'i doğruydu, bu yüzden neden olarak gösterilmeyecek.
+
+## 6. Gerçek Laravel
+
+31 Aralık, bulut, `laravel-202612311821-82e1d0`. Kurgusal bir mağaza gerçek Laravel 13.49 ve Monolog ile çalıştırılır;
+mesajları, istisna zincirlerini ve yığın izlerini Laravel, PHP, PDO, Redis istemcisi, Guzzle, Symfony Mailer ve Flysystem
+üretir. Her kaydın doğru cevabı yazılırken bilinir. Hiçbir kural bu loglara bakılarak değiştirilmedi.
+[Kurulum, senaryolar ve on iki ölçümün tamamı](../scripts/bulut/laravel/README.md).
+
+Nihai değerlendirme seti (29 hata, 5.916 kayıt); SQLite ve MySQL aynı sonucu verdi:
+
+| Ölçü | SQLite ve MySQL: satır | JSON | PostgreSQL: satır | JSON |
+|---|---:|---:|---:|---:|
+| Kayıt başına gruplama (GA) | 0,997 | 0,993 | 1,000 | 0,997 |
+| Kalıp başına gruplama (FGA) | 0,875 | 0,831 | 1,000 | 0,949 |
+| Kayıt başına kalıp metni (PA) | 0,996 | 1,000 | 0,996 | 1,000 |
+| Kalıp başına kalıp metni (FTA) | 0,929 | 1,000 | 0,929 | 1,000 |
+| Kesinlik | 1,0000 | 1,0000 | 1,0000 | 1,0000 |
+| Duyarlılık | 1,0000 | 0,9999 | 1,0000 | 1,0000 |
+| Yanlış birleşme / yanlış ayrılma | 0 / 1 | 0 / 2 | 0 / 0 | 0 / 1 |
+| Tek ya da birkaç kez görülen hata | 2 / 2 | 2 / 2 | 2 / 2 | 2 / 2 |
+| Okunamayan satır | 0 | 0 | 0 | 0 |
+| `--safe` raporunda görünen gizli değer | 0 / 107 | 0 / 107 | 0 / 107 | 0 / 107 |
+
+**Düzeltmelerden sonra.** Bulunan dört kusurdan üçü düzeldi; `son` setinde, üç veritabanında da yanlış ayrılma ve birleşme kalmadı.
+Düzeltmeler bitene kadar bakılmayan üçüncü sette (`kapali`: 27 yeni hata, 4.769 kayıt), önce → sonra:
+
+| Ölçü | SQLite ve MySQL: satır | JSON | PostgreSQL: satır | JSON |
+|---|---:|---:|---:|---:|
+| GA | 0,706 → 0,968 | 0,664 → 0,968 | 0,719 → 0,971 | 0,658 → 0,971 |
+| FGA | 0,433 → 0,686 | 0,247 → 0,686 | 0,593 → 0,746 | 0,275 → 0,746 |
+| Yanlış birleşme | 0 → 0 | 3 → 0 | 0 → 0 | 2 → 0 |
+| Yanlış ayrılma | 6 → 3 | 11 → 3 | 3 → 2 | 8 → 2 |
+
+Bu set o kusurların türlerini yoklamak için yazıldı; kusurlar orada gerçek bir logdakinden sıktır.
+[Tamamı ve kalanlar](../scripts/bulut/laravel/README.md#düzeltmelerden-sonra).
+
+Ayar setinde (29 başka hata, 6.280 kayıt) FGA 0,708–0,889, kesinlik 0,9994–1,0000'dır; PostgreSQL'in JSON logunda iki farklı
+kolon hatası birleşti. Bölünen hataların nedeni: mesajın değişen bir adla başlaması, `in (?, ?)` listesinin uzunluğu ve
+yığın izi yazılmayan JSON'da yeni sürümle kayan satır numaraları.

@@ -22,6 +22,8 @@ const FORMATS: [&[&str]; 8] = [
         "10:20",
         "--spikes",
         "1",
+        "--periodic",
+        "--quality",
     ],
     &[
         "--all",
@@ -31,6 +33,8 @@ const FORMATS: [&[&str]; 8] = [
         "10:20",
         "--spikes",
         "1",
+        "--periodic",
+        "--quality",
     ],
 ];
 
@@ -174,6 +178,71 @@ fn safe_report_does_not_depend_on_the_rest() {
             );
         }
     }
+}
+
+/// The same for a comparison of two releases: of the names of their folders, which the log is divided
+/// by, nothing is left.
+#[test]
+fn safe_report_names_no_release() {
+    let folder = Folder::new("releases");
+    let log = |place: &str, releases: [&str; 3]| {
+        let mut log = String::new();
+        for minute in 0..60 {
+            // The oldest one writes at the start, the old one until and after the new one starts
+            let release = releases[match minute {
+                0..10 => 0,
+                10..30 | 50 => 1,
+                _ => 2,
+            }];
+            let root = format!("{place}/releases/{release}");
+            log.push_str(&format!(
+                "[2026-10-24 10:{minute:02}:00] local.ERROR: Payment {} {{\"exception\":\"[object] (RuntimeException(code: 0): x at {root}/app/Payment.php:{})\"}} \n",
+                if minute < 30 { "rejected" } else { "cancelled" },
+                minute % 3 + 1
+            ));
+            log.push_str(&format!(
+                "[2026-10-24 10:{minute:02}:30] local.INFO: Order saved\n"
+            ));
+        }
+        log
+    };
+    let paths = [
+        folder.write("a/laravel.log", &log("/srv/acme", ["40", "41", "42"])),
+        folder.write(
+            "b/laravel.log",
+            &log(
+                "/home/ayse/shop",
+                ["20261024090000", "20261024093000", "20261024113000"],
+            ),
+        ),
+    ];
+    for format in [
+        &["--all"][..],
+        &["--format", "json"],
+        &["--format", "markdown"],
+        &["--format", "html"],
+    ] {
+        for lang in ["en", "tr"] {
+            let options = [&["--safe", "--compare", "release", "--lang", lang], format].concat();
+            let [one, two] = (paths.each_ref()).map(|path| text(&veylog(&options, path).stdout));
+            assert_eq!(one, two, "{options:?}");
+            assert!(one.contains("RELEASE-2"), "{one}");
+            assert!(!one.contains("releases") && !one.contains("acme"), "{one}");
+        }
+    }
+    let markdown = ["--safe", "--compare", "release", "--format", "markdown"];
+    let markdown = text(&veylog(&markdown, &paths[0]).stdout);
+    for expected in [
+        // Not taken for HTML
+        "### Comparison: release \\<RELEASE-1> → \\<RELEASE-2>\n",
+        "after the new one: \\<RELEASE-1> (1 record, ",
+    ] {
+        assert!(markdown.contains(expected), "{expected}\n{markdown}");
+    }
+    let json = ["--safe", "--compare", "release", "--format", "json"];
+    let json = text(&veylog(&json, &paths[0]).stdout);
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(report["comparison"]["release"]["directory"].is_null());
 }
 
 /// The names in a safe report are numbers, and records with the same class and place still are one

@@ -78,7 +78,7 @@ kendisi hep nötr renktedir.
 | Seçili satır | `>`, ters renk, kalın, `►` | solda 4 px deniz yeşili çizgi, hafif boyalı zemin, `aria-current` |
 | Klavyenin bulunduğu yer | `━[Kalıplar]━` ters renkli ad ve kalın çizgi | 2 px deniz yeşili halka |
 | Odakta olmayan panel | `─ Ayrıntı ─` ince çizgi | — |
-| Karşılaştırmanın bulduğu | — | boyalı `Yeni`, `Artan`, `Kaybolan` |
+| Karşılaştırmanın bulduğu | — | boyalı `Yeni`, `Artan`, `Azalan`, `Kaybolan` |
 | Açık filtre | — | kendi renginde çerçeve ve zemin, `✓`; `aria-pressed` |
 | Raporun durumu | `SABİT`, `CANLI 2 sn`, `DURAKLATILDI +12` | `Sabit rapor` notu |
 
@@ -209,7 +209,7 @@ kalıbı görünür.
 | Araç | Ne yapar |
 |---|---|
 | Seviye düğmeleri | yalnızca seçilen seviyelerin grupları; birkaçı birlikte açılabilir |
-| `Yeni`, `Artan`, `Kaybolan` | karşılaştırmanın bulduğu gruplar; seviyeyle birlikte ikisine de uyanlar |
+| `Yeni`, `Artan`, `Azalan`, `Kaybolan` | karşılaştırmanın bulduğu gruplar; seviyeyle birlikte ikisine de uyanlar |
 | İki tutamak | seçilen zamana değen gruplar; dışarısı çizelgede kararır |
 | `Kopyala` | seçili grup düz metin olarak panoya; düğme `Kopyalandı` yazar. Dar ekranda açılan satırdadır |
 | `Sıfırla` | arama, filtreler, zaman ve sıra; değişen bir şey yoksa kapalıdır |

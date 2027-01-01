@@ -12,15 +12,19 @@ use std::io::{self, Write};
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_AZ_MAD, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::DateTime;
+use crate::duzenli::{Duzen, DuzenliHata, Duzenliler};
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
+use crate::hafiza::isaret::Durum;
+use crate::kalite::{Kalite, Kapsam, en_cok};
 use crate::karsilastirma::{
-    ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Karsilastirma, Pencere, YANLIS_PAYI,
+    ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Kanit, Karsilastirma, Pencere, YANLIS_PAYI,
 };
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     FiltreOzeti, IstisnaMetinleri, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler,
 };
+use crate::surum::Gecis;
 
 /// Bir JSON değeri. Nesnelerde alanlar eklendikleri sırayla yazılır.
 #[derive(Debug, Clone, PartialEq)]
@@ -243,12 +247,22 @@ fn ozet_json(ozet: &Ozet) -> Json {
         ("levels", Json::Nesne(seviyeler)),
         ("patterns", Json::Nesne(kaliplar)),
     ]);
-    // Karşılaştırma ve ani artışlar yalnızca istendiyse yazılır; normal raporun biçimi değişmez
-    if let Some(karsilastirma) = &ozet.karsilastirma {
-        alanlar.push(("comparison", karsilastirma_json(ozet, karsilastirma)));
+    // Bu bölümler yalnızca istendiyse yazılır; normal raporun biçimi değişmez
+    if ozet.ayarlar.karsilastir.is_some() {
+        // Sürüm değişikliği bulunamadıysa null
+        let karsilastirma = (ozet.karsilastirma.as_ref()).map_or(Json::Yok, |karsilastirma| {
+            karsilastirma_json(ozet, karsilastirma)
+        });
+        alanlar.push(("comparison", karsilastirma));
     }
     if let Some(ani_artislar) = &ozet.ani_artislar {
         alanlar.push(("spikes", ani_artis_json(ozet, ani_artislar)));
+    }
+    if let Some(duzenliler) = &ozet.duzenliler {
+        alanlar.push(("periodic", duzenli_json(ozet, duzenliler)));
+    }
+    if let Some(kalite) = &ozet.kalite {
+        alanlar.push(("quality", kalite_json(kalite)));
     }
     if let Some(hafiza) = &ozet.hafiza {
         alanlar.push(("memory", hafiza_json(ozet, hafiza)));
@@ -330,23 +344,37 @@ fn saat_dilimi_json(dilim: &SaatDilimiOzeti) -> Json {
     ])
 }
 
-/// Karşılaştırmanın JSON'u: nokta, iki yarı, "artan" eşikleri ve üç liste. Listeler en fazla
-/// `--ilk` kadar satır içerir; "omitted" dışarıda kalanları sayar.
+/// Karşılaştırmanın JSON'u: nokta, iki yarı, "artan" ve "azalan" eşikleri ve dört liste. Listeler en
+/// fazla `--ilk` kadar satır içerir; "omitted" dışarıda kalanları, "strong" kanıtı güçlü olanların
+/// hepsini sayar.
 fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
-    let liste = |degisimler: &[Degisim]| {
+    // `yari`: yalnızca bir yarıda görülen kalıpların yarısı; kanıtları onun dilimleriyle ölçülür
+    let guclu = |degisimler: &[Degisim]| degisimler.iter().filter(|d| d.guclu()).count();
+    let liste = |degisimler: &[Degisim], yari: Option<&Pencere>| {
         let satirlar = ozet
             .sinirla(degisimler)
             .iter()
-            .map(|degisim| degisim_json(ozet, degisim))
+            .map(|degisim| degisim_json(ozet, degisim, karsilastirma.gecis.is_some()))
             .collect();
-        Json::Nesne(vec![
+        let mut alanlar = vec![
             ("count", Json::Sayi(degisimler.len())),
             ("omitted", Json::Sayi(ozet.disarida_kalan(degisimler))),
-            ("rows", Json::Dizi(satirlar)),
-        ])
+            ("strong", Json::Sayi(guclu(degisimler))),
+        ];
+        if let Some(yari) = yari {
+            alanlar.extend([
+                ("slices", Json::Sayi(yari.dilim_sayisi)),
+                ("slice_seconds", Json::Sayi(yari.dilim_saniye)),
+            ]);
+        }
+        alanlar.push(("rows", Json::Dizi(satirlar)));
+        Json::Nesne(alanlar)
     };
-    Json::Nesne(vec![
-        ("point", zaman(karsilastirma.nokta)),
+    let mut alanlar = vec![("point", zaman(karsilastirma.nokta))];
+    if let Some(gecis) = &karsilastirma.gecis {
+        alanlar.push(("release", gecis_json(gecis, karsilastirma.arada)));
+    }
+    alanlar.extend([
         ("before", pencere_json(&karsilastirma.once)),
         ("after", pencere_json(&karsilastirma.sonra)),
         ("min_factor", Json::Ondalik(ARTIS_KATI)),
@@ -362,9 +390,49 @@ fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
             "required_factor",
             Json::Ondalik(karsilastirma.genel.gereken_kat()),
         ),
-        ("new", liste(&karsilastirma.yeni)),
-        ("gone", liste(&karsilastirma.kaybolan)),
-        ("increased", liste(&karsilastirma.artan)),
+        (
+            "overall_decrease_factor",
+            Json::Ondalik(karsilastirma.genel.azalis),
+        ),
+        (
+            "required_decrease_factor",
+            Json::Ondalik(karsilastirma.genel.gereken_azalis()),
+        ),
+        (
+            "new",
+            liste(&karsilastirma.yeni, Some(&karsilastirma.sonra)),
+        ),
+        (
+            "gone",
+            liste(&karsilastirma.kaybolan, Some(&karsilastirma.once)),
+        ),
+        ("increased", liste(&karsilastirma.artan, None)),
+        ("decreased", liste(&karsilastirma.azalan, None)),
+    ]);
+    Json::Nesne(alanlar)
+}
+
+/// `--karsilastir surum`un bulduğu geçiş. "directory" güvenli raporda null'dır. "uncounted": eski
+/// sürümün son kaydı ("before"un "end"i) ile yenisinin ilk kaydı ("point") arasındaki kayıtlar.
+fn gecis_json(gecis: &Gecis, arada: usize) -> Json {
+    let surenler = (gecis.surenler.iter())
+        .map(|suren| {
+            Json::Nesne(vec![
+                ("release", metin(&suren.ad)),
+                ("records", Json::Sayi(suren.adet)),
+                ("last", zaman(suren.son)),
+            ])
+        })
+        .collect();
+    Json::Nesne(vec![
+        (
+            "directory",
+            gecis.klasor.as_deref().map_or(Json::Yok, metin),
+        ),
+        ("from", metin(&gecis.eski)),
+        ("to", metin(&gecis.yeni)),
+        ("uncounted", Json::Sayi(arada)),
+        ("still_writing", Json::Dizi(surenler)),
     ])
 }
 
@@ -378,15 +446,32 @@ fn pencere_json(pencere: &Pencere) -> Json {
 }
 
 /// Karşılaştırmadaki bir satır: kalıp satırının alanları ve iki yarıdaki sayıları.
-fn degisim_json(ozet: &Ozet, degisim: &Degisim) -> Json {
+///
+/// "weak_reason" kanıtı güçlü bir değişimde null'dır.
+/// "uncounted" yalnızca bir geçişte yazılır.
+fn degisim_json(ozet: &Ozet, degisim: &Degisim, gecis: bool) -> Json {
+    let (guven, neden) = match degisim.kanit {
+        Kanit::Guclu => ("strong", Json::Yok),
+        Kanit::Tesaduf => ("weak", metin("chance")),
+        Kanit::Genel => ("weak", metin("overall_change")),
+        Kanit::Olaylar => ("weak", metin("few_events")),
+    };
     let mut alanlar = satir_alanlari(&ozet.analiz.satirlar[degisim.satir]);
+    alanlar.push(("before", Json::Sayi(degisim.once)));
+    if gecis {
+        alanlar.push(("uncounted", Json::Sayi(degisim.arada)));
+    }
     alanlar.extend([
-        ("before", Json::Sayi(degisim.once)),
         ("after", Json::Sayi(degisim.sonra)),
         // Yenilerde kat sonsuzdur; JSON'da sonsuz olmadığı için null yazılır
         ("factor", Json::Ondalik(degisim.kat)),
         ("p_value", Json::Ondalik(degisim.p_degeri)),
+        ("confidence", metin(guven)),
+        ("weak_reason", neden),
     ]);
+    if let Some(dolu) = degisim.dolu {
+        alanlar.push(("slices_seen", Json::Sayi(dolu)));
+    }
     Json::Nesne(alanlar)
 }
 
@@ -470,6 +555,90 @@ fn artis_json(ozet: &Ozet, artis: &AniArtis) -> Json {
     Json::Nesne(alanlar)
 }
 
+/// Düzenli tekrarlayan hataların JSON'u: aranan en uzun dönem ve en fazla `--ilk` kadar satır. Log hiçbir
+/// döneme yetmiyorsa "longest_period_seconds" null'dır ve düzen aranmaz.
+fn duzenli_json(ozet: &Ozet, duzenliler: &Duzenliler) -> Json {
+    let hatalar = &duzenliler.hatalar;
+    let satirlar = (ozet.sinirla(hatalar).iter())
+        .map(|hata| duzenli_satir_json(ozet, hata))
+        .collect();
+    Json::Nesne(vec![
+        ("min_level", metin(EN_DUSUK_SEVIYE.ad())),
+        (
+            "longest_period_seconds",
+            (duzenliler.en_uzun).map_or(Json::Yok, |donem| Json::Sayi(donem as usize)),
+        ),
+        ("count", Json::Sayi(hatalar.len())),
+        ("omitted", Json::Sayi(ozet.disarida_kalan(hatalar))),
+        ("rows", Json::Dizi(satirlar)),
+    ])
+}
+
+/// Düzenli tekrarlayan bir satır: kalıp satırının alanları ve düzeni. "kind" saate bağlı bir düzende
+/// "calendar", sabit aralıkta "interval"dır; ikincisinde "offset_seconds" ve "spread_seconds" null'dır.
+/// "offset_seconds" dönemin başındandır: gün 00:00'da, hafta pazartesi başlar.
+fn duzenli_satir_json(ozet: &Ozet, hata: &DuzenliHata) -> Json {
+    let saniye = |saniye: u32| Json::Sayi(saniye as usize);
+    let (tur, donem, evre, yayilma) = match hata.duzen {
+        Duzen::Takvim { donem, yayilma, .. } => (
+            "calendar",
+            donem,
+            hata.duzen.evresi().map_or(Json::Yok, saniye),
+            saniye(yayilma),
+        ),
+        Duzen::Aralik { saniye } => ("interval", saniye, Json::Yok, Json::Yok),
+    };
+    let mut alanlar = satir_alanlari(&ozet.analiz.satirlar[hata.satir]);
+    alanlar.push((
+        "schedule",
+        Json::Nesne(vec![
+            ("kind", metin(tur)),
+            ("period_seconds", saniye(donem)),
+            ("offset_seconds", evre),
+            ("spread_seconds", yayilma),
+            ("seen", Json::Sayi(hata.gorulen)),
+            ("cycles", Json::Sayi(hata.tur)),
+            ("records", Json::Sayi(hata.kayit)),
+            ("scheduled_records", Json::Sayi(hata.duzenli_kayit)),
+        ]),
+    ));
+    Json::Nesne(alanlar)
+}
+
+/// Log kalitesi. "errors_without_user" rapor kullanıcı saymıyorsa, "records_below_warning" seviye filtresi
+/// onları ayırdıysa null'dır; "coverage" da hesaplanamadıysa.
+fn kalite_json(kalite: &Kalite) -> Json {
+    let biliniyorsa = |sayi: Option<usize>| sayi.map_or(Json::Yok, Json::Sayi);
+    let kapsam = match kalite.kapsam {
+        Kapsam::HataYok { .. } | Kapsam::Kisa => Json::Yok,
+        Kapsam::Hesaplandi {
+            uzunluk,
+            tur,
+            tek,
+            belirsiz,
+        } => Json::Nesne(vec![
+            ("log_seconds", Json::Sayi(uzunluk as usize)),
+            ("error_kinds", Json::Sayi(tur)),
+            ("seen_once", Json::Sayi(tek)),
+            ("expected_new_events", Json::Sayi(tek)),
+            ("expected_new_events_max", Json::Sayi(en_cok(tek))),
+            ("records_of_unknown_kind", Json::Sayi(belirsiz)),
+        ]),
+    };
+    Json::Nesne(vec![
+        ("error_records", Json::Sayi(kalite.hata)),
+        ("errors_without_exception", Json::Sayi(kalite.istisnasiz)),
+        ("errors_without_location", Json::Sayi(kalite.yersiz)),
+        ("errors_without_user", biliniyorsa(kalite.kullanicisiz)),
+        ("records_below_warning", biliniyorsa(kalite.trafik)),
+        ("records_without_zone", Json::Sayi(kalite.dilimsiz)),
+        ("unrecognized_levels", Json::Sayi(kalite.taninmayan_seviye)),
+        ("other_program_lines", Json::Sayi(kalite.baska_bicim)),
+        ("orphan_lines", Json::Sayi(kalite.yetim)),
+        ("coverage", kapsam),
+    ])
+}
+
 /// Tablodaki bir satırın JSON'u.
 fn satir_json(satir: &KalipSatiri) -> Json {
     Json::Nesne(satir_alanlari(satir))
@@ -532,11 +701,17 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
     }
     // Yalnızca kayıtlarında kullanıcı yazıyorsa
     if let Some(isaret) = satir.isaret {
-        let isaret = vec![
+        let guc = isaret
+            .guclu
+            .map(|guclu| if guclu { "strong" } else { "weak" });
+        let mut alanlari = vec![
             ("state", metin(isaret.json_adi())),
             ("as_of", zaman(isaret.zaman)),
         ];
-        alanlar.push(("mark", Json::Nesne(isaret)));
+        if isaret.durum == Durum::Duzeltildi {
+            alanlari.push(("confidence", guc.map_or(Json::Yok, metin)));
+        }
+        alanlar.push(("mark", Json::Nesne(alanlari)));
     }
     if let Some(sayi) = satir.kullanicilar {
         let sayi = vec![
@@ -620,6 +795,7 @@ mod testler {
     use super::*;
     use crate::ani_artis::{CARPAN, deneme_logu};
     use crate::datetime::TimePoint;
+    use crate::karsilastirma::Nokta;
     use crate::parmak_izi::KonumTuru;
     use crate::rapor::RaporAyarlari;
 
@@ -904,7 +1080,7 @@ mod testler {
         assert!(normal.get("comparison").is_none());
 
         let rapor = ornek_rapor(&RaporAyarlari {
-            karsilastir: TimePoint::parse("16:11"),
+            karsilastir: TimePoint::parse("16:11").map(Nokta::An),
             ..RaporAyarlari::default()
         });
         let karsilastirma = &rapor["comparison"];
@@ -940,12 +1116,46 @@ mod testler {
         assert_eq!(kaybolan["rows"][0]["factor"], 0.0);
         // Yenide kat sonsuz; JSON'da sonsuz olmadığı için null
         assert!(karsilastirma["new"]["rows"][0]["factor"].is_null());
+        // Kanıt yalnızca bir yarıda görülenlerde: yarılar 2.156 ve 900 saniyelik dilimlere bölünür
+        for (liste, dilim, saniye) in [("gone", 12, 2_156), ("new", 10, 900)] {
+            let liste = &karsilastirma[liste];
+            assert_eq!(liste["strong"], 0);
+            assert_eq!(
+                (&liste["slices"], &liste["slice_seconds"]),
+                (&dilim.into(), &saniye.into())
+            );
+            let satir = &liste["rows"][0];
+            assert_eq!(
+                (&satir["confidence"], &satir["slices_seen"]),
+                (&"weak".into(), &1.into())
+            );
+            assert_eq!(satir["weak_reason"], "chance");
+        }
+        for liste in ["increased", "decreased"] {
+            let liste = &karsilastirma[liste];
+            assert_eq!(liste["strong"], 0);
+            assert!(liste.get("slices").is_none() && liste.get("slice_seconds").is_none());
+        }
+        assert_eq!(karsilastirma["decreased"]["count"], 0);
+        for (alan, kat) in [("overall_factor", 1.0), ("required_factor", 2.0)] {
+            assert_eq!(karsilastirma[alan], kat);
+        }
+        for (alan, kat) in [
+            ("overall_decrease_factor", 1.0),
+            ("required_decrease_factor", 2.0),
+        ] {
+            assert_eq!(karsilastirma[alan], kat);
+        }
 
         let artan = &karsilastirma["increased"]["rows"][0];
         assert_eq!(
             (&artan["count"], &artan["before"], &artan["after"]),
             (&6.into(), &1.into(), &5.into())
         );
+        // Beş kayıt altı dakikada: tek bir olaydır
+        assert_eq!(artan["confidence"], "weak");
+        assert_eq!(artan["weak_reason"], "few_events");
+        assert!(artan.get("slices_seen").is_none());
         // scipy.stats.binom.sf(4, 6, 8408 / 34270)
         let p_degeri = artan["p_value"].as_f64().unwrap();
         assert!((p_degeri - 0.00424335232204597).abs() < 1e-15);
@@ -1080,6 +1290,125 @@ mod testler {
         assert!(ani_artislar["end"].is_null());
         assert_eq!(ani_artislar["slices"], 0);
         assert_eq!(ani_artislar["rows"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn duzenli_hatalar_istenirse_yazilir() {
+        let ayarlar = RaporAyarlari {
+            duzenli: true,
+            ..RaporAyarlari::default()
+        };
+        let raporu = |log: &str, ayarlar: &RaporAyarlari| -> serde_json::Value {
+            let ozet = Ozet::metinden("a.log", log, ayarlar).unwrap();
+            let mut cikti = Vec::new();
+            yaz(&mut cikti, &ozet).unwrap();
+            serde_json::from_slice(&cikti).unwrap()
+        };
+        let log = crate::duzenli::deneme_logu();
+        assert!(
+            raporu(&log, &RaporAyarlari::default())
+                .get("periodic")
+                .is_none()
+        );
+
+        // Kalıp satırının alanları ve düzeni
+        let duzenli = &raporu(&log, &ayarlar)["periodic"];
+        assert_eq!(
+            *duzenli,
+            serde_json::json!({
+                "min_level": "WARNING",
+                "longest_period_seconds": 86_400,
+                "count": 2,
+                "omitted": 0,
+                "rows": [
+                    {
+                        "count": 10,
+                        "level": "ERROR",
+                        "first": "2026-10-19 03:02:03",
+                        "last": "2026-10-23 03:02:06",
+                        "pattern": "Gece raporu yazılamadı",
+                        "sample": "Gece raporu yazılamadı",
+                        "variables": [],
+                        "exception": null,
+                        "schedule": {
+                            "kind": "calendar",
+                            "period_seconds": 86_400,
+                            "offset_seconds": 10_923,
+                            "spread_seconds": 2,
+                            "seen": 5,
+                            "cycles": 5,
+                            "records": 10,
+                            "scheduled_records": 10
+                        }
+                    },
+                    {
+                        "count": 90,
+                        "level": "WARNING",
+                        "first": "2026-10-19 00:07:01",
+                        "last": "2026-10-23 22:07:04",
+                        "pattern": "Stok eşitlenemedi",
+                        "sample": "Stok eşitlenemedi",
+                        "variables": [],
+                        "exception": null,
+                        "schedule": {
+                            "kind": "calendar",
+                            "period_seconds": 3_600,
+                            "offset_seconds": 421,
+                            "spread_seconds": 4,
+                            "seen": 90,
+                            "cycles": 119,
+                            "records": 90,
+                            "scheduled_records": 90
+                        }
+                    }
+                ]
+            })
+        );
+        let bir = RaporAyarlari {
+            ilk: Some(1),
+            ..ayarlar.clone()
+        };
+        let bir = &raporu(&log, &bir)["periodic"];
+        assert_eq!((&bir["count"], &bir["omitted"]), (&2.into(), &1.into()));
+        assert_eq!(bir["rows"].as_array().unwrap().len(), 1);
+
+        // Saate bağlı olmayan bir döngü: bitince 91 saniye bekler
+        let dongu: String = (0..60)
+            .map(|sira| {
+                let an = 37 + 91 * sira;
+                let (saat, dakika, saniye) = (10 + an / 3_600, an / 60 % 60, an % 60);
+                format!("[2026-10-24 {saat}:{dakika:02}:{saniye:02}] local.ERROR: Kuyruğa bağlanılamadı\n")
+            })
+            .collect();
+        let duzenli = &raporu(&dongu, &ayarlar)["periodic"];
+        assert_eq!(duzenli["longest_period_seconds"], 1_800);
+        assert_eq!(
+            duzenli["rows"][0]["schedule"],
+            serde_json::json!({
+                "kind": "interval",
+                "period_seconds": 91,
+                "offset_seconds": null,
+                "spread_seconds": null,
+                "seen": 59,
+                "cycles": 59,
+                "records": 60,
+                "scheduled_records": 60
+            })
+        );
+
+        // Düzen aranamayacak kadar kısa log ve boş log
+        for log in ["[2026-10-24 10:00:00] local.ERROR: Kuyruk doldu\n", ""] {
+            assert_eq!(
+                raporu(log, &ayarlar)["periodic"],
+                serde_json::json!({
+                    "min_level": "WARNING",
+                    "longest_period_seconds": null,
+                    "count": 0,
+                    "omitted": 0,
+                    "rows": []
+                })
+            );
+        }
     }
 
     #[test]

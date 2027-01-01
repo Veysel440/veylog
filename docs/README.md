@@ -11,7 +11,8 @@ Turkish.*
 | Belge | İçinde ne var |
 |---|---|
 | [Nasıl çalışır](nasil-calisir.md) | Logdan rapora her adım ve gerekçesi |
-| [Karşılaştırma ve ani artışlar](karsilastirma-ve-ani-artis.md) | `--karsilastir`, `--ani-artis`, `--hafiza`: hesaplar ve sınırları |
+| [Karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md) | `--karsilastir`, `--ani-artis`, `--duzenli`, `--hafiza`: hesaplar ve sınırları |
+| [Log kalitesi](log-kalitesi.md) | `--kalite`: rapor neyi gösteremiyor, loga ne yazmalı, daha görülmemiş kaç hata var |
 | [Çıktı biçimleri](cikti-bicimleri.md) | Metin, JSON (bütün alanlar), Markdown, HTML |
 | [Sınırlamalar](sinirlamalar.md) | Neyi yapamaz, neden |
 
@@ -43,7 +44,8 @@ Yazıldıkları günü anlatır, sonradan güncellenmezler.
 
 - [Algoritma araştırma raporu](plans/ALGORITMA-ARASTIRMA-RAPORU.md),
   [aynı seviyedeki sel](plans/AYNI-SEVIYE-SEL-TASARIMI.md),
-  [kök neden araştırması](plans/KOK-NEDEN-ARASTIRMASI.md)
+  [kök neden araştırması](plans/KOK-NEDEN-ARASTIRMASI.md),
+  [bir kelimeyle ayrılan olaylar](arastirma-farkli-olaylar.md)
 - Accuracy Lab: plan [01](plans/VEYLOG-FAZ-01-ACCURACY-LAB.md) ve [01.1](plans/VEYLOG-FAZ-01.1-HARDENING.md),
   rapor [01](accuracy-lab-phase-01-report.md) ve [01.1](accuracy-lab-phase-01.1-report.md),
   [etiket incelemesi](review/accuracy-label-review.md),
@@ -53,3 +55,4 @@ Yazıldıkları günü anlatır, sonradan güncellenmezler.
   [açık işler](review/accuracy-open-issues.md)
 - Anlamsal kodlar (deneysel, kapalı): [plan](plans/VEYLOG-SEMANTIC-INTELLIGENCE-ENGINE-V2.md),
   rapor [02A](semantic-intelligence-phase-02a-report.md) ve [02B](semantic-intelligence-phase-02b-report.md)
+- [Olay zinciri ve hata yaşam döngüsü](arastirma-zincir-yasam.md): neden yapılmadıkları

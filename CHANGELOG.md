@@ -12,6 +12,42 @@ grows with the number of records.
 
 ### Added
 
+- A log in an unknown format gets a proposal: if no line of a file is recognized, the warning now contains options that
+  veylog has tried on the lines at its beginning and its end, such as
+  `--pattern "%datetime% | %level_name%%extra%| %message%" --time-format "j.n.Y H:i:s,v"`, and how many records they
+  read there. The order of day and month comes from the dates themselves (there is no month 13), then from the time the
+  file was last written; if both orders remain, the warning names the other one too. Nothing is applied on its own and
+  the report does not change. Only punctuation of the log can enter the proposal. Files that do not look like a log, and
+  formats without a year or a day, get the old warning.
+- `--compare release` (`--karsilastir surum`) finds the last deployment by itself: zero-downtime tools keep each
+  release in a folder of its own, and stack traces name it (`releases/42/`). The records up to the old release's last
+  trace are compared with those from the new one's first; the ones in between, which either may have written, are
+  counted in neither half but shown (`in the gap 3 times`). Releases that still wrote after the new one, such as a
+  queue worker that was not restarted, are named. Without a change of release nothing is compared and a warning says
+  why. `--safe` writes `<RELEASE-1>` and `<RELEASE-2>`. JSON: `comparison.release`.
+- Errors that come on a schedule: `--periodic` finds the rows whose records of WARNING and above come at the same
+  times, like those of a scheduled job (`schedule: every hour, :07; 30 of 48 times`, `every day, 03:02`, `every 5
+  minutes (:02, :07, :12…)`) or at a fixed interval (`about every 1 min 31 s`). Periods from a minute to a week are
+  tried, at least three cycles are needed. All records of one run of a job count as one event, and errors that only
+  follow the busy hours or the opening hours of a site are not listed. In a log whose errors come at random, the
+  chance that any row is listed is meant to be at most 1%. Markdown and HTML have a section for it, JSON a
+  `periodic` object. Without the option nothing is computed.
+- How sure a change is: in `--compare` each row says whether its evidence is strong or weak. A pattern with few records
+  falls into one half of the log by chance, so most of the rows listed as new or gone never changed: in synthetic logs
+  of one day in which nothing changes, 26 to 133 rows are listed on average, and 0 to 0.4 of them are called strong.
+  Time slices are counted instead of records, so that the 300 records of one outage count once, and the chance is the
+  largest one over all frequencies the pattern can have. For increased patterns the bursts of the later half are now counted as well: of 3.4
+  wrong rows per log 0.1 is called strong. No row is left out. In JSON the lists have `strong`, their rows
+  `confidence` and `weak_reason`; `new` and `gone` also have `slices`, `slice_seconds` and, in the rows, `slices_seen`.
+- `--compare` also lists the decreased patterns, those at least twice as frequent before. If there is less traffic in
+  general, only what fell at least twice beyond it is listed, and the report says so. In JSON `decreased`,
+  `overall_decrease_factor` and `required_decrease_factor`.
+- What the log leaves out: `--quality` lists the information missing from the log and what that does to the report: errors
+  without an exception, without a line of the application's code or without a user, records without a time zone or
+  with an unknown level, lines of another program, lines that belong to no record, and too few records below WARNING
+  to measure the traffic. It also estimates how many occurrences of errors not seen in this log the next one of the
+  same length brings, from the kinds of errors seen on one occasion only. Markdown and HTML have a section for it,
+  JSON a `quality` object. Without the option nothing is computed.
 - Errors you have decided about: `--known <text>` and `--fixed <text>` mark a group in the file of `--memory`
   by a part of its message or location, `--unmark <text>` removes the mark. Marked groups are still counted
   and shown, with a `status:` line, but at the end of the table. A group marked as fixed that is seen after the
@@ -19,6 +55,14 @@ grows with the number of records.
   step on it. A known error that comes at a more severe level stands out again. In JSON such rows have a `mark`
   object, and `memory` has `marks` and `came_back`. A file with marks has format version 2, which older
   versions refuse to read instead of losing the marks; a file without them does not change.
+- What the silence of a fixed error is worth: a group marked as fixed that has not been seen since says whether that is
+  strong evidence (`it would very likely have been seen`) or weak (`it may still be there`), or that the report has no
+  records after the mark. Strong means that an error going on as often as before would be silent for that long with a chance
+  of at most 1%. Errors that come in office hours, on working days, or for hours at a time are not taken for fixed in
+  the evening, at the weekend, or between two bursts. In synthetic logs 0.05% of the errors that went on were called
+  strong (1.8% in the worst of 260 cases: errors that last a day and pause for four). Of the fixed ones 26%, 47% and
+  69% were, after 24, 48 and 96 hours with two weeks of log before the mark. In JSON the `mark` of a fixed row has
+  `confidence`: `strong`, `weak` or `null`.
 - Each row says how many different users it happened to: `users: 90 (in records: 100/120)`. 300 records can be
   one user in a loop or 300 users. The number of the user is read from the context, where Laravel writes it with
   every exception (`userId`), or from `user_id` there or in `extra`; only the count is shown. `--sort users`
@@ -194,6 +238,15 @@ grows with the number of records.
   `--memory` reports such rows as new once.
 - The same error has one row, and is not new to `--memory`, after a deployment to a new `releases/<number>/`
   folder when the log shows no `vendor` path.
+- A query run with lists of different lengths is one pattern: `in (?, ?, ?)` is shown as `in (?)`, and
+  `in (4, 8, 15)` as `in (<NUM>)`. Lists of words written in the query (`in ('new', 'paid')`) stay as they are.
+  `--memory` reports such patterns as new once.
+- In JSON logs, whose traces have no function names, an error whose line moved in a new release keeps one row when
+  the path names the release (`releases/42/`). Lines are paired by their order in the file, and only when it leaves
+  no doubt.
+- Database errors without a place in the application, as in JSON logs without traces, are told apart by the column,
+  table or constraint the database names: `column "a" does not exist` and `column "b" does not exist` shared one
+  row. `--memory` and `--safe` do not use the name.
 - An exception that follows another object in the context (`"user":"[object] (App\\User: ...)"`) is found.
 - `public/frankenphp-worker.php` (Octane) and `bin/console` (Symfony) are not shown as the place of an error.
 - `--since 15:00` in a log whose last record is at 00:10 matches no record, since a time alone means the log's last
@@ -208,9 +261,16 @@ grows with the number of records.
   like records of another program but follow a Laravel line in a mixed log are now reported on standard error.
 - A record after bytes that are not valid UTF-8, which an interrupted write can leave at the start of a line, is
   read. It was counted as a line of the record before it, whatever its level.
+- In the HTML report the columns that hold a sentence (evidence, frequency, spike, schedule) were squeezed to a few
+  letters a line, which made a row up to four times as high as it is now.
 
 ### Changed
 
+- `j`, `n`, `G` and `g` in `--time-format` also read a single digit that is padded with a space instead of a zero, as C
+  programs write it (`Nov  7`).
+- In the JSON of `--compare`, the `p_value` of `new` and `gone` rows is now the chance by time slices. It was the
+  chance that all records fall into one half if each of them came on its own, which is far too small for records that
+  come together.
 - The estimated number of distinct messages (`≈`, above 262,144 of them) is never higher than the number of records
   or lower than the number of masked messages.
 - An error in a view that was published from a package (`resources/views/vendor/...`) has that view as its place.

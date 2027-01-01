@@ -7,6 +7,7 @@ mod accuracy_source_formats;
 mod acici;
 mod ani_artis;
 mod artisan;
+mod bicim_onerisi;
 mod butce;
 mod columns;
 mod datetime;
@@ -14,6 +15,7 @@ mod depo;
 mod distinct;
 mod dosya_payi;
 mod drain;
+mod duzenli;
 mod filtre;
 mod gate;
 mod genel_log;
@@ -27,11 +29,14 @@ mod izle;
 mod json;
 mod json_blok;
 mod json_okuyucu;
+mod kalite;
 mod karsilastirma;
 mod kayit;
 mod komut_satiri;
 mod kullanici;
 mod lang;
+#[cfg(test)]
+mod laravel_gercek;
 #[cfg(test)]
 mod laravel_lab;
 mod logfmt;
@@ -40,6 +45,8 @@ mod mask;
 mod metin;
 mod metin_logu;
 mod okuyucu;
+#[cfg(test)]
+mod olay_lab;
 mod paralel;
 mod parmak_izi;
 mod rapor;
@@ -47,6 +54,8 @@ mod saatli;
 mod satir_bicimi;
 mod semantic;
 mod stats;
+mod surum;
+mod susma;
 mod syslog;
 mod tanik;
 mod time_format;
@@ -67,14 +76,18 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use acici::Akis;
+use bicim_onerisi::Oneri;
+use datetime::{DateTime, TimePoint};
 use depo::{Depo, DepoAyarlari};
 use filtre::FiltreHatasi;
 use hafiza::isaret::IsaretHatasi;
 use hafiza::{Hafiza, HafizaHatasi};
+use karsilastirma::Nokta;
+use kayit::KayitAlici;
 use komut_satiri::{Bicim, DIL_DEGISKENLERI, Komut, SecenekHatasi, Secenekler};
 use lang::Lang;
 use okuyucu::{Kopyalayan, OkumaSonucu, OrnekIstegi, OrnekKaynagi, YenidenOkuyucu};
-use rapor::{DosyaOzeti, Ozet, OzetHatasi, gorunur};
+use rapor::{DosyaOzeti, Ozet, OzetHatasi, RaporAyarlari, gorunur};
 
 /// Dosya adı yerine `-` verilince raporda gösterilen ad.
 fn standart_girdi_adi() -> &'static str {
@@ -175,6 +188,9 @@ fn main() {
         .and_then(|hafiza| hafiza.ayar_uyarisi(&secenekler.rapor))
     {
         eprintln!("{uyari}");
+    }
+    if let Some(hafiza) = &hafiza {
+        secenekler.rapor.duzeltilmeler = hafiza.duzeltilmeler();
     }
 
     let sonuc = if cok_dosya {
@@ -441,11 +457,12 @@ fn hata_bildir(hata: Hata, gosterilen_yol: &str) -> ! {
 ///
 /// Girdi en fazla iki kez okunur. Logun sonuna göre çözülen bir filtre (`--son 2sa`,
 /// `--baslangic 15:00`) önce en yeni kaydı bilmeyi gerektirir: log bir kez taranır, sonra
-/// filtreyle okunur. Ani artışların ve bazı kalıpların örnekleri için de girdinin bir kısmı
+/// filtreyle okunur. `--karsilastir surum` bölüneceği yeri önceden arar: log bir ya da iki kez daha
+/// okunur. Ani artışların ve bazı kalıpların örnekleri için de girdinin bir kısmı
 /// yeniden okunabilir. Dosya ise aynı dosya yeniden okunur; dosyaya yönlendirilmiş standart
 /// girdi (`veylog - < laravel.log`) de. Bir boru (`zcat ... | veylog -`, `<(zcat ...)`)
 /// yalnızca bir kez okunabildiği için o zaman ilk okunuşunda geçici bir dosyaya kopyalanır.
-/// Ön tarama için kopya şarttır. Yalnızca ani artışlar için gerekiyorsa ve kopya
+/// Ön tarama ve sürüm araması için kopya şarttır. Yalnızca ani artışlar için gerekiyorsa ve kopya
 /// oluşturulamaz ya da yazılamazsa bir uyarı yazılır, girdi kopyasız okunur: yeniden
 /// okunamayan kayıtların yerine aynı alt gruptaki ilk kaydın mesajı örnek olur.
 fn ozet_cikar(
@@ -454,14 +471,15 @@ fn ozet_cikar(
     yol_metni: &str,
     gosterilen_yol: &str,
 ) -> Result<Ozet, Hata> {
-    let on_tarama = secenekler.rapor.filtre.sonu_gerekir();
+    let mut rapor = secenekler.rapor.clone();
+    let on_tarama = rapor.filtre.sonu_gerekir();
     let dosya = if standart_girdi {
         standart_girdi_dosyasi()
     } else {
         Some(dosyayi_ac(&secenekler.dosya).map_err(Hata::Okuma)?)
     };
     let mut tarih = dosya.as_ref().map_or_else(simdi, son_yazma);
-    let desenli = secenekler.rapor.satir_bicimi.desenli();
+    let desenli = rapor.satir_bicimi.desenli();
     // Normal bir dosya değilse (boru, aygıt) standart girdi gibi bir kez okunur
     let (girdi, akis) = match dosya {
         Some(dosya) if duz_dosya_mi(&dosya) => {
@@ -471,7 +489,7 @@ fn ozet_cikar(
         }
         akis => (None, akis),
     };
-    let mut bicim = secenekler.rapor.satir_bicimi.tarihli(tarih);
+    let mut bicim = rapor.satir_bicimi.tarihli(tarih);
     let mut kopya = None;
     let mut depo;
     let mut girdi = match girdi {
@@ -479,14 +497,18 @@ fn ozet_cikar(
             bicim = gunlerini_bul(bicim, &mut girdi, gosterilen_yol)?;
             girdi.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
             let en_yeni = if on_tarama {
-                let sonu = okuyucu::en_yeni_zaman(&mut girdi, &bicim, secenekler.rapor.saat_dilimi)
+                let sonu = okuyucu::en_yeni_zaman(&mut girdi, &bicim, rapor.saat_dilimi)
                     .map_err(Hata::Okuma)?;
                 girdi.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)?;
                 logun_sonu(sonu, gosterilen_yol)
             } else {
                 None
             };
-            depo = depoyu_doldur(secenekler, &bicim, en_yeni, &mut girdi)?;
+            gecisi_ara(&mut rapor, en_yeni, gosterilen_yol, |alici| {
+                okuyucu::oku(&mut girdi, &bicim, alici).map_err(Hata::Okuma)?;
+                girdi.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)
+            })?;
+            depo = depoyu_doldur(&rapor, &bicim, en_yeni, &mut girdi)?;
             Some(girdi)
         }
         None => {
@@ -503,10 +525,11 @@ fn ozet_cikar(
             let okunan = acici::bas_oku(&mut ic, &mut bas).map_err(Hata::Okuma)?;
             bas.truncate(okunan);
             let saatli = saatli::saatli_olabilir(&bas, &bicim);
+            let once_kopyala = saatli || rapor.karsilastir == Some(Nokta::Surum(None));
             let ic = io::Cursor::new(bas).chain(ic);
-            let gecici = if on_tarama || saatli {
+            let gecici = if on_tarama || once_kopyala {
                 Some(GeciciDosya::olustur().map_err(Hata::Kopya)?)
-            } else if secenekler.rapor.ani_artis.is_some() {
+            } else if rapor.ani_artis.is_some() {
                 GeciciDosya::olustur()
                     .inspect_err(|hata| eprintln!("{}", kopya_uyarisi(hata)))
                     .ok()
@@ -517,15 +540,16 @@ fn ozet_cikar(
                 Some(gecici) => {
                     let mut kopyalayan =
                         Kopyalayan::new(ic, BufWriter::with_capacity(TAMPON, gecici.dosya()));
-                    if on_tarama || saatli {
+                    if on_tarama || once_kopyala {
+                        let dilim = rapor.saat_dilimi;
                         let en_yeni_zaman = |girdi: &mut dyn io::BufRead, bicim: &_| {
-                            okuyucu::en_yeni_zaman(girdi, bicim, secenekler.rapor.saat_dilimi)
+                            okuyucu::en_yeni_zaman(girdi, bicim, dilim)
                                 .map(|sonu| logun_sonu(sonu, gosterilen_yol))
                                 .map_err(Hata::Okuma)
                         };
                         let mut kopyasi = gecici.dosya();
                         // Ön tarama girdiyi kopyalar; asıl okuma kopyadan yapılır
-                        let en_yeni = if saatli {
+                        let en_yeni = if once_kopyala {
                             io::copy(&mut kopyalayan, &mut io::sink()).map_err(Hata::Okuma)?;
                             kopyayi_bitir(kopyalayan)?;
                             let mut bastan = || -> Result<_, Hata> {
@@ -533,11 +557,15 @@ fn ozet_cikar(
                                 Ok(BufReader::with_capacity(TAMPON, gecici.dosya()))
                             };
                             bicim = gunlerini_bul(bicim, &mut bastan()?, gosterilen_yol)?;
-                            if on_tarama {
+                            let en_yeni = if on_tarama {
                                 en_yeni_zaman(&mut bastan()?, &bicim)?
                             } else {
                                 None
-                            }
+                            };
+                            gecisi_ara(&mut rapor, en_yeni, gosterilen_yol, |alici| {
+                                okuyucu::oku(bastan()?, &bicim, alici).map_err(Hata::Okuma)
+                            })?;
+                            en_yeni
                         } else {
                             let en_yeni = en_yeni_zaman(&mut kopyalayan, &bicim)?;
                             kopyayi_bitir(kopyalayan)?;
@@ -545,14 +573,14 @@ fn ozet_cikar(
                         };
                         kopyasi.seek(SeekFrom::Start(0)).map_err(Hata::Kopya)?;
                         depo = depoyu_doldur(
-                            secenekler,
+                            &rapor,
                             &bicim,
                             en_yeni,
                             BufReader::with_capacity(TAMPON, kopyasi),
                         )?;
                         kopya = Some(gecici);
                     } else {
-                        depo = depoyu_doldur(secenekler, &bicim, None, &mut kopyalayan)?;
+                        depo = depoyu_doldur(&rapor, &bicim, None, &mut kopyalayan)?;
                         // Kopya yalnızca ani artışların örnekleri için: yazılamadıysa (disk
                         // dolu) rapor yine çıkar, örnekler depodakilerden seçilir
                         match kopyayi_bitir(kopyalayan) {
@@ -562,7 +590,7 @@ fn ozet_cikar(
                         }
                     }
                 }
-                None => depo = depoyu_doldur(secenekler, &bicim, None, ic)?,
+                None => depo = depoyu_doldur(&rapor, &bicim, None, ic)?,
             }
             None
         }
@@ -574,7 +602,8 @@ fn ozet_cikar(
         },
         girdi.as_mut(),
         gosterilen_yol,
-        &secenekler.rapor.satir_bicimi,
+        &bicim,
+        &mut None,
     );
 
     let dizin = depo.dizin().clone();
@@ -603,13 +632,8 @@ fn ozet_cikar(
         }
         (None, None) => Box::new(OkunamazKaynak),
     };
-    let ozet = Ozet::hesapla(
-        yol_metni.to_owned(),
-        &mut depo,
-        &secenekler.rapor,
-        kaynak.as_mut(),
-    )
-    .map_err(Hata::Ozet)?;
+    let ozet = Ozet::hesapla(yol_metni.to_owned(), &mut depo, &rapor, kaynak.as_mut())
+        .map_err(Hata::Ozet)?;
     if kaynak.degisti() {
         degisti_uyarisi(gosterilen_yol);
     }
@@ -617,7 +641,7 @@ fn ozet_cikar(
 }
 
 /// Birden çok dosyayı tek bir log gibi okur ve özetler (`girdiler`). Dosyaların her biri en
-/// fazla iki kez baştan sona okunur; örnekler için bir kısmı yeniden açılıp okunabilir.
+/// fazla iki kez, `--karsilastir surum` ile dört kez baştan sona okunur; örnekler için bir kısmı yeniden açılıp okunabilir.
 ///
 /// Hangi dosyada olduğu bilinen bir hata burada, dosyanın adıyla bildirilir.
 fn coklu_ozet_cikar(
@@ -626,8 +650,9 @@ fn coklu_ozet_cikar(
     yol_metni: &str,
     gosterilen_yol: &str,
 ) -> Result<Ozet, Hata> {
+    let mut rapor = secenekler.rapor.clone();
     let bicim = &secenekler.rapor.satir_bicimi;
-    let dilim = secenekler.rapor.saat_dilimi;
+    let dilim = rapor.saat_dilimi;
     let girdiler = girdiler::hazirla(dosyalar, bicim, dilim)
         .unwrap_or_else(|(hata, ad)| hata_bildir(hata, &gorunur(&ad)));
     let ac = |girdi: &girdiler::Girdi| {
@@ -636,7 +661,7 @@ fn coklu_ozet_cikar(
             .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)))
     };
     let mut sonu = filtre::LogunSonu::default();
-    if secenekler.rapor.filtre.sonu_gerekir() {
+    if rapor.filtre.sonu_gerekir() {
         let mut cevirici = datetime::ZoneConverter::new(dilim);
         for girdi in &girdiler {
             let bulunan = okuyucu::dosyadaki_en_yeni_zaman(ac(girdi), &girdi.bicim, &mut cevirici)
@@ -645,8 +670,16 @@ fn coklu_ozet_cikar(
         }
     }
     let en_yeni = logun_sonu(sonu, gosterilen_yol);
-    let mut depo = Depo::new(depo_ayarlari(secenekler, en_yeni)?);
+    gecisi_ara(&mut rapor, en_yeni, gosterilen_yol, |alici| {
+        for girdi in &girdiler {
+            okuyucu::oku(ac(girdi), &girdi.bicim, alici)
+                .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)));
+        }
+        Ok(())
+    })?;
+    let mut depo = Depo::new(depo_ayarlari(&rapor, en_yeni)?);
     let mut toplam = OkumaSonucu::default();
+    let mut onerilen = None;
     let mut paylar = Vec::with_capacity(girdiler.len());
     for (no, girdi) in girdiler.iter().enumerate() {
         if no > 0 {
@@ -656,7 +689,13 @@ fn coklu_ozet_cikar(
         let mut acik = ac(girdi);
         let sonuc = paralel::oku(&mut acik, &girdi.bicim, &mut depo)
             .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gosterilen_ad));
-        okuma_uyarilari(sonuc, Some(&mut acik), &gosterilen_ad, bicim);
+        okuma_uyarilari(
+            sonuc,
+            Some(&mut acik),
+            &gosterilen_ad,
+            &girdi.bicim,
+            &mut onerilen,
+        );
         toplam.ekle(sonuc);
         paylar.push(DosyaOzeti {
             ad: girdi.ad.clone(),
@@ -673,13 +712,8 @@ fn coklu_ozet_cikar(
     )
     .bicimlerle(girdiler.iter().map(|girdi| girdi.bicim.clone()).collect())
     .maskeyle(depo.maskeleyici().clone());
-    let mut ozet = Ozet::hesapla(
-        yol_metni.to_owned(),
-        &mut depo,
-        &secenekler.rapor,
-        &mut kaynak,
-    )
-    .map_err(Hata::Ozet)?;
+    let mut ozet =
+        Ozet::hesapla(yol_metni.to_owned(), &mut depo, &rapor, &mut kaynak).map_err(Hata::Ozet)?;
     if kaynak.degisti() {
         degisti_uyarisi(gosterilen_yol);
     }
@@ -691,16 +725,17 @@ fn coklu_ozet_cikar(
 /// da tanınmayan seviyeler var. `girdi`: yeniden okunabiliyorsa dosyanın kendisi.
 fn okuma_uyarilari(
     sonuc: OkumaSonucu,
-    girdi: Option<&mut (impl Read + Seek)>,
+    mut girdi: Option<&mut (impl Read + Seek)>,
     gosterilen_yol: &str,
     bicim: &satir_bicimi::SatirBicimi,
+    onerilen: &mut Option<Secenekleri>,
 ) {
     // Satır var ama hiçbiri bir kayıt başlatmıyor: dosya düz metin değildir (sıkıştırılmış,
     // UTF-16) ya da, büyük olasılıkla, biçim uymuyor
     let sayilar = sonuc.sayilar;
     let mut kayit_yok = sayilar.kayit == 0 && sayilar.satir > 0;
-    let baska_tur = match girdi {
-        Some(girdi) if kayit_yok => dosya_turu_uyarisi(girdi, gosterilen_yol),
+    let baska_tur = match &mut girdi {
+        Some(girdi) if kayit_yok => dosya_turu_uyarisi(*girdi, gosterilen_yol),
         _ => None,
     };
     if let Some(uyari) = baska_tur {
@@ -710,7 +745,19 @@ fn okuma_uyarilari(
         eprintln!("{}", gecersiz_utf8_uyarisi(gosterilen_yol));
     }
     if kayit_yok {
-        eprintln!("{}", kayit_yok_uyarisi(gosterilen_yol, bicim));
+        let kendisi = !bicim.desenli() && !bicim.zaman_bicimli();
+        let oneri = (girdi.filter(|_| kendisi))
+            .and_then(|girdi| bicim_onerisi::girdiden(girdi, bicim.tarih()).ok()?);
+        let uyari = match oneri {
+            Some(oneri) => {
+                let secenekleri = (oneri.desen.clone(), oneri.zaman.clone());
+                let ayni = onerilen.as_ref() == Some(&secenekleri);
+                *onerilen = Some(secenekleri);
+                oneri_uyarisi(gosterilen_yol, &oneri, ayni)
+            }
+            None => kayit_yok_uyarisi(gosterilen_yol, bicim),
+        };
+        eprintln!("{uyari}");
     }
     if sayilar.taninmayan_seviye > 0 {
         eprintln!(
@@ -738,16 +785,68 @@ fn degisti_uyarisi(gosterilen_yol: &str) {
     }
 }
 
+/// `--karsilastir surum` verildiyse logda sürüm geçişini arar, bulursa ayarlara koyar; bulamazsa nedenini
+/// yazar. `oku`: logu baştan sona okuyup kayıtlarını alıcıya verir.
+fn gecisi_ara<T>(
+    rapor: &mut RaporAyarlari,
+    en_yeni: Option<datetime::DateTime>,
+    gosterilen_yol: &str,
+    mut oku: impl FnMut(&mut dyn KayitAlici) -> Result<T, Hata>,
+) -> Result<(), Hata> {
+    if rapor.karsilastir != Some(Nokta::Surum(None)) {
+        return Ok(());
+    }
+    let filtre = filtreyi_coz(rapor, en_yeni)?;
+    let oku = |alici: &mut dyn KayitAlici| oku(alici).map(drop);
+    match surum::gecisi_bul(rapor.saat_dilimi, filtre, oku)? {
+        Ok(gecis) => {
+            let gecis = if rapor.guvenli {
+                gecis.adsizlastir()
+            } else {
+                gecis
+            };
+            rapor.karsilastir = Some(Nokta::Surum(Some(gecis)));
+        }
+        Err(neden) => {
+            let neden = if rapor.guvenli {
+                neden.adsizlastir()
+            } else {
+                neden
+            };
+            match lang::current() {
+                Lang::Tr => eprintln!(
+                    "Uyarı: {gosterilen_yol} içinde bir sürüm değişikliği bulunamadı, karşılaştırma yapılmadı: {neden}. Dağıtımın zamanını verebilirsiniz: --karsilastir 15:00."
+                ),
+                Lang::En => eprintln!(
+                    "Warning: no change of release found in {gosterilen_yol}, so nothing was compared: {neden}. You can give the time of the deployment: --compare 15:00."
+                ),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Filtreyi logun sonuna göre çözer; filtre verilmediyse None.
+fn filtreyi_coz(
+    rapor: &RaporAyarlari,
+    en_yeni: Option<datetime::DateTime>,
+) -> Result<Option<filtre::CozulmusFiltre>, Hata> {
+    if rapor.filtre.bos_mu() {
+        return Ok(None);
+    }
+    rapor.filtre.coz(en_yeni).map(Some).map_err(Hata::Filtre)
+}
+
 /// Filtreyi logun sonuna göre çözer, girdiyi okuyup depoyu doldurur.
 fn depoyu_doldur(
-    secenekler: &Secenekler,
+    rapor: &RaporAyarlari,
     bicim: &satir_bicimi::SatirBicimi,
     en_yeni: Option<datetime::DateTime>,
     girdi: impl io::BufRead + Send,
 ) -> Result<Depo, Hata> {
     let ayarlar = DepoAyarlari {
         satir_bicimi: bicim.clone(),
-        ..depo_ayarlari(secenekler, en_yeni)?
+        ..depo_ayarlari(rapor, en_yeni)?
     };
     Depo::doldur(ayarlar, girdi).map_err(Hata::Okuma)
 }
@@ -755,15 +854,14 @@ fn depoyu_doldur(
 /// Deponun ayarları. `en_yeni`: ön taramada bulunan en yeni kaydın zamanı; filtre logun
 /// sonunu gerektirmiyorsa None.
 fn depo_ayarlari(
-    secenekler: &Secenekler,
+    rapor: &RaporAyarlari,
     en_yeni: Option<datetime::DateTime>,
 ) -> Result<DepoAyarlari, Hata> {
-    let rapor = &secenekler.rapor;
-    let filtre = if rapor.filtre.bos_mu() {
-        None
-    } else {
-        Some(rapor.filtre.coz(en_yeni).map_err(Hata::Filtre)?)
-    };
+    let filtre = filtreyi_coz(rapor, en_yeni)?;
+    let nokta = rapor.karsilastir.as_ref().and_then(Nokta::cozulmus);
+    // Bir hatanın düzeltildiği söylenen an da logu ikiye böler (`susma`); saniyesi önceye sayılır
+    let duzeltilme = (rapor.duzeltilmeler.last())
+        .map(|an| TimePoint::Full(DateTime::from_epoch_seconds(an.epoch_seconds() + 1)));
     if let (Some(baslangic), Some(en_yeni)) = (rapor.filtre.logdan_sonra_baslar(en_yeni), en_yeni) {
         eprintln!("{}", erken_biten_log_notu(baslangic, en_yeni));
     }
@@ -776,11 +874,20 @@ fn depo_ayarlari(
         maskeler: rapor.maskeler.clone(),
         guvenli: rapor.guvenli,
         bellek_siniri: rapor.bellek_siniri,
-        // Zamanları yalnızca karşılaştırma ve ani artışlar sorar, ikisi de belli sınırlarla
+        // Zamanları karşılaştırma, ani artışlar ve düzenli hatalar belli sınırlarla sorar; log
+        // kalitesine ilk ve son zamanlar yeter. Bir dakika, ani artışların bütün dilimlerini böler.
         sutunlar: columns::Detail::Summaries(
             columns::Slices {
-                every: rapor.ani_artis.map(|dakika| i64::from(dakika) * 60),
-                at: rapor.karsilastir,
+                every: if rapor.duzenli {
+                    Some(60)
+                } else {
+                    rapor.ani_artis.map(|dakika| i64::from(dakika) * 60)
+                },
+                at: nokta.map(|(an, _)| an).or(duzeltilme),
+                // "Önce", eski sürümün son kaydıyla biter
+                gap: nokta
+                    .and_then(|(_, gecis)| gecis)
+                    .map(|gecis| gecis.eskinin_sonu.epoch_seconds() + 1),
             },
             columns::Sizes::default(),
         ),
@@ -911,6 +1018,74 @@ pub(crate) fn kayit_yok_uyarisi(gosterilen_yol: &str, bicim: &satir_bicimi::Sati
             "Warning: {gosterilen_yol} has no records in a known format; if the log has another format, describe it with --pattern."
         ),
     }
+}
+
+/// Önerilen `--desen` ve `--zaman-bicimi`.
+type Secenekleri = (String, Option<String>);
+
+/// Hiç kayıt yok, ama satırlardan denenmiş bir biçim çıktı (`bicim_onerisi`). `ayni`: önceki dosyaya da
+/// bu önerildi.
+fn oneri_uyarisi(gosterilen_yol: &str, oneri: &Oneri, ayni: bool) -> String {
+    let (denenen, okunan) = (oneri.denenen, oneri.okunan);
+    if ayni {
+        return match lang::current() {
+            Lang::Tr => format!(
+                "Uyarı: {gosterilen_yol} içinde tanınan bir biçimde kayıt yok; onu da yukarıdaki seçenekler okuyor ({denenen} satırda {okunan} kayıt)."
+            ),
+            Lang::En => format!(
+                "Warning: {gosterilen_yol} has no records in a known format; the options above read it too ({okunan} records in {denenen} lines)."
+            ),
+        };
+    }
+    let zaman_secenegi = |bicim: &str| {
+        let ad = lang::pick("--zaman-bicimi", "--time-format");
+        format!("{ad} \"{bicim}\"")
+    };
+    let mut secenekler = format!("{} \"{}\"", lang::pick("--desen", "--pattern"), oneri.desen);
+    if let Some(zaman) = &oneri.zaman {
+        secenekler.push(' ');
+        secenekler.push_str(&zaman_secenegi(zaman));
+    }
+    let mut uyari = match lang::current() {
+        Lang::Tr => format!(
+            "Uyarı: {gosterilen_yol} içinde tanınan bir biçimde kayıt yok. Şu seçenekler okuyor (denenen {denenen} satırda {okunan} kayıt):\n  {secenekler}"
+        ),
+        Lang::En => format!(
+            "Warning: {gosterilen_yol} has no records in a known format. These options read it ({okunan} records in the {denenen} lines tried):\n  {secenekler}"
+        ),
+    };
+    if let Some(oteki) = &oneri.oteki_zaman {
+        let oteki = zaman_secenegi(oteki);
+        uyari += &match lang::current() {
+            Lang::Tr => format!(
+                "\n  Günün mü ayın mı önce yazıldığı satırlardan anlaşılmıyor. Tarihler yanlış çıkarsa: {oteki}"
+            ),
+            Lang::En => format!(
+                "\n  The lines do not tell whether the day or the month comes first. If the dates turn out wrong: {oteki}"
+            ),
+        };
+    }
+    if oneri.baska_zamanli > 0 {
+        let baska = oneri.baska_zamanli;
+        uyari += &match lang::current() {
+            Lang::Tr => format!(
+                "\n  Zaman yazan {baska} satır daha var; onlar bir önceki kaydın devamı sayılır."
+            ),
+            Lang::En if baska == 1 => {
+                "\n  1 more line contains a time; it counts as a continuation line.".to_owned()
+            }
+            Lang::En => {
+                format!("\n  {baska} more lines contain a time; they count as continuation lines.")
+            }
+        };
+    }
+    if !oneri.seviyeli {
+        uyari += lang::pick(
+            "\n  Her satırda bulunan, okunabilir bir seviye yok: kayıtların hepsi INFO sayılır.",
+            "\n  There is no readable level that every line has: all records count as INFO.",
+        );
+    }
+    uyari
 }
 
 /// `--desen`'e uyan bazı satırların seviyesi tanınmadı: bu satırlar kayıt sayılmadı. Kendiliğinden

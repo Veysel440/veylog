@@ -2,9 +2,10 @@
 
 Bu belge veylog'un bir log dosyasını adım adım nasıl özetlediğini, her adımın gerekçesini
 ve gerçek loglarda nasıl sınandığını anlatır. Örnekler depodaki kurgusal loglardandır
-(`ornekler/`). Karşılaştırma ve ani artışların istatistiği ayrı bir belgede:
-[karşılaştırma ve ani artışlar](karsilastirma-ve-ani-artis.md). Örneklerdeki çıktılar Türkçe
-arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--dil tr` ya da
+(`ornekler/`). Karşılaştırmanın, ani artışların ve düzenli hataların istatistiği ayrı bir belgede:
+[karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md). Logda neyin eksik olduğu da:
+[log kalitesi](log-kalitesi.md). Örneklerdeki çıktılar
+Türkçe arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--dil tr` ya da
 `VEYLOG_LANG=tr` ile alınır.
 
 ```text
@@ -15,10 +16,13 @@ laravel.log
   → maskele           27 farklı mesaj
   → Drain             23 kalıp
   → parmak izi        24 grup
-  → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
+  → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan, azalan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
+  → düzenler          isteğe bağlı (--duzenli): hep aynı saatlerde gelen hatalar
+  → log kalitesi      isteğe bağlı (--kalite): logda yazmayanlar, daha görülmemiş hatalar
   → hafıza            isteğe bağlı (--hafiza): önceki çalıştırmalarda hiç görülmemiş gruplar,
-                      işaretli olanlar (--biliniyor, --duzeltildi) tablonun sonuna
+                      işaretli olanlar (--biliniyor, --duzeltildi) tablonun sonuna,
+                      düzeltilen görülmediyse bunun ne kadar şey söylediği
   → özet              metin, JSON, Markdown ya da HTML olarak yazılır
   → canlı izleme      isteğe bağlı (--izle): eklenen kayıtlar okunur, özet yeniden çizilir
 ```
@@ -107,8 +111,9 @@ gider: başlık, devam ya da yetim.
   - `--desen` verilmişse yalnızca UTF-16 çözülür: desen satırın dosyadaki haline göre yazılmıştır.
 - Uygulama Monolog'a başka bir satır ya da tarih biçimi verdiyse biçim `--desen` ve
   `--zaman-bicimi` ile tanıtılır ([log biçimleri](#log-biçimleri)). Satırlardan hiçbiri bir
-  kayıt başlatmıyorsa bir uyarı yazılır. Dosya başka bir yolla sıkıştırılmışsa (7z, rar; ilk
-  baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
+  kayıt başlatmıyorsa bir uyarı yazılır; biçim satırlardan çıkarılabiliyorsa uyarı okuyan seçenekleri
+  de söyler ([biçimi bilinmeyen loglar](#biçimi-bilinmeyen-loglar)). Dosya başka bir yolla
+  sıkıştırılmışsa (7z, rar; ilk baytlarından anlaşılır) uyarı bunu ve ne yapılacağını söyler.
 - Mesaj PHP'nin istisna metniyse (`Log::error($e)`) kaydın mesajı istisnanın mesajıdır
   ([PHP istisna metni](#php-istisna-metni)).
 - Laravel bağlamı mesajın arkasına JSON olarak yazar: `Mesaj {"bağlam":"..."}`. Bağlam ` {"`
@@ -308,7 +313,8 @@ Yıl, ay, gün, saat ve dakikadan biri eksikse (ya da `U` yoksa) ve 12 saatlik s
 İngilizce okunur. Saat dilimi kısaltmalarından yalnızca `UTC`, `GMT` ve sayıyla yazılanlar
 (`+03`) çevrilir: `CET`, `EST` gibi kısaltmalar birden çok dilime karşılık gelebilir. Dilimin
 adı (`Europe/Istanbul`) yaz saatini bilmeden farka çevrilemez. İkisi de dilimi yazılmamış
-sayılır ([saat dilimleri](#saat-dilimleri)).
+sayılır ([saat dilimleri](#saat-dilimleri)). Bir ya da iki basamaklı harfler (`j`, `n`, `G`, `g`), C'nin
+yaptığı gibi sıfır yerine boşlukla doldurulmuş tek rakamı da okur: `Nov  7`.
 
 Laravel'in satır biçimindeki ama tarih biçimi değiştirilmiş bir log için `--zaman-bicimi` yeter:
 `[27.10.2026 14:03:11] production.ERROR: ...`. Zaman biçimi verilince zamanlar yalnızca o
@@ -324,6 +330,64 @@ Laravel'in biçimi, `JsonFormatter` ve yukarıdaki özel biçim. Laravel'in biç
 raporu baştan sona aynıdır; JSON'un raporunda yalnızca devam satırı sayısı (JSON kaydı tek
 satırdır) ve saat dilimi satırı farklıdır, kalıp tablosu aynıdır. 500 MB'lık sentetik log,
 Laravel'in biçimini tarif eden bir desenle okununca da varsayılanla aynı raporu verir.
+
+### Biçimi bilinmeyen loglar
+
+Hiçbir satırı tanınan bir biçimde olmayan bir dosyada veylog biçimi satırlardan çıkarmayı dener
+(`src/bicim_onerisi.rs`). Çıkarabilirse uyarıya, o satırlarda denenmiş seçenekleri yazar
+([ornekler/depo.log](../ornekler/depo.log)):
+
+```text
+$ veylog ornekler/depo.log > rapor.txt
+Uyarı: ornekler/depo.log içinde tanınan bir biçimde kayıt yok. Şu seçenekler okuyor (denenen 13 satırda 11 kayıt):
+  --desen "%datetime% | %level_name%%extra%| %message%" --zaman-bicimi "j.n.Y H:i:s,v"
+```
+
+Öneri kendiliğinden uygulanmaz, rapor yine boştur: günle ay karışsa bütün tarihler sessizce yanlış çıkardı.
+
+- **Nereye bakılır?** Dosyanın ilk 256 KB'ından en çok 400, son 64 KB'ından en çok 200 satıra; bir satırın ilk
+  240 baytına. Sıkıştırılmış bir dosyanın sonuna gidilemez, yalnızca başına bakılır. Borudan gelen logda ve
+  `--izle`'de öneri yapılmaz. Tek bir kaydı bile okunan dosyada bunların hiçbiri çalışmaz.
+- **Zaman.** 34 tarih ve 5 saat yazımı, aralarında 9 ayraçla, satırın her yerinde denenir; yanlarında yedi bütün
+  yazım daha (`Sat Nov  7 14:03:11 2026`, Unix saniyesi…). Takvimde var olan bir zamanı en çok satırda okuyan
+  seçilir. Eşitlikte sırasıyla yalnızca rakamlardan oluşmayan, satırın başına en yakın olan ve zamanın en uzununu
+  okuyan öne geçer; saniyenin kesri, `AM`/`PM` ve saat dilimi biçime böyle girer. ISO 8601 zamanlar için
+  `--zaman-bicimi` gerekmez, yazılmaz. Yılı ya da günü yazmayan zamanlar (`27 Oct 14:03:11`) okunmaz.
+- **Yeri.** Logun zamanı satırlarda hep aynı yerdedir: kendinden önce aynı sayıda sözcük ve aynı işaret vardır. Bir
+  kaydın devamındaki `"at": "2026-10-27 …"` bu yüzden deseni bozmaz.
+- **Gün mü önce, ay mı?** `13/10/2026` ay önce okunamaz: 12'den büyük tek bir gün sırayı belirler. Öyle bir satır
+  yoksa sırayla şunlara bakılır: log, dosyanın son yazıldığı andan 26 saatten sonraki bir zamanı taşıyamaz; kayıtlar
+  zamanda en az geri giden sıradadır; son kayıt dosyanın son yazıldığı ana yakındır; log ötekinin beş katı uzun sürmemiştir.
+  Yine ayrılmıyorsa önce gün (12 saatlik saatte ay) seçilir, öteki yazım da uyarıda söylenir.
+- **Seviye.** En çok satırda aynı iki işaretin arasında duran, bilinen bir seviye adıdır. Yerini içeren desen kayıtların
+  %95'ini okumuyorsa seviye desene girmez; uyarı, kayıtların hepsinin INFO sayılacağını söyler.
+- **Deneme.** Desen ve zaman aynı satırlarda programın kendi ayrıştırıcısıyla çalıştırılır; uyarıdaki sayılar bunun
+  sonucudur. Şu durumlarda hiçbir şey önerilmez:
+  - üçten az satırda zaman varsa ya da o satırlar, zamandan önceki sözcüklerden çok değilse (mesajlarda geçen zamanlar),
+  - logun zamanlarının %5'inden çoğu kayıt olmuyorsa ya da bir o kadar başka satır kayıt oluyorsa,
+  - zamanların %5'inden çoğu beş dakikadan fazla geri gidiyorsa,
+  - aynı yerde, okunanların %5'inden çok satırda başka biçimli ya da takvimde olmayan bir zaman yazıyorsa,
+  - zaman yazan satırlardan okunmayanlar okunanlardan çoksa,
+  - seviyesiz kayıtların beşte ikisinde bile iki sözcük yoksa (ölçüm tablosu).
+- **Okunmayanlar.** Zaman yazdığı halde kayıt olmayan satırlar uyarıda sayılır: dosyaya ikinci bir program yazıyor ya da
+  bir seviyenin adı tanınmıyor olabilir.
+- **Gizlilik.** Öneriye logdan yalnızca noktalama işaretleri geçer, sözcüklerle sayıların yerinde `%extra%` yazar.
+  Kabukların çift tırnak içinde yorumladığı işaretler (`$`, `"`, `\`, `!`, `%` ve ters tırnak) hiç alınmaz.
+
+Birden çok dosyada her dosyaya ayrı bakılır; bir öncekinin seçenekleri onu da okuyorsa yinelenmez.
+
+**Ölçüm.** Yapay loglarla ([betik](../scripts/arastirma/bicim-onerisi.mjs)): 122 satır biçimi, çoğu bilinen bir yazılımınkine
+benzer. Kurallar ilk 34 biçime bakılarak yazıldı, sonraki 48 biçimde görülen hatalar düzeltildi. Son 40 biçim, kurallar bittikten
+sonra ayrıca hazırlandı ve bir kez çalıştırıldı:
+
+| Son 40 biçim | Log | Doğru | Seviyesi kaçtı | Öneri yok | Yanlış |
+|---|---:|---:|---:|---:|---:|
+| `--desen` ile anlatılabilen 34 biçim | 170 | 126 | 10 | 32 | 2 |
+| Anlatılamayan 6 biçim (zamanı, yılı ya da günü yazmıyor; ay adı Türkçe) | 30 | | | 29 | 1 |
+
+İki yanlışta gün ile ay yer değiştirdi; uyarı doğru yazımı da söylüyordu. Üçüncüsünde yılı yazılmamış bir zamanın saati yıl
+sanıldı; bu sonradan düzeltildi. Log olmayan 24 tür dosyadan (takvim, dizin listesi, veritabanı dökümü…) üretilen 408 dosyanın
+40'ına da öneri yapıldı: hepsi, her satırında zaman yazan iki türdendi (sözcüklü ölçüm tablosu, GPX izi).
 
 ### Laravel'in yazmadığı loglar
 
@@ -529,6 +593,11 @@ Sayının üç biçimi daha tanınır:
 Virgülle ayrılmış IP adresleri tek bir `<IP>` olur: isteğin kaç vekil sunucudan geçtiği
 (`X-Forwarded-For`) olayı değiştirmez.
 
+Bir sorgunun listesi de tek değer olur: `where "id" in (4, 8, 15)` → `where "id" in (<SAYI>)`,
+`in (?, ?, ?)` → `in (?)`. Sepette kaç ürün olduğu olayı değiştirmez; yoksa her uzunluk ayrı bir
+kalıp olurdu. Yalnızca bütün değerleri aynı yer tutucu olan liste kısalır: `in ('new', 'paid')`
+sorgunun kendi parçası olabilir, olduğu gibi kalır.
+
 Dosya yolları `<YOL>` olur. Laravel bir Blade hatasının mesajının sonuna şablonun tam yolunu
 ekler:
 
@@ -586,8 +655,8 @@ sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
 `--guvenli` ters yoldan gider: gizli olanı tanımaya çalışmaz, zararsız olduğu bilinen kalır. Programda
 sabit bir kelime listesi vardır (`src/safe.rs`). Maskelenmiş mesajın bir belirteci ancak bütün
 parçaları bu listede, bir yer tutucu ya da ASCII noktalama ise yazılır; öteki her belirteç `<*>` olur,
-yan yana olanlar tek `<*>`. PHP'nin ve Laravel'in kendi istisna sınıfları kalır, ötekilerin ve
-dosyaların yerine numara yazılır (`<CLASS-1>`, `<FILE-1>`).
+yan yana olanlar tek `<*>`. PHP'nin ve Laravel'in kendi istisna sınıfları kalır, ötekilerin,
+dosyaların ve `--karsilastir surum`un bulduğu sürümlerin yerine numara yazılır (`<CLASS-1>`, `<FILE-1>`, `<RELEASE-1>`).
 
 ```text
 Payment failed for Ayşe Yılmaz, card visa-4242   →  Payment failed for <*> card <*>
@@ -606,7 +675,8 @@ Bunun üç sonucu ispatlanır (ispatlar `src/safe.rs`'in başında, İngilizce):
    örnekte de listede olmayan bir parça oluşamaz.
 3. **Bağımsızlık:** zamanları, seviyeleri, satır sayıları, gizlenmeyen kelimeleri ve hangi kayıtların
    aynı sınıf ile yeri paylaştığı aynı olan iki log bayt bayt aynı raporu verir. Rapora bakan biri
-   gizlenen metnin ne olduğunu bu yüzden hesapla da bulamaz.
+   gizlenen metnin ne olduğunu bu yüzden hesapla da bulamaz. `--karsilastir surum` verildiyse hangi kayıtların
+   sürüm klasörü yazdığı ve bu klasörlerin sırası da aynı olmalıdır.
 
 `tests/safe.rs` üçüncüyü derlenmiş programla dener: listede olmayan her şeyi değiştirilmiş üç logun
 raporları sekiz biçimde karşılaştırılır.
@@ -1018,10 +1088,14 @@ Sınıf ve konum iki durumda yetmez; kimliğe birer şey daha katılır:
   yazabilir.
 - **Konu.** Hatanın uygulama kodunda yeri yoksa mesajdaki ilk sınıf adı:
   `App\Jobs\FaturaGonder has been attempted too many times.` Kuyruk hataları hep vendor içinde oluşur; konu
-  olmasa bütün işlerinki tek satırda toplanırdı.
+  olmasa bütün işlerinki tek satırda toplanırdı. Mesajda sınıf yoksa ve mesaj bir veritabanı hatasıysa
+  (`SQLSTATE[` ile başlıyorsa) konu, veritabanının söylediği kolon, tablo ya da kısıt adıdır:
+  `column "kargo_firmasi" does not exist` ile `column "stok" does not exist` JSON'da da iki hatadır. İçinde rakam olan
+  ad (`siparisler_2026_10`) sayılmaz; bir kalıpta 100'den çok farklı ad görülürse ad değişkendir, hiçbiri sayılmaz.
 
 Etiketli Laravel hatalarındaki etkisi:
-[tests/data/laravel_lab](../tests/data/laravel_lab/README.md).
+[tests/data/laravel_lab](../tests/data/laravel_lab/README.md). Gerçek Laravel'in yazdığı loglarda ölçülen sonuç:
+[doğruluk raporu](DOGRULUK-RAPORU.md#6-gerçek-laravel).
 
 Parmak izi Drain'in kalıplarını yalnızca **böler**: aynı kalıptaki kayıtlar farklı yerlerden
 geliyorsa ayrı satırlarda görünür. Aynı yerden gelen farklı kalıplar ise birleştirilmez,
@@ -1144,6 +1218,14 @@ JSON ve metin kayıtları böyle birleşir. Harita yalnızca kesin bilgiyle çal
 farklı fonksiyonda görüldüyse (log bir dağıtımı aşıyor ve satır başka bir fonksiyona kaymış)
 o satır kullanılmaz; trait'teki bir satırın farklı sınıflarla görülmesi aynı fonksiyondur. Logun
 hiçbir yığın izinde geçmeyen bir satır da satırla kalır.
+
+**Kayan satırlar.** Satırla kalmış bir konum yeni sürümde birkaç satır kayınca başka bir hata gibi
+görünürdü. Sıfır kesintili dağıtımlarda kaydın sürümü yolunda yazar (`releases/41/`, `releases/42/`);
+veylog iki sürümün satırlarını bununla eşler. Bir dosyada aynı kalıptan, sınıftan ve HTTP durumundan
+hatalar iki sürümde de aynı sayıda satırdaysa satırlar sırayla eşlenir: 38 ve 90, yeni sürümde 41 ve
+93 olmuştur. Kod eklemek satırları kaydırır, sıralarını bozmaz; dosyanın öteki hatalarıyla bu sırada
+çelişen eş alınmaz. Hangisinin yanlış olduğu belli değilse ikisi de alınmaz ve hata iki satırda
+kalır. `--konum satir` ile satırlar eşlenmez.
 
 `--konum satir` 0.1'in davranışıdır: konum dosya ve satırdır. Aynı fonksiyonun iki satırında
 aynı istisna sınıfı ve aynı kalıpla oluşan iki hata fonksiyonla tek satır olur; satırla
@@ -1480,7 +1562,7 @@ Her kayıttan özet için gerekenler bir depoya alınır:
 | Alt gruplar: maskeli mesajı, Drain kümesi, istisnası (konumun gösterilen satırıyla), istisnasının metni ve seviyesi aynı olan kayıtlar; her birinin kayıt sayısı, ilk kaydının mesajı, ilk ve son zamanı, en geç kaydının sırası | farklı alt grup başına | Kalıp tablosu |
 | Her farklı maskeli mesaj, bir kez; Drain'in o mesaj için son bulduğu küme | farklı mesaj başına | Drain |
 | Drain'in kalıpları: kümeyi açan maskeli mesajın metni (yukarıdakiyle paylaşılır) ve belirteçlerinin yerleri | kalıbın belirteci başına 8 bayt | Kalıp tablosu |
-| Kayıt sütunları: kayıtların zamanı ve alt grubu | kayıt başına 1–3 bayt, 64 MB'tan sonra özetlenir | İkinci tur, karşılaştırma, ani artışlar |
+| Kayıt sütunları: kayıtların zamanı ve alt grubu | kayıt başına 1–3 bayt, 64 MB'tan sonra özetlenir | İkinci tur, karşılaştırma, ani artışlar, düzenler |
 | Seyrek dizin: her 1024 kayıtta bir (çok uzun loglarda daha seyrek) kaydın dosyadaki yeri | en fazla birkaç MB | Bir kaydın mesajını yeniden okumak |
 | Parmak izleri, proje kökleri, kökü bekleyen istisnalar | farklı istisna başına | Konum sütunu |
 | İstisnaların mesajda yazmayan metinleri, maskelenmiş | mesaj ve istisna başına en çok 32 farklı metin | `istisna:` satırı |
@@ -1549,7 +1631,7 @@ aynı maskeli mesajlı ilk kaydın mesajı olur.
 0.1.0'la karşılaştırmada (60 log ve sıraya bağlılığı, ikinci turu ve bölünmeyi sınayan 228
 rastgele log; dosyadan, standart girdiden ve süreç ikamesiyle) bütün tablolar aynı çıktı.
 
-**Kayıt sütunları.** İkinci tur, karşılaştırma ve ani artışlar her kaydın zamanını ve hangi
+**Kayıt sütunları.** İkinci tur, karşılaştırma, ani artışlar ve düzenler her kaydın zamanını ve hangi
 alt gruba düştüğünü bilmelidir: kayıt başına iki sayı. Düz tutulsalar 12 bayt ederdi; sütunlar
 onları değişken uzunluklu tamsayılar (LEB128) olarak yazar. Zaman bir önceki kaydın
 zamanından farkı olarak yazılır (delta kodlaması): kayıtlar çoğunlukla zaman sırasıyla
@@ -1581,6 +1663,11 @@ birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir
   ikiye katlanır: alt grup başına en çok yüz kadar özet kalır (nokta yalnızca bir saatse her gün için bir tane
   daha). Uzun bir dilim kısalarının tam katıdır, hiçbir özet bir sınırı aşmaz. Zamanlar geri gidebilir: saatleri
   bir saat farklı iki sunucu aynı dosyaya yazıyorsa her kayıt kendi diliminin özetine eklenir, yeni bir özet açılmaz.
+- **Düzenler** (`--duzenli`) için özetler dakika dakikadır. Bir dakikanın ilk ve son kaydının zamanı tamdır; arasındaki
+  bir dakikadan kısa duraklar görünmez. Bu yüzden, yalnızca bu kadar büyük loglarda, dakikada bir ya da daha sık gelen
+  bir düzen kaçabilir.
+- **Log kalitesi** (`--kalite`) tam sayılara bakar. Yalnızca logun uzunluğu özetlerin uçlarından bulunur: uçlardaki birkaç
+  aykırı kaydı ayırt ederken bir özetin kayıtlarının yarısı başında, yarısı sonunda sayılır.
 - **İkinci tur** kayıtların sırasını ister, özet ise sırayı yalnızca ilk kaydına kadar bilir. Parçadaki
   kayıtlar kümeleri değiştirmiyorsa sonuç yine birebir aynıdır (bir mesajın tekrarı o zaman ilk kaydının
   kümesine düşer). Değiştiriyorsa sonuç, kayıtları o parçanın içinde yer değiştirmiş bir logun kesin

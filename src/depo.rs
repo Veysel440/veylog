@@ -71,7 +71,8 @@ use crate::mask::{CustomMask, Masker};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::paralel::{self, Islenmis};
 use crate::parmak_izi::{
-    Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi,
+    Adsizlastirici, Istisna, IstisnaTaslagi, KonumTuru, MetotHaritasi, ParmakIzi, SEMA_ADI_SINIRI,
+    satirlari_esle,
 };
 use crate::satir_bicimi::SatirBicimi;
 use crate::tanik::Taniklar;
@@ -1573,7 +1574,7 @@ impl Depo {
             .zip(&taslak_kokleri)
             .map(|(istisna, &kok)| tamamla(istisna.koke_gore(kok, self.konum_turu)))
             .collect();
-        let mut parmak_izleri: Vec<Option<ParmakIzi>> = self
+        let mut kumeli: Vec<(usize, Option<ParmakIzi>)> = self
             .alt_gruplar
             .iter()
             .map(|alt| match alt.anahtar.istisna {
@@ -1585,7 +1586,12 @@ impl Depo {
                 }
                 IstisnaNo::Taslak(no) => Some(taslak_izleri[no as usize].clone()),
             })
+            .zip(self.alt_gruplar.iter().map(AltGrup::kume))
+            .map(|(iz, kume)| (kume, iz))
             .collect();
+        satirlari_esle(&mut kumeli);
+        let mut parmak_izleri: Vec<Option<ParmakIzi>> =
+            kumeli.into_iter().map(|(_, iz)| iz).collect();
         for (iz, alt) in parmak_izleri.iter_mut().zip(&self.alt_gruplar) {
             if let Some(iz) = iz
                 && !alt.eksik()
@@ -1593,6 +1599,7 @@ impl Depo {
                 iz.konuyu_bul(self.maskeli_mesaj(alt.maskeli()));
             }
         }
+        self.degisken_adlari_unut(&mut parmak_izleri);
         if self.maskeleyici.safe {
             // Alt gruplar ilk kayıtlarının sırasındadır: numaralar logda ilk görülme sırasıyladır
             let mut adsiz = Adsizlastirici::default();
@@ -1601,6 +1608,27 @@ impl Depo {
             }
         }
         parmak_izleri
+    }
+
+    /// Bir kümede çok sayıda farklı tablo, kolon ya da kısıt adı varsa ad bir değişkendir: o kümenin
+    /// parmak izlerinden çıkarır (`SEMA_ADI_SINIRI`).
+    fn degisken_adlari_unut(&self, parmak_izleri: &mut [Option<ParmakIzi>]) {
+        let mut adlar: HashMap<usize, HashSet<&str>> = HashMap::new();
+        for (iz, alt) in parmak_izleri.iter().zip(&self.alt_gruplar) {
+            if let Some(ad) = iz.as_ref().and_then(ParmakIzi::sema_konusu) {
+                adlar.entry(alt.kume()).or_default().insert(ad);
+            }
+        }
+        adlar.retain(|_, adlar| adlar.len() > SEMA_ADI_SINIRI);
+        let degiskenler: HashSet<usize> = adlar.into_keys().collect();
+        for (iz, alt) in parmak_izleri.iter_mut().zip(&self.alt_gruplar) {
+            if degiskenler.contains(&alt.kume())
+                && let Some(iz) = iz
+                && iz.sema_konusu().is_some()
+            {
+                iz.konuyu_unut();
+            }
+        }
     }
 
     /// Farklı ham (maskelenmemiş) mesajların sayısı.
@@ -3716,10 +3744,14 @@ mod testler {
     }
 
     /// Birkaç yüz kayıttan sonra özetlemeye, birkaç bininde birleştirmeye başlayan sütunlar.
-    fn ozetli(every: Option<i64>, at: Option<crate::datetime::TimePoint>) -> DepoAyarlari {
+    fn ozetli(
+        every: Option<i64>,
+        at: Option<crate::datetime::TimePoint>,
+        gap: Option<i64>,
+    ) -> DepoAyarlari {
         DepoAyarlari {
             sutunlar: Detail::Summaries(
-                Slices { every, at },
+                Slices { every, at, gap },
                 Sizes {
                     chunk: 1_000,
                     exact: 1,
@@ -3776,7 +3808,7 @@ mod testler {
                 (60, nokta("23:59:59")),
                 (1_440, nokta("00:00")),
             ] {
-                let ayarlar = ozetli(Some(i64::from(dakika) * 60), Some(at));
+                let ayarlar = ozetli(Some(i64::from(dakika) * 60), Some(at), None);
                 let ozet = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
                 // Dakikada iki kayıt özetlenmez, saatte yüz kayıt özetlenir
                 let ozetlendi = ozet.kayit_ozetleri().count() < 6_000;
@@ -3790,7 +3822,10 @@ mod testler {
                     let ani = AniArtislar::hesapla(depo, &analiz, dakika, &mut kaynak).unwrap();
                     (
                         ani.artislar.len(),
-                        format!("{ani:?} {:?}", Karsilastirma::hesapla(depo, &analiz, at)),
+                        format!(
+                            "{ani:?} {:?}",
+                            Karsilastirma::hesapla(depo, &analiz, at, None)
+                        ),
                     )
                 };
                 let (artis, beklenen) = raporu(&tam);
@@ -3801,14 +3836,70 @@ mod testler {
         assert!(artis_sayisi > 0);
     }
 
+    /// Düzenli tekrarlayan hatalar da: dakikaları aşmayan özetlerde bir işin birkaç saniyede yazdığı kayıtlar
+    /// zaten tek bir olaydır.
+    #[test]
+    fn ozetlenen_kayitlarda_duzenler_aynidir() {
+        use crate::duzenli::Duzenliler;
+        use crate::rapor::{RaporAyarlari, kaliplari_cikar};
+
+        let mut durum: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut sayi = |ust: i64| {
+            durum ^= durum << 13;
+            durum ^= durum >> 7;
+            durum ^= durum << 17;
+            (durum >> 16) as i64 % ust
+        };
+        for deneme in 0..2 {
+            // İki haftalık log: her saat altmış kayıt yazan bir iş, beş dakikada bir çalışıp üçte biri düşen
+            // bir iş, her gece çalışan bir iş ve gelişigüzel kayıtlar
+            const GUN: i64 = 86_400;
+            let bas = 1_792_800_000 / GUN * GUN;
+            let mut kayitlar: Vec<(i64, &str)> = Vec::new();
+            for saat in 0..14 * 24 {
+                let an = saat * 3_600 + 420 + sayi(3);
+                kayitlar.extend((0..60).map(|sira| (an + sira / 20, "ERROR: Stok eşitlenemedi")));
+            }
+            for tur in 0..14 * 288 {
+                if sayi(3) == 0 {
+                    kayitlar.push((tur * 300 + 61 + sayi(2), "WARNING: Nabız gelmedi"));
+                }
+            }
+            kayitlar.extend((0..14).map(|gun| (gun * GUN + 10_920 + sayi(5), "ERROR: Rapor yok")));
+            kayitlar.extend((0..500).map(|_| (sayi(14 * GUN), "ERROR: Ödeme reddedildi")));
+            kayitlar.extend((0..500).map(|_| (sayi(14 * GUN), "INFO: Sepet açıldı")));
+            kayitlar.sort_unstable();
+            let metin: String = (kayitlar.iter())
+                .map(|&(an, mesaj)| {
+                    let zaman = DateTime::from_epoch_seconds(bas + an);
+                    format!("[{zaman}] production.{mesaj}\n")
+                })
+                .collect();
+            let duzenler = |ayarlar| {
+                let depo = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
+                let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
+                let duzenliler = Duzenliler::hesapla(&depo, &analiz);
+                (depo.kayit_ozetleri().count(), duzenliler)
+            };
+            let (kayit, tam) = duzenler(DepoAyarlari::default());
+            let (parca, ozet) = duzenler(ozetli(Some(60), None, None));
+            assert_eq!(kayit, kayitlar.len());
+            assert!(parca < kayit / 2, "{parca} / {kayit}");
+            assert_eq!(tam.hatalar.len(), 3, "deneme {deneme}: {tam:?}");
+            assert_eq!(format!("{ozet:?}"), format!("{tam:?}"), "deneme {deneme}");
+        }
+    }
+
     /// Kayıtların zamana nasıl dağıldığı da özetlemeden etkilenmez: karşılaştırmanın dilimleri log
-    /// uzadıkça uzar ve özetler onları aşmaz.
+    /// uzadıkça uzar ve özetler onları aşmaz. Yalnızca bir yarıda görülen kalıpların kaç ayrı dilimde
+    /// görüldüğü de aynı kalır, o yarı ne kadar kısa olursa olsun.
     #[test]
     fn ozetlenen_kayitlarin_karsilastirmasi_aynidir() {
         use crate::datetime::TimePoint;
         use crate::karsilastirma::Karsilastirma;
         use crate::rapor::{RaporAyarlari, kaliplari_cikar};
         use crate::stats::binomial_upper_tail;
+        use crate::surum::Gecis;
 
         let mut durum: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut sayi = |ust: i64| {
@@ -3817,16 +3908,33 @@ mod testler {
             durum ^= durum << 17;
             (durum >> 16) as i64 % ust
         };
-        let mut duzeltilen = 0;
-        // Kayıtlar arasında ortalama saniye: günlük, aylık ve bir yıllık log
-        for adim in [30, 600, 7_000] {
+        let (mut duzeltilen, mut guclu, mut zayif, mut aradaki) = (0, 0, 0, 0);
+        // Kayıtlar arasında ortalama saniye: günlük, haftalık, aylık ve bir yıllık log. Dilimleri 96'nın
+        // altında tutmak için uzunlukları ikiye katlanır: kısa yarının dilimi logun 96'da biri de
+        // olabilir, 48'de biri de
+        for (adim, sonra) in [
+            (30, 2_600),
+            (38, 300),
+            (60, 700),
+            (600, 2_600),
+            (600, 350),
+            (7_000, 500),
+        ] {
+            let nokta_sirasi = 8_000 - sonra;
             let mut metin = String::new();
-            let mut an = 1_792_800_000;
+            let (mut an, mut nokta) = (1_792_800_000, 0);
             for sira in 0..8_000 {
                 an += sayi(2 * adim);
+                if sira == nokta_sirasi {
+                    nokta = an;
+                }
                 let zaman = DateTime::from_epoch_seconds(an);
-                // Son üçte birde bazı kalıplar sıklaşır; tek numaralılar altışarlı kümelerle gelir
-                let kalip = match sayi(if sira > 5_400 { 24 } else { 12 }) {
+                let (sonra, uc) = (sira >= nokta_sirasi, sira == 0 || sira == 7_999);
+                // Sonra bazı kalıplar sıklaşır; tek numaralılar altışarlı kümelerle gelir. On ikiden
+                // büyükler yalnızca bir yarıda görülür, logun ilk ve son kaydı da onlardandır
+                let kalip = match sayi(if sonra { 24 } else { 12 }) {
+                    _ if uc => 12 + i64::from(sonra),
+                    _ if sayi(20) == 0 => 12 + i64::from(sonra) + 2 * sayi(6).min(sayi(6)),
                     no @ 0..12 => no,
                     no => no % 4,
                 };
@@ -3836,16 +3944,31 @@ mod testler {
                     metin.push_str(&format!("[{zaman}] production.ERROR: Olay {ad}\n"));
                 }
             }
-            let nokta = DateTime::from_epoch_seconds(1_792_800_000 + 5_400 * adim);
-            let at = TimePoint::Full(nokta);
-            let sonucu = |ayarlar| {
+            let at = TimePoint::Full(DateTime::from_epoch_seconds(nokta));
+            let sonucu = |ayarlar, gecis: Option<&Gecis>| {
                 let depo = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
                 let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
-                let sonuc = Karsilastirma::hesapla(&depo, &analiz, at).unwrap();
+                let sonuc = Karsilastirma::hesapla(&depo, &analiz, at, gecis).unwrap();
                 (depo.kayit_ozetleri().count(), sonuc)
             };
-            let (kayit, tam) = sonucu(DepoAyarlari::default());
-            let (parca, ozet) = sonucu(ozetli(None, Some(at)));
+            // Bir geçişte "önce" daha erken biter: arası bir dilimden kısa da olabilir, uzun da
+            for aralik in [40, 25 * adim] {
+                let gecis = Gecis {
+                    klasor: None,
+                    eski: String::new(),
+                    yeni: String::new(),
+                    eskinin_sonu: DateTime::from_epoch_seconds(nokta - aralik),
+                    yeninin_ilki: DateTime::from_epoch_seconds(nokta),
+                    surenler: Vec::new(),
+                };
+                let (_, tam) = sonucu(DepoAyarlari::default(), Some(&gecis));
+                let ayarlar = ozetli(None, Some(at), Some(nokta - aralik + 1));
+                let (_, ozet) = sonucu(ayarlar, Some(&gecis));
+                assert_eq!(format!("{ozet:?}"), format!("{tam:?}"), "{adim} {aralik}");
+                aradaki += tam.arada;
+            }
+            let (kayit, tam) = sonucu(DepoAyarlari::default(), None);
+            let (parca, ozet) = sonucu(ozetli(None, Some(at), None), None);
             assert!(parca < kayit / 2, "{adim}: {parca} / {kayit}");
             assert_eq!(format!("{ozet:?}"), format!("{tam:?}"), "{adim}");
             let pay = tam.sonra.saniye as f64 / (tam.once.saniye + tam.sonra.saniye) as f64;
@@ -3853,9 +3976,18 @@ mod testler {
                 let duz = binomial_upper_tail(artan.once + artan.sonra, artan.sonra, pay);
                 duzeltilen += usize::from(artan.p_degeri > 100.0 * duz);
             }
+            for degisim in tam.yeni.iter().chain(&tam.kaybolan) {
+                *(if degisim.guclu() {
+                    &mut guclu
+                } else {
+                    &mut zayif
+                }) += 1;
+            }
         }
         // Kümeli gelenlerin ihtimali düzeltildi: karşılaştırılan yalnızca düz test değildir
         assert!(duzeltilen >= 3, "{duzeltilen}");
+        assert!(guclu >= 10 && zayif >= 10, "{guclu} {zayif}");
+        assert!(aradaki > 100, "{aradaki}");
     }
 
     /// İkinci tur özetlenen kayıtlarda, kayıtları parçaların içinde yer değiştirmiş bir logun ikinci

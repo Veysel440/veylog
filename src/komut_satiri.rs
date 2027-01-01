@@ -40,6 +40,7 @@ use crate::gate::{self, Condition};
 use crate::hafiza::HafizaSecenegi;
 use crate::hafiza::isaret::{Islem, Karar};
 use crate::izle::{EN_KISA_ARALIK, EN_UZUN_ARALIK, VARSAYILAN_ARALIK, aralik_yaz};
+use crate::karsilastirma::Nokta;
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, OPTION_NAMES};
 use crate::mask::{CustomMask, MaskError};
@@ -499,14 +500,16 @@ where
                     "the interface does not check conditions; run without --tui for an exit code",
                 ],
             ))
-        } else if rapor.karsilastir.is_some() || rapor.ani_artis.is_some() || hafiza.is_some() {
-            let ad = if rapor.karsilastir.is_some() {
-                "--karsilastir"
-            } else if rapor.ani_artis.is_some() {
-                "--ani-artis"
-            } else {
-                "--hafiza"
-            };
+        } else if let Some((ad, _)) = [
+            ("--karsilastir", rapor.karsilastir.is_some()),
+            ("--ani-artis", rapor.ani_artis.is_some()),
+            ("--duzenli", rapor.duzenli),
+            ("--kalite", rapor.kalite),
+            ("--hafiza", hafiza.is_some()),
+        ]
+        .into_iter()
+        .find(|&(_, verildi)| verildi)
+        {
             Some((
                 lang::option_name(ad).to_owned(),
                 [
@@ -710,6 +713,14 @@ fn secenek_isle(
             let deger = deger_al(ad, bitisik, argumanlar)?;
             durum.rapor.ani_artis = Some(ani_artis_ayristir(ad, &deger)?);
         }
+        "--duzenli" | "--periodic" => {
+            deger_almaz(ad, bitisik)?;
+            durum.rapor.duzenli = true;
+        }
+        "--kalite" | "--quality" => {
+            deger_almaz(ad, bitisik)?;
+            durum.rapor.kalite = true;
+        }
         "--seviye" | "--level" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
             durum.rapor.filtre.seviye = Some(seviye_ayristir(ad, &deger)?);
@@ -893,12 +904,22 @@ Options:
   -s, --sort <key>        Order of the table. [default: {siralama}]
 {siralamalar}  -b, --format <name>     Output format. [default: {bicim}]
 {bicimler}  -k, --compare <time>    Split the log at this moment and compare the two halves: new,
-                          gone and increased patterns. Time: 15:00, 15:00:30, 2026-10-24
-                          or \"2026-10-24 15:00\". A time alone means the log's last day.
+                          gone, increased and decreased patterns. Time: 15:00, 15:00:30,
+                          2026-10-24 or \"2026-10-24 15:00\". A time alone means the
+                          log's last day. Or release: the latest change of release that
+                          the stack traces show (releases/41/ → releases/42/).
   -a, --spikes <minutes>  Split the log into slices of this length; find the moments when a
                           pattern's {seviye} and above records jump above their usual
                           level. Slices of 1 to {EN_UZUN_DILIM} minutes; with 1, every
                           minute is counted separately.
+      --periodic          Find the errors that repeat on a schedule, as those of a scheduled
+                          job do: patterns whose {seviye} and above records come at the
+                          same times (every hour, :07; every day, 03:02; every 5 minutes)
+                          or at a fixed interval. Needs at least 3 repeats.
+      --quality           Show what the log does not say, and so what the report cannot:
+                          errors without an exception, a place or a user, too few records
+                          to measure the traffic, and how many errors not seen so far the
+                          next log of this length may bring.
       --timezone <zone>   Show times in this time zone: +03:00, -05:30, Z (UTC). Records
                           with a time zone are converted to it, records without one are
                           counted in it. Default: the zone of the first record that has one.
@@ -968,7 +989,7 @@ Live watching (text format only; cannot be used with --compare, --memory or --fa
                           [default: {aralik}]
 
 Interactive interface (needs a terminal; text format only; cannot be used with -, --fail-on,
---compare, --spikes or --memory):
+--compare, --spikes, --periodic, --quality or --memory):
       --tui               Read the log once and browse its patterns with the keyboard:
                           search patterns, exceptions, files and functions, change the
                           order, open the details of an error. Shows every pattern unless
@@ -1006,7 +1027,10 @@ Examples:
   veylog --format html --all --compare 15:00 storage/logs/laravel.log > report.html
   veylog --compare 15:00 storage/logs/laravel.log
   veylog --compare 15:00 --fail-on new,increased storage/logs/laravel.log
+  veylog --compare release storage/logs/laravel.log
   veylog --spikes 1 storage/logs/laravel.log
+  veylog --periodic storage/logs/laravel.log
+  veylog --quality storage/logs/laravel.log
   veylog --memory veylog-memory.json --fail-on first-seen storage/logs/laravel.log
   veylog --level error --last 2h storage/logs/laravel.log
   veylog --timezone +03:00 storage/logs/laravel.log
@@ -1037,13 +1061,23 @@ Seçenekler:
 {siralamalar}  -b, --bicim <ad>        Çıktının biçimi. [varsayılan: {bicim}]
 {bicimler}  -k, --karsilastir <zaman>
                           Logu bu anda ikiye böl ve iki yarıyı karşılaştır: yeni çıkan,
-                          kaybolan ve artan kalıplar. Zaman: 15:00, 15:00:30, 2026-10-24
-                          ya da \"2026-10-24 15:00\". Yalnızca saat verilirse logun son günü.
+                          kaybolan, artan ve azalan kalıplar. Zaman: 15:00, 15:00:30,
+                          2026-10-24 ya da \"2026-10-24 15:00\". Yalnızca saat verilirse
+                          logun son günü. Ya da surum: yığın izlerinde görülen son sürüm
+                          değişikliği (releases/41/ → releases/42/).
   -a, --ani-artis <dakika>
                           Logu bu uzunlukta dilimlere böl; her kalıbın
                           {seviye} ve üstündeki kayıtlarının olağan seviyesinden sıçradığı
                           anları bul. Dilim 1 ile {EN_UZUN_DILIM} dakika arası; 1 verilirse her
                           dakika ayrı sayılır.
+      --duzenli           Zamanlanmış bir işinkiler gibi düzenli tekrarlayan hataları bul:
+                          {seviye} ve üstündeki kayıtları aynı saatlerde (her saat, :07;
+                          her gün, 03:02; 5 dakikada bir) ya da sabit aralıkla gelen
+                          kalıplar. En az 3 tekrar gerekir.
+      --kalite            Logda ne yazmadığını, raporun bu yüzden neyi gösteremediğini yaz:
+                          istisnası, yeri ya da kullanıcısı olmayan hatalar, trafiği ölçmeye
+                          yetmeyen kayıtlar; aynı uzunlukta bir log daha, hiç görülmemiş
+                          hatalardan kaç olay getirir?
       --saat-dilimi <dilim>
                           Zamanları bu saat diliminde göster: +03:00, -05:30, Z (UTC).
                           Saat dilimi yazılı kayıtlar bu dilime çevrilir, yazılmamışlar bu
@@ -1120,7 +1154,7 @@ kullanılamaz):
                           [varsayılan: {aralik}]
 
 Etkileşimli arayüz (terminal gerektirir; yalnızca metin biçiminde; -, --hata-ver,
---karsilastir, --ani-artis ve --hafiza ile kullanılamaz):
+--karsilastir, --ani-artis, --duzenli, --kalite ve --hafiza ile kullanılamaz):
       --arayuz            Logu bir kez oku, kalıplarında klavyeyle gezin: kalıp, istisna,
                           dosya ve fonksiyonda ara, sırayı değiştir, bir hatanın ayrıntısını
                           aç. --ilk verilmezse bütün kalıplar gösterilir. İngilizce adı
@@ -1160,7 +1194,10 @@ da), {cikis} bir --hata-ver koşulu tuttu.
   veylog --bicim html --hepsi --karsilastir 15:00 storage/logs/laravel.log > rapor.html
   veylog --karsilastir 15:00 storage/logs/laravel.log
   veylog --karsilastir 15:00 --hata-ver yeni,artan storage/logs/laravel.log
+  veylog --karsilastir surum storage/logs/laravel.log
   veylog --ani-artis 1 storage/logs/laravel.log
+  veylog --duzenli storage/logs/laravel.log
+  veylog --kalite storage/logs/laravel.log
   veylog --hafiza veylog-hafiza.json --hata-ver ilk-kez storage/logs/laravel.log
   veylog --seviye error --son 2sa storage/logs/laravel.log
   veylog --saat-dilimi +03:00 storage/logs/laravel.log
@@ -1376,16 +1413,20 @@ fn dil_ayristir(ad: &str, deger: &str) -> Result<Lang, SecenekHatasi> {
     })
 }
 
-/// `--karsilastir`: bir zaman. Logun aralığına uyup uymadığı dosya okununca denetlenir.
-fn karsilastir_ayristir(ad: &str, deger: &str) -> Result<TimePoint, SecenekHatasi> {
-    TimePoint::parse(deger).ok_or_else(|| {
+/// `--karsilastir`: bir zaman ya da `surum`. Zamanın logun aralığına uyup uymadığı dosya okununca
+/// denetlenir, sürümler de o zaman aranır.
+fn karsilastir_ayristir(ad: &str, deger: &str) -> Result<Nokta, SecenekHatasi> {
+    if ["surum", "release"].contains(&&*deger_sadelestir(deger)) {
+        return Ok(Nokta::Surum(None));
+    }
+    TimePoint::parse(deger).map(Nokta::An).ok_or_else(|| {
         // Biçimi doğru ama takvimde olmayan bir tarih de (2026-02-29) buraya düşer
         gecersiz(
             ad,
             deger,
             lang::pick(
-                "geçerli bir tarih ya da saat olmalı (ör. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
-                "must be a valid date or time (e.g. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
+                "geçerli bir tarih, saat ya da surum olmalı (ör. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
+                "must be a valid date or time, or release (e.g. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
             ),
         )
     })
@@ -1868,6 +1909,8 @@ mod testler {
             (&["--fail-on", "error"], "--fail-on", "--fail-on"),
             (&["--compare", "15:00"], "--karsilastir", "--compare"),
             (&["--spikes", "5"], "--ani-artis", "--spikes"),
+            (&["--periodic"], "--duzenli", "--periodic"),
+            (&["--quality"], "--kalite", "--quality"),
             (&["--memory", "h.json"], "--hafiza", "--memory"),
         ] {
             let once = [&["--tui"], secenekler, &["a.log"]].concat();
@@ -2043,7 +2086,7 @@ mod testler {
 
     #[test]
     fn karsilastirma_noktasi_okunur() {
-        let saat_15 = TimePoint::parse("15:00");
+        let saat_15 = TimePoint::parse("15:00").map(Nokta::An);
         for argumanlar in [
             &["--karsilastir", "15:00", "a.log"][..],
             &["-k", "15:00", "a.log"],
@@ -2060,11 +2103,24 @@ mod testler {
             ozet(&["--karsilastir", "2026-10-24 15:00", "a.log"])
                 .rapor
                 .karsilastir,
-            TimePoint::parse("2026-10-24T15:00")
+            TimePoint::parse("2026-10-24T15:00").map(Nokta::An)
         );
+        // Sürüm değişikliği log okunurken bulunur
+        for argumanlar in [
+            &["--karsilastir", "surum", "a.log"][..],
+            &["-k", "sürüm", "a.log"],
+            &["--compare=release", "a.log"],
+            &["-kSURUM", "a.log"],
+        ] {
+            assert_eq!(
+                ozet(argumanlar).rapor.karsilastir,
+                Some(Nokta::Surum(None)),
+                "{argumanlar:?}"
+            );
+        }
         assert_eq!(
             hata(&["--karsilastir", "25:00", "a.log"]).to_string(),
-            "--karsilastir için geçersiz değer \"25:00\": geçerli bir tarih ya da saat olmalı (ör. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")"
+            "--karsilastir için geçersiz değer \"25:00\": geçerli bir tarih, saat ya da surum olmalı (ör. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")"
         );
         // 2026 artık yıl değil
         assert!(matches!(
@@ -2199,6 +2255,9 @@ mod testler {
             hata(&["--izle=evet", "a.log"]),
             SecenekHatasi::DegerAlmaz("--izle".to_string())
         );
+        // Düzenli hatalar sürekli uzayan bir logda da aranır, kalitesine de bakılır
+        let izleyen = ozet(&["--izle", "--duzenli", "--kalite", "a.log"]);
+        assert!(izleyen.izleme.is_some() && izleyen.rapor.duzenli && izleyen.rapor.kalite);
         assert_eq!(oneri_bul("--izl"), Some("--izle"));
         assert_eq!(oneri_bul("--aralk"), Some("--aralik"));
     }
@@ -2737,7 +2796,7 @@ mod testler {
             ),
             (
                 &["--compare", "25:00", "a.log"],
-                "invalid value \"25:00\" for --compare: must be a valid date or time (e.g. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
+                "invalid value \"25:00\" for --compare: must be a valid date or time, or release (e.g. 15:00, 15:00:30, 2026-10-24, \"2026-10-24 15:00\")",
             ),
             (
                 &["--since", "x", "a.log"],

@@ -1,8 +1,9 @@
-# Karşılaştırma ve ani artışlar
+# Karşılaştırma, ani artışlar ve düzenler
 
-veylog bir logda iki soruya istatistikle cevap verir: "Dağıtımdan sonra ne değişti?"
-(`--karsilastir`) ve "Hangi hata bir anda patladı?" (`--ani-artis`). Bu belge iki yöntemi,
-eşiklerin neden öyle seçildiğini ve nasıl sınandıklarını anlatır. Kalıpların nasıl
+veylog bir logda üç soruya istatistikle cevap verir: "Dağıtımdan sonra ne değişti?"
+(`--karsilastir`), "Hangi hata bir anda patladı?" (`--ani-artis`) ve "Hangi hata hep aynı
+saatte geliyor?" ([`--duzenli`](#düzenli-tekrarlayan-hatalar)). Bu belge üç yöntemi, eşiklerin
+neden öyle seçildiğini ve nasıl sınandıklarını anlatır. Kalıpların nasıl
 çıkarıldığı [nasıl çalışır](nasil-calisir.md) belgesinde. Örneklerdeki çıktılar Türkçe
 arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--dil tr` ya da
 `VEYLOG_LANG=tr` ile alınır.
@@ -11,14 +12,17 @@ arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--
 
 Log bir anda ikiye bölünür: `--karsilastir 15:00`. Önce yarısı ilk kayıttan o ana kadar, sonra
 yarısı o andan son kayda kadar sürer; tam o andaki kayıt sonraya sayılır. Kalıplar bütün log
-üzerinde bir kez çıkarılır, sonra her tablo satırının kayıtları iki yarıya sayılır ve satır
-üç bölümden birine girer:
+üzerinde bir kez çıkarılır, sonra her tablo satırının kayıtları iki yarıya sayılır. Değişenler
+dört bölümde listelenir:
 
 | Bölüm | Şart |
 |---|---|
 | Yeni çıkanlar | Yalnızca sonra görülen kalıplar |
 | Kaybolanlar | Yalnızca önce görülen kalıplar |
 | Artanlar | İkisinde de görülen ve sonra en az 2 kat sık görülen kalıplar; sonra yarısında en az 2 kaydı olmalı ve artış tesadüf olmamalı. Trafik de arttıysa onun da en az 2 katı artmalı |
+| Azalanlar | Aynı şartlar, yarıların yerleri değiştirilerek |
+
+Her satırın yanında [kanıtının](#güçlü-ve-zayıf-kanıt) güçlü mü zayıf mı olduğu yazar.
 
 Örnek logda 15:00'te bölünce dağıtımdan sonra başlayan `kargo_ucreti` hatası "yeni
 çıkanlar" arasındadır. Ödeme zaman aşımlarının hepsi 15:00'ten sonra olduğu için onlar da
@@ -27,10 +31,10 @@ yenidir; zaman aşımlarının ortasında, 16:11'de bölünce artan olarak gör�
 ```text
 $ veylog --karsilastir 16:11 --ilk 1 ornekler/laravel.log
 ...
-Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
+Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      1      5  ERROR      16:10:02  16:16:02  cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…
-                                              artış: saatte 0,1 → 2,1 (15,4 kat)
+                                              artış: saatte 0,1 → 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
@@ -43,6 +47,54 @@ içinde bulunduğu fonksiyonla belirlenir: dağıtım dosyanın üstüne satır 
 satırda görünür ama aynı tablo satırında kalır. Satırla belirlenseydi (`--konum satir`) aynı
 hata dağıtımdan önce "kaybolan", sonra "yeni çıkan" olurdu
 ([satır değil fonksiyon](nasil-calisir.md#satır-değil-fonksiyon)).
+
+### Sürüm değişikliğinden bölmek
+
+Dağıtımın saatini bilmiyorsanız `--karsilastir surum` onu logda bulur:
+
+```text
+$ veylog --karsilastir surum laravel.log
+...
+Karşılaştırma: sürüm 41 → 42
+  klasör: /srv/magaza/releases
+  önce  : 08:00:00 → 10:50:00   2 sa 50 dk    74 kayıt, saatte 26,1
+  arada : 15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor
+  sonra : 11:20:00 → 13:57:00   2 sa 37 dk    68 kayıt, saatte 26,0
+  Eski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, sonuncusu 2026-10-24 13:20:00). Yeniden başlatılmamış bir kuyruk işçisi ya da eski sürümde kalmış bir sunucu olabilir.
+
+Yeni çıkanlar (yalnızca sonra): 3 (1 güçlü)
+  önce  sonra  seviye     ilk       son       kalıp
+     0      8  ERROR      11:05:00  13:45:00  Kargo ücreti bulunamadı
+                                              kanıt: güçlü (11 zaman diliminin 8 tanesinde görüldü; arada 1 kez)
+```
+
+Kesintisiz dağıtım araçları her sürümü ayrı bir klasöre koyar ve `current` bağlantısını ona çevirir
+([Capistrano](https://capistranorb.com/documentation/getting-started/structure/),
+[Deployer](https://deployer.org/docs/7.x/recipe/deploy/release),
+[Forge](https://laravel.com/forge/docs/sites/deployments)). PHP dosyaların yolunu
+[bağlantıları çözülmüş olarak](https://www.php.net/manual/en/language.constants.magic.php) verir: yığın izinde
+`current` değil, `/srv/magaza/releases/42/app/Sepet.php` yazar. Gerçek bir Laravel uygulamasında denendi: yığın izi olan
+her kayıtta sürümün klasörü vardı.
+
+1. Klasörün adı bir zaman (`20261024090000`) ya da sıra numarasıdır; yalnızca rakamlardan oluşan adlar tanınır. Aynı
+   `releases` klasöründekilerden **sayısı en büyük olan yenidir**. Logda birkaç uygulama varsa en son değişeni alınır.
+2. Yeninin ilk kaydı T, daha eski bir sürümün T'den önceki son kaydı X'tir. Önce yarısı X'te biter, sonra yarısı T'de
+   başlar.
+3. X ile T arasındaki kayıtları hangi sürümün yazdığı bilinmez, çünkü hepsinde yığın izi yoktur. Hiçbir yarıya sayılmazlar;
+   kaç tane oldukları ve bir satırın arada kaç kez görüldüğü yazar.
+4. Eski sürüm T'den sonra da yazmışsa rapor bunu söyler: çoğu zaman yeniden başlatılmamış bir kuyruk işçisidir. PHP bir
+   bağlantının nereye gittiğini [iki dakika](https://www.php.net/manual/en/ini.core.php#ini.realpath-cache-ttl) sakladığı
+   için o kadarı olağandır, nedeni yazılmaz.
+
+Yukarıdaki `Kargo ücreti bulunamadı` hatasının yığın izi yoktur ve 11:05'te başlamıştır. Log yalnızca T'den (11:20) bölünseydi
+ilk kaydı önceye düşer, "yeni" sayılmazdı.
+
+Geçiş bulunamazsa rapor karşılaştırmasız çıkar; neden bulunamadığı standart hataya yazılır: yığın izlerinde sürüm klasörü
+yoktur (kapsayıcılarda olmaz) ya da log yeni sürümle başlıyordur. `--hata-ver yeni` o zaman bir şey bulmaz.
+
+Dağıtımın saatini biliyorsanız onu verin: T, yeni sürümün yazdığı ilk *yığın izidir*, seyrek bir logda dağıtımdan epey sonra
+olabilir. Yeni sürüm henüz hiç yığın izi yazmadıysa bulunan, bir önceki dağıtımdır: başlıktaki sürümlere bakın. Log bu seçenekle bir kez daha, eski sürüm T'den sonra da yazmışsa iki kez daha okunur
+([süresi](#nasıl-sınandı)); borudan gelen girdi bunun için geçici bir dosyaya kopyalanır.
 
 ### Sıklık saat başına sayılır
 
@@ -124,7 +176,7 @@ Trafik hesaba katılmadan bu listede 197 satır vardı.
    sınırı alınır: %97,5 güvenle gerçeğinden büyük değildir (işaret testinin tersi, dağılımla ilgili bir varsayımı yok).
 4. Yeni çıkmış ya da kaybolmuş olduğu belli kalıplar çıkarılıp bir kez daha ölçülür.
 
-WARNING'in altında ölçmeye yetecek kayıt yoksa (6 öbek) bütün kalıplara bakılır. O zaman genel bir artışın nedeni
+WARNING'in altında ölçmeye yetecek kayıt yoksa (6 öbek, en az 60 kayıt) bütün kalıplara bakılır. O zaman genel bir artışın nedeni
 trafik de olabilir, bir kesinti de; ayırt edilemez. İki kata ulaşan bir artış bu yüzden **hiçbir şeyi gizlemez**: bütün
 artanlar listelenir ve rapor nedeninin bilinmediğini söyler:
 
@@ -132,7 +184,10 @@ artanlar listelenir ve rapor nedeninin bilinmediğini söyler:
   Kalıpların geneli sonra 9,7 kat sık. Trafiği gösterecek INFO kaydı az, nedeni bir olay da olabilir.
 ```
 
-Trafik azaldıysa hesaba katılmaz: aynı kalan bir hata artan sayılmaz.
+[`--kalite`](log-kalitesi.md) kayıtların 60'tan az olduğunu karşılaştırma yapmadan da söyler.
+
+Azalanlarda aynı hesap ters yönde yapılır: kalıpların geneli önce kaç kat sıktı? Artanlarda genel bir azalış,
+azalanlarda genel bir artış hesaba katılmaz: trafik üçte bire inerken aynı kalan bir hata artan sayılmaz.
 
 ### Birlikte gelen kayıtlar
 
@@ -146,8 +201,8 @@ Hatalar çoğu zaman birlikte gelir: bir kesinti aynı mesajı on kez yazdırır
 3. Test kayıtlarla değil a / φ ve b / φ olayla yapılır (önceki yukarı, sonraki aşağı yuvarlanarak). Kaydı 20'den az
    olan kalıplarda φ en az bütün kalıplarınkinin ortancasıdır.
 
-Yöntem quasi-Poisson modelindendir (Wedderburn, 1974; McCullagh ve Nelder, 1989). Önce yarısı bir saatten kısaysa dalga
-ölçülemez, kayıtlar bağımsız sayılır.
+Yöntem quasi-Poisson modelindendir (Wedderburn, 1974; McCullagh ve Nelder, 1989). Önce yarısı en az dört çeyrek saate
+değmiyorsa (yaklaşık 45 dakikadan kısaysa) dalga ölçülemez, kayıtlar bağımsız sayılır.
 
 ### Yüzlerce kalıp
 
@@ -171,9 +226,7 @@ aynı yönde bağlıyken geçerlidir
   gibi görünür. Son kayıt ise pencerenin sonunu kendisi belirlediği için sonraya her zaman
   düşer.
 
-Yeni çıkan ve kaybolanlar için ek şart yoktur: ilk kez görülen bir hata tek kayıtla bile
-önemlidir. Onların p değeri de hesaplanıp JSON'a yazılır (yeni için p₀ᵇ, kaybolan için
-(1 − p₀)ᵃ; sınırı belirleyen kayıt yine çıkarılarak), ama listeyi filtrelemez.
+Yeni çıkan ve kaybolanlar için ek şart yoktur: ilk kez görülen bir hata tek kayıtla bile önemlidir.
 
 İstatistik için kütüphane kullanılmadı. Binom dağılımının kuyruğu terim terim toplanır; çok
 küçük olasılıklar (yaklaşık 10⁻³⁰⁸'in altı) `f64`'te sıfıra yuvarlanacağı için terimlerin
@@ -181,9 +234,54 @@ logaritmaları tutulur. Sonuçlar [scipy](https://scipy.org)'nin `binom.sf` fonk
 karşılaştırılarak test edilir; yaklaşık 5 800 rastgele durumda (n bir milyona kadar) en büyük
 göreli fark 3,7 × 10⁻⁸'dir ve %1 eşiğinde hiçbir karar değişmez.
 
+### Güçlü ve zayıf kanıt
+
+Az görülen bir hata tesadüfen de yalnızca bir yarıda olabilir: günde iki kez gelen bir hatanın ikisinin birden öğleden
+sonraya düşme ihtimali dörtte birdir. Listeler bu yüzden hiçbir satırı atmaz ama her birinin kanıtını tartar:
+
+```text
+kanıt: güçlü (12 zaman diliminin 12 tanesinde görüldü)
+kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 1 tanesinde görüldü)
+artış: saatte 0,1 → 2,1 (15,4 kat); kanıtı zayıf (birkaç olaydan gelebilir)
+azalış: saatte 12,0 → 1,0 (11,6 kat); kanıtı güçlü
+```
+
+**Zayıf, "önemsiz" ya da "değişmedi" demek değildir.** Kalıpta hiçbir şey değişmeden de böyle görünebilirdi demektir.
+Dağıtımdan on dakika sonra bakılan bir logda her yeni hatanın kanıtı zayıftır: o sürede tek bir kesinti ile kalıcı bir
+hata ayırt edilemez. Karşılaştırma birkaç saat sonra yinelenirse kalıcı olanın kanıtı güçlenir.
+
+**Yeni çıkan ve kaybolanlarda** kayıtlar değil, kalıbın görüldüğü zamanlar sayılır:
+
+1. Kalıbın görüldüğü yarı, karşılaştırma noktasından başlayarak en çok 12 eşit dilime bölünür. Bir dilim 15 dakikadan,
+   uzun loglarda logun yaklaşık yüzde birinden kısa olmaz. Bir kesintinin on dakikada yazdırdığı 300 kayıt böylece tek
+   bir olay sayılır. Yarısına kesin düşen ilk ve son kaydın dilimi testte sayılmaz.
+2. Kalıbın gerçek sıklığı bilinmez. Öteki yarıda hiç ve bu yarının en az o kadar diliminde görülme ihtimali **her
+   sıklık için** hesaplanır, en büyüğü alınır. Sıklık ne olursa olsun tesadüf ihtimali bunu aşmaz
+   ([ispatı](ALGORITMA-MATEMATIK-RAPORU.md#karşılaştırma-karsilastirmars)).
+3. Trafik iki yarıda farklıysa hesap hem süreye hem trafiğe göre yapılır, ikisinden temkinli olanı geçerlidir.
+4. İhtimal %1'in altındaysa, [yüzlerce kalıp](#yüzlerce-kalıp) için sıkılaşan eşiği de geçiyorsa ve kalıp en az iki ayrı
+   dilimde görüldüyse kanıt güçlüdür.
+
+12 dilimde tesadüf ihtimali en çok:
+
+| Yarının logdaki payı | 1 dilimde | 2 | 3 | 4 | 5 | 6 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1/2 | %50 | %11 | %3,9 | %1,4 | %0,52 | %0,17 | %0,015 |
+| 1/4 | %25 | %2,2 | %0,36 | %0,061 | %0,010 | %0,0015 | %0,00002 |
+| 1/6 | %17 | %0,91 | %0,098 | %0,011 | %0,0011 | %0,0001 | ≈ 0 |
+
+**Artan ve azalanlarda** liste [yukarıdaki](#birlikte-gelen-kayıtlar) gibi önce yarısının dalgasıyla bulunur. Etiket iki
+şeyi daha sorar:
+
+- **Sonra yarısının dalgasıyla da öyle mi?** Önce az kaydı olan bir kalıbın kümelerle gelip gelmediği orada ölçülemez,
+  sonra yarısında ölçülebilir. Olayları sayınca artış kalmıyorsa kayıtlar *birkaç olaydan gelebilir*. Sık yarı yaklaşık
+  45 dakikadan kısaysa olaylar sayılamaz, kanıt güçlü denmez.
+- **Kalıpların geneli de o kadar arttı mı?** Trafiği gösterecek INFO kaydı yoksa genel bir artış hiçbir satırı gizlemez,
+  ama onunla açıklanabilen satırlar *genel artıştan olabilir*.
+
 ### Nasıl sınandı?
 
-Doğru cevabı bilinen sentetik loglarla: bir gün, 300 kalıp, kalıp başına günde 3–900 kayıt, kayıtların %30'u INFO. Bazı
+**Listeler.** Doğru cevabı bilinen sentetik loglarla: bir gün, 300 kalıp, kalıp başına günde 3–900 kayıt, kayıtların %30'u INFO. Bazı
 senaryolarda 20 hata karşılaştırma noktasından sonra gerçekten 4 kat sıklaşır. "Yanlış", artan diye listelenen ama sıklığı değişmemiş
 satırlardır. Her sayı 10 logun ortalamasıdır; loglar yöntem seçilirken kullanılmadı.
 
@@ -208,6 +306,71 @@ Bedeli gerçek artışların bir kısmıdır. Trafik üç kat arttığında bir 
 sıklaşması gerekir ve elde o kadar kayıt olmayabilir. Beşerli kümelerle gelen hatalarda ise sayılacak olay beşte bire
 iner. Kaçan artışlar az kayıtlı kalıplardır; onların artışı tesadüften ayırt edilemez.
 
+**Kanıt.** Listelenen bir kalıbın gerçekten değişip değişmediği yine sentetik loglarla ölçüldü: 150 hata ve 40 INFO kalıbı,
+hataların yarısı tek tek, ötekiler birkaç dakikalık ya da yarım saatlik olaylarla gelir. İkinci bir deneyde 40 kalıp
+gerçekten yeni çıkar ya da kaybolur. "Kayıtlar sayılsaydı", her kaydı ayrı bir olay sayan eski p değeridir (p₀ᵇ). Her satır
+100 logun ortalamasıdır; loglar kural seçildikten sonra bir kez çalıştırıldı.
+
+| Yeni çıkan ve kaybolanlar | Tesadüfen listelenen | Yanlış "güçlü", kayıtlar sayılsaydı → şimdi | Gerçek değişimlerden güçlü denen |
+|---|---:|---:|---:|
+| Bir gün, ortadan bölünmüş | 26,4 | 6,78 → 0,16 | %66 → %49 |
+| … bütün hatalar yarım saatlik olaylarla | 26,2 | 21,14 → 0,36 | %95 → %55 |
+| Gündüz trafiği gecenin 10 katı, ortadan | 35,5 | 7,31 → 0,01 | %57 → %27 |
+| … 20:00'de bölünmüş | 60,5 | 6,62 → 0,13 | %45 → %24 |
+| … 400 hata kalıbı | 88,5 | 18,49 → 0,00 | %55 → %20 |
+| … 30 kalıp yalnızca mesai saatlerinde, 18:00 | 54,2 | 15,68 → 0,08 | %61 → %29 |
+| … INFO kaydı yok | 34,0 | 7,09 → 0,02 | %55 → %21 |
+| Son bir saat | 88,1 | 4,07 → 0,03 | %34 → %20 |
+| Son on dakika | 133,0 | 0,18 → 0,00 | %9 → %0 |
+| 3 gün, son 6 saat | 45,3 | 6,60 → 0,03 | %64 → %36 |
+| 7 gün, son gün | 15,4 | 3,85 → 0,00 | %87 → %48 |
+| 14 gün, son 2 gün | 7,5 | 2,02 → 0,00 | %94 → %83 |
+| Bir saatlik log, ortadan | 33,3 | 5,39 → 0,00 | %48 → %0 |
+
+Tesadüfen listelenen onlarca satırın hemen hepsine "zayıf" denir. Bedeli, seyrek görülen gerçek değişikliklerin de zayıf
+kalmasıdır: sonra yarısında iki üç kez görülen yeni bir hata, gerçekten yeni olsa da kanıtlanamaz. Log uzunsa çoğu
+bulunur. Yarım saatlik olaylar en zor durumdur: bir olay iki dilime yayılabilir, iki olay dört dilim gibi görünür.
+
+Artanlarda liste aynı kaldı, etiket yanlışları ayırdı (20'şer log):
+
+| Artanlar | Yanlış satır, listede → güçlü | Gerçek artışlar, listede → güçlü |
+|---|---:|---:|
+| Bir gün, ortadan bölünmüş | 2,10 → 0,00 | %51 → %43 |
+| … bütün hatalar yarım saatlik olaylarla | 2,95 → 0,05 | %67 → %55 |
+| Gündüz trafiği gecenin 10 katı, ortadan | 3,35 → 0,10 | %58 → %45 |
+| … 400 hata kalıbı | 6,90 → 0,00 | %46 → %33 |
+| … INFO kaydı yok | 15,50 → 0,00 | %54 → %38 |
+| 7 gün, ortadan | 1,00 → 0,00 | %89 → %86 |
+| Bir saatlik log, ortadan | 11,00 → 0,00 | %68 → %0 |
+
+Azalanlarda yanlış satırlar azdır (listede 0–0,15; bir saatlik logda 4,40 → 0,00). Yanıldığı yer, yalnızca mesai
+saatlerinde görülen hatalardır: 18:00'den sonra gerçekten görülmezler, log başına 0,75'i güçlü "azalan" sayıldı.
+
+Bütün durumlar ve ikinci bir yazımla programın karşılaştırılması (57.471 satırda fark yok)
+[`scripts/arastirma/kanit.mjs`](../scripts/arastirma/kanit.mjs) ile yinelenir.
+
+**Sürüm değişikliği.** Aradaki kayıtları saymamak bir şey kazandırıyor mu? Dağıtımın anı bilinen yapay loglarla ölçüldü: bir gün,
+40 INFO ve 150 hata kalıbı, hataların 80'i dağıtımla yeni çıkar, kaybolur, dört katına çıkar ya da dörtte bire iner. Log yalnızca T'den
+bölünürse yeni bir hatanın T'den önceki kayıtları onu "artan" gösterir; yalnızca X'ten bölünürse kaybolan bir hata "azalan"
+görünür. Durum başına 50 log, kural seçildikten sonra bir kez:
+
+| Yığın izi olan hatalar | X–T arası: ortanca / %90'ı | Yeni hatalardan "yeni" denen, T'den bölünseydi → `surum` | Kaybolanlardan "kaybolan" denen, X'ten bölünseydi → `surum` |
+|---|---:|---:|---:|
+| Yarısı | 1 / 2 dk | %99,2 → %100 | %98,7 → %100 |
+| Onda biri | 5 / 33 dk | %91,5 → %100 | %91,9 → %99,7 |
+| Onda biri, hatalar üçte biri kadar | 34 / 68 dk | %86,8 → %100 | %87,5 → %99,5 |
+| Onda biri, dağıtımdan iki saat sonra | 7 / 20 dk | %89,5 → %100 | %88,9 → %100 |
+| Yarısı, kayıtlar kümelerle | 1 / 3 dk | %99,4 → %100 | %98,8 → %100 |
+| Onda biri, kayıtlar kümelerle | 6 / 25 dk | %93,7 → %100 | %93,6 → %100 |
+| Yarısı, bir işçi iki saat eski sürümde | 1 / 4 dk | %98,5 → %99,9 | %99,7 → %100 |
+
+Sonuç, dağıtımın anını bilip vermekle aynıdır: değişmemiş satırlardan "güçlü" denen log başına 0,20 (an verilince 0,19); yeni
+ve kaybolan hatalardan kanıtı güçlü olanların payı da en çok 1,2 puan ayrılır. X, T ve aradaki kayıtların sayısı betikte ayrıca hesaplanır; 490 logun
+hepsinde programınkiyle aynıydı ([`surum-gecisi.mjs`](../scripts/arastirma/surum-gecisi.mjs)).
+
+Süresi (yerel, 5–7 tekrarın ortancası): 3 milyon kayıtlık 369 MB'lık logda 1,9 → 4,4 sn; 28.590 kaydının hepsinde uzun bir yığın izi
+olan 300 MB'lık logda 0,5 → 1,7 sn. Ek okumalar tek çekirdektedir. En yüksek bellek aynıdır (40 ve 58 MB).
+
 ### Zaman
 
 İki an arasındaki süre için tarih, 1970-01-01'den bu yana geçen güne çevrilir. Bunun için
@@ -218,6 +381,7 @@ olur ve artık gün yılın sonuna düşer. `--karsilastir` şu yazılışları 
 - `15:00` ya da `15:00:30`: tarih logun son kaydından alınır.
 - `2026-10-24`: günün başı.
 - `"2026-10-24 15:00"` ya da `2026-10-24T15:00`.
+- `surum` (İngilizcesi `release`): zaman değil, [sürümün değiştiği yer](#sürüm-değişikliğinden-bölmek).
 
 Takvimde olmayan bir an (`2026-02-29`, `24:00`) reddedilir. Nokta ilk kayıtta ya da
 öncesindeyse, ya da son kayıttan sonraysa yarılardan biri boş kalacağı için veylog hata
@@ -276,6 +440,8 @@ ile kullanılamaz.
   ondan sonraki bir kaydı, hatanın döndüğünü gösterir. Hata düzeltildikten ama yayına alınmadan önce
   işaretlenirse eski kodun kayıtları da dönüş sayılır. Aynı metinle yeniden `--duzeltildi` vermek zamanı
   yeniler.
+- **Görülmedi:** düzeltildi denen bir hata o zamandan beri görülmediyse durumu, bunun ne kadar şey söylediğini de
+  yazar ([aşağıda](#düzelmiş-mi-yalnızca-susmuş-mu)).
 - **Emin olunmayan durumda hata öne çıkar.** İşaret bir satırı ancak bütünüyle anlatıyorsa sona alır:
   `Kuyruk durdu: emails` bilinirken gelen `Kuyruk durdu: <*>` satırında başka kuyruklar da vardır, satır
   yerinde kalır. Düzeltilmiş bir hatanın döndüğünü söylemek için ise eşleşmeleri yeter. ERROR olarak
@@ -283,6 +449,60 @@ ile kullanılamaz.
 - **Dosya:** işaretler gruplardan ayrı, `marks` alanındadır; gruplar genelleşse de işaret konduğu kalıpta
   kalır. İşaretli dosyanın biçim sürümü 2'dir: daha eski bir veylog onu okumayı reddeder, yoksa yazarken
   işaretleri silerdi. Son işaret kaldırılınca sürüm yine 1 olur.
+
+### Düzelmiş mi, yalnızca susmuş mu?
+
+Haftada iki kez gelen bir hata, hiç düzeltilmemiş olsa da çoğu gün görülmez. "O zamandan beri görülmedi" bu yüzden tek başına
+bir şey kanıtlamaz. Düzeltildi denen bir satırın durumu üç şeyden birini yazar:
+
+| Durum | Ne demek |
+|---|---|
+| `düzeltildi, 2026-10-13 23:00:00 sonrasında görülmedi; kanıtı güçlü (sürseydi büyük olasılıkla görülürdü)` | Sıklığı değişmeseydi, hiç görülmeden bu kadar süre geçmesinin ihtimali en çok %1'di |
+| `düzeltildi, 2026-10-13 23:00:00 sonrasında görülmedi; kanıtı zayıf (sürüyor da olabilir)` | Susması şansla açıklanabilir ya da log bunu ayırt edecek kadar uzun değil |
+| `düzeltildi; raporda 2026-10-13 23:00:00 sonrasına ait kayıt yok` | Log işaretten sonrasını içermiyor |
+
+Kabaca: sürseydi o sürede ortalama beş kez görülecek bir hatanın yarısında, sekiz kez görülecek olanın onda dokuzunda kanıt güçlü çıkar.
+Saatte bir görülen bir hata için sekiz saat, günde iki kez görülen için dört gün eder. Rapor işaretten önceki günleri de içermelidir:
+yalnızca bugünün logu verilirse hatanın eskiden ne sıklıkta geldiği bilinmez.
+
+Hesap [yeni çıkan ve kaybolan kalıplarınkidir](#güçlü-ve-zayıf-kanıt): kayıtlar değil, hatanın görüldüğü dilimler sayılır ve sıklığı
+bilinmediği için ihtimalin her sıklıktaki en büyüğü alınır. Dört fark vardır:
+
+1. **Geçmiş kısaltılır.** İşaretten önceki sürenin en çok, sonrakinin beş katı kullanılır ve 12 dilime bölünür. Otuz günlük bir logun
+   12 dilimi iki buçuk gün sürer: bir günlük sessizlik onların yanında hiçbir zaman güçlü kanıt olamazdı.
+2. **Hata bu logda daha önce bu kadar uzun susmamış olmalıdır.** Birkaç gün görülüp birkaç gün görülmeyen hatalar böyle ayrılır.
+3. **Log, hatanın sustuğu saatleri bir gün önce de içermelidir.** Yoksa yalnızca mesaide görülen bir hata her akşam düzelmiş sayılırdı.
+4. **Sessizlik hafta sonuna değiyorsa log bir hafta öncesini de içermelidir.** Kısa bir logda cuma işaretlenen bir hatanın kanıtı bu
+   yüzden pazartesiye kadar zayıf kalabilir.
+
+Trafik azaldıysa ya da logda işaretten sonra hiçbir kaydın olmadığı saatler varsa o kadar kısa bir süre geçmiş sayılır.
+
+**Nasıl sınandı?** Yapay loglarda hangi hatanın gerçekten düzeldiği bilinir: her logda 40 hata sürer, 20'si işaretin anında biter. Program
+hepsini düzeltildi diye işaretler, sonra log uzadıkça yeniden çalıştırılır. 13 durum, işaretten önce 3, 7, 14 ve 30 gün, işaretten
+sonra 1, 6, 24, 48 ve 96 saat; her birinden 10 log, kural seçildikten sonra bir kez:
+
+| Hatalar | Sürdüğü halde 24 saat görülmeyen | Sürdüğü halde "güçlü" denen: ortalama / en kötü | Düzelenlerden "güçlü" denen, 14 günlük logda 24 / 48 / 96 saat sonra |
+|---|---:|---:|---:|
+| Sıklığı hep aynı | %9 | %0,04 / %0,5 | %53 / %70 / %82 |
+| Gündüz gecenin on katı | %8 | %0,06 / %0,3 | %56 / %81 / %93 |
+| 5–20 kayıtlık kümelerle | %43 | %0,03 / %0,4 | %7 / %24 / %39 |
+| Sıklığı saatten saate değişen | %10 | %0,03 / %0,5 | %45 / %71 / %86 |
+| Sıklığı günden güne değişen | %13 | %0,18 / %1,0 | %42 / %64 / %81 |
+| Bir saat görülüp dört saat kaybolan | %11 | %0,03 / %0,3 | %17 / %61 / %84 |
+| Bir gün görülüp dört gün kaybolan | %62 | %0,28 / %1,8 | %0 / %1 / %2 |
+| Logda yalnızca 3–6 kez | %58 | %0,00 / %0,0 | %0 / %0 / %0 |
+| Yalnızca mesai saatlerinde | %10 | %0,00 / %0,0 | %0 / %82 / %89 |
+| Yalnızca hafta içi mesaide | %41 | %0,00 / %0,0 | %0 / %0 / %76 |
+| Hafta sonu trafik ve hatalar onda bir | %15 | %0,00 / %0,0 | %14 / %31 / %76 |
+| Saatlik ve gecelik işler | %0 | %0,00 / %0,0 | %49 / %53 / %100 |
+| Logda INFO kaydı yok | %8 | %0,01 / %0,3 | %55 / %78 / %89 |
+
+Süren hataların ortalama on binde 5'ine yanlışlıkla "güçlü" dendi; 260 ölçüm noktasının 237'sinde hiç olmadı. En kötüsü bir gün görülüp dört gün
+kaybolan hatalardadır: log işaretten önce yalnızca üç günse 24 saat sonra %1,8. Düzelen hataların bulunması logun uzunluğuna bağlıdır: ortalama olarak
+30 günlük loglarda 24 / 48 / 96 saat sonra %24 / %46 / %64, 7 günlük loglarda %17 / %23 / %9, 3 günlüklerde %18 / %16 / %6'sına "güçlü" dendi. Kısa loglarda
+süre uzadıkça azalmasının nedeni geçmişin sessizliğin yanında küçülmesidir.
+
+Ölçüm [`scripts/arastirma/duzeltildi-kaniti.mjs`](../scripts/arastirma/duzeltildi-kaniti.mjs) ile yinelenir.
 
 ## Ani artışlar
 
@@ -690,4 +910,146 @@ ortalama ve standart sapma yerine medyan ve MAD kullanır, ama önce günlük ve
 seriden çıkarır. veylog döngüyü çıkarmaz; bu yüzden yalnızca WARNING ve üstüne bakar ve uzun
 dilimlerde dikkat ister ([sınırlamalar](sinirlamalar.md)).
 
-İki bölümün JSON ve Markdown çıktısı: [çıktı biçimleri](cikti-bicimleri.md).
+## Düzenli tekrarlayan hatalar
+
+Her gece 03:00'te gelen bir hatanın nedeni ziyaretçilerin yaptıklarında değil, o saatte çalışan iştedir. Günde bir
+kayıtla hiçbir dilimde sıçramaz, `--ani-artis` onu görmez. `--duzenli`, tablodaki her satırın WARNING ve üstündeki
+kayıtlarında böyle bir düzen arar ([ornekler/zamanlayici.log](../ornekler/zamanlayici.log)):
+
+```text
+$ veylog --duzenli ornekler/zamanlayici.log
+...
+Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
+  adet  seviye     ilk             son             kalıp
+     7  ERROR      10-19 03:00:06  10-25 03:00:04  Yedek diske yazılamadı: No space left on device
+                                                   düzen: her gün, 03:00; 7 turda 7 kez
+                                                   konum: app/Console/Commands/GeceYedegi.php:38, handle() (RuntimeException)
+    30  WARNING    10-24 00:07:04  10-25 23:07:02  Stok servisi yanıt vermedi, eski stoklar kullanılıyor
+                                                   düzen: her saat, :07; 48 turda 30 kez
+```
+
+`48 turda 30 kez`: hatanın ilk ve son görüldüğü saatler arasındaki 48 saatin 30'unda, yedinci dakikada bir kayıt var.
+Satırın bütün kayıtları bu işten gelmiyorsa payları da yazılır: `kayıtlardaki payı %62`. `en uzun dönem`, logun
+süresinin yettiği en uzun dönemdir: bir düzen en az üç turda görülmelidir, bir haftalık bir logda haftada bir gelen
+bir hata aranamaz.
+
+### Kayıtlar değil, çalışmalar
+
+Bir iş her çalıştığında bir kayıt da yazabilir, iki yüz kayıt da. Kayıtların sayısı ya da arka arkaya gelen iki
+kaydın arası bu yüzden düzeni göstermez. veylog önce kayıtları *çalışmalara* böler: aralarındaki boşluk, denenen
+dönemin yirmide birini (bir de dörtte birini) geçmeyen kayıtlar tek bir çalışmadır. Çalışmanın başladığı anın dönem
+içindeki yeri onun *evresidir*: 03:02'de başlayan bir çalışmanın bir günlük dönemdeki evresi 03:02'dir. Gelişigüzel
+gelen hataların evreleri dönemin her yerine dağılır, zamanlanmış bir işinkiler dar bir pencerede toplanır.
+
+### Sınama
+
+Bir zamanlayıcının her saat ya da her gün aynı anlara kurabildiği 20 dönem denenir: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20
+ve 30 dakika; 1, 2, 3, 4, 6, 8 ve 12 saat; bir gün; bir hafta. Her dönemde, genişliği 3 saniyeden 4 saate kadar
+(dönemin en çok dörtte biri) 11 pencereden en çok çalışmanın başladığı yer bulunur. *R* çalışmanın *k*'sı aynı
+penceredeyse, çalışmalar saatten bağımsız başlarken bunun olma ihtimali en çok
+
+```text
+R · exp(−(R−1) · KL((k−1)/(R−1) ‖ p))        p = D · pencere / dönem
+KL(q ‖ p) = q · ln(q/p) + (1−q) · ln((1−q)/(1−p))
+```
+
+kadardır (Chernoff sınırı; *D* aşağıda). Bu ihtimal, bir satır için yapılan 268 sınamanın ve sınanan satırların
+sayısıyla çarpılınca da %1'in altında kalıyorsa satır düzenlidir. Yani hataları gelişigüzel gelen bir logda **tek bir
+satıra bile düzenli deme ihtimali en çok %1'dir**. İspatı ve hangi koşulda geçerli olduğu
+[matematik raporundadır](ALGORITMA-MATEMATIK-RAPORU.md#düzenli-tekrarlayan-hatalar-duzenlirs).
+
+İhtimal küçük olsa da üç şart daha aranır:
+
+| Şart | Olmasaydı |
+|---|---|
+| En az 3 turda görülür | İki kez aynı saatte gelmek bir düzen sayılırdı |
+| Çalışmaların en az yarısı düzene uyar | Gün boyu gelen bir hatanın onda biri bir işten geliyor diye bütününe "her saat" denirdi |
+| İlk ve son görüldüğü tur arasındaki turların en az dörtte birinde vardır | Her gün 03:02'de gelen hata, "her saatin ikinci dakikasında" da gelir: 24 saatin birinde |
+
+Birden çok dönem uyuyorsa (her saatin işi iki saatte bir de görünür) en çok çalışmayı ve turu açıklayan, eşitse en
+kısası yazılır.
+
+Bir düzenin görülmesi için kaç çalışma gerektiği, işin başlama saatinin ne kadar oynadığına bağlıdır. 50 satırlık bir
+logda, satırın bütün çalışmaları düzene uyuyorsa (parantezde yarısı uyuyorsa):
+
+| İş | 2 saniye oynar | 1 dakika | 10 dakika |
+|---|---:|---:|---:|
+| 5 dakikada bir | 5 (13) | | |
+| Her saat | 4 (9) | 7 (23) | 19 (639) |
+| Her gün | 3 (7) | 4 (9) | 6 (19) |
+| Her hafta | 3 (5) | 4 (7) | 4 (11) |
+
+### Günün her saati aynı değildir
+
+Gelişigüzel gelen hatalar da günün saatlerine eşit dağılmaz; bu yüzden düzenli sanılabilirler. İki önlem vardır:
+
+- **Trafik.** *D*, evrelerin bir pencerede ortalamanın en çok kaç katı sık olabileceğidir. Logun öteki kayıtları o
+  saatlerde ortalamanın kaç katıysa, *D* onun bir buçuk katıdır (en çok 9). Altı saatten kısa dönemlerde en az 1,5,
+  uzunlarda en az 3'tür.
+- **Açılış.** Yalnızca mesai saatlerinde kullanılan bir sitede sık görülen bir hatanın her günkü ilk kaydı 09:00'dan
+  hemen sonradır. Bu, 09:00'da çalışan bir iş değildir. Bir işin kayıtları kısa sürede biter; çalışmaları dönemin onda
+  birinden (bir günde 2,4 saatten) uzun süren bir satırda *p*, site tam pencerenin başında açılsaydı satırın ilk
+  kaydının pencereye düşme ihtimalinden küçük alınmaz.
+
+### Saate bağlı olmayan işler
+
+Bitince 90 saniye bekleyip yeniden çalışan bir döngü her turda biraz kayar: evreleri dağılır, ama çalışmaların arası
+hep aynıdır. Saate bağlı bir düzen bulunamazsa art arda başlayan çalışmaların arasına bakılır. Yarısından çoğu
+birbirinin %2'si ya da %10'u kadar yakınındaysa, en az sekizi de art arda böyleyse ve bu tesadüf olamazsa rapor
+`düzen: yaklaşık 1 dk 31 sn arayla` yazar. Gelişigüzel gelen hatalarda iki kaydın arasının [a, a·(1+g)) içinde olma
+ihtimali, hata ne kadar sık gelirse gelsin (1+g)^(−1/g) · g/(1+g)'yi geçmez: g = %2 için %0,7, %10 için %3,5. Bu yolla
+en çok üç saatlik aralıklar bulunur.
+
+### Yöntem nasıl sınandı?
+
+Yöntem [bir betikte](../scripts/arastirma/duzenli.mjs) programdan bağımsız olarak bir kez daha yazıldı; aşağıdaki
+oranlar onunla, yapay satırlarda ölçüldü. Yanına düzen aramak için yayımlanmış iki yöntemin sade biçimleri kondu: ardışık
+kayıtların aralarına ki-kare sınaması (Ma ve Hellerstein) ve özilinti. İkisi de kayıtlara bakar, çalışmalara değil.
+
+**Bulunan düzenler.** 22 tür iş, her birinden 100 satır, 50 satırlık bir logun eşiğiyle:
+
+| İş | veylog | ki-kare | özilinti |
+|---|---:|---:|---:|
+| Her saat, her seferinde hata | %100 | %100 | %62 |
+| Her saat, üç seferde bir hata | %98 | %90 | %11 |
+| Her saat, bir de iki katı gelişigüzel kayıt | %94 | %73 | %41 |
+| Her saat, 5 dakikaya yayılan 20–200 kayıt | %100 | %0 | %0 |
+| Her gece, beş gecenin dördünde | %100 | %0 | %26 |
+| Her gece, gündüzü yoğun bir sitede 1–50 kayıt | %100 | %0 | %4 |
+| Her gece 02:00 ile 05:00 arasında bir kez, 30 gün | %100 | %100 | %0 |
+| Bitince 90 saniye bekleyen bir döngü | %100 | %100 | %0 |
+| Her gece 2.000 kayıt, 5–10 saniyede bir | %0 | %0 | %0 |
+| 22 işin ortalaması | %95 | %74 | %36 |
+
+Sondan ikinci satır yöntemin sınırıdır: kayıtları her gece saatlerce süren bir iş, o saatte açılan bir siteden ayırt
+edilemez ([sınırlamalar](sinirlamalar.md#düzenli-tekrarlayan-hatalar)).
+
+**Yanlış alarmlar.** 17 tür düzensiz satır, her birinden 400 (öteki iki yöntemde 100). Burada eşik daha gevşektir: tek
+satırlık bir log, %5. Yöntem 6.800 satırdan birine düzenli dedi:
+
+| Düzensiz satır | veylog | ki-kare | özilinti |
+|---|---:|---:|---:|
+| Sabit sıklıkta gelen | %0 | %67 | %0 |
+| Giderek sıklaşan | %0 | %84 | %0 |
+| Gündüz üç kat sık gelen | %0 | %55 | %1 |
+| Yalnızca mesai saatlerinde, günde 20–1.000 | %0 | %100 | %65 |
+| Yalnızca mesai saatlerinde, ilk saat on kat sık | %0,3 | %100 | %78 |
+| Her gün 08:00–22:00 arasında | %0 | %100 | %48 |
+| 2–8 arıza, kümeler hâlinde | %0 | %100 | %100 |
+| Rastgele gelen, birer dakika arayla yeniden denenen | %0 | %97 | %97 |
+| 17 türün ortalaması | %0,01 | %76 | %36 |
+
+**Program ile betik.** 1.200 rastgele logda, bir ile sekiz satır karışık ve logların üçte biri sırasızken program ile betik
+5.250 satırın hepsinde aynı düzeni, aynı sayılarla verdi. Düzenli üretilen satırların %94'ü doğru dönemle bulundu; 1.473
+düzensiz satırın hiçbirine düzenli denmedi. Bu karışık loglar geliştirme sırasında bir kusur da gösterdi: açılış kuralı,
+logda gece de çalışan başka bir şey varsa uygulanmıyordu ve yalnızca mesaide gelen hatalara `her gün, 10:44` gibi saatler
+yazılıyordu (1.421 düzensiz satırın 64'ü). Kural artık logun geri kalanına bakmıyor.
+
+**Gerçek bir uygulama.** Kurgusal bir mağazanın Laravel uygulamasında zamanlayıcının çalıştırdığı işlerin loglarında bilinen
+dört düzen de bulundu: her saat `:07` (iki satır; 168 saatin 110'unda), her gün 03:02 ve 5 dakikada bir (288 turda 260 kez).
+Düzenli gelen bir hatası olmayan bir haftalık logda ise, 27 hata satırından hiçbirine düzenli denmedi.
+
+**Bedeli.** 276 MB'lık, 30 günlük, 3 milyon hatalı bir logda rapor 0,9 sn yerine 1,4 sn sürdü; tepe bellek 48 MB'tan
+49 MB'a çıktı (yerel, başka işler de çalışırken, yedi koşunun ortancası). Seçenek verilmeyince hiçbir şey hesaplanmaz.
+
+Bölümlerin JSON ve Markdown çıktısı: [çıktı biçimleri](cikti-bicimleri.md).

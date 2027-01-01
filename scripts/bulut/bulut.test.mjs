@@ -149,6 +149,25 @@ test("benzer araçların ölçümü istenir ve yazılır", () => {
   assert.throws(() => dogrula(gorev, dosyala(g), p), /tutarsız/);
 });
 
+test("Laravel ölçümü istenir ve yazılır; yanlış birleşme ve sızıntı kusurdur", () => {
+  const olculer = (ek) => Object.entries({ kayit: 10, okunamayan_satir: 0, hata: 3, satir: 3, ga: 1, fga: 1, pa: 1, fta: 1, kesinlik: 1, duyarlilik: 1, f1: 1, yanlis_birlesme: 0, yanlis_ayrilma: 0, nadir: 1, nadir_korunan: 1, seviyesi_dogru: 1, gizli: 5, sizan: 0, framework: 13049, monolog: 3010, php: 8003, ...ek });
+  const hepsi = (ek) => ["ayar", "son"].flatMap((s) => ["satir", "json"].map((bicim) => ({ ad: `${s}-mysql`, bicim, olculer: olculer(ek) })));
+  const g = { ...gorev, profil: "laravel" }, p = { hacim: [], dogruluk: [], laravel: ["mysql"], testler: [] };
+  const laravel = (l) => {
+    const d = gecerli();
+    d.durum.profil = "laravel";
+    Object.assign(d.sonuc, { hacim: [], dogruluk: [], laravel: l });
+    return dosyala(d);
+  };
+  const satirlar = karsilastir(dogrula(g, laravel(hepsi({})), p)).filter((s) => s.includes("Laravel 13.49 (PHP 8.3)"));
+  assert.equal(satirlar.length, 4);
+  assert.ok(satirlar.every((s) => !s.startsWith("KUSUR")));
+  assert.ok(karsilastir(dogrula(g, laravel(hepsi({ sizan: 1 })), p)).some((s) => s.startsWith("KUSUR Laravel")));
+  assert.throws(() => dogrula(g, laravel(hepsi({}).slice(1)), p), /eksik ya da fazla/);
+  assert.throws(() => dogrula(g, laravel(hepsi({})), { ...p, laravel_setleri: ["ayar", "son", "kapali"] }), /eksik ya da fazla/);
+  assert.throws(() => dogrula(g, laravel(hepsi({ ga: 1.2 })), p), /0 ile 1/);
+});
+
 test("kararlılık ölçümü denetlenir, eksik sayılan kayıt kusurdur", () => {
   const uzun = { ...plan, kararlilik: [{ dakika: 2, hiz: 10 }] };
   const olcum = (surum, sayilan) => ({ surum, dakika: 2, hiz: 10, yazilan: 1202, sayilan, cizim: 100, olay: 8, yeni_hata: 2, gorulen_hata: 2, gecikme_ortanca_sn: 1, gecikme_en_cok_sn: 2, cpu_ceyrek: [["ceyrek1", 1], ["ceyrek2", 1], ["ceyrek3", 1], ["ceyrek4", 1]], tepe_rss_mb: 9, son_rss_mb: 9, artis_mb_saat: 0.1, bellek_egrisi: [[0, 8], [120, 9]] });

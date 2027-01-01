@@ -13,16 +13,18 @@ use std::io::{self, Write};
 
 use crate::ani_artis::AniArtislar;
 use crate::datetime::format_duration;
+use crate::duzenli::Duzenliler;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::karsilastirma::Karsilastirma;
 use crate::lang::{self, Lang};
 use crate::rapor::{
-    Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi,
-    bellek_aciklamasi, degerler_metni, dilim_araligi, genel_artis_cumlesi, gorunur,
-    guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi, karisik_etiketi, karisik_notu,
-    karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt, kullanici_etiketi, ondalik,
-    ondalik_kisa, tanik_etiketi, tanik_notu, zaman_goster,
+    Hucreler, KALIP_GENISLIGI, KalipSatiri, Ozet, ZamanGosterimi, ani_artis_basligi, arada_kez,
+    arada_metni, bellek_aciklamasi, degerler_metni, degisim_sayisi, dilim_araligi,
+    genel_degisim_cumlesi, gorunur, guvenli_aciklamasi, istisna_etiketi, karisik_aciklamasi,
+    karisik_etiketi, karisik_notu, karsilastirma_basligi, karsilastirma_bolumleri, kat_yaz, kisalt,
+    kullanici_etiketi, ondalik, ondalik_kisa, suren_cumlesi, tanik_etiketi, tanik_notu,
+    zaman_goster,
 };
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
@@ -163,8 +165,18 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     if let Some(ani_artislar) = &ozet.ani_artislar {
         ani_artis_yaz(cikti, ozet, ani_artislar, gosterim)?;
     }
+    if let Some(duzenliler) = &ozet.duzenliler {
+        duzenli_yaz(cikti, ozet, duzenliler, gosterim)?;
+    }
     if let Some(hafiza) = &ozet.hafiza {
         hafiza_yaz(cikti, ozet, hafiza, gosterim)?;
+    }
+    if let Some(kalite) = &ozet.kalite {
+        let (baslik, satirlar) = kalite.bolum();
+        writeln!(cikti, "\n### {baslik}\n")?;
+        for satir in satirlar {
+            writeln!(cikti, "- **{}.** {}", satir.baslik, satir.aciklama)?;
+        }
     }
     Ok(())
 }
@@ -222,7 +234,7 @@ fn kalip_basliklari() -> &'static str {
     )
 }
 
-/// Karşılaştırma bölümü: iki yarının özeti ve yeni çıkan, kaybolan, artan kalıpların tabloları.
+/// Karşılaştırma bölümü: iki yarının özeti ve yeni çıkan, kaybolan, artan, azalan kalıpların tabloları.
 fn karsilastirma_yaz(
     cikti: &mut impl Write,
     ozet: &Ozet,
@@ -230,10 +242,22 @@ fn karsilastirma_yaz(
     gosterim: ZamanGosterimi,
 ) -> io::Result<()> {
     writeln!(cikti)?;
-    writeln!(cikti, "### {}", karsilastirma_basligi(karsilastirma))?;
+    // Güvenli raporda sürümlerin adı `<RELEASE-1>`dir; HTML sanılmasın
+    let duz = |metin: String| metin.replace('<', "\\<");
+    writeln!(cikti, "### {}", duz(karsilastirma_basligi(karsilastirma)))?;
     writeln!(cikti)?;
+    let klasor = (karsilastirma.gecis.as_ref()).and_then(|gecis| gecis.klasor.as_deref());
+    if let Some(klasor) = klasor {
+        let ad = lang::pick("Klasör", "Folder");
+        writeln!(cikti, "- **{ad}:** {}", kod(&gorunur(klasor)))?;
+    }
     let [once, sonra] = lang::pick(["Önce", "Sonra"], ["Before", "After"]);
     for (ad, pencere) in [(once, &karsilastirma.once), (sonra, &karsilastirma.sonra)] {
+        if ad == sonra
+            && let Some(arada) = arada_metni(karsilastirma)
+        {
+            writeln!(cikti, "- **{}:** {arada}", lang::pick("Arada", "Gap"))?;
+        }
         let (bas, bit, sure) = (
             pencere.baslangic,
             pencere.bitis,
@@ -252,32 +276,52 @@ fn karsilastirma_yaz(
             )?,
         }
     }
-    if let Some(genel) = genel_artis_cumlesi(karsilastirma) {
+    let cumleler = [
+        suren_cumlesi(karsilastirma).map(duz),
+        genel_degisim_cumlesi(karsilastirma),
+    ];
+    for cumle in cumleler.into_iter().flatten() {
         writeln!(cikti)?;
-        writeln!(cikti, "{genel}")?;
+        writeln!(cikti, "{cumle}")?;
     }
 
     for (baslik, degisimler) in karsilastirma_bolumleri(karsilastirma) {
         writeln!(cikti)?;
+        writeln!(cikti, "#### {baslik}: {}", degisim_sayisi(degisimler))?;
         if degisimler.is_empty() {
-            writeln!(cikti, "#### {baslik}: {}", lang::pick("yok", "none"))?;
             continue;
         }
-        writeln!(cikti, "#### {baslik}: {}", degisimler.len())?;
         writeln!(cikti)?;
         writeln!(cikti, "| {once} | {sonra} | {} |", kalip_basliklari())?;
         writeln!(cikti, "|---:|---:|---|---|---|---|---|---|---|")?;
         for degisim in ozet.sinirla(degisimler) {
-            // Artanlarda sonraki sayının yanına kaç kat sık görüldüğü yazılır
-            let sonra = if degisim.once > 0 && degisim.sonra > 0 {
-                format!("{} ({})", degisim.sonra, kat_yaz(degisim.kat))
+            // Sık yarının sayısının yanına kanıtın gücü, artan ve azalanlarda kaç kat sık görüldüğü de
+            // yazılır
+            let guc = if degisim.guclu() {
+                lang::pick("güçlü", "strong")
             } else {
-                degisim.sonra.to_string()
+                lang::pick("zayıf", "weak")
+            };
+            let not = match (degisim.dolu, degisim.arada) {
+                (Some(_), 0) => guc.to_owned(),
+                (Some(_), _) => format!("{guc}; {}", arada_kez(degisim)),
+                (None, _) => format!("{}, {guc}", kat_yaz(degisim.sik_kat())),
+            };
+            let [once, sonra] = if degisim.kat > 1.0 {
+                [
+                    degisim.once.to_string(),
+                    format!("{} ({not})", degisim.sonra),
+                ]
+            } else {
+                [
+                    format!("{} ({not})", degisim.once),
+                    degisim.sonra.to_string(),
+                ]
             };
             let satir = &ozet.analiz.satirlar[degisim.satir];
             satir_yaz(
                 cikti,
-                &[degisim.once.to_string(), sonra],
+                &[once, sonra],
                 satir,
                 &Hucreler::satirdan(satir),
                 gosterim,
@@ -337,6 +381,39 @@ fn ani_artis_yaz(
         )?;
     }
     gizlenen_yaz(cikti, ozet.disarida_kalan(&ani_artislar.artislar))
+}
+
+/// Düzenli tekrarlayan hatalar bölümü: başlık ve satırların düzenleriyle tablosu.
+fn duzenli_yaz(
+    cikti: &mut impl Write,
+    ozet: &Ozet,
+    duzenliler: &Duzenliler,
+    gosterim: ZamanGosterimi,
+) -> io::Result<()> {
+    writeln!(cikti)?;
+    writeln!(cikti, "### {}", duzenliler.basligi())?;
+    if duzenliler.hatalar.is_empty() {
+        return Ok(());
+    }
+    writeln!(cikti)?;
+    writeln!(
+        cikti,
+        "| {} | {} |",
+        lang::pick("Adet | Düzen", "Count | Schedule"),
+        kalip_basliklari()
+    )?;
+    writeln!(cikti, "|---:|---|---|---|---|---|---|---|---|")?;
+    for hata in ozet.sinirla(&duzenliler.hatalar) {
+        let satir = &ozet.analiz.satirlar[hata.satir];
+        satir_yaz(
+            cikti,
+            &[hata.kayit.to_string(), hata.aciklamasi()],
+            satir,
+            &Hucreler::satirdan(satir),
+            gosterim,
+        )?;
+    }
+    gizlenen_yaz(cikti, ozet.disarida_kalan(&duzenliler.hatalar))
 }
 
 /// Tablonun bir satırı. `sayilar`: satır başındaki sayı hücreleri (adet ya da önce ve sonra).
@@ -537,6 +614,7 @@ mod testler {
     use super::*;
     use crate::ani_artis::{deneme_logu, karisik_seviyeli_log};
     use crate::datetime::TimePoint;
+    use crate::karsilastirma::Nokta;
     use crate::rapor::RaporAyarlari;
 
     const ORNEK_LOG: &str = include_str!("../ornekler/laravel.log");
@@ -556,7 +634,7 @@ mod testler {
     /// Örnek logun, verilen anda bölünmüş karşılaştırmalı raporu. Kısa kalsın diye `--ilk 2`.
     fn karsilastirmali(nokta: &str) -> String {
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse(nokta),
+            karsilastir: TimePoint::parse(nokta).map(Nokta::An),
             ilk: Some(2),
             ..RaporAyarlari::default()
         };
@@ -565,36 +643,38 @@ mod testler {
 
     #[test]
     fn karsilastirma_tablolari() {
-        // Her bölüm ayrı bir tablo; yalnızca artanda sonraki sayının yanında kat yazılır
+        // Her bölüm ayrı bir tablo. Sık yarının sayısının yanında artanda kat, ötekilerde kanıt yazılır
         let beklenen = r#"
 ### Karşılaştırma: 2026-10-24 16:11:00 öncesi ve sonrası
 
 - **Önce:** 2026-10-24 08:59:58 → 2026-10-24 16:11:00 · 7 sa 11 dk · 39 kayıt, saatte 5,4
 - **Sonra:** 2026-10-24 16:11:00 → 2026-10-24 18:31:07 · 2 sa 20 dk · 20 kayıt, saatte 8,6
 
-#### Yeni çıkanlar (yalnızca sonra): 3
+#### Yeni çıkanlar (yalnızca sonra): 3 (0 güçlü)
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 0 | 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` `RedisException` |
-| 0 | 1 | INFO | 16:24:10 | 16:24:10 | `Ödeme sağlayıcısı yeniden yanıt veriyor` |  |  |  |
+| 0 | 2 (zayıf) | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` `RedisException` |
+| 0 | 1 (zayıf) | INFO | 16:24:10 | 16:24:10 | `Ödeme sağlayıcısı yeniden yanıt veriyor` |  |  |  |
 
 … 1 satır daha; tümünü görmek için `--hepsi`
 
-#### Kaybolanlar (yalnızca önce): 11
+#### Kaybolanlar (yalnızca önce): 11 (0 güçlü)
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 1 | 0 | ERROR | 09:47:12 | 09:47:12 | `Attempt to read property "ad" on null` |  |  | `app/Http/Controllers/KategoriController.php:54, goster()` `ErrorException` |
-| 1 | 0 | ERROR | 11:30:44 | 11:30:44 | `App\Jobs\FaturaGonder has been attempted too many times.` |  |  | uygulama kodunda bulunamadı (`MaxAttemptsExceededException`) |
+| 1 (zayıf) | 0 | ERROR | 09:47:12 | 09:47:12 | `Attempt to read property "ad" on null` |  |  | `app/Http/Controllers/KategoriController.php:54, goster()` `ErrorException` |
+| 1 (zayıf) | 0 | ERROR | 11:30:44 | 11:30:44 | `App\Jobs\FaturaGonder has been attempted too many times.` |  |  | uygulama kodunda bulunamadı (`MaxAttemptsExceededException`) |
 
 … 9 satır daha; tümünü görmek için `--hepsi`
 
-#### Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
+#### Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 1 | 5 (15,4 kat) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` *kullanıcı:* 5 |
+| 1 | 5 (15,4 kat, zayıf) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` *kullanıcı:* 5 |
+
+#### Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
 "#;
         let metin = karsilastirmali("16:11");
         assert!(metin.ends_with(beklenen), "{metin}");
@@ -602,7 +682,7 @@ mod testler {
         // Boş bölüm tablo yerine "yok" yazar
         assert!(
             karsilastirmali("15:00")
-                .ends_with("\n#### Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n")
+                .ends_with("\n#### Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n\n#### Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n")
         );
     }
 
@@ -672,6 +752,44 @@ mod testler {
     }
 
     #[test]
+    fn duzenli_hatalar_tablosu() {
+        let ayarlar = RaporAyarlari {
+            duzenli: true,
+            ilk: Some(1),
+            ..RaporAyarlari::default()
+        };
+        let log = crate::duzenli::deneme_logu();
+        let beklenen = r#"
+### Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 1 gün): 2
+
+| Adet | Düzen | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
+|---:|---|---|---|---|---|---|---|---|
+| 10 | her gün, 03:02; 5 turda 5 kez | ERROR | 10-19 03:02:03 | 10-23 03:02:06 | `Gece raporu yazılamadı` |  |  |  |
+
+… 1 satır daha; tümünü görmek için `--hepsi`
+"#;
+        let metin = markdown_ayarlarla(&log, "a.log", &ayarlar);
+        assert!(metin.ends_with(beklenen), "{metin}");
+
+        // Düzenli hata yoksa tablo yerine "yok"
+        let metin = markdown_ayarlarla(ORNEK_LOG, "a.log", &ayarlar);
+        assert!(
+            metin.ends_with(
+                "\n### Düzenli tekrarlayan hatalar (WARNING ve üstü, en uzun dönem 3 sa): yok\n"
+            ),
+            "{metin}"
+        );
+
+        let _dil = lang::scoped(Lang::En);
+        let metin = markdown_ayarlarla(&log, "a.log", &ayarlar);
+        assert!(
+            metin.contains("\n| Count | Schedule | Level | First | Last | Pattern |")
+                && metin.contains("\n| 10 | every day, 03:02; 5 of 5 times | ERROR |"),
+            "{metin}"
+        );
+    }
+
+    #[test]
     fn ingilizce_markdown() {
         let _dil = crate::lang::scoped(Lang::En);
         let metin = markdown(ORNEK_LOG, "ornekler/laravel.log");
@@ -695,7 +813,7 @@ mod testler {
 - **Before:** 2026-10-24 08:59:58 → 2026-10-24 16:11:00 · 7 h 11 min · 39 records, 5.4 per hour
 - **After:** 2026-10-24 16:11:00 → 2026-10-24 18:31:07 · 2 h 20 min · 20 records, 8.6 per hour
 
-#### New (only after): 3
+#### New (only after): 3 (0 strong)
 
 | Before | After | Level | First | Last | Pattern | Sample | Values | Location |
 |---:|---:|---|---|---|---|---|---|---|
@@ -704,11 +822,11 @@ mod testler {
         assert!(metin.contains(beklenen), "{metin}");
         assert!(metin.contains("\n… 1 more row; use `--all` to see them all\n"));
         assert!(metin.contains(
-            "| 1 | 5 (15.4×) | ERROR | 16:10:02 | 16:16:02 | `cURL error <NUM>: Operation timed out"
+            "| 1 | 5 (15.4×, weak) | ERROR | 16:10:02 | 16:16:02 | `cURL error <NUM>: Operation timed out"
         ));
         assert!(
             karsilastirmali("15:00")
-                .ends_with("\n#### Increased (after ≥ 2× as frequent, chance < 1%): none\n")
+                .ends_with("\n#### Increased (after ≥ 2× as frequent, chance < 1%): none\n\n#### Decreased (before ≥ 2× as frequent, chance < 1%): none\n")
         );
         let ayarlar = RaporAyarlari {
             ani_artis: Some(10),
@@ -851,7 +969,7 @@ mod testler {
         ]
         .join("\n");
         let ayarlar = RaporAyarlari {
-            karsilastir: TimePoint::parse("10:00:01"),
+            karsilastir: TimePoint::parse("10:00:01").map(Nokta::An),
             ani_artis: Some(1),
             ..RaporAyarlari::default()
         };

@@ -37,6 +37,8 @@ n: kayıt sayısı, a: alt grup (farklı mesaj, istisna, seviye), m: farklı mes
 | Farklı mesaj sayacı (HyperLogLog) | sabit | 64 KB, geçişte 4–8 MB | aynı |
 | `<OTHER>` satırının türleri | sabit | < 1 MB | aynı |
 | Ani artış dilimleri | O(satır × dolu dakika) | loga bağlı | aynı |
+| `--duzenli`: olaylar ve dakikalar | — | — | olay başına 12 bayt, dakika başına 8 bayt; en çok 2²¹ olay, 2²⁰ dilim |
+| `--kalite`: zamanların histogramı | — | — | 512 KB ve satır başına 24 bayt, yalnızca rapor kurulurken |
 | Raporun kendisi (JSON, HTML) | O(gösterilen satır) | küçük | aynı |
 
 Yalnızca iki yapı kayıt sayısıyla büyüyordu; ölçülen tepe belleğin neredeyse bütünü sütunlardı.
@@ -50,6 +52,7 @@ Hayır. Sütunları kimin okuduğuna bakıldı:
 | Olağan rapor | hiçbir şey | hayır |
 | `--karsilastir` | noktanın iki yanındaki sayılar | hayır, nokta okumadan önce bellidir |
 | `--ani-artis` | dilim başına sayı, ilk ve son kayıt | hayır, dilim boyu okumadan önce bellidir |
+| `--duzenli` | dakika başına sayı, ilk ve son kayıt | hayır, dakikalar okumadan önce bellidir |
 | İkinci kümeleme turu | mesajların sırası | kümelerin değiştiği yerlerde |
 | Canlı izlemenin kayan penceresi | her saniyedeki kayıtlar | evet |
 
@@ -70,13 +73,13 @@ sürdürür.
 | | Eski | Yeni |
 |---|---|---|
 | Süre | O(n) | O(n); kayıt başına yazmak yerine bir özet güncellemesi, seyrek birleştirmeler |
-| Bellek | O(n) | O(a), a'yı bellek bütçesi sınırlar; `--ani-artis` ile O(a × dolu dilim) |
+| Bellek | O(n) | O(a), a'yı bellek bütçesi sınırlar; `--ani-artis` ve `--duzenli` ile O(a × dolu dilim) |
 | Sayılar, seviyeler, zamanlar | tam | tam |
 | Karşılaştırma, ani artışlar | tam | tam (özet hiçbir sınırı aşmaz) |
 | İkinci tur | tam | kümeler değişmiyorsa tam; değişiyorsa parça içinde sırası değişmiş logun tam sonucu |
 
 **Nerede yetersiz kalır?** Canlı izlemede (her kayıt gerekir), her kaydı başka bir alt grup olan logda (parça
-özetlenince küçülmez; onu 512 MB'lık bütçe durdurur) ve yıllarca süren bir logda `--ani-artis 1` ile.
+özetlenince küçülmez; onu 512 MB'lık bütçe durdurur) ve yıllarca süren bir logda `--ani-artis 1` ya da `--duzenli` ile.
 
 **Sınıflandırma:** bilinen yöntemlerin birleşimi. Dağılımlı toplamlar veri küpünden, eskiyi daha kaba
 birleştirmek üstel histogramdan (Datar ve ötekiler, 2002) uyarlandı. Veylog'a özgü olan, özetlerin raporun
