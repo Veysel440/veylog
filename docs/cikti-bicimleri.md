@@ -27,7 +27,7 @@ JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer 
 | `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)) |
 | `<*>` | aynı | Drain'in değişken konumu; güvenli raporda listede olmayan kelimeler |
 | `<OTHER>` | `<DIGER>` | bellek sınırından sonra hiçbir yere sığmayan kayıtların satırı ([bellek sınırı](nasil-calisir.md#bellek-sınırı)) |
-| `<FILE-1>`, `<CLASS-1>` | aynı | güvenli raporda dosya ve sınıf adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |
+| `<FILE-1>`, `<CLASS-1>`, `<RELEASE-1>` | aynı | güvenli raporda dosya, sınıf ve sürüm adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |
 
 Canlı izlemede (`--izle`) yalnızca metin biçimi vardır. Her çizim, olağan metin raporunun
 başına bir durum satırı eklenmiş halidir:
@@ -334,6 +334,31 @@ veylog --bicim json --karsilastir 16:11 ornekler/laravel.log | jq '.comparison.i
   gelebilir) ya da `overall_change` (genel artış ya da azalıştan olabilir), güçlüyse `null`'dır.
 - `new` ve `gone`, yarının kaç zaman dilimine bölündüğünü (`slices`) ve bir dilimin süresini (`slice_seconds`) de
   yazar; satırlarında `slices_seen` kalıbın kaçında görüldüğüdür. `p_value` orada bu dilimlerle hesaplanır.
+
+`--karsilastir surum` logu [sürümün değiştiği yerden](karsilastirma-ve-ani-artis.md#sürüm-değişikliğinden-bölmek) böler ve
+`point`ten sonra `release` nesnesini ekler:
+
+```json
+{
+  "directory": "/srv/magaza/releases",
+  "from": "41",
+  "to": "42",
+  "uncounted": 15,
+  "still_writing": [
+    {
+      "release": "41",
+      "records": 1,
+      "last": "2026-10-24 13:20:00"
+    }
+  ]
+}
+```
+
+- `point` yeni sürümün ilk kaydıdır, `before.end` eskisinin ondan önceki son kaydı. `uncounted` ikisinin arasındaki, hiçbir
+  yarıya sayılmayan kayıtların sayısıdır; her satırda da yazar.
+- `still_writing`: yenisinden sonra da yazan eski sürümler, `point`ten sonraki kayıtlarının sayısı ve sonuncusu.
+- Sürüm değişikliği bulunamazsa `comparison` `null`'dır, nedeni standart hataya yazılır. Güvenli raporda `directory` `null`'dır,
+  sürümlerin yerine `<RELEASE-1>`, `<RELEASE-2>` yazar.
 
 ### Ani artışlar
 

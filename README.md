@@ -119,6 +119,7 @@ in Turkish; the report around them is in English.
 - **Before and after a deploy.** `--compare 15:00` splits the log in two and lists the
   patterns that are new, gone, or significantly more or less frequent afterwards. Each one says
   whether its evidence is strong, or weak because the same could be seen with nothing changed.
+  If you do not know when the deploy was, `--compare release` finds it in the stack traces.
 - **Spikes.** `--spikes 5` counts each pattern's WARNING and above records in five-minute
   slices and finds the moments when it jumps above its usual level. The usual level is the
   median and the spread is the MAD, so the burst being searched for cannot distort its own
@@ -271,7 +272,7 @@ veylog [OPTIONS] <log-file>...
 | `--all` | Show the whole table. | |
 | `-s`, `--sort <key>` | Order of the table: `severity`, `count`, `newest` or `users`. | `severity` |
 | `-b`, `--format <name>` | Output format: `text`, `json`, `markdown` or `html`. | `text` |
-| `-k`, `--compare <time>` | Split the log at this moment and compare the two halves. Time: `15:00`, `15:00:30`, `2026-10-24` or `"2026-10-24 15:00"`. | |
+| `-k`, `--compare <time>` | Split the log at this moment and compare the two halves. Time: `15:00`, `15:00:30`, `2026-10-24` or `"2026-10-24 15:00"`. `release`: where the log goes over to a new release (`releases/41/` → `releases/42/`). | |
 | `-a`, `--spikes <minutes>` | Split the log into slices of this length and find the moments when a pattern's WARNING and above records jump above their usual level (1–1440). | |
 | `--periodic` | Find the errors that repeat on a schedule, as those of a scheduled job do: patterns whose WARNING and above records come at the same times (every hour, :07; every day, 03:02; every 5 minutes) or at a fixed interval. Needs at least 3 repeats. | |
 | `--quality` | Show what the log does not say, and so what the report cannot: errors without an exception, a location or a user, lines that belong to no record, traffic that cannot be measured. Also estimates how many errors the log has not shown yet. | |
@@ -651,6 +652,24 @@ but each one says how strong its evidence is. What counts is in how many separat
 not how many records it has: the 300 records of one outage are one event. In the sample every change is weak, because
 each of them happened within a few minutes. Weak does not mean unimportant or unchanged: an error that is really new
 stays weak until it has come back at several different times.
+
+If you do not know when the deploy was, `--compare release` finds it in the log. Zero-downtime deployment tools put
+each release into a folder of its own, and the stack traces name that folder (`/srv/shop/releases/42/`):
+
+```text
+$ veylog --compare release laravel.log
+...
+Comparison: release 41 → 42
+  folder: /srv/magaza/releases
+  before: 08:00:00 → 10:50:00   2 h 50 min    74 records, 26.1 per hour
+  gap   : 15 records not counted; which release wrote them is not known
+  after : 11:20:00 → 13:57:00   2 h 37 min    68 records, 26.0 per hour
+  The old release still wrote after the new one: 41 (1 record, the last at 2026-10-24 13:20:00). A queue worker may not have been restarted, or a server may still run it.
+```
+
+The records between the old release's last stack trace and the new one's first are counted in neither half
+([why](docs/karsilastirma-ve-ani-artis.md), in Turkish). If no stack trace names a release folder, as in
+containers, nothing is compared and a warning says so; give the time then.
 
 ### Spikes
 
@@ -1175,6 +1194,7 @@ src/
 ├── istisna_metni.rs PHP's exception text (Log::error($e)): class, location, stack trace, Next
 ├── rapor.rs         summary and pattern table; text output, control character cleanup
 ├── karsilastirma.rs comparison of two time ranges
+├── surum.rs         when the log goes over from one release to the next
 ├── artisan.rs       the output of Laravel's queue:work, schedule:run and serve
 ├── ani_artis.rs     slices, median and MAD, modified z-score, double threshold
 ├── guven.rs         how far to trust a spike: strong or weak, and why

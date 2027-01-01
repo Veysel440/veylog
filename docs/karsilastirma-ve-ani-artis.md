@@ -48,6 +48,54 @@ satırda görünür ama aynı tablo satırında kalır. Satırla belirlenseydi (
 hata dağıtımdan önce "kaybolan", sonra "yeni çıkan" olurdu
 ([satır değil fonksiyon](nasil-calisir.md#satır-değil-fonksiyon)).
 
+### Sürüm değişikliğinden bölmek
+
+Dağıtımın saatini bilmiyorsanız `--karsilastir surum` onu logda bulur:
+
+```text
+$ veylog --karsilastir surum laravel.log
+...
+Karşılaştırma: sürüm 41 → 42
+  klasör: /srv/magaza/releases
+  önce  : 08:00:00 → 10:50:00   2 sa 50 dk    74 kayıt, saatte 26,1
+  arada : 15 kayıt sayılmadı; hangi sürümün yazdığı bilinmiyor
+  sonra : 11:20:00 → 13:57:00   2 sa 37 dk    68 kayıt, saatte 26,0
+  Eski sürüm yenisinden sonra da yazmış: 41 (1 kayıt, sonuncusu 2026-10-24 13:20:00). Yeniden başlatılmamış bir kuyruk işçisi ya da eski sürümde kalmış bir sunucu olabilir.
+
+Yeni çıkanlar (yalnızca sonra): 3 (1 güçlü)
+  önce  sonra  seviye     ilk       son       kalıp
+     0      8  ERROR      11:05:00  13:45:00  Kargo ücreti bulunamadı
+                                              kanıt: güçlü (11 zaman diliminin 8 tanesinde görüldü; arada 1 kez)
+```
+
+Kesintisiz dağıtım araçları her sürümü ayrı bir klasöre koyar ve `current` bağlantısını ona çevirir
+([Capistrano](https://capistranorb.com/documentation/getting-started/structure/),
+[Deployer](https://deployer.org/docs/7.x/recipe/deploy/release),
+[Forge](https://laravel.com/forge/docs/sites/deployments)). PHP dosyaların yolunu
+[bağlantıları çözülmüş olarak](https://www.php.net/manual/en/language.constants.magic.php) verir: yığın izinde
+`current` değil, `/srv/magaza/releases/42/app/Sepet.php` yazar. Gerçek bir Laravel uygulamasında denendi: yığın izi olan
+her kayıtta sürümün klasörü vardı.
+
+1. Klasörün adı bir zaman (`20261024090000`) ya da sıra numarasıdır; yalnızca rakamlardan oluşan adlar tanınır. Aynı
+   `releases` klasöründekilerden **sayısı en büyük olan yenidir**. Logda birkaç uygulama varsa en son değişeni alınır.
+2. Yeninin ilk kaydı T, daha eski bir sürümün T'den önceki son kaydı X'tir. Önce yarısı X'te biter, sonra yarısı T'de
+   başlar.
+3. X ile T arasındaki kayıtları hangi sürümün yazdığı bilinmez, çünkü hepsinde yığın izi yoktur. Hiçbir yarıya sayılmazlar;
+   kaç tane oldukları ve bir satırın arada kaç kez görüldüğü yazar.
+4. Eski sürüm T'den sonra da yazmışsa rapor bunu söyler: çoğu zaman yeniden başlatılmamış bir kuyruk işçisidir. PHP bir
+   bağlantının nereye gittiğini [iki dakika](https://www.php.net/manual/en/ini.core.php#ini.realpath-cache-ttl) sakladığı
+   için o kadarı olağandır, nedeni yazılmaz.
+
+Yukarıdaki `Kargo ücreti bulunamadı` hatasının yığın izi yoktur ve 11:05'te başlamıştır. Log yalnızca T'den (11:20) bölünseydi
+ilk kaydı önceye düşer, "yeni" sayılmazdı.
+
+Geçiş bulunamazsa rapor karşılaştırmasız çıkar; neden bulunamadığı standart hataya yazılır: yığın izlerinde sürüm klasörü
+yoktur (kapsayıcılarda olmaz) ya da log yeni sürümle başlıyordur. `--hata-ver yeni` o zaman bir şey bulmaz.
+
+Dağıtımın saatini biliyorsanız onu verin: T, yeni sürümün yazdığı ilk *yığın izidir*, seyrek bir logda dağıtımdan epey sonra
+olabilir. Yeni sürüm henüz hiç yığın izi yazmadıysa bulunan, bir önceki dağıtımdır: başlıktaki sürümlere bakın. Log bu seçenekle bir kez daha, eski sürüm T'den sonra da yazmışsa iki kez daha okunur
+([süresi](#nasıl-sınandı)); borudan gelen girdi bunun için geçici bir dosyaya kopyalanır.
+
 ### Sıklık saat başına sayılır
 
 İki yarı farklı uzunlukta olabilir: 6 saatte 3 kez ile 1 saatte 3 kez aynı şey değildir. Bu
@@ -301,6 +349,28 @@ saatlerinde görülen hatalardır: 18:00'den sonra gerçekten görülmezler, log
 Bütün durumlar ve ikinci bir yazımla programın karşılaştırılması (57.471 satırda fark yok)
 [`scripts/arastirma/kanit.mjs`](../scripts/arastirma/kanit.mjs) ile yinelenir.
 
+**Sürüm değişikliği.** Aradaki kayıtları saymamak bir şey kazandırıyor mu? Dağıtımın anı bilinen yapay loglarla ölçüldü: bir gün,
+40 INFO ve 150 hata kalıbı, hataların 80'i dağıtımla yeni çıkar, kaybolur, dört katına çıkar ya da dörtte bire iner. Log yalnızca T'den
+bölünürse yeni bir hatanın T'den önceki kayıtları onu "artan" gösterir; yalnızca X'ten bölünürse kaybolan bir hata "azalan"
+görünür. Durum başına 50 log, kural seçildikten sonra bir kez:
+
+| Yığın izi olan hatalar | X–T arası: ortanca / %90'ı | Yeni hatalardan "yeni" denen, T'den bölünseydi → `surum` | Kaybolanlardan "kaybolan" denen, X'ten bölünseydi → `surum` |
+|---|---:|---:|---:|
+| Yarısı | 1 / 2 dk | %99,2 → %100 | %98,7 → %100 |
+| Onda biri | 5 / 33 dk | %91,5 → %100 | %91,9 → %99,7 |
+| Onda biri, hatalar üçte biri kadar | 34 / 68 dk | %86,8 → %100 | %87,5 → %99,5 |
+| Onda biri, dağıtımdan iki saat sonra | 7 / 20 dk | %89,5 → %100 | %88,9 → %100 |
+| Yarısı, kayıtlar kümelerle | 1 / 3 dk | %99,4 → %100 | %98,8 → %100 |
+| Onda biri, kayıtlar kümelerle | 6 / 25 dk | %93,7 → %100 | %93,6 → %100 |
+| Yarısı, bir işçi iki saat eski sürümde | 1 / 4 dk | %98,5 → %99,9 | %99,7 → %100 |
+
+Sonuç, dağıtımın anını bilip vermekle aynıdır: değişmemiş satırlardan "güçlü" denen log başına 0,20 (an verilince 0,19); yeni
+ve kaybolan hatalardan kanıtı güçlü olanların payı da en çok 1,2 puan ayrılır. X, T ve aradaki kayıtların sayısı betikte ayrıca hesaplanır; 490 logun
+hepsinde programınkiyle aynıydı ([`surum-gecisi.mjs`](../scripts/arastirma/surum-gecisi.mjs)).
+
+Süresi (yerel, 5–7 tekrarın ortancası): 3 milyon kayıtlık 369 MB'lık logda 2,6 → 5,2 sn; 28.590 kaydının hepsinde uzun bir yığın izi
+olan 300 MB'lık logda 0,5 → 2,4 sn. Ek okumalar tek çekirdektedir. En yüksek bellek aynıdır (40 ve 58 MB).
+
 ### Zaman
 
 İki an arasındaki süre için tarih, 1970-01-01'den bu yana geçen güne çevrilir. Bunun için
@@ -311,6 +381,7 @@ olur ve artık gün yılın sonuna düşer. `--karsilastir` şu yazılışları 
 - `15:00` ya da `15:00:30`: tarih logun son kaydından alınır.
 - `2026-10-24`: günün başı.
 - `"2026-10-24 15:00"` ya da `2026-10-24T15:00`.
+- `surum` (İngilizcesi `release`): zaman değil, [sürümün değiştiği yer](#sürüm-değişikliğinden-bölmek).
 
 Takvimde olmayan bir an (`2026-02-29`, `24:00`) reddedilir. Nokta ilk kayıtta ya da
 öncesindeyse, ya da son kayıttan sonraysa yarılardan biri boş kalacağı için veylog hata

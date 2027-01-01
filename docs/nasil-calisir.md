@@ -583,8 +583,8 @@ sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
 `--guvenli` ters yoldan gider: gizli olanı tanımaya çalışmaz, zararsız olduğu bilinen kalır. Programda
 sabit bir kelime listesi vardır (`src/safe.rs`). Maskelenmiş mesajın bir belirteci ancak bütün
 parçaları bu listede, bir yer tutucu ya da ASCII noktalama ise yazılır; öteki her belirteç `<*>` olur,
-yan yana olanlar tek `<*>`. PHP'nin ve Laravel'in kendi istisna sınıfları kalır, ötekilerin ve
-dosyaların yerine numara yazılır (`<CLASS-1>`, `<FILE-1>`).
+yan yana olanlar tek `<*>`. PHP'nin ve Laravel'in kendi istisna sınıfları kalır, ötekilerin,
+dosyaların ve `--karsilastir surum`un bulduğu sürümlerin yerine numara yazılır (`<CLASS-1>`, `<FILE-1>`, `<RELEASE-1>`).
 
 ```text
 Payment failed for Ayşe Yılmaz, card visa-4242   →  Payment failed for <*> card <*>
@@ -603,7 +603,8 @@ Bunun üç sonucu ispatlanır (ispatlar `src/safe.rs`'in başında, İngilizce):
    örnekte de listede olmayan bir parça oluşamaz.
 3. **Bağımsızlık:** zamanları, seviyeleri, satır sayıları, gizlenmeyen kelimeleri ve hangi kayıtların
    aynı sınıf ile yeri paylaştığı aynı olan iki log bayt bayt aynı raporu verir. Rapora bakan biri
-   gizlenen metnin ne olduğunu bu yüzden hesapla da bulamaz.
+   gizlenen metnin ne olduğunu bu yüzden hesapla da bulamaz. `--karsilastir surum` verildiyse hangi kayıtların
+   sürüm klasörü yazdığı ve bu klasörlerin sırası da aynı olmalıdır.
 
 `tests/safe.rs` üçüncüyü derlenmiş programla dener: listede olmayan her şeyi değiştirilmiş üç logun
 raporları sekiz biçimde karşılaştırılır.

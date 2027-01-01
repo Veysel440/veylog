@@ -300,7 +300,8 @@ bir iştir.
   Çok geniş bir desen farklı hataları tek kalıpta birleştirir.
 - `--son` ve yalnızca saat verilmiş filtre sınırları için log iki kez okunur: önce en yeni
   kaydı bulmak için taranır. Borudan gelen standart girdi bu yüzden geçici bir dosyaya
-  kopyalanır; girdi kadar disk yeri gerekir, yer yoksa rapor çıkmaz.
+  kopyalanır; girdi kadar disk yeri gerekir, yer yoksa rapor çıkmaz. `--karsilastir surum` için de böyledir; orada log
+  bir ya da iki kez fazladan okunur.
 - Filtreler yalnızca seviyeye ve zamana göredir; mesaja, kanala ya da bağlama göre süzmek için
   JSON çıktısı `jq` ile süzülebilir.
 
@@ -366,6 +367,13 @@ bir iştir.
   aynı görünür.
 - Artanlar bulunurken kayıtların kümelerle gelip gelmediği önce yarısından ölçülür; yalnızca sonra kümelenmeye başlayan
   bir kalıp da listelenir, kanıtı zayıftır. Yaklaşık 45 dakikadan kısa bir yarıda kümeler ölçülemez.
+- [`--karsilastir surum`](karsilastirma-ve-ani-artis.md#sürüm-değişikliğinden-bölmek) sürümü yalnızca yığın izindeki
+  `releases/<rakamlar>/` klasöründen tanır. Adı rakam olmayan klasörler, klasörsüz dağıtımlar (kapsayıcılar, `git pull`) ve yığın izi
+  yazmayan loglar için dağıtımın saati elle verilmelidir.
+  - Yeni sürüm ilk yığın izini yazana kadar görünmez. O zamana kadarki kayıtlar sayılmaz; hiç yazmadıysa bir önceki dağıtım bulunur.
+  - Sunucular sırayla güncelleniyorsa sürümün değiştiği tek bir an yoktur: yarılara öteki sürümün kayıtları da karışır. Rapor eski
+    sürümün yeniden sonra da yazdığını söyler ama onun kayıtlarını ayıramaz.
+  - Yeni sürüm geri alındıysa yine yeniye geçiş bulunur; log geri alınan sürümle başlıyorsa hiçbir geçiş bulunmaz.
 - Ani artışlar kayıtları sayar. Trafik iki katına çıkarsa her kalıp iki kat sık görünür.
 - Log tek bir noktada ikiye bölünür; iki keyfi aralık karşılaştırılamaz. Ayrı günlerin logları
   birlikte okunup aralarından bölünebilir; önceki çalıştırmalarla fark için `--hafiza` vardır.

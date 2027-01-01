@@ -12,6 +12,12 @@ grows with the number of records.
 
 ### Added
 
+- `--compare release` (`--karsilastir surum`) finds the last deployment by itself: zero-downtime tools keep each
+  release in a folder of its own, and stack traces name it (`releases/42/`). The records up to the old release's last
+  trace are compared with those from the new one's first; the ones in between, which either may have written, are
+  counted in neither half but shown (`in the gap 3 times`). Releases that still wrote after the new one, such as a
+  queue worker that was not restarted, are named. Without a change of release nothing is compared and a warning says
+  why. `--safe` writes `<RELEASE-1>` and `<RELEASE-2>`. JSON: `comparison.release`.
 - Errors that come on a schedule: `--periodic` finds the rows whose records of WARNING and above come at the same
   times, like those of a scheduled job (`schedule: every hour, :07; 30 of 48 times`, `every day, 03:02`, `every 5
   minutes (:02, :07, :12…)`) or at a fixed interval (`about every 1 min 31 s`). Periods from a minute to a week are
