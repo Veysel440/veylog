@@ -454,6 +454,22 @@ bir iştir.
 - Kayıt sütunları 64 MB'ı geçen loglarda (on milyonlarca kayıt) sonraki kayıtlar dakika dakika özetlenir. Orada dakikada bir
   ya da daha sık gelen bir düzen kaçabilir.
 
+## Log kalitesi
+
+- `--kalite` yalnızca logda iz bırakan eksikleri sayar. Boş bir `catch` bloğunda yutulan istisna ya da hiç yazılmamış bir
+  kayıt görünmez; logun içindeki sessiz saatler aranmaz.
+- Eksik bilgi her zaman bir kusur değildir: oturum açmamış bir ziyaretçinin hatasında kullanıcı, framework'ün kendi
+  istisnasında uygulama kodu olmaz.
+- Kapsam, sonraki logun bu loga benzediğini varsayar. Yeni bir sürüm, başka saatler ya da iki katına çıkan trafik için
+  geçerli değildir: benzetimde, sonraki logda sıklıklar iki kat değişince üst sınır logların %14'ünde aşıldı.
+- Hata türlerinin birbirinden bağımsız geldiği de varsayılır. Veritabanı durunca 40 ayrı hata yazan bir uygulamada üst sınır
+  logların %14,5'inde aşıldı.
+- Logun sekizde birinden uzun süren bir olay (bir günlük logda 3 saatten uzun) yinelenmiş sayılır; öyle olaylar çoksa
+  kestirim eksik kalır. Birbirine yakın iki ayrı olay ise tek olay sayılır; kestirim biraz fazla çıkar.
+- Türler tablonun satırlarıdır: aynı satırda birleşmiş iki farklı hata tek tür, iki satıra bölünmüş bir hata iki tür sayılır.
+- `--seviye` ile süzülen raporda logun uzunluğu ölçülürken uçlardaki aykırı kayıtlar ayrılamaz; aylar öncesinden kalmış tek
+  bir kayıt süreyi uzatır ve hataların çoğu "tek seferde" görünür.
+
 ## Arayüz dili
 
 - Logun içeriği çevrilmez: Türkçe bir logun mesajları İngilizce raporda da Türkçedir.

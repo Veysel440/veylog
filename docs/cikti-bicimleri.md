@@ -431,6 +431,54 @@ veylog --bicim json --duzenli ornekler/zamanlayici.log | jq '.periodic.rows[] | 
   aralarından kaçının bu uzunlukta olduğu ve hepsi.
 - `records`: satırın WARNING ve üstündeki kayıtları, `scheduled_records`: bunlardan düzenli çalışmalarda olanlar.
 
+### Log kalitesi
+
+`quality` alanı yalnızca `--kalite` verilince eklenir. Ne anlattığı [ayrı belgededir](log-kalitesi.md).
+
+<!-- denetim: veylog --bicim json --kalite ornekler/laravel.log | jq .quality -->
+```bash
+veylog --bicim json --kalite ornekler/laravel.log | jq .quality
+```
+
+```json
+{
+  "error_records": 18,
+  "errors_without_exception": 0,
+  "errors_without_location": 1,
+  "errors_without_user": 6,
+  "records_below_warning": 35,
+  "records_without_zone": 0,
+  "unrecognized_levels": 0,
+  "other_program_lines": 0,
+  "orphan_lines": 3,
+  "coverage": {
+    "log_seconds": 34269,
+    "error_kinds": 7,
+    "seen_once": 5,
+    "expected_new_events": 5,
+    "expected_new_events_max": 14,
+    "records_of_unknown_kind": 0
+  }
+}
+```
+
+- `error_records`: ERROR ve üstündeki kayıtlar. `errors_without_exception`, `errors_without_location` ve
+  `errors_without_user` bunların içindendir: istisnası yazılmamış, istisnasında uygulama kodundan satır olmayan,
+  kullanıcısı yazılmamış olanlar.
+- `errors_without_user` rapor kullanıcı saymıyorsa `null`'dır: logda hiç yazmıyor, rapor `--guvenli` ya da canlı
+  izlemenin kayan penceresi.
+- `records_below_warning`: trafiği gösterecek kayıtlar. Metin raporu 60'tan azsa yazar, JSON hep. `--seviye` onları
+  ayırdıysa ya da rapora hiç kayıt girmediyse `null`'dır.
+- `records_without_zone`: öteki kayıtlarda yazarken saat dilimi yazılmamış kayıtlar; hiçbirinde yazmıyorsa 0'dır.
+- `unrecognized_levels`: seviyesi tanınmayan kayıtlar, `--desen` ile satırlar. `other_program_lines`: bir Laravel
+  kaydının devamı sayılan, başka bir programın kaydına benzeyen satırlar. `orphan_lines` raporun başındakiyle aynıdır.
+- `coverage` hesaplanamayınca `null`'dır: türü belli bir hata yok ya da log bir saatten kısa. `log_seconds`, iki ucundaki
+  birkaç aykırı kayıt sayılmadan logun süresidir. `error_kinds` hata satırlarının, `seen_once` bunlardan tek seferde
+  görülenlerin sayısıdır.
+- `expected_new_events`: aynı koşullarda, aynı uzunlukta bir sonraki logda, bu logda hiç görülmemiş hatalardan beklenen
+  olaylar; `expected_new_events_max` büyük olasılıkla aşılmayacak sınırı. `records_of_unknown_kind`: karışık satırlardaki
+  ya da bellek sınırından sonraki, hangi tür olduğu bilinmeyen hata kayıtları.
+
 ### jq ile
 
 [jq](https://jqlang.org) ile birkaç kullanım:
@@ -539,7 +587,7 @@ $ veylog --bicim markdown --ilk 2 ornekler/laravel.log
 
 Karşılaştırmanın her bölümü ayrı bir tablodur ve artanların "Sonra" sütununda kat da yazar: `5 (15,4 kat)`. Ani
 artışlar da ayrı bir tablodur; `Zirve` hücresine zirve dilimin aralığı yazılır: `6 (16:10–16:20)`, `Puan`
-hücresine de güveni: `4,0 (güçlü)`, `6,1 (güçlü, süren)`. `Değerler` sütunu kalıptaki `<*>` konumlarının en sık
+hücresine de güveni: `4,0 (güçlü)`, `6,1 (güçlü, süren)`. `--kalite` bölümü bir listedir. `Değerler` sütunu kalıptaki `<*>` konumlarının en sık
 değerlerini taşır, her değer kod olarak: `` `giriş` ×8, `çıkış` ×1 ``; birden çok `<*>` varsa konum sırasıyla
 (`` 2: `ahmet` ×4; 4: `giriş` ×5 ``). Kalıpta `<*>` yoksa hücre boştur.
 
@@ -599,6 +647,7 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
   bir filtre yüzünden gizliyse hepsi sıfırlanır.
 - `--karsilastir` ile listedeki her grubun altında, varsa `Yeni`, `Artan` ya da `Kaybolan` yazar;
   `--hafiza` ile ilk kez görülen ve geri gelen gruplar da işaretlenir ve kendi düğmeleri olur.
+- `--kalite` ile sayıların altında eksik bilgi sayısı ve sayfanın sonundaki `Log kalitesi` bölümüne bir bağlantı durur.
 - Birden çok dosya okunduysa dosyalar satır ve kayıt sayılarıyla bir tabloda durur; her grupta hangilerinden
   geldiği yazar. Klasörler yazılmadığı için aynı adlı dosyalar numaralanır: `laravel.log (2)`.
 - 1200 piksel ve üstünde seçili grubun ayrıntısı listenin sağında sabit durur. Daha dar ekranda,

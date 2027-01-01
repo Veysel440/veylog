@@ -19,6 +19,12 @@ grows with the number of records.
   follow the busy hours or the opening hours of a site are not listed. In a log whose errors come at random, the
   chance that any row is listed is meant to be at most 1%. Markdown and HTML have a section for it, JSON a
   `periodic` object. Without the option nothing is computed.
+- What the log leaves out: `--quality` lists the information missing from the log and what that does to the report: errors
+  without an exception, without a line of the application's code or without a user, records without a time zone or
+  with an unknown level, lines of another program, lines that belong to no record, and too few records below WARNING
+  to measure the traffic. It also estimates how many occurrences of errors not seen in this log the next one of the
+  same length brings, from the kinds of errors seen on one occasion only. Markdown and HTML have a section for it,
+  JSON a `quality` object. Without the option nothing is computed.
 - Errors you have decided about: `--known <text>` and `--fixed <text>` mark a group in the file of `--memory`
   by a part of its message or location, `--unmark <text>` removes the mark. Marked groups are still counted
   and shown, with a `status:` line, but at the end of the table. A group marked as fixed that is seen after the

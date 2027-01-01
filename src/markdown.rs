@@ -170,6 +170,13 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     if let Some(hafiza) = &ozet.hafiza {
         hafiza_yaz(cikti, ozet, hafiza, gosterim)?;
     }
+    if let Some(kalite) = &ozet.kalite {
+        let (baslik, satirlar) = kalite.bolum();
+        writeln!(cikti, "\n### {baslik}\n")?;
+        for satir in satirlar {
+            writeln!(cikti, "- **{}.** {}", satir.baslik, satir.aciklama)?;
+        }
+    }
     Ok(())
 }
 

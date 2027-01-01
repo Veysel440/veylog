@@ -3,7 +3,8 @@
 Bu belge veylog'un bir log dosyasını adım adım nasıl özetlediğini, her adımın gerekçesini
 ve gerçek loglarda nasıl sınandığını anlatır. Örnekler depodaki kurgusal loglardandır
 (`ornekler/`). Karşılaştırmanın, ani artışların ve düzenli hataların istatistiği ayrı bir belgede:
-[karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md). Örneklerdeki çıktılar
+[karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md). Logda neyin eksik olduğu da:
+[log kalitesi](log-kalitesi.md). Örneklerdeki çıktılar
 Türkçe arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--dil tr` ya da
 `VEYLOG_LANG=tr` ile alınır.
 
@@ -18,6 +19,7 @@ laravel.log
   → karşılaştırma     isteğe bağlı (--karsilastir): yeni çıkan, kaybolan, artan
   → ani artışlar      isteğe bağlı (--ani-artis): olağan seviyesinden sıçrayan anlar
   → düzenler          isteğe bağlı (--duzenli): hep aynı saatlerde gelen hatalar
+  → log kalitesi      isteğe bağlı (--kalite): logda yazmayanlar, daha görülmemiş hatalar
   → hafıza            isteğe bağlı (--hafiza): önceki çalıştırmalarda hiç görülmemiş gruplar,
                       işaretli olanlar (--biliniyor, --duzeltildi) tablonun sonuna
   → özet              metin, JSON, Markdown ya da HTML olarak yazılır
@@ -1596,6 +1598,8 @@ birleştirilir: önce ikişer, sonra dörder... En sonunda alt grup başına bir
 - **Düzenler** (`--duzenli`) için özetler dakika dakikadır. Bir dakikanın ilk ve son kaydının zamanı tamdır; arasındaki
   bir dakikadan kısa duraklar görünmez. Bu yüzden, yalnızca bu kadar büyük loglarda, dakikada bir ya da daha sık gelen
   bir düzen kaçabilir.
+- **Log kalitesi** (`--kalite`) tam sayılara bakar. Yalnızca logun uzunluğu özetlerin uçlarından bulunur: uçlardaki birkaç
+  aykırı kaydı ayırt ederken bir özetin kayıtlarının yarısı başında, yarısı sonunda sayılır.
 - **İkinci tur** kayıtların sırasını ister, özet ise sırayı yalnızca ilk kaydına kadar bilir. Parçadaki
   kayıtlar kümeleri değiştirmiyorsa sonuç yine birebir aynıdır (bir mesajın tekrarı o zaman ilk kaydının
   kümesine düşer). Değiştiriyorsa sonuç, kayıtları o parçanın içinde yer değiştirmiş bir logun kesin

@@ -657,6 +657,40 @@ fn the_periodic_errors_have_the_schedules_of_the_report() {
     assert!(short.contains("<dd>not measured</dd>"));
 }
 
+#[test]
+fn the_log_quality_has_the_numbers_of_the_report() {
+    let args = ["--lang", "en", "--quality", SAMPLE];
+    let quality = &json(&args)["quality"];
+    let document = html(&args);
+    let found = elements(&document);
+    let heading = found
+        .iter()
+        .find(|element| element.attribute("id") == Some("quality-title"));
+    assert_eq!(
+        heading.unwrap().text.trim(),
+        "Log quality: missing information: 4"
+    );
+    let list = found.iter().find(|element| element.name == "ul").unwrap();
+    let (errors, coverage) = (&quality["error_records"], &quality["coverage"]);
+    for line in [
+        format!(
+            "Errors without a user: {} of {errors} (33%)",
+            quality["errors_without_user"]
+        ),
+        format!("no record: {}", quality["orphan_lines"]),
+        format!("below WARNING: {}", quality["records_below_warning"]),
+        format!(
+            "{} of {} kinds of errors",
+            coverage["seen_once"], coverage["error_kinds"]
+        ),
+        format!("at most {})", coverage["expected_new_events_max"]),
+    ] {
+        assert!(list.text.contains(&line), "{line}\n{}", list.text);
+    }
+    assert!(document.contains("<a href=\"#quality\">"));
+    assert!(!html(&["--lang", "en", SAMPLE]).contains("quality"));
+}
+
 /// The rows `--top` leaves out are not in the document, not even hidden.
 #[test]
 fn rows_left_out_are_not_in_the_document() {
@@ -1100,6 +1134,7 @@ fn the_english_page_is_english() {
         &["--spikes", "5", "--compare", "10:30"][..],
         &["--level", "emergency", "--spikes", "5"],
         &["--periodic"],
+        &["--quality"],
         &["--last", "10m", "--timezone", "+03:00", "--top", "1"],
     ] {
         let found = elements(&html(&[&["--lang", "en"], options, &[&path]].concat()));

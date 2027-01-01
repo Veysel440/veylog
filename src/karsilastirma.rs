@@ -60,6 +60,9 @@ const GENEL_YANILGISI: f64 = 0.025;
 /// Genel artış ölçülürken az görülen kalıplar, iki yarıda da bu kadar kayıtları olana kadar
 /// birlikte sayılır.
 const OBEK_KAYDI: usize = 5;
+/// WARNING'in altında bundan az kayıt varsa trafik ölçülemez: `GENEL_YANILGISI` en az altı öbek ister
+/// (½⁶ < 0,025 < ½⁵), her öbeğin iki yarıda da `OBEK_KAYDI` kaydı olur.
+pub const EN_AZ_TRAFIK: usize = 6 * 2 * OBEK_KAYDI;
 /// Kayıtlarının hepsinin tesadüfen aynı yarıya düşme ihtimali bundan küçük olan bir kalıp yeni çıkmış
 /// ya da kaybolmuştur; geneli göstermez.
 const TEK_YARIDA: f64 = 0.05;
@@ -954,6 +957,29 @@ mod testler {
             assert!(yakin(genel_pay(&karisik).unwrap(), pay));
         }
         assert_eq!(genel_pay(&eskiler[..5]), None);
+    }
+
+    /// Altmış kayıt ancak yarılara eşit dağılırsa yeter; daha azı hiçbir dağılışta yetmez.
+    #[test]
+    fn trafigi_olcmeye_en_az_altmis_kayit_yeter() {
+        assert_eq!(EN_AZ_TRAFIK, 60);
+        assert!(genel_pay(&[(5, 5); 6]).is_some());
+        let mut durum: u64 = 7;
+        for _ in 0..2_000 {
+            let mut kalan = EN_AZ_TRAFIK - 1;
+            let mut satirlar = Vec::new();
+            while kalan > 0 {
+                durum = durum
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                let adet = 1 + (durum >> 33) as usize % kalan.min(12);
+                // Çoğu öbek tam dolsun: yarısı önce, yarısı sonra
+                let once = (adet + (durum >> 50) as usize % 2) / 2;
+                satirlar.push((once, adet - once));
+                kalan -= adet;
+            }
+            assert_eq!(genel_pay(&satirlar), None, "{satirlar:?}");
+        }
     }
 
     /// Yarılar logundur: seviye filtresi kayıtları eler, süreyi değiştirmez.

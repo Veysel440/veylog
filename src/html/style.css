@@ -791,6 +791,14 @@ kbd {
 .section > .facts {
   display: grid;
 }
+.section > ul {
+  max-width: 100ch;
+  margin: 10px 0 0;
+  padding-left: 20px;
+}
+.section > ul > li + li {
+  margin-top: 6px;
+}
 .list {
   min-width: 0;
 }

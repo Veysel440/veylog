@@ -32,6 +32,7 @@ use crate::filtre::Filtre;
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
+use crate::kalite::Kalite;
 use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, Karsilastirma, KarsilastirmaHatasi, Pencere,
 };
@@ -175,6 +176,8 @@ pub struct RaporAyarlari {
     pub ani_artis: Option<u16>,
     /// Düzenli tekrarlayan hatalar aransın mı (`--duzenli`).
     pub duzenli: bool,
+    /// Logda yazmayanlar ve logun kapsamı yazılsın mı (`--kalite`).
+    pub kalite: bool,
     /// Hangi kayıtların özetleneceği; boşsa hepsi.
     pub filtre: Filtre,
     /// Raporun saat dilimi (`--saat-dilimi`); None ise logda saat dilimi yazılı ilk kaydınki.
@@ -201,6 +204,7 @@ impl Default for RaporAyarlari {
             karsilastir: None,
             ani_artis: None,
             duzenli: false,
+            kalite: false,
             filtre: Filtre::default(),
             saat_dilimi: None,
             satir_bicimi: SatirBicimi::default(),
@@ -944,6 +948,8 @@ pub struct Ozet {
     pub ani_artislar: Option<AniArtislar>,
     /// `--duzenli` verildiyse düzenli tekrarlayan hatalar.
     pub duzenliler: Option<Duzenliler>,
+    /// `--kalite` verildiyse logda yazmayanlar ve logun kapsamı.
+    pub kalite: Option<Kalite>,
     /// `--hafiza` verildiyse önceki raporlarla karşılaştırma; özet çıkarıldıktan sonra konur.
     pub hafiza: Option<HafizaOzeti>,
     pub ayarlar: RaporAyarlari,
@@ -988,6 +994,7 @@ impl Ozet {
             .transpose()
             .map_err(OzetHatasi::Okuma)?;
         let duzenliler = (ayarlar.duzenli).then(|| Duzenliler::hesapla(depo, &analiz));
+        let kalite = (ayarlar.kalite).then(|| Kalite::hesapla(depo, &analiz, ayarlar));
         let sayilar = depo.sayilar();
         Ok(Ozet {
             dosya,
@@ -1015,6 +1022,7 @@ impl Ozet {
             karsilastirma,
             ani_artislar,
             duzenliler,
+            kalite,
             hafiza: None,
             ayarlar: ayarlar.clone(),
         })
@@ -1366,6 +1374,13 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if let Some(hafiza) = &ozet.hafiza {
         hafiza_yaz(cikti, ozet, hafiza, gosterim)?;
+    }
+    if let Some(kalite) = &ozet.kalite {
+        let (baslik, satirlar) = kalite.bolum();
+        writeln!(cikti, "\n{baslik}")?;
+        for satir in satirlar {
+            writeln!(cikti, "  {}\n      {}", satir.baslik, satir.aciklama)?;
+        }
     }
     Ok(())
 }

@@ -25,6 +25,7 @@ use crate::datetime::{DateTime, format_duration};
 use crate::duzenli::Duzenliler;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
+use crate::kalite::Kalite;
 use crate::karsilastirma::{Degisim, Karsilastirma};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang, pick};
@@ -45,7 +46,7 @@ const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "XBWEA0XoxYCx3RVe8mIIXIH8yxLUEawdV8G0Z2LSYOQ=";
+const STYLE_HASH: &str = "VRZfZ9aRFCw6jTrjH69ZFGKqwb9hXn3bqa6Cs7qBxCQ=";
 const SCRIPT_HASH: &str = "6tGPRVuZJr5bBS6gBfQBlYAiwPW6DNTP6JgT3XDe4HE=";
 
 /// Groups named at the top of the page.
@@ -86,6 +87,9 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if let Some(memory) = &ozet.hafiza {
         write_memory(cikti, ozet, memory, &scale)?;
+    }
+    if let Some(quality) = &ozet.kalite {
+        write_quality(cikti, quality)?;
     }
     if !ozet.dosyalar.is_empty() {
         write_files(cikti, ozet)?;
@@ -261,6 +265,7 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
         || ozet.ani_artislar.is_some()
         || ozet.duzenliler.is_some()
         || ozet.hafiza.is_some()
+        || ozet.kalite.is_some()
     {
         writeln!(cikti, "<div class=\"news\">")?;
         if let Some(memory) = &ozet.hafiza {
@@ -326,6 +331,16 @@ fn write_overview(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Res
                     text(pick("ölçülemedi", "not measured"))
                 },
                 text(pick("Düzenli hatalara git", "Go to the periodic errors"))
+            )?;
+        }
+        if let Some(quality) = &ozet.kalite {
+            writeln!(
+                cikti,
+                "<h2>{}</h2>\n<dl class=\"changes\"><dt>{}</dt><dd>{}</dd></dl>\n<p class=\"jump\"><a href=\"#quality\">{}</a></p>",
+                text(pick("Log kalitesi", "Log quality")),
+                text(pick("Eksik bilgi", "Missing information")),
+                quality.bulgular().len(),
+                text(pick("Log kalitesine git", "Go to the log quality"))
             )?;
         }
         writeln!(cikti, "</div>")?;
@@ -883,6 +898,25 @@ fn write_memory(
     writeln!(cikti, "</section>")
 }
 
+/// What the log does not say, and how much of its errors it has shown.
+fn write_quality(cikti: &mut impl Write, quality: &Kalite) -> io::Result<()> {
+    let (title, rows) = quality.bolum();
+    writeln!(
+        cikti,
+        "<section class=\"section\" id=\"quality\" aria-labelledby=\"quality-title\">\n<h2 id=\"quality-title\">{}</h2>\n<ul>",
+        text(title)
+    )?;
+    for row in rows {
+        writeln!(
+            cikti,
+            "<li>{}<p class=\"hint\">{}</p></li>",
+            text(row.baslik),
+            text(row.aciklama)
+        )?;
+    }
+    writeln!(cikti, "</ul>\n</section>")
+}
+
 /// The files of the report, if there is more than one: their names without directories and
 /// their numbers of lines and records.
 fn write_files(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
@@ -1282,6 +1316,7 @@ mod tests {
             karsilastir: crate::datetime::TimePoint::parse("15:00"),
             ani_artis: Some(10),
             duzenli: true,
+            kalite: true,
             ..RaporAyarlari::default()
         };
         // The first has exceptions and spikes, the second periodic errors

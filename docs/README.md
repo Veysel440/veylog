@@ -12,6 +12,7 @@ Turkish.*
 |---|---|
 | [Nasıl çalışır](nasil-calisir.md) | Logdan rapora her adım ve gerekçesi |
 | [Karşılaştırma, ani artışlar ve düzenler](karsilastirma-ve-ani-artis.md) | `--karsilastir`, `--ani-artis`, `--duzenli`, `--hafiza`: hesaplar ve sınırları |
+| [Log kalitesi](log-kalitesi.md) | `--kalite`: rapor neyi gösteremiyor, loga ne yazmalı, daha görülmemiş kaç hata var |
 | [Çıktı biçimleri](cikti-bicimleri.md) | Metin, JSON (bütün alanlar), Markdown, HTML |
 | [Sınırlamalar](sinirlamalar.md) | Neyi yapamaz, neden |
 

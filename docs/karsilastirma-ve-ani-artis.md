@@ -125,13 +125,15 @@ Trafik hesaba katılmadan bu listede 197 satır vardı.
    sınırı alınır: %97,5 güvenle gerçeğinden büyük değildir (işaret testinin tersi, dağılımla ilgili bir varsayımı yok).
 4. Yeni çıkmış ya da kaybolmuş olduğu belli kalıplar çıkarılıp bir kez daha ölçülür.
 
-WARNING'in altında ölçmeye yetecek kayıt yoksa (6 öbek) bütün kalıplara bakılır. O zaman genel bir artışın nedeni
+WARNING'in altında ölçmeye yetecek kayıt yoksa (6 öbek, en az 60 kayıt) bütün kalıplara bakılır. O zaman genel bir artışın nedeni
 trafik de olabilir, bir kesinti de; ayırt edilemez. İki kata ulaşan bir artış bu yüzden **hiçbir şeyi gizlemez**: bütün
 artanlar listelenir ve rapor nedeninin bilinmediğini söyler:
 
 ```text
   Kalıpların geneli sonra 9,7 kat sık. Trafiği gösterecek INFO kaydı az, nedeni bir olay da olabilir.
 ```
+
+[`--kalite`](log-kalitesi.md) kayıtların 60'tan az olduğunu karşılaştırma yapmadan da söyler.
 
 Trafik azaldıysa hesaba katılmaz: aynı kalan bir hata artan sayılmaz.
 
