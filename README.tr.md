@@ -913,7 +913,8 @@ sayıları da orada).
   `scripts/html-report/browser_test.mjs` HTML raporu gerçek bir Chrome'da kullanır; elle çalıştırılır.
 - **Doğruluk laboratuvarları:** yanıtı bilinen, etiketli yapay loglar. [Accuracy Lab](docs/accuracy-lab.md)
   (İngilizce) kümelemeyi, Laravel laboratuvarı (23 hata ailesi, 85 hata) log metninden rapor satırına kadar
-  bütün yolu, 61 sel senaryosu ise kaç nadir hatanın satırını koruduğunu ölçer
+  bütün yolu, 61 sel senaryosu ise kaç nadir hatanın satırını koruduğunu ölçer. Bulut testlerinde gerçek
+  Laravel üstünde çalışan kurgusal bir mağaza aynısını bizim yazmadığımız loglarda ölçer
   ([sonuçlar](docs/DOGRULUK-RAPORU.md)). Herkese açık 14 [Loghub](https://github.com/logpai/loghub) setinde
   ortalama gruplama doğruluğu son ölçümde 0,857'ydi.
 - **Hız ölçümleri:** `cargo bench` maskelemeyi, Drain'i ve programın bütününü ölçer. 1 GB ve üstü loglar,
@@ -1065,6 +1066,7 @@ src/
 ├── json.rs          JSON çıktısı
 ├── markdown.rs      Markdown çıktısı
 ├── laravel_lab.rs   yalnızca test: etiketli Laravel logları, log metninden rapor satırına
+├── laravel_gercek.rs  yalnızca test: aynısı gerçek Laravel'in loglarında; elle ve bulutta çalışır
 ├── accuracy_*.rs    yalnızca test: Accuracy Lab'in gerçek okuma yoluyla karşılaştırılması
 └── html/            HTML çıktısı
     ├── mod.rs       belge; parça parça yazılır

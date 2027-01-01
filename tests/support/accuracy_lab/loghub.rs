@@ -172,7 +172,7 @@ pub fn measure(data: &Labeled, settings: &Settings) -> Scores {
     let patterns: Vec<String> = run
         .shown
         .iter()
-        .map(|pattern| corrected(&NAMES.replace_all(pattern, "<*>")))
+        .map(|pattern| comparable(pattern))
         .collect();
     let found: Vec<&str> = run
         .assignment
@@ -190,6 +190,11 @@ pub fn measure(data: &Labeled, settings: &Settings) -> Scores {
         .map(|template| seen[template.as_str()].as_str())
         .collect();
     score(&labels, &found)
+}
+
+/// A veylog pattern or a labeled template, ready to be compared with the other.
+pub fn comparable(pattern: &str) -> String {
+    corrected(&NAMES.replace_all(pattern, "<*>"))
 }
 
 fn regex(pattern: &str) -> Regex {

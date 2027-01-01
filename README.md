@@ -937,7 +937,8 @@ How the numbers were measured, every result and what was not measured:
 - **Accuracy laboratories:** labeled synthetic logs with known answers. The
   [Accuracy Lab](docs/accuracy-lab.md) measures the clustering, the Laravel laboratory (23 error
   families, 85 errors) the whole way from log text to report rows, and 61 flood scenarios how many rare
-  errors keep their row ([results](docs/DOGRULUK-RAPORU.md), in Turkish). On 14 public
+  errors keep their row. A made-up shop that runs on a real Laravel in the cloud tests measures the same on
+  logs we did not write ([results](docs/DOGRULUK-RAPORU.md), in Turkish). On 14 public
   [Loghub](https://github.com/logpai/loghub) sets the average grouping accuracy was 0.857 when it was
   last measured.
 - **Benchmarks:** `cargo bench` measures masking and Drain on
@@ -1097,6 +1098,7 @@ src/
 ├── json.rs          JSON output
 ├── markdown.rs      Markdown output
 ├── laravel_lab.rs   test only: labeled Laravel logs, from log text to report rows
+├── laravel_gercek.rs  test only: the same on the logs of a real Laravel, run by hand and in the cloud
 ├── accuracy_*.rs    test only: the Accuracy Lab against the real reading path
 └── html/            HTML output
     ├── mod.rs       the document, written piece by piece

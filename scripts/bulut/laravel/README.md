@@ -1,0 +1,84 @@
+# Gerçek Laravel laboratuvarı
+
+Kurgusal bir mağaza, gerçek Laravel ve Monolog ile çalıştırılır; her kaydın hangi hata olduğu, seviyesi ve doğru
+kalıbı kayıt yazılırken bilinir. veylog'un raporu bu cevapla karşılaştırılır. Müşteriler, siparişler, parolalar ve
+jetonlar uydurmadır. Loglar depoda tutulmaz, test makinesinde üretilir ve iş bitince silinir.
+
+[Elle yazılmış laboratuvardan](../../../tests/data/laravel_lab/README.md) farkı: buradaki mesajları, istisna
+zincirlerini ve yığın izlerini tabloya biz yazmıyoruz; onları Laravel, PHP, PDO, Redis istemcisi, Guzzle, Symfony Mailer
+ve Flysystem gerçekten üretiyor.
+
+## Nasıl çalışır
+
+    node scripts/bulut/bulut.mjs yeni laravel <test commit'i> <taban commit'i>
+
+1. `composer` Laravel 13.49'u yalnızca o makineye kurar. Uygulamanın iki sürümü yan yana durur
+   (`releases/41`, `releases/42`), dağıtım araçlarının bıraktığı gibi; ikincisinde aynı kod üç satır aşağıdadır.
+2. `senaryolar.txt`'teki her hata gerçekten oluşturulur: olmayan bir kolon sorgulanır, bozuk JSON dönen bir sunucuya
+   istek atılır, belleği yetmeyen bir iş çalıştırılır... Dışarıdaki servisler `laboratuvar/sahte-sunucu.php`'dir;
+   makinenin dışına istek gitmez.
+3. Saat ilerletilir (`laboratuvar/Saat.php`): yedi gün, dördüncü gün 14:00'te yeni sürüm.
+4. Her kayıt üç yere yazılır: `laravel.log` (Laravel'in satır biçimi), `laravel-json.log` (kapsayıcılardaki
+   `JsonFormatter`, yığın izi yok) ve `dogru.jsonl` (beklenen grup, seviye ve kalıp).
+5. `src/laravel_gercek.rs` logları okumadan rapora kadar bütün zincirden geçirir ve ölçer.
+
+Aynısı SQLite, MySQL ve PostgreSQL ile yapılır; mesajları birbirinden farklıdır.
+
+## Senaryolar
+
+`senaryolar.txt`: `set | alan | grup | seviye | önem | kayıt | zaman`. Alanlar: veritabanı, Redis, kuyruk, HTTP, API, PHP,
+mail, dosya sistemi, zamanlayıcı, dağıtım, log çağrısı ve olağan akış.
+
+| Zaman | Anlamı |
+|---|---|
+| `dagilmis 40` | 40 kayıt yedi güne rastgele dağılır |
+| `artis 60 2g11:20 5dk` | ikinci gün 11:20'de beş dakikada 60 kayıt |
+| `her 60dk 7dk` | her saatin yedinci dakikasında |
+| `once 18`, `sonra 40` | yalnızca eski ya da yeni sürümde |
+
+Önem ve zaman, artışların, düzenli tekrarların ve sürüm farkının bilinen cevabıdır; aşağıdaki ölçüler onları
+kullanmaz.
+
+**İki set.** `ayar` (29 hata, 6.280 kayıt) kurallar geliştirilirken incelenebilir. `son` (29 başka hata, 5.916 kayıt)
+yalnızca ölçmek içindir. `son`un ilk sonuçları alındıktan sonra ayrıntısına bakıldı; bir kural oradaki bir hataya göre
+düzeltilirse nihai ölçüm için yeni bir set gerekir.
+
+## İlk sonuç
+
+31 Aralık 2026, `laravel-202612311821-82e1d0`, Laravel 13.49, Monolog 3.14, PHP 8.3. Hiçbir kural bu loglara bakılarak
+değiştirilmedi.
+
+| Set | Veritabanı | Biçim | GA | FGA | PA | FTA | Kesinlik | Duyarlılık | F1 | Yanlış birleşme | Yanlış ayrılma |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ayar | SQLite | satır | 0,978 | 0,889 | 0,978 | 0,889 | 1,0000 | 0,9984 | 0,9992 | 0 | 1 |
+| ayar | SQLite | JSON | 0,966 | 0,758 | 0,978 | 0,889 | 1,0000 | 0,9983 | 0,9992 | 0 | 4 |
+| ayar | MySQL | satır | 0,978 | 0,889 | 0,978 | 0,889 | 1,0000 | 0,9984 | 0,9992 | 0 | 1 |
+| ayar | MySQL | JSON | 0,966 | 0,758 | 0,978 | 0,889 | 1,0000 | 0,9983 | 0,9992 | 0 | 4 |
+| ayar | PostgreSQL | satır | 0,978 | 0,889 | 0,948 | 0,839 | 1,0000 | 0,9984 | 0,9992 | 0 | 1 |
+| ayar | PostgreSQL | JSON | 0,936 | 0,708 | 0,948 | 0,839 | 0,9994 | 0,9983 | 0,9989 | 1 | 4 |
+| son | SQLite | satır | 0,997 | 0,875 | 0,996 | 0,929 | 1,0000 | 1,0000 | 1,0000 | 0 | 1 |
+| son | SQLite | JSON | 0,993 | 0,831 | 1,000 | 1,000 | 1,0000 | 0,9999 | 1,0000 | 0 | 2 |
+| son | MySQL | satır | 0,997 | 0,875 | 0,996 | 0,929 | 1,0000 | 1,0000 | 1,0000 | 0 | 1 |
+| son | MySQL | JSON | 0,993 | 0,831 | 1,000 | 1,000 | 1,0000 | 0,9999 | 1,0000 | 0 | 2 |
+| son | PostgreSQL | satır | 1,000 | 1,000 | 0,996 | 0,929 | 1,0000 | 1,0000 | 1,0000 | 0 | 0 |
+| son | PostgreSQL | JSON | 0,997 | 0,949 | 1,000 | 1,000 | 1,0000 | 1,0000 | 1,0000 | 0 | 1 |
+
+On iki ölçümün hepsinde: okunamayan satır 0, seviyesi doğru kayıt %100, en çok üç kez görülen hatalardan kendi
+satırında duran 2/2, paylaşılabilir raporda (`--safe`) görünen uydurma parola, jeton, kart ve kişisel bilgi 0
+(`ayar`da 499, `son`da 107 değer arandı).
+
+GA ve FGA grupların, PA ve FTA kalıp metninin kayıt ve kalıp başına doğruluğudur
+([tanımları](../../../docs/accuracy-lab.md#loghub-the-measures-of-other-log-parsers)). Kesinlik ve duyarlılık kayıt
+çifti başınadır. FGA'nın düşük, F1'in yüksek olmasının nedeni bölünen hataların az kayıtlı olmasıdır: 29 hatadan
+birinin yedi satıra bölünmesi FGA'yı 1,000'den 0,875'e indirir.
+
+## Bulunan kusurlar
+
+| Hata | Ne oluyor | Neden |
+|---|---|---|
+| `log-stok-az` | altı satıra bölünüyor | mesaj değişen bir adla başlıyor: `Çelik Termos stoğu azaldı: 3 adet kaldı` |
+| `vt-in-listesi` | yedi satıra bölünüyor (SQLite, MySQL) | `in (?, ?, ?)` listesinin uzunluğu kayıttan kayda değişiyor |
+| `kuyruk-fatura`, `php-anahtar`, `php-sifir`, `php-enum` | JSON'da ikiye bölünüyor | JSON'da yığın izi yok; yeni sürümde kod üç satır kayınca yer değişmiş görünüyor |
+| `dagitim-kolon` + `zaman-stok-sorgu` | PostgreSQL ve JSON'da birleşiyor | `column "a" does not exist` mesajında kolonun adı değişken sayılıyor; JSON'da yer de yalnızca `vendor` içinde |
+
+Kurulumun, ortam değişkenlerinin ve çalıştırma sırasının tamamı [`magaza.py`](../magaza.py)'dedir.
