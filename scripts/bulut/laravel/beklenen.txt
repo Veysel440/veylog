@@ -1,6 +1,6 @@
 # veylog'un ne demesi gerektiği; loglar üretilmeden önce, senaryolar.txt'teki takvimden yazıldı.
 # set | seçenek | grup | beklenen
-#   duzenli: "her 60dk 17dk, 120 kez" ya da "47dk ile 47dk 20sn arayla, 200 kez"; "-": düzenli denmemeli
+#   duzenli: "her 60dk 17dk, 120 kez" ya da "47dk arayla, 200 kez"; "-": düzenli denmemeli
 #   surum: bulunduğu liste ve kanıtı; "-": hiçbir listede olmamalı
 #   gecis: eski ve yeni sürüm | yayın anı
 # Setin burada yazmayan hataları için beklenen "-"dir.
@@ -11,7 +11,7 @@ duzen | duzenli | kz-sepet-is | her 240dk 40dk, 30 kez
 duzen | duzenli | kz-sepet | her 240dk 40dk, 30 kez
 duzen | duzenli | zaman-aktarim | her 1440dk 131dk, 7 kez
 duzen | duzenli | dosya-gece-raporu | her 1440dk 272dk, 7 kez
-duzen | duzenli | api-kur-zaman | 47dk ile 47dk 20sn arayla, 200 kez
+duzen | duzenli | api-kur-zaman | 47dk arayla, 200 kez
 duzen | duzenli | php-sifir | -
 duzen | duzenli | php-anahtar | -
 duzen | duzenli | http-url | -

@@ -166,6 +166,48 @@ test("Laravel ölçümü istenir ve yazılır; yanlış birleşme ve sızıntı 
   assert.throws(() => dogrula(g, laravel(hepsi({}).slice(1)), p), /eksik ya da fazla/);
   assert.throws(() => dogrula(g, laravel(hepsi({})), { ...p, laravel_setleri: ["ayar", "son", "kapali"] }), /eksik ya da fazla/);
   assert.throws(() => dogrula(g, laravel(hepsi({ ga: 1.2 })), p), /0 ile 1/);
+
+  // Düzenler ve sürüm geçişi
+  const yeni = { ...p, laravel_setleri: ["duzen", "surum"] };
+  const d = { duzenli_hata: 8, duzenli_bulunan: 8, duzenli_yanlis: 0 };
+  const s = { gecis_dogru: 1, gecis_araligi_sn: 90, surum_hata: 10, surum_bulunan: 10, surum_yanlis: 0 };
+  const ikisi = (duzen, surum) => laravel(Object.entries({ duzen, surum }).flatMap(([set, ek]) =>
+    ["satir", "json"].map((bicim) => ({ ad: `${set}-mysql`, bicim, olculer: olculer(ek) }))));
+  const kusur = (duzen, surum) => karsilastir(dogrula(g, ikisi(duzen, surum), yeni)).filter((x) => x.startsWith("KUSUR Laravel")).length;
+  assert.equal(kusur(d, s), 0);
+  assert.equal(kusur({ ...d, duzenli_bulunan: 7 }, s), 2);
+  assert.equal(kusur({ ...d, duzenli_yanlis: 1 }, s), 2);
+  for (const ek of [{ gecis_dogru: 0 }, { surum_bulunan: 9 }, { surum_yanlis: 1 }]) assert.equal(kusur(d, { ...s, ...ek }), 2);
+  assert.throws(() => dogrula(g, ikisi({}, s), yeni), /düzenli hatalar denetlenmemiş/);
+  assert.throws(() => dogrula(g, ikisi(d, {}), yeni), /sürüm geçişi denetlenmemiş/);
+  assert.throws(() => dogrula(g, ikisi({ ...d, duzenli_bulunan: 9 }, s), yeni), /duzenli sayıları tutmuyor/);
+});
+
+test("Laravel senaryolarının beklenenleri takvimle tutuyor", () => {
+  const tablo = (ad) => readFileSync(new URL(`./laravel/${ad}`, import.meta.url), "utf8").split("\n").filter((s) => s && !s.startsWith("#")).map((s) => s.split(" | "));
+  const senaryolar = new Map(tablo("senaryolar.txt").map(([set, , grup, seviye, , kayit, zaman]) => [`${set} ${grup}`, { seviye, kayit: Number(kayit), zaman }]));
+  const beklenen = tablo("beklenen.txt");
+  for (const [set, secenek, grup, cevap] of beklenen) {
+    if (secenek === "gecis") continue;
+    let s = senaryolar.get(`${set} ${grup}`);
+    assert.ok(s, `${set} ${grup} senaryolarda yok`);
+    if (s.zaman.startsWith("ile ")) s = senaryolar.get(`${set} ${s.zaman.slice(4)}`);
+    const her = s.zaman.match(/^her (\d+dk \d+dk)/), arayla = s.zaman.match(/^arayla (\d+) (\d+dk)/);
+    if (secenek === "duzenli") {
+      const bas = her ? `her ${her[1]}, ` : arayla ? `${arayla[2]} arayla, ${arayla[1]} kez` : "-";
+      assert.ok(her ? cevap.startsWith(bas) : cevap === bas, `${set} ${grup}: ${cevap}`);
+    } else {
+      const [once, sonra] = ["once", "sonra"].map((y) => Number(s.zaman.match(new RegExp(`${y} (\\d+)`))?.[1] ?? 0));
+      const kat = sonra / 58 / (once / 110); // yayından önce 110, sonra 58 saat
+      const liste = !(once || sonra) ? "-" : !once ? "yeni" : !sonra ? "kaybolan" : kat > 2 ? "artan" : kat < 0.5 ? "azalan" : "-";
+      assert.equal(cevap.split(" ")[0], liste, `${set} ${grup}`);
+    }
+  }
+  // Yeni setlerin her hatası için bir cevap yazılıdır
+  for (const [ad, { seviye }] of senaryolar) {
+    const [set, grup] = ad.split(" "), secenek = { duzen: "duzenli", surum: "surum" }[set];
+    if (secenek && !(set === "duzen" && seviye === "INFO")) assert.ok(beklenen.some(([s, o, g]) => s === set && o === secenek && g === grup), ad);
+  }
 });
 
 test("kararlılık ölçümü denetlenir, eksik sayılan kayıt kusurdur", () => {
