@@ -34,7 +34,7 @@ use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::kalite::Kalite;
 use crate::karsilastirma::{
-    ANLAMLILIK, ARTIS_KATI, Degisim, Karsilastirma, KarsilastirmaHatasi, Pencere,
+    ANLAMLILIK, ARTIS_KATI, Degisim, Kanit, Karsilastirma, KarsilastirmaHatasi, Pencere,
 };
 use crate::kayit::{SatirSayilari, Seviye};
 use crate::kullanici::KullaniciSayisi;
@@ -1072,10 +1072,11 @@ impl Ozet {
             yeni,
             kaybolan,
             artan,
+            azalan,
             ..
         }) = &mut self.karsilastirma
         {
-            for degisim in [yeni, kaybolan, artan].into_iter().flatten() {
+            for degisim in [yeni, kaybolan, artan, azalan].into_iter().flatten() {
                 degisim.satir = yeri[degisim.satir];
             }
         }
@@ -1484,17 +1485,16 @@ fn karsilastirma_yaz(
             )?,
         }
     }
-    if let Some(genel) = genel_artis_cumlesi(karsilastirma) {
+    if let Some(genel) = genel_degisim_cumlesi(karsilastirma) {
         writeln!(cikti, "  {genel}")?;
     }
 
     for (baslik, degisimler) in karsilastirma_bolumleri(karsilastirma) {
         writeln!(cikti)?;
+        writeln!(cikti, "{baslik}: {}", degisim_sayisi(degisimler))?;
         if degisimler.is_empty() {
-            writeln!(cikti, "{baslik}: {}", lang::pick("yok", "none"))?;
             continue;
         }
-        writeln!(cikti, "{baslik}: {}", degisimler.len())?;
         let gosterilenler = ozet.sinirla(degisimler);
         let hucreler: Vec<[String; 2]> = gosterilenler
             .iter()
@@ -1507,20 +1507,29 @@ fn karsilastirma_yaz(
         baslik_yaz(cikti, &sutun_basligi, gosterim)?;
         for (degisim, sayilar) in gosterilenler.iter().zip(&sayilar) {
             let satir = &ozet.analiz.satirlar[degisim.satir];
-            // Artanlarda sıklığın nasıl değiştiği de yazılır
-            let artis = (degisim.once > 0 && degisim.sonra > 0).then(|| {
-                format!(
+            // Artan ve azalanlarda sıklığın nasıl değiştiği, ötekilerde kanıtın gücü de yazılır
+            let aciklama = match degisim.kanit {
+                Some(kanit) => format!(
                     "{}: {}",
-                    lang::pick("artış", "increase"),
-                    artis_yaz(degisim, &karsilastirma.once, &karsilastirma.sonra)
-                )
-            });
+                    lang::pick("kanıt", "evidence"),
+                    kanit_metni(kanit, degisim, karsilastirma)
+                ),
+                None => format!(
+                    "{}: {}",
+                    if degisim.kat < 1.0 {
+                        lang::pick("azalış", "decrease")
+                    } else {
+                        lang::pick("artış", "increase")
+                    },
+                    siklik_yaz(degisim, &karsilastirma.once, &karsilastirma.sonra)
+                ),
+            };
             satir_yaz(
                 cikti,
                 sayilar,
                 satir,
                 &Hucreler::satirdan(satir),
-                artis.as_deref(),
+                Some(&aciklama),
                 gosterim,
             )?;
         }
@@ -1539,55 +1548,113 @@ pub fn karsilastirma_basligi(karsilastirma: &Karsilastirma) -> String {
     }
 }
 
-/// Kalıpların genelindeki artış ve artanlara etkisi; yuvarlanınca 1 kat görünüyorsa None. Metin,
-/// Markdown ve HTML aynı cümleyi kullanır.
-pub fn genel_artis_cumlesi(karsilastirma: &Karsilastirma) -> Option<String> {
+/// Kalıpların genelindeki değişim ve artanlara ya da azalanlara etkisi; yuvarlanınca 1 kat görünüyorsa
+/// None. Metin, Markdown ve HTML aynı cümleyi kullanır.
+pub fn genel_degisim_cumlesi(karsilastirma: &Karsilastirma) -> Option<String> {
     let genel = karsilastirma.genel;
-    let kat = kat_yaz(genel.kat);
+    // Artış payın alt, azalış üst sınırındandır: en çok biri 1'den büyüktür
+    let artti = genel.kat > 1.0;
+    let (kat, gereken) = if artti {
+        (genel.kat, genel.gereken_kat())
+    } else {
+        (genel.azalis, genel.gereken_azalis())
+    };
+    let kat = kat_yaz(kat);
     if kat == kat_yaz(1.0) {
         return None;
     }
     let esik = ondalik(ARTIS_KATI);
-    let katildi = genel.gereken_kat() > ARTIS_KATI;
+    let katildi = gereken > ARTIS_KATI;
     Some(match lang::current() {
         Lang::Tr => {
-            let neden = if genel.trafik {
-                ": trafik artmış"
-            } else {
-                ""
+            let ne_zaman = if artti { "sonra" } else { "önce" };
+            let neden = match (genel.trafik, artti) {
+                (true, true) => ": trafik artmış",
+                (true, false) => ": trafik azalmış",
+                (false, _) => "",
             };
-            let etki = if katildi {
-                format!("Artanlar bunun da en az {esik} katı artanlardır.")
-            } else {
-                "Trafiği gösterecek INFO kaydı az, nedeni bir olay da olabilir.".to_owned()
+            let etki = match (katildi, artti) {
+                (true, true) => format!("Artanlar bunun da en az {esik} katı artanlardır."),
+                (true, false) => format!("Azalanlar bunun da en az {esik} katı azalanlardır."),
+                (false, _) => {
+                    "Trafiği gösterecek INFO kaydı az, nedeni bir olay da olabilir.".to_owned()
+                }
             };
-            format!("Kalıpların geneli sonra {kat} sık{neden}. {etki}")
+            format!("Kalıpların geneli {ne_zaman} {kat} sık{neden}. {etki}")
         }
         Lang::En => {
-            let neden = if genel.trafik {
-                ": there is more traffic"
+            let (fiil, yari) = if artti {
+                ("are", "after")
             } else {
-                ""
+                ("were", "before")
             };
-            let etki = if katildi {
-                format!("The increased ones rose at least {esik}× beyond that.")
-            } else {
-                "Too few INFO records show the traffic, the cause may be an incident.".to_owned()
+            let neden = match (genel.trafik, artti) {
+                (true, true) => ": there is more traffic",
+                (true, false) => ": there is less traffic now",
+                (false, _) => "",
             };
-            format!("Patterns in general are {kat} as frequent after{neden}. {etki}")
+            let etki = match (katildi, artti) {
+                (true, true) => format!("The increased ones rose at least {esik}× beyond that."),
+                (true, false) => format!("The decreased ones fell at least {esik}× beyond that."),
+                (false, _) => {
+                    "Too few INFO records show the traffic, the cause may be an incident."
+                        .to_owned()
+                }
+            };
+            format!("Patterns in general {fiil} {kat} as frequent {yari}{neden}. {etki}")
         }
     })
 }
 
-/// Karşılaştırmanın üç bölümü, başlıklarıyla. Metin ve Markdown aynı başlıkları kullanır.
-pub fn karsilastirma_bolumleri(karsilastirma: &Karsilastirma) -> [(String, &[Degisim]); 3] {
-    // Eşikler hesaplananlardır; metin onlarla çelişemez
-    let gereken = karsilastirma.genel.gereken_kat();
-    let kat = if gereken > ARTIS_KATI {
-        ondalik_kisa(gereken)
+/// Bir bölümdeki değişimlerin sayısı: "yok", "3" ya da kanıtı da yazılan bölümlerde "3 (1 güçlü)".
+/// Metin, Markdown ve HTML aynı sayıyı kullanır.
+pub fn degisim_sayisi(degisimler: &[Degisim]) -> String {
+    if degisimler.is_empty() {
+        return lang::pick("yok", "none").to_owned();
+    }
+    let sayi = degisimler.len();
+    if degisimler.iter().all(|degisim| degisim.kanit.is_none()) {
+        return sayi.to_string();
+    }
+    let guclu = degisimler.iter().filter(|degisim| degisim.guclu()).count();
+    format!("{sayi} ({guclu} {})", lang::pick("güçlü", "strong"))
+}
+
+/// Yalnızca bir yarıda görülen bir kalıbın kanıtı: "zayıf, tesadüf olabilir (10 zaman diliminin 1
+/// tanesinde görüldü)"; İngilizcede "weak, may be chance (seen in 1 of 10 time slices)".
+pub fn kanit_metni(kanit: Kanit, degisim: &Degisim, karsilastirma: &Karsilastirma) -> String {
+    let yari = if degisim.once == 0 {
+        &karsilastirma.sonra
     } else {
-        ondalik(ARTIS_KATI)
+        &karsilastirma.once
     };
+    let (dolu, dilim) = (kanit.dolu, yari.dilim_sayisi);
+    let guc = if kanit.guclu {
+        lang::pick("güçlü", "strong")
+    } else {
+        lang::pick("zayıf, tesadüf olabilir", "weak, may be chance")
+    };
+    match lang::current() {
+        Lang::Tr => format!("{guc} ({dilim} zaman diliminin {dolu} tanesinde görüldü)"),
+        Lang::En => format!(
+            "{guc} (seen in {dolu} of {})",
+            lang::counted(dilim, "", "time slice", "time slices")
+        ),
+    }
+}
+
+/// Karşılaştırmanın dört bölümü, başlıklarıyla. Metin, Markdown ve HTML aynı başlıkları kullanır.
+pub fn karsilastirma_bolumleri(karsilastirma: &Karsilastirma) -> [(String, &[Degisim]); 4] {
+    // Eşikler hesaplananlardır; metin onlarla çelişemez
+    let kat = |gereken: f64| {
+        if gereken > ARTIS_KATI {
+            ondalik_kisa(gereken)
+        } else {
+            ondalik(ARTIS_KATI)
+        }
+    };
+    let artis = kat(karsilastirma.genel.gereken_kat());
+    let azalis = kat(karsilastirma.genel.gereken_azalis());
     let anlamlilik = lang::percent(&ondalik(ANLAMLILIK * 100.0));
     let ingilizce = lang::current() == Lang::En;
     [
@@ -1601,22 +1668,31 @@ pub fn karsilastirma_bolumleri(karsilastirma: &Karsilastirma) -> [(String, &[Deg
         ),
         (
             if ingilizce {
-                format!("Increased (after ≥ {kat}× as frequent, chance < {anlamlilik})")
+                format!("Increased (after ≥ {artis}× as frequent, chance < {anlamlilik})")
             } else {
-                format!("Artanlar (sonra ≥ {kat} kat sık, tesadüf ihtimali < {anlamlilik})")
+                format!("Artanlar (sonra ≥ {artis} kat sık, tesadüf ihtimali < {anlamlilik})")
             },
             karsilastirma.artan.as_slice(),
+        ),
+        (
+            if ingilizce {
+                format!("Decreased (before ≥ {azalis}× as frequent, chance < {anlamlilik})")
+            } else {
+                format!("Azalanlar (önce ≥ {azalis} kat sık, tesadüf ihtimali < {anlamlilik})")
+            },
+            karsilastirma.azalan.as_slice(),
         ),
     ]
 }
 
-/// Bir artışın açıklaması: "saatte 0,1 → 2,1 (15,4 kat)"; İngilizcede
-/// "0.1 → 2.1 per hour (15.4×)"
-pub fn artis_yaz(degisim: &Degisim, once: &Pencere, sonra: &Pencere) -> String {
+/// İki yarıda da görülen bir kalıbın sıklığı: "saatte 0,1 → 2,1 (15,4 kat)"; İngilizcede
+/// "0.1 → 2.1 per hour (15.4×)". Azalanlarda da sık yarının ötekine oranı yazılır: "saatte 2,1 → 0,1
+/// (15,4 kat)"
+pub fn siklik_yaz(degisim: &Degisim, once: &Pencere, sonra: &Pencere) -> String {
     let (once, sonra, kat) = (
         ondalik_kisa(once.saatlik(degisim.once)),
         ondalik_kisa(sonra.saatlik(degisim.sonra)),
-        kat_yaz(degisim.kat),
+        kat_yaz(degisim.kat.max(degisim.kat.recip())),
     );
     match lang::current() {
         Lang::Tr => format!("saatte {once} → {sonra} ({kat})"),
@@ -2684,8 +2760,8 @@ mod testler {
         let metin = metin_raporu(ORNEK_LOG, &ayarlar);
 
         // Normal rapor değişmeden başta, karşılaştırma sonda. --ilk her bölüme ayrı uygulanır.
-        // Yalnızca artanın altında sıklığın değişimi yazılır; açıklama satırları kalıp
-        // sütununun hizasında başlar.
+        // Artanın altında sıklığın değişimi, ötekilerin altında kanıtları yazılır; açıklama satırları
+        // kalıp sütununun hizasında başlar.
         let beklenen = r#"
   … 22 satır daha; tümünü görmek için --hepsi
 
@@ -2693,19 +2769,23 @@ Karşılaştırma: 2026-10-24 16:11:00 öncesi ve sonrası
   önce  : 08:59:58 → 16:11:00   7 sa 11 dk    39 kayıt, saatte 5,4
   sonra : 16:11:00 → 18:31:07   2 sa 20 dk    20 kayıt, saatte 8,6
 
-Yeni çıkanlar (yalnızca sonra): 3
+Yeni çıkanlar (yalnızca sonra): 3 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      0      2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]
+                                              kanıt: zayıf, tesadüf olabilir (10 zaman diliminin 1 tanesinde görüldü)
                                               örnek: Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]
                                               konum: app/Http/Middleware/HizSiniri.php:22, handle() (RedisException)
      0      1  INFO       16:24:10  16:24:10  Ödeme sağlayıcısı yeniden yanıt veriyor
+                                              kanıt: zayıf, tesadüf olabilir (10 zaman diliminin 1 tanesinde görüldü)
   … 1 satır daha; tümünü görmek için --hepsi
 
-Kaybolanlar (yalnızca önce): 11
+Kaybolanlar (yalnızca önce): 11 (0 güçlü)
   önce  sonra  seviye     ilk       son       kalıp
      1      0  ERROR      09:47:12  09:47:12  Attempt to read property "ad" on null
+                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 1 tanesinde görüldü)
                                               konum: app/Http/Controllers/KategoriController.php:54, goster() (ErrorException)
      1      0  ERROR      11:30:44  11:30:44  App\Jobs\FaturaGonder has been attempted too many times.
+                                              kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 1 tanesinde görüldü)
                                               konum: uygulama kodunda bulunamadı (MaxAttemptsExceededException)
   … 9 satır daha; tümünü görmek için --hepsi
 
@@ -2716,6 +2796,8 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+
+Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
 "#;
         assert!(metin.ends_with(beklenen), "{metin}");
     }
@@ -2728,7 +2810,7 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1
         };
         assert!(
             metin_raporu(ORNEK_LOG, &ayarlar)
-                .ends_with("\nArtanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n")
+                .ends_with("\nArtanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n\nAzalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok\n")
         );
 
         // İki güne yayılan logda zamanlar tarihle yazılır
@@ -3122,19 +3204,23 @@ Comparison: before and after 2026-10-24 16:11:00
   before: 08:59:58 → 16:11:00   7 h 11 min    39 records, 5.4 per hour
   after : 16:11:00 → 18:31:07   2 h 20 min    20 records, 8.6 per hour
 
-New (only after): 3
+New (only after): 3 (0 strong)
   before  after  level      first     last      pattern
        0      2  CRITICAL   17:05:13  17:06:45  Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<NUM>]
+                                                evidence: weak, may be chance (seen in 1 of 10 time slices)
                                                 sample: Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]
                                                 location: app/Http/Middleware/HizSiniri.php:22, handle() (RedisException)
        0      1  INFO       16:24:10  16:24:10  Ödeme sağlayıcısı yeniden yanıt veriyor
+                                                evidence: weak, may be chance (seen in 1 of 10 time slices)
   … 1 more row; use --all to see them all
 
-Gone (only before): 11
+Gone (only before): 11 (0 strong)
   before  after  level      first     last      pattern
        1      0  ERROR      09:47:12  09:47:12  Attempt to read property "ad" on null
+                                                evidence: weak, may be chance (seen in 1 of 12 time slices)
                                                 location: app/Http/Controllers/KategoriController.php:54, goster() (ErrorException)
        1      0  ERROR      11:30:44  11:30:44  App\Jobs\FaturaGonder has been attempted too many times.
+                                                evidence: weak, may be chance (seen in 1 of 12 time slices)
                                                 location: not found in application code (MaxAttemptsExceededException)
   … 9 more rows; use --all to see them all
 
@@ -3145,6 +3231,8 @@ Increased (after ≥ 2× as frequent, chance < 1%): 1
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                 users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+
+Decreased (before ≥ 2× as frequent, chance < 1%): none
 "#;
         assert!(metin.ends_with(beklenen), "{metin}");
 

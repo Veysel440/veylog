@@ -3856,7 +3856,8 @@ mod testler {
     }
 
     /// Kayıtların zamana nasıl dağıldığı da özetlemeden etkilenmez: karşılaştırmanın dilimleri log
-    /// uzadıkça uzar ve özetler onları aşmaz.
+    /// uzadıkça uzar ve özetler onları aşmaz. Yalnızca bir yarıda görülen kalıpların kaç ayrı dilimde
+    /// görüldüğü de aynı kalır, o yarı ne kadar kısa olursa olsun.
     #[test]
     fn ozetlenen_kayitlarin_karsilastirmasi_aynidir() {
         use crate::datetime::TimePoint;
@@ -3871,16 +3872,33 @@ mod testler {
             durum ^= durum << 17;
             (durum >> 16) as i64 % ust
         };
-        let mut duzeltilen = 0;
-        // Kayıtlar arasında ortalama saniye: günlük, aylık ve bir yıllık log
-        for adim in [30, 600, 7_000] {
+        let (mut duzeltilen, mut guclu, mut zayif) = (0, 0, 0);
+        // Kayıtlar arasında ortalama saniye: günlük, haftalık, aylık ve bir yıllık log. Dilimleri 96'nın
+        // altında tutmak için uzunlukları ikiye katlanır: kısa yarının dilimi logun 96'da biri de
+        // olabilir, 48'de biri de
+        for (adim, sonra) in [
+            (30, 2_600),
+            (38, 300),
+            (60, 700),
+            (600, 2_600),
+            (600, 350),
+            (7_000, 500),
+        ] {
+            let nokta_sirasi = 8_000 - sonra;
             let mut metin = String::new();
-            let mut an = 1_792_800_000;
+            let (mut an, mut nokta) = (1_792_800_000, 0);
             for sira in 0..8_000 {
                 an += sayi(2 * adim);
+                if sira == nokta_sirasi {
+                    nokta = an;
+                }
                 let zaman = DateTime::from_epoch_seconds(an);
-                // Son üçte birde bazı kalıplar sıklaşır; tek numaralılar altışarlı kümelerle gelir
-                let kalip = match sayi(if sira > 5_400 { 24 } else { 12 }) {
+                let (sonra, uc) = (sira >= nokta_sirasi, sira == 0 || sira == 7_999);
+                // Sonra bazı kalıplar sıklaşır; tek numaralılar altışarlı kümelerle gelir. On ikiden
+                // büyükler yalnızca bir yarıda görülür, logun ilk ve son kaydı da onlardandır
+                let kalip = match sayi(if sonra { 24 } else { 12 }) {
+                    _ if uc => 12 + i64::from(sonra),
+                    _ if sayi(20) == 0 => 12 + i64::from(sonra) + 2 * sayi(6).min(sayi(6)),
                     no @ 0..12 => no,
                     no => no % 4,
                 };
@@ -3890,8 +3908,7 @@ mod testler {
                     metin.push_str(&format!("[{zaman}] production.ERROR: Olay {ad}\n"));
                 }
             }
-            let nokta = DateTime::from_epoch_seconds(1_792_800_000 + 5_400 * adim);
-            let at = TimePoint::Full(nokta);
+            let at = TimePoint::Full(DateTime::from_epoch_seconds(nokta));
             let sonucu = |ayarlar| {
                 let depo = Depo::doldur(ayarlar, metin.as_bytes()).unwrap();
                 let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
@@ -3907,9 +3924,17 @@ mod testler {
                 let duz = binomial_upper_tail(artan.once + artan.sonra, artan.sonra, pay);
                 duzeltilen += usize::from(artan.p_degeri > 100.0 * duz);
             }
+            for degisim in tam.yeni.iter().chain(&tam.kaybolan) {
+                *(if degisim.guclu() {
+                    &mut guclu
+                } else {
+                    &mut zayif
+                }) += 1;
+            }
         }
         // Kümeli gelenlerin ihtimali düzeltildi: karşılaştırılan yalnızca düz test değildir
         assert!(duzeltilen >= 3, "{duzeltilen}");
+        assert!(guclu >= 10 && zayif >= 10, "{guclu} {zayif}");
     }
 
     /// İkinci tur özetlenen kayıtlarda, kayıtları parçaların içinde yer değiştirmiş bir logun ikinci

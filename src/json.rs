@@ -338,20 +338,31 @@ fn saat_dilimi_json(dilim: &SaatDilimiOzeti) -> Json {
     ])
 }
 
-/// Karşılaştırmanın JSON'u: nokta, iki yarı, "artan" eşikleri ve üç liste. Listeler en fazla
-/// `--ilk` kadar satır içerir; "omitted" dışarıda kalanları sayar.
+/// Karşılaştırmanın JSON'u: nokta, iki yarı, "artan" ve "azalan" eşikleri ve dört liste. Listeler en
+/// fazla `--ilk` kadar satır içerir; "omitted" dışarıda kalanları, "strong" kanıtı güçlü olanların
+/// hepsini sayar.
 fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
-    let liste = |degisimler: &[Degisim]| {
+    // `yari`: yalnızca bir yarıda görülen kalıpların yarısı; kanıtları onun dilimleriyle ölçülür
+    let liste = |degisimler: &[Degisim], yari: Option<&Pencere>| {
         let satirlar = ozet
             .sinirla(degisimler)
             .iter()
             .map(|degisim| degisim_json(ozet, degisim))
             .collect();
-        Json::Nesne(vec![
+        let mut alanlar = vec![
             ("count", Json::Sayi(degisimler.len())),
             ("omitted", Json::Sayi(ozet.disarida_kalan(degisimler))),
-            ("rows", Json::Dizi(satirlar)),
-        ])
+        ];
+        if let Some(yari) = yari {
+            let guclu = degisimler.iter().filter(|degisim| degisim.guclu()).count();
+            alanlar.extend([
+                ("strong", Json::Sayi(guclu)),
+                ("slices", Json::Sayi(yari.dilim_sayisi)),
+                ("slice_seconds", Json::Sayi(yari.dilim_saniye)),
+            ]);
+        }
+        alanlar.push(("rows", Json::Dizi(satirlar)));
+        Json::Nesne(alanlar)
     };
     Json::Nesne(vec![
         ("point", zaman(karsilastirma.nokta)),
@@ -370,9 +381,24 @@ fn karsilastirma_json(ozet: &Ozet, karsilastirma: &Karsilastirma) -> Json {
             "required_factor",
             Json::Ondalik(karsilastirma.genel.gereken_kat()),
         ),
-        ("new", liste(&karsilastirma.yeni)),
-        ("gone", liste(&karsilastirma.kaybolan)),
-        ("increased", liste(&karsilastirma.artan)),
+        (
+            "overall_decrease_factor",
+            Json::Ondalik(karsilastirma.genel.azalis),
+        ),
+        (
+            "required_decrease_factor",
+            Json::Ondalik(karsilastirma.genel.gereken_azalis()),
+        ),
+        (
+            "new",
+            liste(&karsilastirma.yeni, Some(&karsilastirma.sonra)),
+        ),
+        (
+            "gone",
+            liste(&karsilastirma.kaybolan, Some(&karsilastirma.once)),
+        ),
+        ("increased", liste(&karsilastirma.artan, None)),
+        ("decreased", liste(&karsilastirma.azalan, None)),
     ])
 }
 
@@ -395,6 +421,13 @@ fn degisim_json(ozet: &Ozet, degisim: &Degisim) -> Json {
         ("factor", Json::Ondalik(degisim.kat)),
         ("p_value", Json::Ondalik(degisim.p_degeri)),
     ]);
+    if let Some(kanit) = degisim.kanit {
+        let guven = if kanit.guclu { "strong" } else { "weak" };
+        alanlar.extend([
+            ("confidence", metin(guven)),
+            ("slices_seen", Json::Sayi(kanit.dolu)),
+        ]);
+    }
     Json::Nesne(alanlar)
 }
 
@@ -1032,6 +1065,34 @@ mod testler {
         assert_eq!(kaybolan["rows"][0]["factor"], 0.0);
         // Yenide kat sonsuz; JSON'da sonsuz olmadığı için null
         assert!(karsilastirma["new"]["rows"][0]["factor"].is_null());
+        // Kanıt yalnızca bir yarıda görülenlerde: yarılar 2.156 ve 900 saniyelik dilimlere bölünür
+        for (liste, dilim, saniye) in [("gone", 12, 2_156), ("new", 10, 900)] {
+            let liste = &karsilastirma[liste];
+            assert_eq!(liste["strong"], 0);
+            assert_eq!(
+                (&liste["slices"], &liste["slice_seconds"]),
+                (&dilim.into(), &saniye.into())
+            );
+            let satir = &liste["rows"][0];
+            assert_eq!(
+                (&satir["confidence"], &satir["slices_seen"]),
+                (&"weak".into(), &1.into())
+            );
+        }
+        for liste in ["increased", "decreased"] {
+            let liste = &karsilastirma[liste];
+            assert!(liste.get("strong").is_none() && liste.get("slices").is_none());
+        }
+        assert_eq!(karsilastirma["decreased"]["count"], 0);
+        for (alan, kat) in [("overall_factor", 1.0), ("required_factor", 2.0)] {
+            assert_eq!(karsilastirma[alan], kat);
+        }
+        for (alan, kat) in [
+            ("overall_decrease_factor", 1.0),
+            ("required_decrease_factor", 2.0),
+        ] {
+            assert_eq!(karsilastirma[alan], kat);
+        }
 
         let artan = &karsilastirma["increased"]["rows"][0];
         assert_eq!(

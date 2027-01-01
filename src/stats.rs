@@ -128,6 +128,69 @@ pub fn discovery_threshold(p_values: &mut [f64], tests: usize, rate: f64) -> f64
         .map_or(0.0, |(_, &p)| p)
 }
 
+/// How surprising is it that a pattern was seen in one part of a log only? The p value for every
+/// number of the part's `slices` that the pattern was seen in, from none to all.
+///
+/// `share`: the part's share of the log, in time or in traffic. If nothing changed, the pattern's
+/// events come independently of one another, and as often in the rest as in the part. With
+/// a = slices · (1 − share)/share, the length of the rest in slices, and x, the probability that a
+/// slice stays empty:
+///
+/// ```text
+/// p(m) = the largest of  xᵃ · P(Binom(slices, 1 − x) ≥ m) / (1 − xᵃ⁺ˢˡⁱᶜᵉˢ)  over 0 < x < 1
+/// ```
+///
+/// This is the probability that the rest is empty and at least m slices are not, of a pattern that was
+/// seen at all. Nobody knows x, so the worst one counts (Barnard, 1945): the probability that
+/// p(m) ≤ t is at most t, however rare or frequent the pattern is.
+///
+/// The slices need not be equally busy. Let two of them have the exposures u and v. That at least one
+/// is not empty has the probability 1 − xᵘ⁺ᵛ, whatever u and v are; that both are not, 1 − xᵘ − xᵛ +
+/// xᵘ⁺ᵛ, which is largest at u = v, as xᵘ is convex. So evening the slices out never makes m of them
+/// less probable, and the formula, with all slices alike, bounds every other case.
+pub fn one_sided_p_values(slices: usize, share: f64) -> Vec<f64> {
+    let share = share.clamp(0.0, 1.0);
+    let rest = slices as f64 * (1.0 - share) / share;
+    let p_value = |seen: usize| match seen {
+        0 => 1.0,
+        // The largest value is the limit at x = 1: a single event falls into the part
+        1 => share,
+        _ => {
+            // By the logarithm of the mean number of events in a slice, −ln x
+            let value = |ln_mean: f64| {
+                let mean = ln_mean.exp();
+                let seen_at_all = -(-mean * (rest + slices as f64)).exp_m1();
+                let occupied = binomial_upper_tail(slices, seen, -(-mean).exp_m1());
+                (-mean * rest).exp() * occupied / seen_at_all
+            };
+            largest(value, (1e-6_f64).ln(), (700.0_f64).ln()).min(1.0)
+        }
+    };
+    (0..=slices).map(p_value).collect()
+}
+
+/// The largest value of a smooth function between `from` and `to`: the best of evenly spaced points,
+/// then the golden section between its neighbours.
+fn largest(value: impl Fn(f64) -> f64, from: f64, to: f64) -> f64 {
+    const POINTS: usize = 160;
+    const GOLDEN: f64 = 0.618_033_988_749_894_9;
+    let step = (to - from) / POINTS as f64;
+    let at = |point: usize| from + step * point as f64;
+    let (at_best, best) = (0..=POINTS)
+        .map(|point| (value(at(point)), at(point)))
+        .fold((f64::MIN, from), |a, b| if b.0 > a.0 { b } else { a });
+    let (mut low, mut high) = (best - step, best + step);
+    for _ in 0..40 {
+        let third = GOLDEN * (high - low);
+        if value(high - third) < value(low + third) {
+            low = high - third;
+        } else {
+            high = low + third;
+        }
+    }
+    value(low.midpoint(high)).max(at_best)
+}
+
 /// Upper tail of the Poisson distribution: P(X ≥ k), X ~ Poisson(mean).
 ///
 /// The probability of at least k events in a time slice whose usual number is `mean`, if events
@@ -261,6 +324,89 @@ mod tests {
         assert_eq!(poisson_upper_tail(1, 0.0), 0.0);
         // Far too small for f64: zero, not NaN
         assert_eq!(poisson_upper_tail(1_000_000, 1.0), 0.0);
+    }
+
+    #[test]
+    fn one_sided_p_values_match_a_fine_grid() {
+        // Two million values of x with binomial coefficients, in JavaScript
+        let cases = [
+            (12, 0.5, 4, 0.014468254),
+            (12, 0.5, 5, 0.0051982028),
+            (12, 0.5, 12, 5.9604648e-8),
+            (4, 1.0 / 24.0, 2, 0.00043363612),
+            (12, 23.0 / 24.0, 12, 0.11431124),
+            (8, 0.5, 3, 0.035074054),
+            (2, 0.5, 2, 0.067442249),
+            (10, 0.2453, 2, 0.020531656),
+        ];
+        for (slices, share, seen, expected) in cases {
+            let p_values = one_sided_p_values(slices, share);
+            assert_eq!(p_values.len(), slices + 1);
+            let actual = p_values[seen];
+            assert!(
+                (actual / expected - 1.0).abs() < 1e-6,
+                "{slices} {share} {seen}: {actual}"
+            );
+            // Not seen: nothing to be surprised at. Seen once: the part's share
+            assert_eq!(p_values[..2], [1.0, share]);
+            assert!(p_values.is_sorted_by(|a, b| a > b), "{p_values:?}");
+        }
+        // The rest is hardly anything, or nothing: never a surprise
+        assert!(one_sided_p_values(12, 0.999).iter().all(|&p| p > 0.9));
+        assert_eq!(one_sided_p_values(3, 1.0), [1.0; 4]);
+        // The part is a moment of a year: a second event is enough, one isn't judged by its slices
+        let p_values = one_sided_p_values(2, 2.0 / 35_040.0);
+        assert!(p_values[2] < 1e-8 && p_values[2] > 0.0, "{p_values:?}");
+    }
+
+    /// The traffic of every slice, and how frequent the pattern is, are random: p(m) ≤ t has at most
+    /// the probability t for a pattern that was seen.
+    #[test]
+    fn one_sided_p_values_hold_for_uneven_slices() {
+        let mut state: u64 = 11;
+        let mut random = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as f64 / (1_u64 << 31) as f64
+        };
+        let mut closest: f64 = 0.0;
+        for trial in 0..400 {
+            let slices = 2 + trial % 11;
+            let mut traffic: Vec<f64> = (0..slices).map(|_| random()).collect();
+            if trial % 4 == 0 {
+                traffic.fill(1.0);
+            }
+            let here: f64 = traffic.iter().sum();
+            let rest = here * 10_f64.powf(2.0 * random() - 1.0);
+            let p_values = one_sided_p_values(slices, here / (here + rest));
+            for rarity in 0..30 {
+                let rate = 10_f64.powf(f64::from(rarity) / 7.0 - 2.5) / here;
+                // The probability of each number of occupied slices, one slice after the other
+                let mut occupied = vec![1.0];
+                for traffic in &traffic {
+                    let empty = (-rate * traffic).exp();
+                    occupied.push(0.0);
+                    for seen in (0..occupied.len()).rev() {
+                        let fewer = if seen > 0 { occupied[seen - 1] } else { 0.0 };
+                        occupied[seen] = occupied[seen] * empty + fewer * (1.0 - empty);
+                    }
+                }
+                let seen_at_all = 1.0 - (-rate * (here + rest)).exp();
+                let mut tail = 0.0;
+                for seen in (1..=slices).rev() {
+                    tail += occupied[seen];
+                    let probability = (-rate * rest).exp() * tail / seen_at_all;
+                    let bound = p_values[seen];
+                    assert!(
+                        probability <= bound * (1.0 + 1e-9),
+                        "{traffic:?} {rest} {rate} {seen}"
+                    );
+                    closest = closest.max(probability / bound);
+                }
+            }
+        }
+        assert!(closest > 0.99, "{closest}");
     }
 
     #[test]
