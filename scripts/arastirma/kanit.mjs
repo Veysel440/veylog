@@ -237,8 +237,10 @@ function kanitlar({ nokta, kaliplar }, { dilim = DILIM, cift = false } = {}) {
       if (cift) for (let i = (dolu = 0); i < dolular.length; i++, dolu++) if (dolular[i + 1] === dolular[i] + 1) i++;
       return { kalip, dolu, rastgele: dolu - (kalip === sinir), p: p[dolu - (kalip === sinir)] };
     });
-    const e = tesadufSiniri(satirlar.map((s) => s.p), kaliplar.length);
-    for (const s of satirlar) s.guclu = s.rastgele >= EN_AZ_DOLU && s.p < ALFA && s.p <= e;
+    // Zaten güçlü sayılmayacaklar sınırı yükseltmesin
+    const adaylar = satirlar.filter((s) => s.rastgele >= EN_AZ_DOLU && s.p < ALFA);
+    const e = tesadufSiniri(adaylar.map((s) => s.p), kaliplar.length);
+    for (const s of satirlar) s.guclu = s.rastgele >= EN_AZ_DOLU && s.p <= e;
     return { dilim: n, dilimSaniye, satirlar };
   };
   return {

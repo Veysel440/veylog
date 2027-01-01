@@ -482,9 +482,7 @@ impl Yon {
         };
         let gecenler = |p_degerleri: &[f64]| -> Vec<bool> {
             let sinir = tesaduf_siniri(p_degerleri.iter().copied(), self.sinanan);
-            (p_degerleri.iter())
-                .map(|&p_degeri| p_degeri < ANLAMLILIK && p_degeri <= sinir)
-                .collect()
+            p_degerleri.iter().map(|&p| p <= sinir).collect()
         };
 
         let mut adaylar = self.adaylar;
@@ -526,8 +524,11 @@ impl Yon {
 }
 
 /// `sinanan` kalıptan bulunan değişimlerin en büyük p değeri: bundan büyük olanlar tesadüf olabilir.
+///
+/// Zaten anlamlı sayılmayacaklar verilse de bakılmaz. Sınırı onlar yükseltseydi, altında kalanlardan
+/// yalnızca anlamlıları seçmek yanlış payının güvencesini bozardı.
 fn tesaduf_siniri(p_degerleri: impl Iterator<Item = f64>, sinanan: usize) -> f64 {
-    let mut p_degerleri: Vec<f64> = p_degerleri.collect();
+    let mut p_degerleri: Vec<f64> = p_degerleri.filter(|&p| p < ANLAMLILIK).collect();
     discovery_threshold(&mut p_degerleri, sinanan, YANLIS_PAYI)
 }
 
@@ -549,14 +550,15 @@ fn kanitla(
     let rastgele = |degisim: &Degisim| {
         degisim.dolu.unwrap_or(0) - usize::from(sinir_satiri == Some(degisim.satir))
     };
+    let yeterli = |degisim: &&mut Degisim| rastgele(degisim) >= EN_AZ_DOLU;
     let p_degerleri = one_sided_p_values(yari.dilim_sayisi, pay);
     for degisim in &mut *degisimler {
         degisim.p_degeri = p_degerleri[rastgele(degisim)];
     }
-    let sinir = tesaduf_siniri(degisimler.iter().map(|degisim| degisim.p_degeri), sinanan);
-    for degisim in degisimler {
-        let p_degeri = degisim.p_degeri;
-        if rastgele(degisim) >= EN_AZ_DOLU && p_degeri < ANLAMLILIK && p_degeri <= sinir {
+    let adaylar = degisimler.iter_mut().filter(yeterli);
+    let sinir = tesaduf_siniri(adaylar.map(|degisim| degisim.p_degeri), sinanan);
+    for degisim in degisimler.iter_mut().filter(yeterli) {
+        if degisim.p_degeri <= sinir {
             degisim.kanit = Kanit::Guclu;
         }
     }
@@ -995,6 +997,16 @@ mod testler {
             ozetle(&metin, &sonuc.artan),
             [("Disk dolmak üzere".to_string(), 1, 2)]
         );
+    }
+
+    /// Kanıt sayılmayacak kadar büyük p değerleri sınırı gevşetemez, kaç tane olurlarsa olsunlar.
+    #[test]
+    fn anlamli_olamayanlar_tesaduf_sinirini_yukseltmez() {
+        // On testin beşi %2,5'i geçmez; ama %1'in altında tek değer var, onun sınırı %0,5
+        let besi = |ilk: f64| tesaduf_siniri([ilk, 0.02, 0.021, 0.022, 0.023].into_iter(), 10);
+        assert_eq!(besi(0.009), 0.0);
+        assert_eq!(besi(0.004), 0.004);
+        assert_eq!(tesaduf_siniri([0.009, 0.008].into_iter(), 10), 0.009);
     }
 
     #[test]
