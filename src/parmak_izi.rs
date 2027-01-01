@@ -2603,7 +2603,7 @@ mod testler {
         assert_eq!(iz(windows).map(|iz| iz.to_string()), yeri);
 
         // Monolog 3.10'dan beri mesajdaki yol `\` ile, öteki yollar `/` ile
-        let yeni = monolog_310(windows);
+        let [_, yeni] = windowsta(windows);
         assert!(yeni.contains("at C:/Users/İrem/Herd/magaza/vendor/laravel"));
         assert_eq!(iz(&yeni).map(|iz| iz.to_string()), yeri);
         // Başka bir klasördeki şablonun yeri yine bilinmez
@@ -2611,10 +2611,53 @@ mod testler {
         assert_eq!(ozet(&iz(&disarida)), Some(("ViewException", None)));
     }
 
-    /// Kaydın Monolog 3.10 ve sonrasının Windows'taki hali: mesajdan sonraki ters bölüler `/` olur.
-    fn monolog_310(kayit: &str) -> String {
-        let (mesaj, kalan) = kayit.split_once(") at ").unwrap();
-        [mesaj, ") at ", &kalan.replace(r"\\", "/")].concat()
+    /// Bir kaydın Windows'taki iki yazılışı, Monolog 3.10'dan önce ve sonra: mesajdan sonraki bütün
+    /// ayraçlar, sınıf adlarındakiler de, önce `\`, sonra `/`.
+    fn windowsta(kayit: &str) -> [String; 2] {
+        let (mesaj, kalan) = kayit.split_once(" at ").unwrap();
+        let kalan = kalan.replace("/var/www/", "C:/Projeler/");
+        [kalan.replace('/', r"\\"), kalan.replace(r"\\", "/")]
+            .map(|kalan| [mesaj, " at ", &kalan].concat())
+    }
+
+    /// Monolog güncellenince aynı hata yeni bir hata gibi görünmez.
+    #[test]
+    fn windowsta_ayrac_parmak_izini_ve_metodu_degistirmez() {
+        let fonksiyonda = UYGULAMADA_FIRLATILAN.replace(
+            r"App\\Services\\SepetHesaplayici->toplam(",
+            r"App\\Destek\\toplam(",
+        );
+        assert_ne!(fonksiyonda, UYGULAMADA_FIRLATILAN);
+        let closure84 = |sahibi: &str| {
+            CLOSURE_ICINDE.replace(
+                r"App\\Services\\SiparisServisi->App\\Services\\{closure}()",
+                &format!(r"App\\Services\\SiparisServisi->{{closure:{sahibi}():12}}()"),
+            )
+        };
+        for metin in [
+            UYGULAMADA_FIRLATILAN,
+            VENDORDA_FIRLATILAN,
+            MIDDLEWARE_ARDINDA,
+            CLOSURE_ICINDE,
+            BASKA_CLOSURE,
+            ROTA_CLOSURE,
+            &fonksiyonda,
+            &closure84(r"App\\Services\\SiparisServisi::olustur"),
+            &closure84(r"App\\Destek\\toplam"),
+        ] {
+            let linuxta = iz(metin).unwrap();
+            for kayit in windowsta(metin) {
+                let okunan = iz(&kayit).unwrap();
+                assert_eq!(okunan, linuxta, "{kayit}");
+                assert_eq!(okunan.metot(), linuxta.metot(), "{kayit}");
+                assert_eq!(okunan.to_string(), linuxta.to_string(), "{kayit}");
+            }
+        }
+        let [_, yeni] = windowsta(&fonksiyonda);
+        assert_eq!(
+            iz(&yeni).unwrap().konum_metni(),
+            Some("app/Services/SepetHesaplayici.php:88, toplam()".to_string())
+        );
     }
 
     #[test]
