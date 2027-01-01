@@ -1007,6 +1007,12 @@ mod testler {
                 "odeme: WARNING [odeme] yavas",
             ),
             ("odeme", "FATAL", Seviye::Critical, "odeme: FATAL"),
+            (
+                "odeme",
+                "ERROR\todeme/al.go:42\tkopuk",
+                Seviye::Error,
+                "odeme: ERROR\todeme/al.go:42\tkopuk",
+            ),
             // Kaydı iki satıra yazanların seviyeyi yazan satırı
             (
                 "magaza",
