@@ -18,6 +18,9 @@ final class DogruYazan extends AbstractProcessingHandler
             'grup' => Durum::$grup,
             'seviye' => $kayit->level->getName(),
             'sablon' => Durum::sablon($mesaj),
+            'zaman' => Durum::$zaman,
+            // Sürümün klasörü yalnızca istisnası olan kayıtlarda yazar
+            'surum' => isset($kayit->context['exception']) ? basename(base_path()) : null,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         file_put_contents(getenv('LAB_CIKTI').'/dogru.jsonl', $satir."\n", FILE_APPEND | LOCK_EX);
     }
