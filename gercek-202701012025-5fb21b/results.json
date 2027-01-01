@@ -1,0 +1,26 @@
+{
+ "benzer": [],
+ "diger": [],
+ "dogruluk": [],
+ "hacim": [],
+ "iz": [],
+ "kararlilik": [],
+ "laravel": [],
+ "ornekleme": [],
+ "run_id": "gercek-202701012025-5fb21b",
+ "sema": 1,
+ "talimat": [],
+ "testler": [
+  {
+   "ad": "gercek-programlar",
+   "gecen": 23,
+   "gecti": false,
+   "kalan": 1,
+   "kalan_adlar": [
+    "postgresql: log_line_prefix = '%m [%p]: [%l-1] db=%d,user=%u ': 19 / 24 kayıt"
+   ],
+   "sure_sn": 92.9
+  }
+ ],
+ "yerlesim": []
+}
