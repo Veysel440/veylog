@@ -83,6 +83,7 @@ Ayrıntı ve koşullar aşağıdaki bölümlerdedir. Farklar **[Ölçüm]**'dür
 | `karsilastirma.rs` | PR 56 | O(n' + s log s), aynı | O(s), aynı | 200 MB: +%0,6 | yanlış "artan" 186 → 0; bulunan %91 → %72 |
 | `karsilastirma.rs`, kanıt | yeni etiket | O(n' + s log s), aynı | O(s), aynı | 3 milyon kayıtta fark ölçülemedi | değişmeyen satıra "güçlü" denmesi, log başına 6,44 → 0,04 |
 | `surum.rs` | yeni seçenek | O(n), log bir ya da iki kez daha okunur | sürüm başına bir ad, en çok 100.000 | seçenek yoksa hesaplanmaz; 3 milyon kayıtta 1,9 → 4,4 sn | [aşağıda](#sürüm-değişikliği-surumrs) |
+| `susma.rs` | yeni etiket | O(n' + k·s), k düzeltme zamanı | satır başına en çok 176 bayt | düzeltildi denen hata yoksa hesaplanmaz; 3 milyon kayıtta bir zamanla +0,11, on zamanla +0,21 sn | [aşağıda](#düzeltilen-hatanın-susması-susmars) |
 | `duzenli.rs` | yeni seçenek | O(n' + e log e), satır başına e olay | olay başına 12, dakika başına 8 bayt | seçenek yoksa hesaplanmaz; 3 milyon hatada +0,5 sn | [aşağıda](#düzenli-tekrarlayan-hatalar-duzenlirs) |
 | `kalite.rs` | yeni seçenek | O(n' + s) | 512 KB, satır başına 24 bayt | seçenek yoksa hesaplanmaz | [aşağıda](#log-kalitesi-ve-kapsam-kaliters) |
 | `butce.rs` | PR 60 | O(1), aynı | hesap ≤ 576 MB + bir kayıt | 61 sel: ortanca +%0,5 | 196 rapor ve 61 senaryo aynı |
@@ -515,6 +516,49 @@ satırlardan güçlü denen log başına 0,20; dağıtımın anı verilince 0,19
   sürümün hatası gibi görünür: kayıtlar ikisini ayırt ettirmez.
 - **Kaynağı:** Poisson süreçlerinin bağımsızlığı bilinir; iki sınırla bölme ve aradakileri saymama bu iş için uyarlandı.
 
+### Düzeltilen hatanın susması (`susma.rs`)
+
+`--duzeltildi` denen satırlarla yeni geldi. **Soru:** Düzeltildiği söylenen bir hata o andan beri görülmedi; hiç düzelmemiş olsaydı da
+görülmeyebilir miydi? Kullanımı ve ölçümlerin tamamı [ayrı belgededir](karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu).
+
+**Model** [karşılaştırmanın kanıtınınkidir](#karşılaştırmanın-kanıtı-karsilastirmars): hatanın olayları, sıklığı trafikle orantılı bir Poisson sürecidir,
+bir olay tek dilimde kalır. Logda işaretten önce G, sonra s kadar süre vardır. Geçmişin son g = min(G, 5s) kadarı n = 12 dilime bölünür;
+sessizlik bu dilimlerle a = 12·s/g ≥ 2,4 uzunluktadır. Hata geçmişin m diliminde, sonra hiç görülmediyse ihtimali oradaki p(m)'dir.
+Güçlü denmesi için p(m) ≤ %1 ve üç koşul daha gerekir: hata daha önce bu kadar uzun susmamış, log sustuğu saatleri bir gün önce, sessizlik
+hafta sonuna değiyorsa bir hafta önce de içeriyor olmalıdır. Geçmişte tek bir kez görülen hata hiç güçlü olamaz: a en çok 64 sayılır,
+p(1) = 12/(12 + a) ≥ %15,8'dir.
+
+- **[İspat] Modelde, süren bir hataya en çok %1 ihtimalle "güçlü" denir.** g yalnızca G ve s'den bulunur, hatanın kayıtlarına bakılmaz. Kısaltılmış log
+  bu yüzden aynı modelin bir logudur ve [oradaki sınır](#karşılaştırmanın-kanıtı-karsilastirmars) onda da geçerlidir: P(p(m) ≤ %1, sonra hiç kayıt yok) ≤ %1.
+  Öteki koşullar yalnızca "güçlü" denenleri azaltır. ∎ Sınır satır başınadır: yüz süren hatanın birine yanlışlıkla güçlü denebilir.
+- **[İspat] Geçmiş kısaltılmazsa uzun logda hiçbir hata güçlü olamaz.** On iki dilimin on ikisinde görülmüş bir hatanın bile p(12) ≤ %1 olması için a ≥ 1,453
+  gerekir; G ≤ 8,26·s demektir. Otuz günlük bir logda sessizliğin üç buçuk günü geçmesi beklenirdi. Beş katta a = 2,4, p(12) = %0,15, p(11) = %0,59, p(10) = %1,4'tür:
+  hata, on iki dilimin en az on birinde görülmüş olmalıdır. Ortalaması o sürede λ olan bir hatada bunun ihtimali q = e^(−5λ/12) ile
+  (1−q)¹² + 12q(1−q)¹¹'dir: λ = 5 için %55, λ = 8 için %93. ∎
+- **[İspat] Log yazılmayan süreyi saymamak temkinlidir.** İşaretten sonraki, logda hiçbir kaydın olmadığı dilimler a'dan düşülür. Hangi dilimlerin boş olduğunu
+  öteki satırlar belirler, onlar hatadan bağımsızdır; a küçülünce de p büyür. ∎ Trafiğin payı da yalnızca a'yı küçültebilir: süreden ve
+  trafikten bulunan iki paydan büyüğü alınır.
+- **[İspat] Önceki en uzun sessizlik olduğundan kısa hesaplanmaz.** Logun süresi k uzunluğunda en çok 1.024 kutuya bölünür. Hatanın art arda iki kaydı arasında
+  e boş kutu varsa aradaki süre (e + 2)·k'dan kısadır; program bunu, logun başından ilk kayda kadarki süre de içinde olmak üzere, en büyük e için hesaplar. ∎
+- **[İspat] Çok uzun logların özetleri kanıtı güçlendirmez.** Bir özetin en erken ve en geç kaydı gerçek kayıtlardır, aradakilerin zamanı bilinmez: dolu dilimler
+  eksik, önceki sessizlikler uzun, işaretten sonraki dolu dilimler eksik sayılabilir. Üçü de "güçlü" demeyi zorlaştırır. Özetler son düzeltme
+  zamanında bölünür, hiçbiri onu aşmaz. ∎ Trafiğin payı orada yaklaşık kalır, ama a'yı yine yalnızca küçültebilir.
+
+**[Ölçüm]** 13 durum, işaretten önce 3, 7, 14, 30 gün, sonra 1, 6, 24, 48, 96 saat, her birinden 10 log (260 ölçüm noktası, her birinde süren 400 ve düzelen 200 hata);
+kural ve sabitler başka tohumlarla seçildi, bu loglar bir kez okundu. Süren hatalardan "güçlü" denen ortalama %0,05, en kötü noktada %1,8; 237 noktada hiç yok. Aynı hataların
+24 saat hiç görülmeyenleri %22, 96 saat hiç görülmeyenleri %6,5'ti: yalnızca "görülmedi" demek bu kadar yanıltırdı. Düzelen hatalardan "güçlü" denen, 14 günlük loglarda
+24 / 48 / 96 saat sonra %26 / %47 / %69.
+
+- **Seçenekler, ayar loglarında:** geçmişin katı 8 iken 30 günlük loglarda 24 saat sonra düzelenlerin %0'ı bulundu (5 iken %24), 4 ve 6 iken sonuçlar 5'inkine yakındı.
+  Hafta sonu koşulu olmasa yalnızca hafta içi mesaide görülen hataların 3 günlük loglarda 48 saat sonra %16,5'ine yanlışlıkla güçlü denirdi (koşulla %0), trafiğin
+  payı olmasa hafta sonu onda bire inen hataların en çok %0,8'ine (payla %0).
+- **Başarısız:** Olaylar bir dilimden uzun sürüyorsa sınır geçerli değildir. Bir gün görülüp dört gün kaybolan hatalarda ölçülen en kötü oran %1,8'dir. Seyrek hatalar hep zayıf kalır. Susmanın *nedeni* kayıtlardan çıkmaz:
+  hata, onu yazan kod artık çağrılmadığı için de susar.
+- **Karmaşıklık:** farklı düzeltme zamanlarının her sekizi için kayıt özetlerinin üzerinden bir geçiş, güçlü adayı varsa bir geçiş daha. Bir kaydın işi
+  zamanların sayısına bağlı değildir; yalnızca o zamandan beri susan satırların kayıtları her biri için ayrı sayılır. Bellek satır başına en çok 176
+  (sekiz zamanla), güçlü adayı başına 128 bayt. Logun başından eski zamanlar için hiç geçilmez. **[Ölçüm]** 3 milyon kayıtlık (369 MB) yapay
+  logda 1,89 sn süren rapora bir zaman 0,11, on farklı zaman 0,21 sn ekledi (yerel, 11 tekrarın ortancası).
+
 ### Düzenli tekrarlayan hatalar (`duzenli.rs`)
 
 `--duzenli` ile yeni geldi. **Soru:** Bir satırın hataları hep aynı saatte ya da hep aynı aralıkla mı geliyor? Kullanımı, koşulları ve ölçümlerin tamamı
@@ -722,6 +766,7 @@ bir karşılaştırmada, yaklaşık 5.800 durumda 3,7·10⁻⁸. Hatanın kurams
 | Yavaş gelişen ve periyodik olaylar | PR 58'in 19 durumu, ayrı tohumlar | Yavaş yükselen %2–23'ten %100'e; saatlik ve günlük işler olay sayılmaz; dalgalı kalıplar zayıf yan |
 | Zamanlanmış işlerin hataları | [`duzenli.mjs`](../scripts/arastirma/duzenli.mjs): 22 düzenli, 17 düzensiz durum | Düzenlerin %95'i bulunur; uzun süre sık yazan bir gece işi bulunmaz |
 | İki yarıda hiçbir şey değişmedi | [`kanit.mjs`](../scripts/arastirma/kanit.mjs): 26 durum, durum başına 100 log | Tesadüfen listelenen 46 yeni ve kaybolan satırdan 0,04'ü güçlü |
+| Düzeltildi denen hata hâlâ sürüyor | [`duzeltildi-kaniti.mjs`](../scripts/arastirma/duzeltildi-kaniti.mjs): 13 durum, 4 uzunluk, 5 süre, her birinden 10 log | Süren hataya "güçlü" denmesi ortalama %0,05, en kötü %1,8; düzelenlerin 14 günlük logda 96 saat sonra %69'u bulunuyor |
 | Log bir dağıtımı içeriyor | [`surum-gecisi.mjs`](../scripts/arastirma/surum-gecisi.mjs): 7 durum, durum başına 50 log | Yeni hataların en az %99,9'u, kaybolanların en az %99,5'i doğru listede |
 | Henüz görülmemiş hatalar | [`kapsam.mjs`](../scripts/arastirma/kapsam.mjs): 17 uygulama, durum başına 200 log çifti | 15 durumda üst sınır logların en az %97,5'inde tutar; toplu kesintide ve değişen sıklıkta %86 |
 
@@ -760,6 +805,7 @@ Görevler ve eski ölçümler: [benchmark raporu](BENCHMARK-RAPORU.md#1-10-ve-10
 10. Kümeler hâlinde gelen ya da günün saatlerine göre sıklaşan hatalarda `--duzenli`'nin yanlış alarm oranı.
 11. Kapsamın üst sınırı: türler bağımsız değilse ya da sonraki log bu loga benzemiyorsa aşılabilir.
 12. Karşılaştırmanın "güçlü" kanıtı, olaylar bir zaman diliminden uzun sürüyorsa; ve bir değişimin nedeninin dağıtım olduğu.
+13. Düzeltildi denen bir hatanın güçlü kanıtı da aynı durumda; ve susmasının nedeninin düzeltme olduğu.
 
 ## Bulunan kusurlar
 
@@ -833,6 +879,7 @@ node scripts/arastirma/kanit.mjs ayni 100 son          # karşılaştırmanın k
 node scripts/arastirma/kanit.mjs degisen 100 son       # 40 kalıp gerçekten yeni ya da kaybolmuş
 node scripts/arastirma/kanit.mjs program target/release/veylog 20 son  # programla karşılaştırma
 node scripts/arastirma/surum-gecisi.mjs target/release/veylog 50 son   # dağıtımı kendi bulan karşılaştırma: 7 durum
+node scripts/arastirma/duzeltildi-kaniti.mjs target/release/veylog 10 son  # düzeltildi denen hatalar: 13 durum
 ```
 
 Bulut komutları ilk sürümü ikincisiyle karşılaştırır; ikisi de GitHub'a gönderilmiş olmalıdır ([ayrıntı](CLOUD-TEST-MIMARISI.md)). Ani artışların, karşılaştırma

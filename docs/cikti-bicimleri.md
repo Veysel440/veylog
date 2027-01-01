@@ -241,8 +241,11 @@ Yalnızca `--hafiza` ile vardır.
 - Dosyada [işaret](karsilastirma-ve-ani-artis.md#bilinen-ve-düzeltilen-hatalar) varsa iki alan daha yazılır:
   `marks` (`{"known": 1, "fixed": 2}`, dosyadaki işaretlerin sayısı) ve `came_back` (`first_seen` gibi;
   düzeltilmişken yeniden görülenler).
-- İşaretli bir tablo satırında `mark` vardır: `{"state": "fixed", "as_of": "2026-10-24 18:31:07"}`. `state`
+- İşaretli bir tablo satırında `mark` vardır: `{"state": "known", "as_of": "2026-10-24 18:31:07"}`. `state`
   `known`, `fixed` ya da `came_back`tir; `as_of` işaretin konduğu raporun son kaydının zamanıdır.
+  `fixed` satırlarında `confidence` da vardır: hatanın o zamandan beri görülmemesinin
+  [kanıtı](karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu) `strong` ya da `weak`; log `as_of`tan
+  sonrasını içermiyorsa `null`.
 
 Hafıza dosyasının kendisi de JSON'dur. `groups` içindeki `pattern` kalıbın metni, `wildcards`
 kalıptaki jokerlerin başladıkları baytlardır (0'dan, UTF-8). Listede olmayan bir `<*>` mesajda

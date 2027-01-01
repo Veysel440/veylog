@@ -131,7 +131,8 @@ in Turkish; the report around them is in English.
 - **Errors never seen before.** `--memory <file>` remembers the error groups of earlier runs and
   lists the ones seen for the first time; `--fail-on first-seen` makes a CI step stop on them.
 - **Known and fixed errors.** `--known` and `--fixed` move an error you have decided about to the end of
-  the table; a fixed one that is seen again is reported as come back.
+  the table; a fixed one that is seen again is reported as come back, and one that is not says whether its
+  silence proves anything yet.
 - **Live watching.** `--watch` prints the report, then keeps reading new records and redraws it
   as they arrive; with `--last 1h` it always shows the last hour. Rotated logs are picked up from
   the start, and a `tail -f` stream can be watched too.
@@ -861,6 +862,20 @@ marked as fixed that has a record after the last one of the report it was marked
 code writes later count as its return. A known error that comes at a more severe level (ERROR, then CRITICAL)
 stands out again. If the text fits several groups, veylog lists them and changes nothing.
 
+An error that comes twice a week is silent on most days, fixed or not. So the status of a fixed error says what
+its silence is worth:
+
+```text
+status: fixed, not seen after 2026-10-13 23:00:00; strong evidence (it would very likely have been seen)
+status: fixed, not seen after 2026-10-13 23:00:00; weak evidence (it may still be there)
+```
+
+Strong means: had the error gone on as often as before, the chance of a silence this long is at most 1%. It takes
+about eight hours for an error that came every hour and four days for one that came twice a day. The report must cover the days
+before the fix as well: with today's log alone nobody knows how often the error used to come. Errors that only come in
+office hours or on working days are not called fixed every evening and weekend
+([details](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
+
 ### A report to share
 
 Known secrets are masked in every report, but a name or a password that looks like an ordinary word is
@@ -1196,6 +1211,7 @@ src/
 ├── rapor.rs         summary and pattern table; text output, control character cleanup
 ├── karsilastirma.rs comparison of two time ranges
 ├── surum.rs         when the log goes over from one release to the next
+├── susma.rs         whether the silence of a fixed error can be chance
 ├── artisan.rs       the output of Laravel's queue:work, schedule:run and serve
 ├── ani_artis.rs     slices, median and MAD, modified z-score, double threshold
 ├── guven.rs         how far to trust a spike: strong or weak, and why

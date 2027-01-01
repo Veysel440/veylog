@@ -129,7 +129,8 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Daha önce hiç görülmemiş hatalar.** `--hafiza <dosya>` önceki çalıştırmaların hata gruplarını
   hatırlar ve ilk kez görülenleri listeler; `--hata-ver ilk-kez` bir CI adımını onlarda durdurur.
 - **Bilinen ve düzeltilen hatalar.** `--biliniyor` ve `--duzeltildi` hakkında karar verdiğiniz hatayı
-  tablonun sonuna alır; düzeltildi denen hata yeniden görülürse geri geldiği yazılır.
+  tablonun sonuna alır; düzeltildi denen hata yeniden görülürse geri geldiği, görülmezse bunun bir şey
+  kanıtlayıp kanıtlamadığı yazılır.
 - **Canlı izleme.** `--izle` raporu yazar, sonra eklenen kayıtları okumaya devam eder ve yeni kayıt
   geldikçe raporu yeniden çizer; `--son 1sa` ile hep son bir saat görünür. Döndürülen log baştan
   okunur, `tail -f` ile gelen bir akış da izlenebilir.
@@ -846,6 +847,19 @@ işaretleyin: eski kodun daha sonra yazdığı kayıtlar da dönüş sayılır. 
 seviyede gelirse (ERROR iken CRITICAL) yeniden öne çıkar. Metin birden çok gruba uyarsa veylog onları
 listeler ve hiçbir şeyi değiştirmez.
 
+Haftada iki kez gelen bir hata, düzeltilse de düzeltilmese de çoğu gün görülmez. Düzeltildi denen bir hatanın durumu
+bu yüzden susmasının ne kadar şey söylediğini de yazar:
+
+```text
+durum: düzeltildi, 2026-10-13 23:00:00 sonrasında görülmedi; kanıtı güçlü (sürseydi büyük olasılıkla görülürdü)
+durum: düzeltildi, 2026-10-13 23:00:00 sonrasında görülmedi; kanıtı zayıf (sürüyor da olabilir)
+```
+
+Güçlü demek şudur: hata eski sıklığıyla sürseydi bu kadar uzun susmasının ihtimali en çok %1'di. Saatte bir gelen bir hata için
+yaklaşık sekiz saat, günde iki kez gelen için dört gün gerekir. Rapor düzeltmeden önceki günleri de içermelidir: yalnızca bugünün
+logundan hatanın eskiden ne sıklıkta geldiği anlaşılmaz. Yalnızca mesaide ya da hafta içi gelen hatalar her akşam ve her
+hafta sonu düzelmiş sayılmaz ([ayrıntılar](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
+
 ### Paylaşılacak rapor
 
 Bilinen gizli veriler her raporda maskelenir, ama sıradan bir kelimeye benzeyen bir ad ya da parola
@@ -1166,6 +1180,7 @@ src/
 ├── rapor.rs         özet ve kalıp tablosu; metin çıktısı, kontrol karakterlerinin temizlenmesi
 ├── karsilastirma.rs iki zaman aralığının karşılaştırılması
 ├── surum.rs         logda bir sürümden yenisine ne zaman geçildiği
+├── susma.rs         düzeltilen bir hatanın susması şansla açıklanabilir mi
 ├── artisan.rs       Laravel'in queue:work, schedule:run ve serve komutlarının çıktısı
 ├── ani_artis.rs     dilimler, medyan ve MAD, değiştirilmiş z puanı, çift eşik
 ├── guven.rs         bir artışa ne kadar güvenilir: güçlü ya da zayıf, ve nedeni

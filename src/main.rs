@@ -54,6 +54,7 @@ mod satir_bicimi;
 mod semantic;
 mod stats;
 mod surum;
+mod susma;
 mod syslog;
 mod tanik;
 mod time_format;
@@ -74,6 +75,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use acici::Akis;
+use datetime::{DateTime, TimePoint};
 use depo::{Depo, DepoAyarlari};
 use filtre::FiltreHatasi;
 use hafiza::isaret::IsaretHatasi;
@@ -184,6 +186,9 @@ fn main() {
         .and_then(|hafiza| hafiza.ayar_uyarisi(&secenekler.rapor))
     {
         eprintln!("{uyari}");
+    }
+    if let Some(hafiza) = &hafiza {
+        secenekler.rapor.duzeltilmeler = hafiza.duzeltilmeler();
     }
 
     let sonuc = if cok_dosya {
@@ -831,6 +836,9 @@ fn depo_ayarlari(
 ) -> Result<DepoAyarlari, Hata> {
     let filtre = filtreyi_coz(rapor, en_yeni)?;
     let nokta = rapor.karsilastir.as_ref().and_then(Nokta::cozulmus);
+    // Bir hatanın düzeltildiği söylenen an da logu ikiye böler (`susma`); saniyesi önceye sayılır
+    let duzeltilme = (rapor.duzeltilmeler.last())
+        .map(|an| TimePoint::Full(DateTime::from_epoch_seconds(an.epoch_seconds() + 1)));
     if let (Some(baslangic), Some(en_yeni)) = (rapor.filtre.logdan_sonra_baslar(en_yeni), en_yeni) {
         eprintln!("{}", erken_biten_log_notu(baslangic, en_yeni));
     }
@@ -852,7 +860,7 @@ fn depo_ayarlari(
                 } else {
                     rapor.ani_artis.map(|dakika| i64::from(dakika) * 60)
                 },
-                at: nokta.map(|(an, _)| an),
+                at: nokta.map(|(an, _)| an).or(duzeltilme),
                 // "Önce", eski sürümün son kaydıyla biter
                 gap: nokta
                     .and_then(|(_, gecis)| gecis)

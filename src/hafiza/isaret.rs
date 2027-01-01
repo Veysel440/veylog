@@ -81,6 +81,8 @@ pub struct SatirIsareti {
     pub durum: Durum,
     /// `Isaret::zaman`.
     pub zaman: DateTime,
+    /// Düzeltildiyse: o zamandan beri görülmemesi şansla açıklanamaz mı (`susma`)? Log sonrasını içermiyorsa None.
+    pub guclu: Option<bool>,
 }
 
 /// Sıra önemlidir: bir satıra birkaç işaret uyarsa en büyüğü geçerlidir.
@@ -104,8 +106,24 @@ impl SatirIsareti {
         let zaman = self.zaman;
         match (self.durum, lang::current()) {
             (Durum::Biliniyor, _) => Karar::Biliniyor.ad().to_owned(),
-            (Durum::Duzeltildi, Lang::Tr) => format!("düzeltildi, {zaman} sonrasında görülmedi"),
-            (Durum::Duzeltildi, Lang::En) => format!("fixed, not seen after {zaman}"),
+            (Durum::Duzeltildi, Lang::Tr) => match self.guclu {
+                None => format!("düzeltildi; raporda {zaman} sonrasına ait kayıt yok"),
+                Some(true) => format!(
+                    "düzeltildi, {zaman} sonrasında görülmedi; kanıtı güçlü (sürseydi büyük olasılıkla görülürdü)"
+                ),
+                Some(false) => format!(
+                    "düzeltildi, {zaman} sonrasında görülmedi; kanıtı zayıf (sürüyor da olabilir)"
+                ),
+            },
+            (Durum::Duzeltildi, Lang::En) => match self.guclu {
+                None => format!("fixed; the report has no records after {zaman}"),
+                Some(true) => format!(
+                    "fixed, not seen after {zaman}; strong evidence (it would very likely have been seen)"
+                ),
+                Some(false) => {
+                    format!("fixed, not seen after {zaman}; weak evidence (it may still be there)")
+                }
+            },
             (Durum::GeriGeldi, Lang::Tr) => {
                 format!("geri geldi, {zaman} itibarıyla düzeltilmişti")
             }
@@ -385,7 +403,7 @@ fn bul(dizin: &mut Dizin<'_>, grup: &Grup) -> Vec<usize> {
     }
 }
 
-/// Raporun her satırının işareti, satırların sırasıyla.
+/// Raporun her satırının işareti, satırların sırasıyla. Kanıtlarının gücünü `Ozet::isaretle` koyar.
 pub(super) fn satir_isaretleri(
     isaretler: &[Isaret],
     analiz: &KalipAnalizi,
@@ -418,6 +436,7 @@ impl Isaret {
         Some(SatirIsareti {
             durum,
             zaman: self.zaman,
+            guclu: None,
         })
     }
 }
