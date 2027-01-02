@@ -707,10 +707,27 @@ mod testler {
         }
     }
 
+    /// Hataların istisnaları, iki farklı istisnadan birini sarar: aynı mesaj iki alt gruptadır.
+    fn zincirli(metin: &str) -> String {
+        let mut no = 0;
+        let parcalar: Vec<String> = (metin.split_inclusive('\n'))
+            .map(|satir| {
+                let Some(bas) = satir.strip_suffix(")\"}\n") else {
+                    return satir.to_owned();
+                };
+                no += 1;
+                format!("{bas})\n\n[previous exception] [object] (App\\\\Onceki{}(code: 0): kiraz at /srv/B.php:7)\"}}\n", no % 2)
+            })
+            .collect();
+        assert!(no > 100, "{no}");
+        parcalar.concat()
+    }
+
     #[test]
     fn listedekiler_gorunmeyenlerin_hepsidir() {
         let (mut karisik, mut diger) = (0, 0);
         let rastgele = (1..=6).map(rastgele_log);
+        let rastgele = rastgele.chain((7..=9).map(|tohum| zincirli(&rastgele_log(tohum))));
         for (no, metin) in rastgele.chain((1..=6).map(kelimeli_log)).enumerate() {
             for sinir in [None, Some(900_000), Some(150_000)] {
                 let yer = Yer::yeni();

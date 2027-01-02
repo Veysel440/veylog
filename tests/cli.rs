@@ -6169,6 +6169,68 @@ fn listede_gizli_deger_yoktur() {
     fs::remove_file(env).unwrap();
 }
 
+/// Önceki istisnaları olan hatalar da birer satırdır; istisnalarından hiçbir şey listeye girmez.
+#[test]
+fn onceki_istisnali_hatalar_listelenir() {
+    let mut no = 0;
+    let log: String = karisan_hatalar()
+        .replace(" account", " kiraz-bahcesi")
+        .replace(" backup", " MUSTERI-Zeynep")
+        .split_inclusive('\n')
+        .map(|satir| match satir.strip_suffix(")\"}\n") {
+            None => satir.to_owned(),
+            Some(bas) => {
+                no += 1;
+                format!(
+                    "{bas})\n[stacktrace]\n#0 {{main}}\n\n[previous exception] [object] (App\\\\Onceki{}(code: 0): sifre kiraz-bahcesi at /srv/app/B.php:7)\n[stacktrace]\n#0 {{main}}\n\"}} \n",
+                    no % 3
+                )
+            }
+        })
+        .collect();
+    let dosya = gecici_dosya("ayri-onceki.log", log.as_bytes());
+    let env = gecici_dosya("ayri-onceki.env", b"DB_PASSWORD=kiraz-bahcesi\n");
+    let liste = liste_yolu("ayri-onceki.txt");
+    let [dosya, env, liste_adi] = [&dosya, &env, &liste].map(|yol| yol.to_str().unwrap());
+    for (secenekler, yok) in [
+        (&[][..], &[][..]),
+        (&["--gizli-dosya", env], &["kiraz"]),
+        (&["--maskele", "MUSTERI=MUSTERI-\\w+"], &["Zeynep"]),
+        (&["--guvenli"], &["kiraz", "Zeynep"]),
+        (
+            &[
+                "--guvenli",
+                "--gizli-dosya",
+                env,
+                "--maskele",
+                "M=MUSTERI-\\w+",
+            ],
+            &["kiraz", "Zeynep"],
+        ),
+    ] {
+        let argumanlar = [
+            &["--ayri-yaz", liste_adi, "-b", "json", dosya][..],
+            secenekler,
+        ]
+        .concat();
+        let cikti = veylog(&argumanlar);
+        assert!(cikti.status.success(), "{secenekler:?}");
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        // Zincirler gerçekten okundu
+        assert!(metin(&cikti.stdout).contains("Onceki") || secenekler[0] == "--guvenli");
+        let beklenen = json["patterns"]["without_own_row"]["error"]["records"].as_u64();
+        let yazilan = fs::read_to_string(&liste).unwrap();
+        fs::remove_file(&liste).unwrap();
+        assert_eq!(Some(listedekiler(&yazilan)), beklenen, "{secenekler:?}");
+        assert!(beklenen > Some(200), "{secenekler:?}");
+        for metin in [&["Onceki", "sifre", "exception", "/srv"], yok].concat() {
+            assert!(!yazilan.contains(metin), "{secenekler:?}: {metin}");
+        }
+    }
+    fs::remove_file(dosya).unwrap();
+    fs::remove_file(env).unwrap();
+}
+
 /// Birkaç dosya ve sıkıştırılmış bir dosya tek bir log gibidir.
 #[test]
 fn liste_birkac_dosyadan() {

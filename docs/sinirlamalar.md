@@ -92,7 +92,7 @@ bir iştir.
   - WARNING ve altındaki kayıtlar.
 - [`--ayri-yaz`](nasil-calisir.md#ayrı-liste) yalnızca uyarının saydığı kayıtları yazar; yukarıda sayılmayanlar listede de
   yoktur. Ayrıca:
-  - Maskeli mesajı yazar. İstisnanın sınıfı, yeri, kullanıcısı ve bağlamı yoktur; aynı mesajlı farklı istisnalar tek
+  - Maskeli mesajı yazar. İstisnanın sınıfı, yeri, önceki istisnaları, kullanıcısı ve bağlamı yoktur; aynı mesajlı farklı istisnalar tek
     satırdır.
   - Maskelenmeyen bir ad ya da kelime raporda nasıl görünüyorsa listede de öyle görünür, üstelik hepsi bir aradadır.
     Paylaşılacak bir liste için `--guvenli` verilmelidir.
