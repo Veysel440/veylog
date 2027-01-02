@@ -1015,14 +1015,47 @@ yaprak ne bellek harcar. O seviye ve üstünde bir yaprağın aldığından (1 0
 dolamaz, hepsi ayrılır; mesajı saklanmamış her kayıt burada ayrı bir mesaj sayılır. Bellek sınırına ulaşıldıysa bir
 koşul daha vardır: en çok 10 000 alt grup. Bu kesin değildir, her birine ortalama 50 KB yeteceğini varsayar. Bu
 koşullar tutmuyorsa komutun yanına hepsinin ayrılmayabileceği yazılır; çoğu zaman yine ayrılırlar. Raporda daha düşük
-seviyeli kayıt yoksa sel o seviyededir ve filtre bir şey değiştirmez: komut yazılmaz, zaman aralığını daraltmak
-önerilir.
+seviyeli kayıt yoksa sel o seviyededir ve filtre bir şey değiştirmez: komut yazılmaz, `--ayri-yaz` ve daha kısa
+bir zaman aralığı önerilir.
 
 Komut, logu aynı biçimde okuyan seçenekleri (`--baslangic`, `--desen`, `--gizli-dosya`…) ve dosyaları yazıldıkları
 gibi yineler; çıktı biçimini, karşılaştırmayı, `--hafiza`yı yinelemez, hiçbir dosyayı değiştirmez. Boşluklu adlar
 tırnaklanır. Şu durumlarda komut yerine yalnızca eklenecek seçenekler yazılır: log standart girdiden ya da bir borudan
 okunduysa, `--guvenli` ya da `--maskele` verildiyse (yol ve desen gizli olabilir), ad `--gizli-dosya`nın bir değerini
 taşıyorsa ya da bir kabuğa güvenle yazılamıyorsa. HTML raporu klasörleri hiç göstermediği için, klasörlü bir yolda da böyledir.
+
+##### Ayrı liste
+
+`--ayri-yaz DOSYA` bu kayıtların maskeli mesajlarını bir dosyaya yazar (`src/ayri_liste.rs`;
+[dosyanın biçimi](cikti-bicimleri.md#ayrı-liste)). Selin kendisi ERROR olduğunda seviye filtresi işe yaramaz, mesajları
+görmenin yolu budur. Liste raporu, `--ilk` ve sıralama da listeyi değiştirmez: yazılmayan satırların da satırı vardır.
+
+**Tek okuma.** Log liste için ikinci kez okunmaz:
+
+- Karışık satırlardaki mesajlar zaten depodadır; okuma bitince sayıları, ilk ve son zamanlarıyla yazılırlar.
+- [Bellek sınırından](#bellek-sınırı) sonra gelip mesajı saklanmayan ve hiçbir kalıba benzemeyen kayıtlar geldikleri
+  anda listeye geçer. Hangilerinin olduğu ikinci bir okumada bulunamazdı: bir mesajın sığıp sığmadığı o anki belleğe
+  bağlıdır.
+
+Bu yüzden boru, birkaç dosya ve sıkıştırılmış dosya da düz bir dosya gibi çalışır. Logun kopyası diske yazılmaz,
+geçici dosya açılmaz; okunurken büyüyen ya da döndürülen bir log listeyi rapordan farklı kılmaz. Sınırdan sonra gelenler
+8 MB'a kadar bellekte bekler ve aynı mesajlar tek satırda toplanır; daha çoğu geldiği sırayla yazılır, o zaman bir mesaj
+birkaç satırda olabilir. Seçenek verilmediyse okurken fazladan bir iş yapılmaz.
+
+**Sağlama.** Uyarının saydığı kayıtlarla listedekiler bittikten sonra karşılaştırılır. Kendi satırında sayılanlar ve
+listedekiler o seviyedeki bütün kayıtlardır. Drain'in [ikinci turu](#değişken-konumlar) yazılmış bir kaydı sonradan bir
+kalıba katabilir: liste o zaman fazla içerir ve kaç tane olduğunu söyler.
+
+**Dosya.** Yalnızca seçenek verilince ve okumadan önce oluşturulur; o adda bir dosya, klasör ya da bağlantı varsa
+program 1 koduyla biter ve hiçbir şeyin üzerine yazmaz. Unix'te yalnızca sahibi okuyabilir. Yazarken `BİTMEDİ` diye
+başlar, bitince `TAMAM` ya da `EKSİK` olur: Ctrl+C ile durdurulan bir çalıştırmanın dosyası tam görünmez. Disk dolarsa
+dosya silinir, rapor yine çıkar ve kod 1 olur. Log okunamazsa liste de kalmaz.
+
+**Boyu.** En çok 1 GB. Önce CRITICAL ve üstü yazılır; ERROR'lar sekizde birini onlara bırakır, okunurken yazılanlar
+yarısında durur. Sığmayanların sayısı ve zamanları dosyanın sonunda `BURADA DURDU` diye yazar, başında ve standart
+hatada da söylenir. Çıkış kodu değişmez.
+
+`--izle` ve `--arayuz` ile birlikte kullanılamaz: ikisinin de raporu bitmez. `--hafiza` ile aynı dosya verilemez.
 
 #### Gevşek kalıptaki önemli hatalar
 

@@ -90,6 +90,16 @@ bir iştir.
   - Gevşek bir kalıpta (`Islem <*> <*>`) toplanan farklı hatalar. Bu satır karışık sayılmaz. `--guvenli` raporda
     bilinmeyen kelimeler `<*>` olduğu için birleşen hatalar da böyledir.
   - WARNING ve altındaki kayıtlar.
+- [`--ayri-yaz`](nasil-calisir.md#ayrı-liste) yalnızca uyarının saydığı kayıtları yazar; yukarıda sayılmayanlar listede de
+  yoktur. Ayrıca:
+  - Maskeli mesajı yazar. İstisnanın sınıfı, yeri, kullanıcısı ve bağlamı yoktur; aynı mesajlı farklı istisnalar tek
+    satırdır.
+  - Maskelenmeyen bir ad ya da kelime raporda nasıl görünüyorsa listede de öyle görünür, üstelik hepsi bir aradadır.
+    Paylaşılacak bir liste için `--guvenli` verilmelidir.
+  - Listenin hangi satırının nadir bir hata, hangisinin selin parçası olduğunu söylemez.
+  - Bellek sınırından sonra, mesajı saklanmayan bir kayıt ikinci kümeleme turunda karışık bir satıra düşebilir. Kendi
+    mesajı bilinmediği için satırında ona benzeyen bir mesaj `≈` işaretiyle yazar.
+  - 1 GB'ta durur. `--izle` ve `--arayuz` ile çalışmaz.
 - Uyarıdaki komut sh ve PowerShell için yazılır. Windows'un eski komut satırında (cmd) bir dosya adında ya da
   desende `$`, `!` ya da ters tırnak varsa komut çalışmaz; `%PATH%` gibi bir değişken adı da değişir. Log bu
   arada uzadıysa ya da döndürüldüyse komut yeni halini okur.

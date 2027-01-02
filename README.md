@@ -288,6 +288,7 @@ veylog [OPTIONS] <log-file>...
 | `--pattern <pattern>` | Format of a line that starts a record: a Monolog format string (`"%datetime% [%level_name%] %message% %context%"`) or a regular expression with named groups. | Laravel's format |
 | `--mask <NAME=REGEX>` | Also replace what this regular expression matches with `<NAME>`, so that messages differing only there form one pattern. With a group only the group is replaced. Can be repeated. | |
 | `--secrets-file <file>` | Hide the passwords, keys and tokens of this `.env` file wherever they are in the log, also encoded as in a URL or in JSON. Values shorter than 8 characters and ordinary words are not taken; the names of their settings are written to standard error, never a value. Can be repeated. | |
+| `--write-unshown <file>` | Also write the masked messages of the records of `ERROR` or above that have no row of their own to this file, tab-separated, one message per line. The file must not exist yet. Cannot be combined with `--watch` or `--tui`. | |
 | `--safe` | A report to share: only the words on the program's own list are written from the log, everything else becomes `<*>`; files and the application's classes are numbered. Cannot be combined with `--memory`, `--watch` or `--tui`. | |
 | `--time-format <format>` | Format of the timestamp, as a PHP `date()` string: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` or ISO 8601 |
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
@@ -343,6 +344,9 @@ veylog --mask 'ORDER=SP-[0-9]+' storage/logs/laravel.log
 
 # The passwords and keys in this file are hidden wherever they are in the log
 veylog --secrets-file .env storage/logs/laravel.log
+
+# The masked messages of the severe errors that the table could not show on their own
+veylog --write-unshown unshown.txt storage/logs/laravel.log
 
 # A report for somebody outside: no names, values, files or classes of the application
 veylog --safe --format html storage/logs/laravel.log > report.html
@@ -426,6 +430,7 @@ these names:
 | `--unmark` | `--isareti-kaldir` | `--periodic` | `--duzenli` |
 | `--mask` | `--maskele` | `--safe` | `--guvenli` |
 | `--quality` | `--kalite` | `--secrets-file` | `--gizli-dosya` |
+| `--write-unshown` | `--ayri-yaz` | | |
 
 ### Filters
 
@@ -1147,7 +1152,8 @@ cargo test
   comes after the memory limit is reached, is counted but may have no row of its own. The report marks
   such rows as mixed. If records of ERROR or above have no row of their own, a warning at the top of the
   report says how many, from when to when, and gives the command that shows them. If the flood itself is at
-  that level, no level filter can separate them, and the warning says that instead.
+  that level, no level filter can separate them, and the warning says that instead. `--write-unshown FILE`
+  writes their masked messages to a file in both cases, but not their exception or location.
 - Records without a time zone (Laravel's default format) are taken to be in the report's time
   zone; `--timezone` cannot change their times.
 - Spike detection ignores daily cycles, which is why only WARNING and above are considered. In
@@ -1193,6 +1199,7 @@ src/
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── girdiler.rs      several files: * and ? in names, the order of the files
 ├── gorunmeyen.rs    errors with no row of their own: the warning and the command that shows them
+├── ayri_liste.rs    --write-unshown: the masked messages of those errors, in a file
 ├── acici.rs         reads gzip and zip files: DEFLATE without a library, checked with CRC-32
 ├── acici/           the other compressions and tar, without a library either
 │   ├── ortak.rs     what they share: the input, the window of past output, seeking

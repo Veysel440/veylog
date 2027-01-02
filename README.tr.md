@@ -284,6 +284,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--desen <desen>` | Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi (`"%datetime% [%level_name%] %message% %context%"`) ya da adlandırılmış gruplu bir düzenli ifade. | Laravel'in biçimi |
 | `--maskele <AD=DESEN>` | Bu düzenli ifadeye uyan parçalar da `<AD>` olsun: yalnızca orada ayrılan mesajlar tek kalıp olur. Desende grup varsa yalnızca grup değişir. Yinelenebilir. | |
 | `--gizli-dosya <dosya>` | Bu `.env` dosyasındaki parolaları, anahtarları ve jetonları logda geçtikleri her yerde gizle; URL'deki ya da JSON'daki gibi kodlanmış olsalar da. 8 karakterden kısa değerler ve sıradan kelimeler alınmaz; standart hataya ayarlarının adı yazılır, hiçbir değer yazılmaz. Yinelenebilir. | |
+| `--ayri-yaz <dosya>` | `ERROR` ve üstünde kendi satırı olmayan kayıtların maskeli mesajlarını bu dosyaya da yaz; sütunları sekmeyle ayrılır, her mesaj bir satırdır. Dosya daha olmamalı. `--izle` ve `--arayuz` ile birlikte kullanılamaz. | |
 | `--guvenli` | Paylaşılabilir rapor: logdan yalnızca programın listesindeki kelimeler yazılır, öteki her şey `<*>` olur; dosyalar ve uygulamanın sınıfları numaralanır. `--hafiza`, `--izle` ve `--arayuz` ile kullanılamaz. | |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
@@ -339,6 +340,9 @@ veylog --maskele 'SIPARIS=SP-[0-9]+' storage/logs/laravel.log
 
 # Bu dosyadaki parolalar ve anahtarlar logda geçtikleri her yerde gizlensin
 veylog --gizli-dosya .env storage/logs/laravel.log
+
+# Tablonun tek tek gösteremediği önemli hataların maskeli mesajları
+veylog --ayri-yaz ayri-gorunmeyen.txt storage/logs/laravel.log
 
 # Dışarıdan birine verilecek rapor: uygulamanın adı, değeri, dosyası, sınıfı yazılmaz
 veylog --dil tr --guvenli --bicim html storage/logs/laravel.log > rapor.html
@@ -419,6 +423,7 @@ seçili dildeki adları gösterir:
 | `--isareti-kaldir` | `--unmark` | `--duzenli` | `--periodic` |
 | `--maskele` | `--mask` | `--guvenli` | `--safe` |
 | `--kalite` | `--quality` | `--gizli-dosya` | `--secrets-file` |
+| `--ayri-yaz` | `--write-unshown` | | |
 
 ### Filtreler
 
@@ -1117,7 +1122,8 @@ cargo test
   sınırından sonra gelen bir hata sayılır, ama kendi satırı olmayabilir. Rapor böyle satırları karışık
   diye işaretler. ERROR ve üstünde kendi satırı olmayan kayıt varsa raporun başındaki bir uyarı kaç
   tane olduklarını ve hangi aralıkta geldiklerini söyler, onları gösteren komutu yazar. Selin kendisi o
-  seviyedeyse seviye filtresi onları ayıramaz; uyarı o zaman bunu söyler.
+  seviyedeyse seviye filtresi onları ayıramaz; uyarı o zaman bunu söyler. `--ayri-yaz DOSYA` iki durumda da
+  maskeli mesajlarını bir dosyaya yazar, ama istisnalarını ve yerlerini yazmaz.
 - Saat dilimi yazılmamış kayıtlar (Laravel'in varsayılan biçimi) raporun diliminde yazılmış
   sayılır; `--saat-dilimi` onların zamanını değiştiremez.
 - Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır. Yapay
@@ -1162,6 +1168,7 @@ src/
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
 ├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
 ├── gorunmeyen.rs    kendi satırı olmayan hatalar: uyarı ve onları gösteren komut
+├── ayri_liste.rs    --ayri-yaz: o hataların maskeli mesajları, bir dosyada
 ├── acici.rs         gzip ve zip dosyalarını okur: kütüphanesiz DEFLATE, CRC-32 ile denetlenir
 ├── acici/           öteki sıkıştırmalar ve tar, onlar da kütüphanesiz
 │   ├── ortak.rs     ortak yanları: girdi, açılan verinin penceresi, bir yere gitmek

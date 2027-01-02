@@ -20,6 +20,13 @@ grows with the number of records.
   the options that decide how the log is read, and quotes file names for sh and PowerShell; for standard input,
   `--safe` and `--mask` only the options to add are written. Text, Markdown, HTML and `--watch` have the warning, the
   interface the number, JSON `patterns.without_own_row`. Other reports do not change.
+- The messages of those errors: `--write-unshown FILE` (`--ayri-yaz`) writes the masked message of every record of
+  ERROR or above without its own row to a new file, tab-separated: level, count, first and last time, message. It is
+  the way out if the flood itself consists of errors and no filter separates them; the warning names it there. The log
+  is read once, also from a pipe, and no copy of it is made. The file has the same masking as the report, never
+  replaces an existing one, is readable only by its owner on Unix, and is removed if it cannot be written to the end.
+  It stops at 1 GB, CRITICAL and above last; its first line and standard error say what is missing then. Cannot be
+  combined with `--watch` or `--tui`. Without the option only that sentence of the warning changes.
 - The secrets of your application: `--secrets-file .env` (`--gizli-dosya`) hides the passwords, keys and tokens of that
   file wherever they are in the log, also a password that looks like an ordinary word. A value that was taken is in no
   output as it is, encoded as in a URL or escaped as in JSON; an older `--memory` file is cleaned as well. Passwords
