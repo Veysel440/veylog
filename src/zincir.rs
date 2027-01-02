@@ -64,9 +64,9 @@ impl<'k> Zincir<'k> {
         }
     }
 
-    /// Halkası varsa kendisi.
-    pub fn dolu(self) -> Option<Zincir<'k>> {
-        (!self.halkalar.is_empty()).then_some(self)
+    /// Halkası varsa kendisi, kutuda: istisnaların çoğunda yoktur, onlarda yer tutmasın.
+    pub fn dolu(self) -> Option<Box<Zincir<'k>>> {
+        (!self.halkalar.is_empty()).then(|| Box::new(self))
     }
 
     /// Satırlardan bağımsız bir kopyası.

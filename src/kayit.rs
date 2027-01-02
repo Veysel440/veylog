@@ -693,10 +693,19 @@ impl KayitToplayici {
 
     /// Bir satırı işler. `konum`: satırın girdideki bayt konumu.
     pub fn satir<A: KayitAlici + ?Sized>(&mut self, satir: &str, konum: u64, alici: &mut A) {
-        self.sayilar.satir += 1;
         // Her şeyden önce: bundan sonra satır bölünür, kesilir, saklanır
-        let satir = self.bicim.gizle(satir);
-        let satir = satir_basi(&satir);
+        if self.bicim.gizli().is_some() {
+            let gizlenmis = self.bicim.gizle(satir).into_owned();
+            return self.gizlenmis_satir(&gizlenmis, konum, alici);
+        }
+        self.gizlenmis_satir(satir, konum, alici);
+    }
+
+    /// Gizlenecek değeri kalmamış bir satırı işler. Seçenek verilmediyse satır buraya olduğu gibi gelir:
+    /// her satırın geçtiği bu yolda gizleme hiçbir iş bırakmaz.
+    fn gizlenmis_satir<A: KayitAlici + ?Sized>(&mut self, satir: &str, konum: u64, alici: &mut A) {
+        self.sayilar.satir += 1;
+        let satir = satir_basi(satir);
         if self.canli != Canli::Degil {
             // İlk kaydı tarihli bir logdaki saatli bir satır, bir kaydın metnidir
             if self.canli == Canli::Belirsiz && self.baglam != Baglam::Yok {

@@ -803,22 +803,24 @@ const STAND_IN: &str = "\u{fdd0}";
 
 impl Masker {
     pub fn mask<'t>(&self, message: &'t str) -> Cow<'t, str> {
-        let message = if self.safe {
-            whole_words(message)
-        } else {
-            message
-        };
-        let masked = if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
-            let message = message.replace(secrets::PLACEHOLDER, STAND_IN);
-            let masked = mask_all(&message, self.detect, &self.custom);
-            Cow::Owned(masked.replace(STAND_IN, secrets::PLACEHOLDER))
-        } else {
-            mask_all(message, self.detect, &self.custom)
-        };
         if self.safe {
+            let masked = self.mask_around_hidden(whole_words(message));
             return Cow::Owned(safe::redact(&masked, |name| self.has_custom(name)));
         }
-        masked
+        if self.hidden_values {
+            return self.mask_around_hidden(message);
+        }
+        mask_all(message, self.detect, &self.custom)
+    }
+
+    /// The masked message, with `STAND_IN` in place of the values that are hidden already.
+    fn mask_around_hidden<'t>(&self, message: &'t str) -> Cow<'t, str> {
+        if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
+            let message = message.replace(secrets::PLACEHOLDER, STAND_IN);
+            let masked = mask_all(&message, self.detect, &self.custom);
+            return Cow::Owned(masked.replace(STAND_IN, secrets::PLACEHOLDER));
+        }
+        mask_all(message, self.detect, &self.custom)
     }
 
     /// Has the user a rule with this name?
