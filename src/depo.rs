@@ -69,7 +69,7 @@ use crate::filtre::{CozulmusFiltre, LogunSonu};
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::kullanici::Kullanicilar;
 use crate::mask::{CustomMask, Masker};
-use crate::ogrenme::{Gizleyici, Ogrenilen};
+use crate::ogrenme::{self, Gizleyici, Ogrenilen};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::paralel::{self, Islenmis};
 use crate::parmak_izi::{
@@ -2027,7 +2027,8 @@ impl Depo {
         if let Some(liste) = &mut self.liste
             && kayit.seviye >= Seviye::Error
         {
-            liste.kayit(kayit.seviye, kayit.maskeli, zaman);
+            let kesik = ogrenme::kesik_mi(&(kayit.mesaj)());
+            liste.kayit(kayit.seviye, kayit.maskeli, zaman, kesik);
         }
     }
 

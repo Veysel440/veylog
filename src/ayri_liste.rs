@@ -11,12 +11,17 @@
 //! Boru da bu yüzden dosya gibidir: logun bir kopyası hiçbir yere yazılmaz, diske yalnızca istenen
 //! dosya ve içine yalnızca maskeli mesajlar girer. Okurken değişen bir log da listeyi bozamaz.
 //!
+//! Logdan öğrenilen gizli değerler (`ogrenme`) listede de gizlenir. Bir değer, geçtiği mesaj dosyaya
+//! yazıldıktan sonra öğrenilebilir: okuma bitince yazılmış satırlar yerlerinde yeniden gizlenir
+//! (`yerinde_gizle`).
+//!
 //! Dosya baştan oluşturulur: yazılamayacağı uzun bir okumadan önce anlaşılır. İlk satırı bitene kadar
 //! listenin bitmediğini söyler, bitince yerine sonucu yazılır: yarıda kalan bir dosya tam görünmez.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -26,6 +31,7 @@ use crate::depo::Depo;
 use crate::gorunmeyen::Sayim;
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
+use crate::ogrenme::{Gizleyici, Ornekte};
 use crate::rapor::{KalipAnalizi, gorunur};
 
 /// Dosyanın en büyük boyu, bayt: her hatası farklı, çok büyük bir log diski doldurmasın.
@@ -49,6 +55,8 @@ pub struct AyriListe {
     satir: usize,
     bekleyen: Bekleyenler,
     bekleyen_siniri: usize,
+    /// Okunurken yazılan satırlardan mesajı sınırda kesilmiş olanların sıraları.
+    kesikler: Vec<usize>,
     siniflar: [Sinif; 2],
     durum: Durum,
 }
@@ -91,6 +99,8 @@ struct Satir<'a> {
     mesaj: &'a str,
     /// Kayıtların kendi mesajı saklanmadı: `mesaj` onlara benzeyen bir mesajdır.
     benzer: bool,
+    /// Öğrenilen değerler `mesaj`da nasıl aranacak?
+    ornekte: Ornekte,
     adet: usize,
     ilk: DateTime,
     son: DateTime,
@@ -108,7 +118,7 @@ impl AyriListe {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         let mut secenekler = OpenOptions::new();
-        secenekler.write(true).create_new(true);
+        secenekler.read(true).write(true).create_new(true);
         // Mesajlar maskeli de olsa kişisel bilgi içerebilir: Unix'te yalnızca sahibi okur
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut secenekler, 0o600);
@@ -128,6 +138,7 @@ impl AyriListe {
             satir: 0,
             bekleyen: Bekleyenler::default(),
             bekleyen_siniri: BEKLEYEN_SINIRI,
+            kesikler: Vec::new(),
             siniflar: [Sinif::default(), Sinif::default()],
             durum: Durum::Yaziliyor,
         };
@@ -138,12 +149,12 @@ impl AyriListe {
         liste
     }
 
-    /// Mesajı saklanmayacak bir kayıt. Maskeli mesajı şimdi alınır.
-    pub fn kayit(&mut self, seviye: Seviye, maskeli: &str, zaman: DateTime) {
+    /// Mesajı saklanmayacak bir kayıt. Maskeli mesajı şimdi alınır. `kesik`: kendisi sınırda kesilmiş mi?
+    pub fn kayit(&mut self, seviye: Seviye, maskeli: &str, zaman: DateTime, kesik: bool) {
         if self.dosya.is_none() {
             return;
         }
-        self.bekleyen.ekle(seviye, maskeli, zaman);
+        self.bekleyen.ekle(seviye, maskeli, zaman, kesik);
         if self.bekleyen.bayt > self.bekleyen_siniri {
             let bekleyen = std::mem::take(&mut self.bekleyen);
             for satir in bekleyen.satirlari() {
@@ -155,9 +166,20 @@ impl AyriListe {
     /// Okuma bitti: kalan mesajları yazar, başlığa sonucu koyar. `analiz`: bu deponun satırları.
     pub fn bitir(&mut self, depo: &Depo, analiz: &KalipAnalizi) {
         let bekleyen = std::mem::take(&mut self.bekleyen);
+        let gizleyici = depo.gizleyici();
+        let gizlenenler: Vec<Option<String>>;
         let mut satirlar: Vec<Satir<'_>> = bekleyen.satirlari().collect();
         if analiz.gorunmeyenler.is_some() {
-            satirlar.extend(saklananlar(depo, analiz));
+            satirlar.extend(saklananlar(depo, analiz, gizleyici.as_deref()));
+        }
+        if let Some(gizleyici) = &gizleyici {
+            self.yazilanlari_gizle(gizleyici);
+            gizlenenler = (satirlar.iter())
+                .map(|satir| gizlenmisi(gizleyici, satir.mesaj, satir.ornekte))
+                .collect();
+            for (satir, gizlenen) in satirlar.iter_mut().zip(&gizlenenler) {
+                satir.mesaj = gizlenen.as_deref().unwrap_or(satir.mesaj);
+            }
         }
         birlestir(&mut satirlar);
         self.siniflar[sinif(Seviye::Error)].durdu = false;
@@ -189,6 +211,17 @@ impl AyriListe {
         if matches!(self.durum, Durum::Yaziliyor) {
             self.durum = Durum::Bitti(sonuc);
         }
+    }
+
+    /// Okunurken yazılmış satırlarda da öğrenilen değerleri gizler.
+    fn yazilanlari_gizle(&mut self, gizleyici: &Gizleyici) {
+        let Some(dosya) = self.dosya.as_mut().filter(|_| self.satir > 0) else {
+            return;
+        };
+        let sonuc = (dosya.flush())
+            .and_then(|()| yerinde_gizle(dosya.get_mut(), gizleyici, &self.kesikler))
+            .map(|bayt| self.bayt = bayt);
+        self.hataya_bak(sonuc);
     }
 
     /// Sınıra gelindiyse listenin sonundaki not: neyin yazılmadığı.
@@ -240,6 +273,9 @@ impl AyriListe {
             return;
         }
         sinif.yazilan += satir.adet;
+        if okunurken && satir.ornekte.kesik() {
+            self.kesikler.push(self.satir);
+        }
         self.satir += 1;
         self.yaz(&metin);
     }
@@ -310,6 +346,64 @@ impl Drop for AyriListe {
     }
 }
 
+/// Mesajın öğrenilen değerleri gizlenmiş hali; içinde yoklarsa None.
+fn gizlenmisi(gizleyici: &Gizleyici, mesaj: &str, ornekte: Ornekte) -> Option<String> {
+    let gizlenen = gizleyici.maskeliyi_gizle(mesaj, ornekte);
+    (gizlenen != mesaj).then_some(gizlenen)
+}
+
+/// Başlıktan sonraki satırların mesajlarında öğrenilen değerleri gizler, dosyanın yeni boyunu döndürür.
+/// Başka bir dosya oluşturmaz: değişen satırlar okunmuş yerin üzerine yazılır. Uzayan bir satırın
+/// sığmayan sonu bellekte bekler. `kesikler`: mesajı kesik satırların sıraları, küçükten büyüğe.
+fn yerinde_gizle(dosya: &mut File, gizleyici: &Gizleyici, kesikler: &[usize]) -> io::Result<u64> {
+    let (mut okunan, mut yazilan) = (BASLIK_BOYU as u64, BASLIK_BOYU as u64);
+    let (mut girdi, mut cikti) = (Vec::new(), Vec::new());
+    let mut kesikler = kesikler.iter().peekable();
+    let mut no = 0;
+    loop {
+        dosya.seek(SeekFrom::Start(okunan))?;
+        let boy = Read::by_ref(dosya)
+            .take(TAMPON as u64)
+            .read_to_end(&mut girdi)?;
+        okunan += boy as u64;
+        let tam = (girdi.iter().rposition(|&bayt| bayt == b'\n')).map_or(0, |yer| yer + 1);
+        let satirlar = std::str::from_utf8(&girdi[..tam])
+            .map_err(|hata| io::Error::new(io::ErrorKind::InvalidData, hata))?;
+        for satir in satirlar.split_inclusive('\n') {
+            let kesik = kesikler.next_if_eq(&&no).is_some();
+            cikti.extend_from_slice(satiri_gizle(satir, gizleyici, kesik).as_bytes());
+            no += 1;
+        }
+        girdi.drain(..tam);
+        // Daha okunmamış bir bayt ezilmez
+        let yer = match boy {
+            0 => cikti.len(),
+            _ => cikti.len().min((okunan - yazilan) as usize),
+        };
+        dosya.seek(SeekFrom::Start(yazilan))?;
+        dosya.write_all(&cikti[..yer])?;
+        cikti.drain(..yer);
+        yazilan += yer as u64;
+        if boy == 0 {
+            dosya.set_len(yazilan)?;
+            return Ok(yazilan);
+        }
+    }
+}
+
+/// Yazılmış bir satır, mesajında öğrenilen değerler gizlenmiş olarak.
+fn satiri_gizle<'s>(satir: &'s str, gizleyici: &Gizleyici, kesik: bool) -> Cow<'s, str> {
+    let Some((yer, _)) = satir.match_indices('\t').nth(3) else {
+        return Cow::Borrowed(satir);
+    };
+    let (sutunlar, mesaj) = satir.split_at(yer + 1);
+    let mesaj = lang::stored_placeholders(mesaj.trim_end_matches('\n'));
+    match gizlenmisi(gizleyici, &mesaj, Ornekte::orneksiz(kesik)) {
+        Some(mesaj) => Cow::Owned(format!("{sutunlar}{}\n", lang::placeholders(&mesaj))),
+        None => Cow::Borrowed(satir),
+    }
+}
+
 /// Aynı mesajın istisnası farklı alt gruplarını ve hâlâ bekleyen kayıtlarını tek satır yapar; satırları
 /// yazılacakları sıraya koyar.
 fn birlestir(satirlar: &mut Vec<Satir<'_>>) {
@@ -331,7 +425,11 @@ fn birlestir(satirlar: &mut Vec<Satir<'_>>) {
 }
 
 /// Mesajları depoda olan, kendi satırı olmayan önemli kayıtlar. Okunurken aktarılanlar dışında hepsi.
-fn saklananlar<'a>(depo: &'a Depo, analiz: &'a KalipAnalizi) -> impl Iterator<Item = Satir<'a>> {
+fn saklananlar<'a>(
+    depo: &'a Depo,
+    analiz: &'a KalipAnalizi,
+    gizleyici: Option<&'a Gizleyici>,
+) -> impl Iterator<Item = Satir<'a>> {
     let gruplar = depo.alt_gruplar().iter().zip(&analiz.alt_grup_satiri);
     let diger = (gruplar.clone())
         .find(|(alt, _)| depo.digerinde(alt))
@@ -342,10 +440,11 @@ fn saklananlar<'a>(depo: &'a Depo, analiz: &'a KalipAnalizi) -> impl Iterator<It
                 && !alt.aktarildi()
                 && (analiz.satirlar[satir].karisik || diger == Some(satir))
         })
-        .map(|(alt, _)| Satir {
+        .map(move |(alt, _)| Satir {
             seviye: alt.seviye(),
             mesaj: depo.maskeli_mesaj(alt.maskeli()),
             benzer: alt.eksik(),
+            ornekte: gizleyici.map_or_else(Ornekte::default, |g| g.ornegi_gizle(alt.ornek()).1),
             adet: alt.adet(),
             ilk: alt.ilk(),
             son: alt.son(),
@@ -389,16 +488,18 @@ struct Bekleyen {
     adet: usize,
     ilk: DateTime,
     son: DateTime,
+    kesik: bool,
 }
 
 impl Bekleyenler {
-    fn ekle(&mut self, seviye: Seviye, mesaj: &str, zaman: DateTime) {
+    fn ekle(&mut self, seviye: Seviye, mesaj: &str, zaman: DateTime, kesik: bool) {
         let yeri = &mut self.yeri[seviye as usize];
         if let Some(&no) = yeri.get(mesaj) {
             let satir = &mut self.satirlar[no];
             satir.adet += 1;
             satir.ilk = satir.ilk.min(zaman);
             satir.son = satir.son.max(zaman);
+            satir.kesik |= kesik;
             return;
         }
         let mesaj: Rc<str> = Rc::from(mesaj);
@@ -410,6 +511,7 @@ impl Bekleyenler {
             adet: 1,
             ilk: zaman,
             son: zaman,
+            kesik,
         });
     }
 
@@ -418,6 +520,7 @@ impl Bekleyenler {
             seviye: satir.seviye,
             mesaj: &satir.mesaj,
             benzer: false,
+            ornekte: Ornekte::orneksiz(satir.kesik),
             adet: satir.adet,
             ilk: satir.ilk,
             son: satir.son,
@@ -865,6 +968,7 @@ mod testler {
             seviye,
             mesaj,
             benzer: false,
+            ornekte: Ornekte::default(),
             adet,
             ilk: an(ilk),
             son: an(son),
@@ -941,13 +1045,125 @@ mod testler {
         let mut bekleyen = Bekleyenler::default();
         let an = DateTime::from_record("2026-10-24 10:00:00");
         for _ in 0..3 {
-            bekleyen.ekle(Seviye::Error, "aynı mesaj", an);
+            bekleyen.ekle(Seviye::Error, "aynı mesaj", an, false);
         }
         assert_eq!(bekleyen.bayt, "aynı mesaj".len() + BEKLEYEN_PAYI);
         // Aynı mesaj başka bir seviyede ayrı satırdır
-        bekleyen.ekle(Seviye::Alert, "aynı mesaj", an);
+        bekleyen.ekle(Seviye::Alert, "aynı mesaj", an, false);
         let adetler: Vec<usize> = bekleyen.satirlari().map(|satir| satir.adet).collect();
         assert_eq!(adetler, [3, 1]);
+    }
+
+    /// Log değeri en sonda adıyla yazınca, mesajı bellekte duran ve okunurken dosyaya yazılmış
+    /// kayıtlarda da gizlenir; listede başka hiçbir şey değişmez.
+    #[test]
+    fn logdan_ogrenilen_deger_listede_de_gizlenir() {
+        // `ad`: sonda adıyla yazılan
+        let log = |deger: &str, ad: &str| -> String {
+            let hatalar = (0..3_000).map(|no| {
+                // Yaprak dolduktan sonra: daha önce geçse sonrakiler onun satırına katılırdı
+                let mesaj = match no % 200 {
+                    199 if no > 2_000 => {
+                        format!("{} {deger} {}", ilgisiz(no, 15), ilgisiz(50_000 + no, 14))
+                    }
+                    _ => ilgisiz(no, 30),
+                };
+                satirla(no, &format!("ERROR: {mesaj}"))
+            });
+            hatalar.collect::<String>() + &satirla(3_000, &format!("INFO: password={ad} ile"))
+        };
+        for (deger, ogrenilmeyen) in [
+            ("kiraz-vkq!zz", "kirazbahcesi"),
+            ("kiraz-20245!", "kirazbahcesi"),
+        ] {
+            let mut okunurken = 0;
+            for sinir in [None, DOLU] {
+                for bekleyen_siniri in [BEKLEYEN_SINIRI, 40_000, 0] {
+                    let durum = format!("{deger} {sinir:?} {bekleyen_siniri}");
+                    let yap = |ad: &str| {
+                        let yer = Yer::yeni();
+                        let mut liste = yer.ac();
+                        liste.bekleyen_siniri = bekleyen_siniri;
+                        let (depo, _, liste) = listele(&log(deger, ad), &sinirli(sinir), liste);
+                        let boy = fs::metadata(&yer.0).unwrap().len();
+                        assert_eq!(liste.bayt, boy, "{durum}");
+                        (depo, yer.metin(), durumu(&liste))
+                    };
+                    let (depo, acik, acik_sonuc) = yap(ogrenilmeyen);
+                    let (_, gizli, sonuc) = yap(deger);
+                    let maskeli = depo.maskeleyici().mask(deger).into_owned();
+                    let gosterilen = lang::placeholders(&maskeli);
+                    let acikta = acik.matches(&*gosterilen).count();
+                    assert!(acikta >= 3, "{durum}: {acikta}");
+                    assert!(!gizli.contains(&*gosterilen), "{durum}");
+                    let mut beklenen = Sayilar::new();
+                    for ((seviye, mesaj), sayi) in satirlari(&acik) {
+                        let mesaj = mesaj.replace(&*gosterilen, "<GIZLI>");
+                        ekle(&mut beklenen, (&seviye, &mesaj), sayi);
+                    }
+                    assert_eq!(satirlari(&gizli), beklenen, "{durum}");
+                    assert_eq!(sonuc, acik_sonuc, "{durum}");
+                    okunurken += usize::from(sinir.is_some() && bekleyen_siniri == 0);
+                }
+            }
+            assert_eq!(okunurken, 1);
+        }
+    }
+
+    /// Yerinde gizleme parça sınırlarında satır bölmez, uzayan satırlarda sonrakini ezmez.
+    #[test]
+    fn yazilmis_satirlar_yerinde_gizlenir() {
+        let mut depo = Depo::new(DepoAyarlari::default());
+        let log =
+            satirla(1, "INFO: password=kiraz-vkq!zz ile") + &satirla(2, "INFO: pwd=elma-20245!");
+        depo.oku(log.as_bytes()).unwrap();
+        let gizleyici = depo.gizleyici().unwrap();
+        let bas = "ERROR\t1\t2026-10-24 10:00:00\t2026-10-24 10:00:00\t";
+        let uzun = "ğ".repeat(TAMPON / 2 - 40);
+        let satirlar: Vec<(String, String)> = (0..400)
+            .map(|no| match no % 8 {
+                0 => ("'=kiraz-vkq!zz <SAYI>", "'=<GIZLI> <SAYI>"),
+                1 => ("kiraz-vkq!zz", "<GIZLI>"),
+                // Kesik: değerin yalnızca başı kalmış
+                2 => ("son kira", "son <GIZLI>"),
+                3 => ("son kira", "son kira"),
+                4 => ("elma-<SAYI>! ve erik-<SAYI>", "<GIZLI> ve erik-<SAYI>"),
+                5 if no % 80 == 5 => (&*uzun, &*uzun),
+                _ => ("hiçbir şey <EPOSTA>", "hiçbir şey <EPOSTA>"),
+            })
+            .map(|(once, sonra)| (format!("{bas}{once}\n"), format!("{bas}{sonra}\n")))
+            .collect();
+        let kesikler: Vec<usize> = (0..400).filter(|no| no % 8 == 2).collect();
+        let yer = Yer::yeni();
+        let mut dosya = (OpenOptions::new().read(true).write(true))
+            .create_new(true)
+            .open(&yer.0)
+            .unwrap();
+        let baslik = basligi(None);
+        let hepsi = |sec: fn(&(String, String)) -> &str| -> String {
+            baslik.clone() + &satirlar.iter().map(sec).collect::<String>()
+        };
+        dosya.write_all(hepsi(|satir| &satir.0).as_bytes()).unwrap();
+        let bayt = yerinde_gizle(&mut dosya, &gizleyici, &kesikler).unwrap();
+        // Sonrakiler kaldığı yerden yazılır
+        dosya.write_all("son\n".as_bytes()).unwrap();
+        let beklenen = hepsi(|satir| &satir.1);
+        assert_eq!(bayt, beklenen.len() as u64);
+        assert!(yer.metin() == beklenen + "son\n");
+
+        // Her satır uzasa da sonraki satır ezilmez
+        let yer = Yer::yeni();
+        let mut dosya = (OpenOptions::new().read(true).write(true))
+            .create_new(true)
+            .open(&yer.0)
+            .unwrap();
+        let (once, sonra) = (format!("{bas}kira\n"), format!("{bas}<GIZLI>\n"));
+        dosya
+            .write_all((baslik.clone() + &once.repeat(5_000)).as_bytes())
+            .unwrap();
+        let hepsi: Vec<usize> = (0..5_000).collect();
+        yerinde_gizle(&mut dosya, &gizleyici, &hepsi).unwrap();
+        assert!(yer.metin() == baslik + &sonra.repeat(5_000));
     }
 
     /// İkinci kümeleme turu, okunurken yazılan bir kaydı sonradan kendi satırına koyabilir.
@@ -956,8 +1172,8 @@ mod testler {
         let yer = Yer::yeni();
         let mut liste = yer.ac();
         let an = DateTime::from_record("2026-10-24 10:00:00");
-        liste.kayit(Seviye::Error, "Disk doldu", an);
-        liste.kayit(Seviye::Error, "Disk doldu", an);
+        liste.kayit(Seviye::Error, "Disk doldu", an, false);
+        liste.kayit(Seviye::Error, "Disk doldu", an, false);
         let (_, _, liste) = listele(&satirla(0, "ERROR: Disk doldu"), &sinirli(None), liste);
         let sonuc = durumu(&liste);
         assert_eq!((sonuc.beklenen, sonuc.yazilan, sonuc.fazla), (0, 2, 2));
@@ -1076,6 +1292,7 @@ mod testler {
                 seviye: Seviye::Error,
                 mesaj,
                 benzer,
+                ornekte: Ornekte::default(),
                 adet: 2,
                 ilk: an,
                 son: an,

@@ -333,6 +333,27 @@ pub struct Ornekte {
     kesik: bool,
 }
 
+impl Ornekte {
+    /// Örneği saklanmayan bir mesajda yalnızca kesilip kesilmediği bilinir.
+    pub fn orneksiz(kesik: bool) -> Ornekte {
+        Ornekte {
+            gecti: false,
+            kesik,
+        }
+    }
+
+    pub fn kesik(self) -> bool {
+        self.kesik
+    }
+}
+
+/// Mesaj sınırda kesilmiş olabilir mi? Kesik metin, son harfi sığmadıysa, sınırdan birkaç bayt kısadır.
+pub fn kesik_mi(metin: &str) -> bool {
+    [MESSAGE_LIMIT, DAMAGED_LIMIT]
+        .iter()
+        .any(|&sinir| (sinir - 3..=sinir).contains(&metin.len()))
+}
+
 impl fmt::Debug for Gizleyici {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Gizleyici({})", self.yazilislar.len())
@@ -380,10 +401,7 @@ impl Gizleyici {
         let gizlenen = self.yazilan.gizle(metin);
         let mut ornekte = Ornekte {
             gecti: matches!(gizlenen, Cow::Owned(_)),
-            // Kesik metin sınırdan, son harfi sığmadıysa, birkaç bayt kısadır
-            kesik: [MESSAGE_LIMIT, DAMAGED_LIMIT]
-                .iter()
-                .any(|&sinir| (sinir - 3..=sinir).contains(&metin.len())),
+            kesik: kesik_mi(metin),
         };
         let mut gizlenen = gizlenen.into_owned();
         ornekte.gecti |= ornekte.kesik && self.sonunu_gizle(&mut gizlenen);
