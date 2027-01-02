@@ -67,6 +67,22 @@ final class Takvim
                 $bas = self::an($parca[2]);
 
                 return $rastgele((int) $parca[1], $bas, $bas + 60 * (int) $parca[3]);
+            case 'mesai':
+                // Hafta içi 09:00-18:00; log pazartesi başlar
+                return array_map(
+                    fn (int $an) => $an + 86_400 * mt_rand(0, 4),
+                    $rastgele((int) $parca[1], self::BASLANGIC + 9 * 3_600, self::BASLANGIC + 18 * 3_600),
+                );
+            case 'arayla':
+                // Bitince bekleyip yeniden çalışan bir döngü: saate bağlı değildir, her turda biraz kayar
+                $an = self::BASLANGIC + mt_rand(0, 3_599);
+                $anlar = [];
+                while (count($anlar) < (int) $parca[1]) {
+                    $anlar[] = $an;
+                    $an += 60 * (int) $parca[2] + mt_rand(0, (int) $parca[3]);
+                }
+
+                return $anlar;
             case 'her':
                 $aralik = 60 * (int) $parca[1];
                 $bas = isset($parca[3]) ? self::an($parca[3]) : self::BASLANGIC;

@@ -8,7 +8,10 @@
 //! VEYLOG_LARAVEL_DIR=/klasor cargo test --release --bin veylog laravel_gercek -- --ignored --nocapture
 //! ```
 //!
-//! Klasörün her alt klasörü bir ölçümdür: `laravel.log`, `laravel-json.log` ve `dogru.jsonl`.
+//! Klasörün her alt klasörü bir ölçümdür: `laravel.log`, `laravel-json.log` ve `dogru.jsonl`. Adı setin
+//! adıyla başlar (`duzen-mysql`); setin `beklenen.txt`'te yazan cevapları da denetlenir (`beklenti`).
+
+mod beklenti;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -16,6 +19,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use self::beklenti::{Beklenenler, Denetim};
 use crate::accuracy_parity::loghub;
 use crate::depo;
 use crate::rapor::{RaporAyarlari, kaliplari_cikar};
@@ -28,6 +32,10 @@ struct Dogru {
     grup: String,
     seviye: String,
     sablon: String,
+    /// 1970'ten bu yana saniye.
+    zaman: i64,
+    /// İstisnası olan bir kaydı yazan sürüm.
+    surum: Option<String>,
 }
 
 fn dogrulari_oku(metin: &str) -> Vec<Dogru> {
@@ -39,6 +47,8 @@ fn dogrulari_oku(metin: &str) -> Vec<Dogru> {
                 grup: alan(&nesne, "grup"),
                 seviye: alan(&nesne, "seviye"),
                 sablon: alan(&nesne, "sablon"),
+                zaman: nesne["zaman"].as_i64().expect("zaman"),
+                surum: nesne["surum"].as_str().map(str::to_owned),
             }
         })
         .collect()
@@ -68,9 +78,11 @@ struct Olcum {
     bolunen: BTreeMap<String, Vec<String>>,
     /// Kalıbı doğru kalıptan farklı olanlar: (doğrusu, bulunan) ve kayıt sayısı.
     farkli_kalip: BTreeMap<(String, String), usize>,
+    /// `beklenen.txt`'ten farklı çıkan cevaplar.
+    farklar: Vec<String>,
 }
 
-fn olc(log: &str, dogrular: &[Dogru]) -> Olcum {
+fn olc(log: &str, dogrular: &[Dogru], beklenenler: &Beklenenler) -> Olcum {
     let depo = depo::metinden(log);
     let analiz = kaliplari_cikar(&depo, &RaporAyarlari::default());
     let sayilar = depo.sayilar();
@@ -155,9 +167,11 @@ fn olc(log: &str, dogrular: &[Dogru]) -> Olcum {
             ((*grup).to_owned(), kaliplar.collect())
         })
         .collect();
+    let Denetim { olculer, farklar } =
+        beklenti::denetle(log, &depo, &analiz, dogrular, beklenenler);
     let kayit = dogrular.len() as f64;
     Olcum {
-        olculer: vec![
+        olculer: [
             ("kayit", kayit),
             ("okunamayan_satir", sayilar.yetim as f64),
             ("hata", grup_boyu.len() as f64),
@@ -177,10 +191,14 @@ fn olc(log: &str, dogrular: &[Dogru]) -> Olcum {
                 nadirler.iter().filter(|grup| tam(grup)).count() as f64,
             ),
             ("seviyesi_dogru", seviyesi_dogru as f64 / kayit),
-        ],
+        ]
+        .into_iter()
+        .chain(olculer)
+        .collect(),
         birlesen,
         bolunen,
         farkli_kalip,
+        farklar,
     }
 }
 
@@ -199,12 +217,19 @@ fn gercek_laravel() {
         .collect();
     adlar.sort();
     assert!(!adlar.is_empty(), "ölçülecek log yok");
+    let beklenen = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/bulut/laravel/beklenen.txt"
+    );
+    let beklenen = std::fs::read_to_string(beklenen).expect("beklenen.txt");
     for yol in adlar {
         let ad = yol.file_name().unwrap().to_string_lossy().into_owned();
         let oku = |dosya: &str| std::fs::read_to_string(yol.join(dosya)).expect(dosya);
         let dogrular = dogrulari_oku(&oku("dogru.jsonl"));
+        let set = ad.split('-').next().unwrap_or_default();
+        let beklenenler = beklenti::beklenenleri_oku(&beklenen, set);
         for (bicim, dosya) in [("satir", "laravel.log"), ("json", "laravel-json.log")] {
-            let olcum = olc(&oku(dosya), &dogrular);
+            let olcum = olc(&oku(dosya), &dogrular, &beklenenler);
             let olculer: serde_json::Map<String, serde_json::Value> = (olcum.olculer.iter())
                 .map(|&(ad, deger)| (ad.to_owned(), deger.into()))
                 .collect();
@@ -212,6 +237,9 @@ fn gercek_laravel() {
                 "OLCU {}",
                 serde_json::json!({ "ad": ad, "bicim": bicim, "olculer": olculer })
             );
+            for fark in &olcum.farklar {
+                println!("  FARK {fark}");
+            }
             for gruplar in &olcum.birlesen {
                 println!("  birleşen: {}", gruplar.join(" + "));
             }

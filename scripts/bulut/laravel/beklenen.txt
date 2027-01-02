@@ -1,0 +1,47 @@
+# veylog'un ne demesi gerektiği; loglar üretilmeden önce, senaryolar.txt'teki takvimden yazıldı.
+# set | seçenek | grup | beklenen
+#   duzenli: "her 60dk 17dk, 120 kez" ya da "47dk arayla, 200 kez"; "-": düzenli denmemeli
+#   surum: bulunduğu liste ve kanıtı; "-": hiçbir listede olmamalı
+#   gecis: eski ve yeni sürüm | yayın anı
+# Setin burada yazmayan hataları için beklenen "-"dir.
+duzen | duzenli | zaman-stok-sorgu | her 60dk 17dk, 120 kez
+duzen | duzenli | zaman-stok-komut | her 60dk 17dk, 120 kez
+duzen | duzenli | zaman-nabiz | her 15dk 5dk, 400 kez
+duzen | duzenli | kz-sepet-is | her 240dk 40dk, 30 kez
+duzen | duzenli | kz-sepet | her 240dk 40dk, 30 kez
+duzen | duzenli | zaman-aktarim | her 1440dk 131dk, 7 kez
+duzen | duzenli | dosya-gece-raporu | her 1440dk 272dk, 7 kez
+duzen | duzenli | api-kur-zaman | 47dk arayla, 200 kez
+duzen | duzenli | php-sifir | -
+duzen | duzenli | php-anahtar | -
+duzen | duzenli | http-url | -
+duzen | duzenli | dosya-makbuz-yok | -
+duzen | duzenli | redis-oturum | -
+duzen | duzenli | api-kargo-500 | -
+duzen | duzenli | vt-telefon-bos | -
+duzen | duzenli | posta-baglanti | -
+ayar | duzenli | zaman-stok-sorgu | her 60dk 7dk, 168 kez
+ayar | duzenli | zaman-stok-komut | her 60dk 7dk, 168 kez
+son | duzenli | dosya-gece-raporu | her 1440dk 182dk, 7 kez
+son | duzenli | zaman-nabiz | her 5dk 0dk, 260 kez
+kapali | duzenli | kz-sepet-is | her 360dk 20dk, 28 kez
+kapali | duzenli | kz-sepet | her 360dk 20dk, 28 kez
+surum | gecis | 41 42 | 2026-10-23 14:00:00
+surum | surum | dagitim-sinif | yeni güçlü
+surum | surum | dagitim-baglama | yeni güçlü
+surum | surum | kl-kota | yeni güçlü
+surum | surum | kd-palet-sifir | yeni zayıf
+surum | surum | http-tip | kaybolan güçlü
+surum | surum | http-null | kaybolan güçlü
+surum | surum | kd-koli-sifir | kaybolan zayıf
+surum | surum | api-kargo-500 | artan güçlü
+surum | surum | vt-musteri-yok | artan güçlü
+surum | surum | posta-baglanti | azalan güçlü
+surum | surum | redis-oturum | -
+surum | surum | php-anahtar | -
+surum | surum | log-odeme-ret | -
+surum | surum | vt-eposta-tekil | -
+surum | surum | vt-telefon-bos | -
+surum | surum | bilgi-giris | -
+surum | surum | bilgi-odeme | -
+surum | surum | bilgi-siparis | -

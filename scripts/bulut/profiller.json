@@ -119,7 +119,7 @@
     "hacim": [],
     "dogruluk": [],
     "laravel": ["sqlite", "mysql", "pgsql"],
-    "laravel_setleri": ["ayar", "son", "kapali"],
+    "laravel_setleri": ["ayar", "son", "kapali", "duzen", "surum"],
     "testler": []
   },
   "gercek": {

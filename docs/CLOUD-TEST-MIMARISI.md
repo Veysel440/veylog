@@ -111,7 +111,8 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
   bilinen sayılarla karşılaştırır (`gercek.py`). Hiçbir şey indirilmez; makineden yalnızca denetimlerin adı ve
   kalma nedeni çıkar.
 - `laravel` profili kurgusal bir mağazayı gerçek Laravel ile, SQLite, MySQL ve PostgreSQL üstünde çalıştırır ve
-  raporu bilinen cevapla karşılaştırır (`magaza.py`, [`laravel/`](../scripts/bulut/laravel/README.md)). Paketler
+  raporu bilinen cevapla karşılaştırır (`magaza.py`, [`laravel/`](../scripts/bulut/laravel/README.md)). `--duzenli`
+  ve `--karsilastir surum` da [denetlenir](../scripts/bulut/laravel/README.md#düzenler-ve-sürüm-geçişi). Paketler
   yalnızca geçici makineye, sabit sürümle kurulur; dış servislerin yerinde aynı makinedeki sahte bir sunucu vardır.
 - `benzerler` profili veylog'u aynı makinede ve aynı logla başka araçların yanında ölçer (`benzerler.py`):
   GoAccess, lnav, angle-grinder, Drain3 ve alt sınır olarak `wc -l`. Araçlar yalnızca geçici makineye, sabit

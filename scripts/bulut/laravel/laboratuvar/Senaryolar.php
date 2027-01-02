@@ -89,6 +89,10 @@ final class Senaryolar
             // Zamanlayıcı
             'zaman-stok-sorgu' => fn () => $this->zamanlayici('zaman-stok-sorgu', 'zaman-stok-komut'),
             'zaman-nabiz' => fn () => $this->zamanlayici('zaman-nabiz'),
+            'zaman-aktarim' => function () {
+                config(['magaza.tedarik' => array_map(fn () => (int) $this->no(), range(1, 10))]);
+                $this->zamanlayici('zaman-aktarim');
+            },
             // Dağıtım
             'dagitim-sinif' => fn () => $this->iste('GET', "/kampanya/{$this->kod()}/motor"),
             'dagitim-kolon' => fn () => $this->iste('GET', "/siparis/{$this->no()}/kargo-firmasi"),

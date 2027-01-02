@@ -177,6 +177,12 @@ Düzeltmeler bitene kadar bakılmayan üçüncü sette (`kapali`: 27 yeni hata, 
 Bu set o kusurların türlerini yoklamak için yazıldı; kusurlar orada gerçek bir logdakinden sıktır.
 [Tamamı ve kalanlar](../scripts/bulut/laravel/README.md#düzeltmelerden-sonra).
 
+**Düzenler ve sürüm geçişi.** 1 Ocak 2027, `laravel-202701011921-e8fb2f`. Beklenen cevaplar loglardan önce yazıldı. `--duzenli`
+yeni setteki 8 düzenli hatanın 6'sını, öteki setlerdeki 6'nın hepsini buldu; düzensiz hiçbir hataya düzenli demedi.
+`--karsilastir surum` geçişi her logda doğru buldu; değişen 10 hatanın satır biçiminde 10'unu, JSON'da 8'ini doğru listeye koydu,
+değişmeyen hiçbirini listelemedi. Eksiklerin nedeni, farklı hataların tek satırda birleşmesidir
+([ayrıntısı](../scripts/bulut/laravel/README.md#sonuç)).
+
 Ayar setinde (29 başka hata, 6.280 kayıt) FGA 0,708–0,889, kesinlik 0,9994–1,0000'dır; PostgreSQL'in JSON logunda iki farklı
 kolon hatası birleşti. Bölünen hataların nedeni: mesajın değişen bir adla başlaması, `in (?, ?)` listesinin uzunluğu ve
 yığın izi yazılmayan JSON'da yeni sürümle kayan satır numaraları.
