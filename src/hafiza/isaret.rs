@@ -24,7 +24,7 @@
 //! İşaretler dosyada gruplardan ayrı durur (`"marks"`): gruplar raporla birleşip genelleşir, sınır
 //! aşılınca atılır; işaret, konduğu kalıpta kalır.
 
-use super::{Dizin, Grup, belirteci_kapsar, sigmayan, yeterince_onemli};
+use super::{Dizin, Grup, kalibi_kapsar, sigmayan, yeterince_onemli};
 use crate::datetime::DateTime;
 use crate::lang::{self, Lang};
 use crate::rapor::{KalipAnalizi, KalipSatiri, gorunur, kisalt};
@@ -439,11 +439,6 @@ impl Isaret {
             guclu: None,
         })
     }
-}
-
-/// `genis`in kalıbı `dar`ınkinin anlattığı her mesajı anlatıyor mu? Belirteç sayıları aynıdır.
-fn kalibi_kapsar(genis: &Grup, dar: &Grup) -> bool {
-    (genis.belirtecler().zip(dar.belirtecler())).all(|(genis, dar)| belirteci_kapsar(&genis, &dar))
 }
 
 #[cfg(test)]

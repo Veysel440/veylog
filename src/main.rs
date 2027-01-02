@@ -91,7 +91,6 @@ use karsilastirma::Nokta;
 use kayit::KayitAlici;
 use komut_satiri::{Bicim, DIL_DEGISKENLERI, Komut, SecenekHatasi, Secenekler};
 use lang::Lang;
-use ogrenme::Ornekte;
 use okuyucu::{Kopyalayan, OkumaSonucu, OrnekIstegi, OrnekKaynagi, YenidenOkuyucu};
 use rapor::{DosyaOzeti, Ozet, OzetHatasi, RaporAyarlari, gorunur};
 use satir_bicimi::SatirBicimi;
@@ -245,7 +244,9 @@ fn main() {
             eprintln!("{uyari}");
         }
         if let Some(hafiza) = &mut hafiza {
-            hafiza.gizle(|metin| gizleyici.maskeliyi_gizle(metin, Ornekte::default()));
+            let satirlar = &ozet.analiz.satirlar;
+            let satirda = |gizlenen: &str| satirlar.iter().any(|satir| satir.kalip == gizlenen);
+            hafiza.gizle(|metin| gizleyici.hatirlanani_gizle(metin, satirda));
         }
     }
     let mut isaretlenenler = Vec::new();

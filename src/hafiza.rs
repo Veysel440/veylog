@@ -23,6 +23,12 @@
 //! bir tarafta biliniyorsa (JSON satırlarının yığın izinde çağrılar yazmaz) dosyanın aynı olması
 //! yeter.
 //!
+//! **Gizlenen değer.** Adsız bir parola ancak onu adıyla da yazan bir logda gizlenir (`ogrenme`): dün
+//! `Giriş başarısız: <SECRET>` olan hata, bugünkü log değeri adıyla yazmıyorsa
+//! `Giriş başarısız: kiraz-vkq!zz`dir. Hafızadaki bir `<SECRET>` bu yüzden yerindeki metni de anlatır,
+//! ama yalnızca öğrenilebilecek bir değerse: `Giriş başarısız: timeout` başka bir hatadır. Tersine gerek
+//! yoktur: bugünkü log değeri biliyorsa hafızadaki hali de gizlenmiştir (`Hafiza::gizle`).
+//!
 //! **Seviye.** Bir hatayı ancak hata olarak da görülmüş bir grup bilinen yapar (`onem`): dün INFO
 //! olan `Aktarım bitti: <*>`, bugünkü CRITICAL `Aktarım bitti: hatayla`yı gizlemez. Bir grubun
 //! seviyesi yalnızca yükselir, o yüzden aynı grup bütün ömründe en çok üç kez ilk kez görülür.
@@ -57,6 +63,8 @@ use crate::json_okuyucu::{Deger, oku};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
 use crate::mask::CustomMask;
+use crate::mask::secrets::PLACEHOLDER;
+use crate::ogrenme;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::rapor::{KalipAnalizi, RaporAyarlari, gorunur, ondalik};
 
@@ -377,7 +385,11 @@ impl Hafiza {
             let (Islem::Isaretle(_, metin) | Islem::Kaldir(metin)) = islem;
             *metin = gizle(metin);
         }
-        // Yalnızca gizlenen değerde ayrılan gruplar artık birdir
+        // Yalnızca gizlenen değerde ayrılan gruplar ve işaretler artık birdir; son karar geçerlidir
+        self.isaretler
+            .sort_by(|a, b| (a.grup.anahtar(), b.zaman).cmp(&(b.grup.anahtar(), a.zaman)));
+        self.isaretler
+            .dedup_by(|sonraki, onceki| sonraki.grup.anahtar() == onceki.grup.anahtar());
         self.gruplar.sort_by(|a, b| a.anahtar().cmp(&b.anahtar()));
         self.gruplar.dedup_by(|sonraki, onceki| {
             let ayni = sonraki.anahtar() == onceki.anahtar();
@@ -750,16 +762,21 @@ struct Sekil {
     uye_var: bool,
     /// Jokerli belirteçlerin sıraları, küçükten büyüğe.
     jokerler: Vec<u32>,
+    /// İçinde `<SECRET>` yazan, jokersiz belirteçlerinkiler. Yalnızca hafızadaki kalıpta serbesttirler
+    /// (`gizli_yerleri`).
+    gizliler: Vec<u32>,
 }
 
 impl Sekil {
-    /// İki şekildeki grupların eşleşmek için aynı olması gereken parçalarının sıraları.
-    fn ortak_sabitler(&self, diger: &Sekil, belirtec_sayisi: usize) -> Vec<usize> {
+    /// Hafızadaki bu şekilde bir grupla `aranan` şekildekinin eşleşmek için aynı olması gereken
+    /// parçalarının sıraları.
+    fn ortak_sabitler(&self, aranan: &Sekil, belirtec_sayisi: usize) -> Vec<usize> {
         let mut sabit = vec![true; belirtec_sayisi + 1];
-        for &yer in self.jokerler.iter().chain(&diger.jokerler) {
+        let serbest = self.jokerler.iter().chain(&self.gizliler);
+        for &yer in serbest.chain(&aranan.jokerler) {
             sabit[yer as usize] = false;
         }
-        sabit[belirtec_sayisi] = self.uye_var == diger.uye_var;
+        sabit[belirtec_sayisi] = self.uye_var == aranan.uye_var;
         (0..sabit.len()).filter(|&yer| sabit[yer]).collect()
     }
 }
@@ -780,16 +797,19 @@ const TEK_TEK: usize = 16;
 /// Bir bölümü dizmenin, dizinin boyundan bağımsız işi: bellekteki yerini de sınırlar.
 const DIZME_ISI: usize = 256;
 
+/// Bir `<SECRET>`ın yerindeki metne bakmanın (`ogrenilmis_olabilir`) işi.
+const GIZLI_ISI: usize = 100;
+
 /// Hafızada olmayan bir parçanın numarası.
 const BILINMEYEN: u32 = u32::MAX;
 
 /// Hafızadaki grupların arama dizini.
 ///
 /// `bul`, kovadaki bütün gruplara tek tek bakmakla aynı sonucu verir. İki kalıp eşleşiyorsa
-/// ikisinin de jokersiz olduğu her konumda belirteçleri aynıdır (`ayni_konum`). Gruplar bu yüzden
-/// joker konumlarına göre bölünür; her bölüm, arananla ortak sabit konumlarına göre dizilir ve
-/// adaylar ikili aramayla bulunur. Adaylar sonra her zamanki kuralla denetlenir: dizin yalnızca
-/// eşleşemeyecekleri eler.
+/// ikisinin de jokersiz olduğu, hafızadakinde de `<SECRET>` yazmayan her konumda belirteçleri
+/// aynıdır (`ayni_kalip`). Gruplar bu yüzden joker ve `<SECRET>` konumlarına göre bölünür; her
+/// bölüm, arananla ortak sabit konumlarına göre dizilir ve adaylar ikili aramayla bulunur. Adaylar
+/// sonra her zamanki kuralla denetlenir: dizin yalnızca eşleşemeyecekleri eler.
 ///
 /// `n` grup, `m` satır, kovada `s` ve satırlarda `t` farklı şekil varsa iş
 /// O(t · n log n + m · s · log n + aday sayısı) olur; şekillerin sayısı küçük, adayların çoğu
@@ -850,13 +870,19 @@ fn parcalar<'a>(grup: &'a Grup, belirtecler: &[Belirtec<'a>]) -> impl Iterator<I
 
 fn sekil(grup: &Grup, belirtecler: &[Belirtec<'_>]) -> Sekil {
     let istisna = grup.istisna.as_ref();
+    let secilen = |sec: fn(&Belirtec<'_>) -> bool| {
+        let secilen = (0..).zip(belirtecler).filter(|(_, belirtec)| sec(belirtec));
+        secilen.map(|(yer, _)| yer).collect()
+    };
     Sekil {
         uye_var: istisna.is_some_and(|istisna| istisna.uye.is_some()),
-        jokerler: (0..)
-            .zip(belirtecler)
-            .filter(|(_, belirtec)| belirtec.joker.is_some())
-            .map(|(yer, _)| yer)
-            .collect(),
+        jokerler: secilen(|belirtec| belirtec.joker.is_some()),
+        gizliler: match grup.kalip.contains(PLACEHOLDER) {
+            true => {
+                secilen(|belirtec| belirtec.joker.is_none() && belirtec.metin.contains(PLACEHOLDER))
+            }
+            false => Vec::new(),
+        },
     }
 }
 
@@ -947,10 +973,11 @@ impl<'g> Dizin<'g> {
             {
                 continue;
             }
-            // Ortak kelime yalnızca ortak bir sabitte ya da iki tarafta da jokerli bir konumda
-            // olabilir; aynı kalıpta aranmaz
+            // Ortak kelime yalnızca ortak bir sabitte, bir `<SECRET>`ın yanında ya da iki tarafta da
+            // jokerli bir konumda olabilir; aynı kalıpta aranmaz
             if aranan.istisna.is_none()
                 && bolum.sekil != sekil
+                && bolum.sekil.gizliler.is_empty()
                 && !(sabitler.iter().filter_map(|&yer| belirtecler.get(yer)))
                     .any(|belirtec| has_word(belirtec.metin))
                 && !(bolum.sekil.jokerler.iter())
@@ -984,26 +1011,73 @@ impl<'g> Dizin<'g> {
                 &kalan[..kalan.partition_point(|&grup| anahtar(grup).le(aranan()))]
             };
             self.is.harca(adaylar.len() * (uzunluk + 1))?;
-            eslesen.extend((adaylar.iter().map(|&sira| sira as usize)).filter(|&sira| {
-                ayni_hata(
-                    (&self.gruplar[sira], &self.belirtecler[sira]),
-                    (aranan, &belirtecler),
-                )
-            }));
+            for sira in adaylar.iter().map(|&sira| sira as usize) {
+                let aday = &self.belirtecler[sira];
+                if !ayni_bicim((&self.gruplar[sira], aday), (aranan, &belirtecler)) {
+                    continue;
+                }
+                if !bolum.sekil.gizliler.is_empty() {
+                    self.is.harca(bolum.sekil.gizliler.len() * GIZLI_ISI)?;
+                    if !gizlileri_uyar(aday, &belirtecler) {
+                        continue;
+                    }
+                }
+                eslesen.push(sira);
+            }
         }
         eslesen.sort_unstable();
         Some(eslesen)
     }
 }
 
-/// Aynı kovadaki iki grup, belirteçleriyle, aynı hata mı?
-fn ayni_hata(a: (&Grup, &[Belirtec<'_>]), b: (&Grup, &[Belirtec<'_>])) -> bool {
+/// Hafızadaki bir grup ile aynı kovada aranan bir grup, belirteçleriyle, aynı hata mı?
+#[cfg(test)]
+fn ayni_hata(bilinen: (&Grup, &[Belirtec<'_>]), aranan: (&Grup, &[Belirtec<'_>])) -> bool {
+    ayni_bicim(bilinen, aranan) && gizlileri_uyar(bilinen.1, aranan.1)
+}
+
+/// Aynı hatanın, `<SECRET>`ların yerinde yazanlara (`gizlileri_uyar`) bakmadan denetimi.
+fn ayni_bicim(a: (&Grup, &[Belirtec<'_>]), b: (&Grup, &[Belirtec<'_>])) -> bool {
     let yer = match (&a.0.istisna, &b.0.istisna) {
         (Some(a), Some(b)) => a.ayni_yer(b),
         // Kova ikisinin de istisnasız olduğunu söyler
         _ => true,
     };
     yer && ayni_kalip(a.1, b.1, b.0.istisna.is_some())
+}
+
+/// Hafızadaki bir kalıbın `<SECRET>`larının yerinde, aranan kalıpta hep öğrenilebilecek değerler mi
+/// yazıyor?
+fn gizlileri_uyar(bilinen: &[Belirtec<'_>], aranan: &[Belirtec<'_>]) -> bool {
+    let mut konumlar = bilinen.iter().zip(aranan);
+    konumlar.all(|(bilinen, aranan)| {
+        let yazanlar = gizli_yerleri(bilinen, aranan);
+        yazanlar.is_none_or(|yazanlar| yazanlar.into_iter().all(gizli_olabilir))
+    })
+}
+
+fn gizli_olabilir(yazan: &str) -> bool {
+    yazan == PLACEHOLDER || ogrenme::ogrenilmis_olabilir(yazan)
+}
+
+/// `genis` belirtecindeki `<SECRET>`ların yerinde `dar`da yazanlar: `k=<SECRET>,` ile
+/// `k=kiraz-vkq!zz,` → `kiraz-vkq!zz`. Geri kalanları aynı değilse, `<SECRET>` ya da bir joker yoksa
+/// None.
+fn gizli_yerleri<'d>(genis: &Belirtec<'_>, dar: &Belirtec<'d>) -> Option<Vec<&'d str>> {
+    if genis.joker.or(dar.joker).is_some() {
+        return None;
+    }
+    let (bas, son) = genis.metin.rsplit_once(PLACEHOLDER)?;
+    let mut sabitler = bas.split(PLACEHOLDER);
+    let mut kalan = dar.metin.strip_prefix(sabitler.next()?)?;
+    let mut yazanlar = Vec::new();
+    for sabit in sabitler {
+        let (yazan, sonra) = kalan.split_once(sabit)?;
+        yazanlar.push(yazan);
+        kalan = sonra;
+    }
+    yazanlar.push(kalan.strip_suffix(son)?);
+    Some(yazanlar)
 }
 
 /// İki belirteç aynı konumun iki hali olabilir mi? Aynıdırlar ya da birinin jokeri ötekini de
@@ -1051,12 +1125,14 @@ fn ortak_metni_var(a: &Belirtec<'_>, b: &Belirtec<'_>) -> bool {
 /// anlatabilirler (`ayni_konum`), biri ötekini bütünüyle kapsar, konumların en az yarısında ortak
 /// bir metinleri vardır ve en az birinde aynı kelimeyi yazarlar. Kapsama olmadan
 /// `Kart <*> kullanıcı ayşe`, hiç görülmemiş `Kart bulunamadı kullanıcı <*>`yı bilinen yapardı.
+/// `a` hafızadaki kalıptır: bir `<SECRET>`ının yerindeki metin onunla aynı sayılır.
 /// `istisna`: kimliği istisna da belirliyorsa yalnızca konumlara bakılır.
 fn ayni_kalip(a: &[Belirtec<'_>], b: &[Belirtec<'_>], istisna: bool) -> bool {
     let (mut ortak_kelime, mut ortak) = (false, 0);
     let (mut a_genis, mut b_genis) = (true, true);
     for (a, b) in a.iter().zip(b) {
-        if a == b {
+        if a == b || gizli_yerleri(a, b).is_some() {
+            // Değerin kendisi ortak kelime değildir, yanındaki metin olabilir
             ortak_kelime |= has_word(a.metin);
         } else if !ayni_konum(a, b) {
             return false;
@@ -1072,11 +1148,16 @@ fn ayni_kalip(a: &[Belirtec<'_>], b: &[Belirtec<'_>], istisna: bool) -> bool {
 /// `genis`, aynı istisnanın `dar` kalıbının anlattığı her mesajı anlatıyor mu? Belirteç sayıları
 /// aynıdır.
 fn kapsar(genis: &Grup, dar: &Grup) -> bool {
-    genis.istisna == dar.istisna
-        && genis
-            .belirtecler()
-            .zip(dar.belirtecler())
-            .all(|(genis, dar)| belirteci_kapsar(&genis, &dar))
+    genis.istisna == dar.istisna && kalibi_kapsar(genis, dar)
+}
+
+/// `genis`in kalıbı `dar`ınkinin anlattığı her mesajı anlatıyor mu? Belirteç sayıları aynıdır.
+fn kalibi_kapsar(genis: &Grup, dar: &Grup) -> bool {
+    (genis.belirtecler().zip(dar.belirtecler())).all(|(genis, dar)| {
+        belirteci_kapsar(&genis, &dar)
+            || gizli_yerleri(&genis, &dar)
+                .is_some_and(|yazanlar| yazanlar.into_iter().all(gizli_olabilir))
+    })
 }
 
 /// Hafıza dosyasının metni.
@@ -1469,6 +1550,74 @@ mod testler {
         );
     }
 
+    /// Bir gün adıyla da yazıldığı için gizlenen değer, ertesi gün adsız geçince hata yeni sayılmaz; değer
+    /// dosyaya yine yazılmaz ve ikinci bir grup açılmaz.
+    #[test]
+    fn gizlenmisken_hatirlanan_hata_degeriyle_de_bilinir() {
+        let adiyla = |deger: &str| satir(9, "INFO", &format!("bağlandı password={deger} ile"));
+        for deger in ["kiraz-vkq!zz", "kiraz-20245!", "admin@12345", "aB3xK9vTq2"] {
+            for mesaj in [
+                "Giriş başarısız: {}",
+                "Giriş başarısız ({}).",
+                "Giriş başarısız k=ali,p={},d=1",
+                "Giriş:{}",
+                "Giriş {} ile {} arasında",
+            ] {
+                let hata = satir(1, "ERROR", &mesaj.replace("{}", deger));
+                let ilk = hata.clone() + &adiyla(deger);
+                let dosya = doldur(&[&ilk]);
+                assert!(dosya.matches(PLACEHOLDER).count() > 1, "{dosya}");
+                assert!(ilk_kez(&[&ilk], &hata).is_empty(), "{hata}");
+                assert_eq!(doldur(&[&ilk, &hata]), dosya);
+                assert_eq!(doldur(&[&ilk, &hata, &ilk]), dosya);
+            }
+        }
+        // Bir istisnanın mesajında, ve bugün bir jokere dönüşen bir kelimenin yanında
+        let hata = istisna(12, "topla").replace("Sepet boş", "kiraz-vkq!zz");
+        let ilk = hata.clone() + &adiyla("kiraz-vkq!zz");
+        assert!(ilk_kez(&[&ilk], &hata).is_empty());
+        let kuyruklar = |adlar: &[&str]| -> String {
+            let hata = |ad| satir(1, "ERROR", &format!("Kuyruk {ad} giriş kiraz-vkq!zz"));
+            adlar.iter().map(hata).collect()
+        };
+        let adlar = [
+            "ali", "veli", "can", "ece", "oya", "naz", "su", "ada", "ali",
+        ];
+        let (ilk, bugun) = (kuyruklar(&["mail"]), kuyruklar(&adlar));
+        assert!(ozet(&bugun).analiz.satirlar[0].kalip.contains(WILDCARD));
+        assert!(ilk_kez(&[&(ilk + &adiyla("kiraz-vkq!zz"))], &bugun).is_empty());
+    }
+
+    /// `<SECRET>`ın yerindeki her metin o değer değildir.
+    #[test]
+    fn gizli_degerin_yerindeki_baska_bir_hata_bilinmez() {
+        let ilk = satir(1, "INFO", "bağlandı password=kiraz-vkq!zz ile")
+            + &satir(2, "ERROR", "Giriş başarısız: kiraz-vkq!zz")
+            + &satir(3, "INFO", "Aktarım bitti: kiraz-vkq!zz");
+        for mesaj in [
+            "Giriş başarısız: timeout",
+            "Giriş başarısız: zaman-aşımı",
+            "Giriş başarısız: ApiZamanAsimi",
+            "Giriş başarısız: SQLSTATE[42S02]:",
+            "Giriş başarısız: E-20245",
+            "Ödeme başarısız: kiraz-vkq!zz",
+            "Giriş başarısız: kiraz-vkq!zz yine",
+            "kiraz-vkq!zz",
+        ] {
+            assert_eq!(
+                ilk_kez(&[&ilk], &satir(5, "ERROR", mesaj)).len(),
+                1,
+                "{mesaj}"
+            );
+        }
+        // Önemi artan hata her zamanki gibi yeniden bildirilir
+        let bitti = satir(5, "ERROR", "Aktarım bitti: kiraz-vkq!zz");
+        assert_eq!(ilk_kez(&[&ilk], &bitti).len(), 1);
+        // Bugünkü logun bildiği bir değer, hafızadaki başka bir metnin yerini tutmaz
+        let eski = satir(1, "ERROR", "Giriş başarısız: elma-mvr!88");
+        assert_eq!(ilk_kez(&[&eski], &ilk).len(), 3);
+    }
+
     /// Hafıza HTTP durumunu saklamaz: raporun iki satırı dosyada bir gruptur, başlık onu söyler.
     #[test]
     fn yeni_dosyanin_basligi_kaydedilen_gruplari_sayar() {
@@ -1822,6 +1971,15 @@ mod testler {
     /// Modülün başındaki iki güvence: hiçbir grup unutulmaz, hiçbir önem uydurulmaz.
     #[test]
     fn katistirma_ne_unutur_ne_uydurur() {
+        let (silinen, ayri_kalan) = katistirmayi_sina(&BELIRTECLER);
+        // Sınama boş değildir
+        assert!(silinen > 100 && ayri_kalan > 500, "{silinen} {ayri_kalan}");
+        let (silinen, ayri_kalan) = katistirmayi_sina(&GIZLI_BELIRTECLER);
+        assert!(silinen > 100 && ayri_kalan > 500, "{silinen} {ayri_kalan}");
+    }
+
+    /// Dönenler: daha genel bir satırın yerine geçtiği gruplar ve önemi yüzünden ayrı kalanlar.
+    fn katistirmayi_sina(belirtecler: &[&str]) -> (usize, usize) {
         let seviyeler = [
             Seviye::Info,
             Seviye::Warning,
@@ -1839,7 +1997,7 @@ mod testler {
                 let rapor: Vec<Grup> = (0..adet)
                     .map(|_| Grup {
                         seviye: rastgele.sec(&seviyeler),
-                        ..rastgele.grup(&[1, 2, 2, 4], tur % 3 == 0)
+                        ..rastgele.grup(belirtecler, &[1, 2, 2, 4], tur % 3 == 0)
                     })
                     .collect();
                 let yeni = katistir(&hafiza, rapor.iter().cloned());
@@ -1866,8 +2024,7 @@ mod testler {
                 hafiza = yeni;
             }
         }
-        // Sınama boş değildir
-        assert!(silinen > 100 && ayri_kalan > 500, "{silinen} {ayri_kalan}");
+        (silinen, ayri_kalan)
     }
 
     fn kapsar_ama_onemsiz(genis: &Grup, dar: &Grup) -> bool {
@@ -2026,6 +2183,30 @@ mod testler {
         istisna || a == b || (kapsanan && ortak_kelime && 2 * ortak >= uzunluk)
     }
 
+    /// Rastgele kalıpların belirteçleri.
+    const BELIRTECLER: [&str; 15] = [
+        "a", "b", "c", "d", "1", "<NUM>", "a=b", "a=c,", "b=c", "<*>", "<*>", "a=<*>", "a=<*>,",
+        "b=<*>", "<*>,",
+    ];
+    /// Gizlenmiş bir değer, onun yerinde olabilecek ve olamayacak metinler.
+    const GIZLI_BELIRTECLER: [&str; 15] = [
+        "a",
+        "b",
+        "a=b",
+        "<*>",
+        "a=<*>",
+        "<SECRET>",
+        "<SECRET>",
+        "a=<SECRET>",
+        "a=<SECRET>&b=<SECRET>",
+        "kiraz-vkq!zz",
+        "kiraz-<NUM>",
+        "a=kiraz-vkq!zz",
+        "a=elma-mvr!8",
+        "a=kiraz-vkq!zz&b=elma-mvr!8",
+        "a=<SECRET>&b=elma-mvr!8",
+    ];
+
     /// Tekrarlanabilir sayılar (xorshift).
     struct Rastgele(u64);
 
@@ -2038,13 +2219,9 @@ mod testler {
         }
 
         /// Küçük bir kalıp. `yazili`: bazı `<*>`lar joker değil, mesajda yazılıdır.
-        fn grup(&mut self, uzunluklar: &[usize], yazili: bool) -> Grup {
-            let belirtecler = [
-                "a", "b", "c", "d", "1", "<NUM>", "a=b", "a=c,", "b=c", "<*>", "<*>", "a=<*>",
-                "a=<*>,", "b=<*>", "<*>,",
-            ];
+        fn grup(&mut self, belirtecler: &[&str], uzunluklar: &[usize], yazili: bool) -> Grup {
             let uzunluk = self.sec(uzunluklar);
-            let kalip: Vec<&str> = (0..uzunluk).map(|_| self.sec(&belirtecler)).collect();
+            let kalip: Vec<&str> = (0..uzunluk).map(|_| self.sec(belirtecler)).collect();
             let mut grup = grup(&kalip.join(" "));
             if yazili {
                 grup.jokerler.retain(|_| self.sec(&[true, true, false]));
@@ -2064,6 +2241,16 @@ mod testler {
 
     #[test]
     fn dizin_tek_tek_aramayla_ayni_gruplari_bulur() {
+        for belirtecler in [&BELIRTECLER, &GIZLI_BELIRTECLER] {
+            let (bulunan, dizilen) = dizini_sina(belirtecler);
+            // Sınama boş değildir: eşleşme de var, dizili arama da
+            assert!(bulunan > 5_000 && dizilen > 500, "{bulunan} {dizilen}");
+        }
+    }
+
+    /// Dönenler: bulunan grupların ve dizilen bölümlerin sayısı.
+    fn dizini_sina(belirtecler: &[&str]) -> (usize, usize) {
+        let gizlisi_var = belirtecler.contains(&PLACEHOLDER);
         let mut rastgele = Rastgele(0x9e37_79b9_7f4a_7c15);
         let (mut bulunan, mut dizilen) = (0, 0);
         for tur in 0..24 {
@@ -2075,18 +2262,19 @@ mod testler {
             };
             let yazili = tur % 2 == 0;
             let gruplar: Vec<Grup> = (0..adet)
-                .map(|_| rastgele.grup(uzunluklar, yazili))
+                .map(|_| rastgele.grup(belirtecler, uzunluklar, yazili))
                 .collect();
             let mut dizin = Dizin::new(&gruplar);
             for _ in 0..100 {
-                let aranan = rastgele.grup(uzunluklar, yazili);
+                let aranan = rastgele.grup(belirtecler, uzunluklar, yazili);
                 let beklenen = tek_tek(&gruplar, &aranan);
                 assert_eq!(dizin.bul(&aranan), beklenen, "{aranan:?}");
                 bulunan += beklenen.len();
                 let birebir = |grup: &Grup| grup.anahtar() == aranan.anahtar();
                 assert_eq!(dizin.ayni(&aranan), gruplar.iter().position(birebir));
                 // Her `<*>` jokerse kural metinle de yazılabilir
-                for grup in gruplar.iter().filter(|_| !yazili).take(100) {
+                let metinle = !yazili && !gizlisi_var;
+                for grup in gruplar.iter().filter(|_| metinle).take(100) {
                     let (a, b) = (grup.belirtecler(), aranan.belirtecler());
                     let (a, b): (Vec<_>, Vec<_>) = (a.collect(), b.collect());
                     if a.len() == b.len() {
@@ -2105,8 +2293,7 @@ mod testler {
             let bolumler = dizin.bolumler.iter().flatten();
             dizilen += bolumler.map(|bolum| bolum.dizili.len()).sum::<usize>();
         }
-        // Sınama boş değildir: eşleşme de var, dizili arama da
-        assert!(bulunan > 5_000 && dizilen > 500, "{bulunan} {dizilen}");
+        (bulunan, dizilen)
     }
 
     /// Hafızada `adet` tek kelimelik mesaj varken bir o kadar başkasını aramanın işi.
@@ -2127,6 +2314,29 @@ mod testler {
         let (az, cok) = (tek_kelime_isi(5_000), tek_kelime_isi(20_000));
         assert!(cok < 20_000 * 100, "{cok}");
         assert!(cok < az * 5, "{az} → {cok}");
+    }
+
+    /// `<SECRET>`ın yerindeki metne bakmak pahalıdır: bütçeden düşmezse çok gruplu bir hafıza aramayı
+    /// yavaşlatırdı.
+    #[test]
+    fn gizli_degerlerin_yerlerine_bakmak_butceden_duser() {
+        let yer = |uye: Option<String>| Istisna {
+            sinif: "E".to_owned(),
+            dosya: Some("app/A.php".to_owned()),
+            satir: uye.is_none().then_some(7),
+            uye,
+        };
+        let hatali = |kalip: &str, uye| Grup {
+            istisna: Some(yer(uye)),
+            ..grup(kalip)
+        };
+        let gruplar: Vec<Grup> = (0..300)
+            .map(|no| hatali("Giriş <SECRET>", Some(format!("f{no}"))))
+            .collect();
+        let mut dizin = Dizin::new(&gruplar);
+        let bulunan = dizin.bul(&hatali("Giriş kiraz-vkq!zz", None));
+        assert_eq!(bulunan.len(), 300);
+        assert!(dizin.is.yapilan >= 300 * GIZLI_ISI, "{}", dizin.is.yapilan);
     }
 
     #[test]

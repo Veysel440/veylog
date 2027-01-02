@@ -53,6 +53,9 @@ const EN_UZUN: usize = 256;
 /// `production-v2` bir parola değildir.
 const EN_AZ_BILINMEYEN: usize = 4;
 
+/// Hata kodlarında ve kayıt numaralarında bulunmayan işaretler.
+const PAROLA_ISARETLERI: [char; 5] = ['!', '@', '$', '^', '*'];
+
 /// İç içe JSON'lardan en çok kaçının kaçışları çözülür.
 const EN_DERIN_JSON: usize = 3;
 
@@ -183,6 +186,33 @@ impl Ogrenilen {
 
 /// Değer bir gizli değer olarak saklanacak mı? `deger`: logda yazıldığı gibi.
 fn ogrenilir_mi(deger: &str, tur: Setting) -> bool {
+    secilir_mi(deger, tur)
+        // Biçiminden zaten her yerde tanınıyor: yer tutmasın
+        && secrets::mask(deger, Target::Pattern).as_deref() != Some(secrets::PLACEHOLDER)
+}
+
+/// Bir kalıbın bu parçası, başka bir çalıştırmada `<SECRET>` olan bir değer olabilir mi? Hafıza bir
+/// hatayı değeri gizlenmişken hatırlayıp bugün değeriyle görebilir (`hafiza::gizli_yerleri`). Orada bir
+/// hatanın adı yazıyorsa (`ApiZamanAsimi`, `SQLSTATE[42S02]:`) hata başkadır.
+pub fn ogrenilmis_olabilir(parca: &str) -> bool {
+    let ad = |harf: char| harf.is_alphabetic() || harf == '_' || harf == '\\';
+    let kodlu_ad = (parca
+        .trim_end_matches([':', ',', ';', '.'])
+        .strip_suffix([')', ']']))
+    .and_then(|parca| parca.split_once(['(', '[']))
+    .is_some_and(|(bas, _)| !bas.is_empty() && bas.chars().all(ad));
+    // Yer tutucudaki sayı bilinmez. Uzunsa `admin@<NUM>` da öğrenilmiş olabilir; `E-<NUM>` ise bir
+    // hata kodudur, kısa sayılır
+    let sayi = match parca.contains(PAROLA_ISARETLERI) {
+        true => "12345",
+        false => "1234",
+    };
+    let parca = yer_tutuculari_degistir(parca, sayi);
+    // Küçük harflerle bakınca `ApiZamanAsimi` bir kelimedir
+    !kodlu_ad && secrets::opaque(&parca.to_lowercase()) && secilir_mi(&parca, Setting::Chosen)
+}
+
+fn secilir_mi(deger: &str, tur: Setting) -> bool {
     let bilinmeyen = |deger: &str| -> usize {
         (gizli::parcalari(deger).flat_map(deve_parcalari))
             .filter(|parca| {
@@ -203,8 +233,6 @@ fn ogrenilir_mi(deger: &str, tur: Setting) -> bool {
         && gizli::alinir_mi(deger, tur)
         && bilinmeyen(deger) >= EN_AZ_BILINMEYEN
         && !kod_mu(deger)
-        // Biçiminden zaten her yerde tanınıyor: yer tutmasın
-        && secrets::mask(deger, Target::Pattern).as_deref() != Some(secrets::PLACEHOLDER)
 }
 
 /// `newPasswordField` → `new`, `Password`, `Field`
@@ -319,7 +347,7 @@ impl Gizleyici {
             if *bicim == **yazilis || bicim.contains(secrets::PLACEHOLDER) {
                 continue;
             }
-            let gorunen = yer_tutucusuz(&bicim);
+            let gorunen = yer_tutuculari_degistir(&bicim, " ");
             let bilinmeyen = (gizli::parcalari(&gorunen))
                 .filter(|parca| !gizli::bilinen_kelime(parca))
                 .map(|parca| parca.chars().count());
@@ -381,6 +409,21 @@ impl Gizleyici {
         gizlenen
     }
 
+    /// Hafızada duran bir metin. Örneği yoktur: içinde değerin kendisinin geçtiği, gizlenince
+    /// bugünkü bir satırın kalıbıyla aynı (`satirda`) olmasından anlaşılır.
+    pub fn hatirlanani_gizle(&self, metin: &str, satirda: impl Fn(&str) -> bool) -> String {
+        let gizlenen = self.maskeliyi_gizle(metin, Ornekte::default());
+        let gecti = Ornekte {
+            gecti: true,
+            kesik: false,
+        };
+        let ornekli = self.maskeliyi_gizle(metin, gecti);
+        match ornekli != gizlenen && satirda(&ornekli) {
+            true => ornekli,
+            false => gizlenen,
+        }
+    }
+
     /// Mesaj sınırında kesilen bir metnin sonunda bir değerin yalnızca başı kalmış olabilir. Kaldıysa
     /// onu gizler, true döner.
     fn sonunu_gizle(&self, metin: &mut String) -> bool {
@@ -410,15 +453,15 @@ impl Gizleyici {
     }
 }
 
-/// Metin, yer tutucuları (`<NUM>`) olmadan.
-fn yer_tutucusuz(metin: &str) -> String {
+/// Metin, yer tutucularının (`<NUM>`) yerinde `yerine` ile.
+fn yer_tutuculari_degistir(metin: &str, yerine: &str) -> String {
     let mut geri = metin;
     let mut kalan = String::new();
     while let Some((once, sonra)) = geri.split_once('<') {
         kalan.push_str(once);
         geri = match sonra.split_once('>') {
             Some((ad, sonra)) if !ad.is_empty() && ad.bytes().all(|b| b.is_ascii_uppercase()) => {
-                kalan.push(' ');
+                kalan.push_str(yerine);
                 sonra
             }
             _ => sonra,
@@ -453,6 +496,48 @@ mod testler {
 
     fn gizleyici(metinler: &[&str]) -> Arc<Gizleyici> {
         (ogrenilen(metinler).gizleyici(&Masker::default())).expect("bir değer öğrenilmeli")
+    }
+
+    /// `admin@<NUM>` her sayıyı anlatır: hafızada ancak bugün değeriyle görülen kalıpta gizlenir.
+    #[test]
+    fn hatirlanan_kalip_bugunku_satira_bakilarak_gizlenir() {
+        let gizleyici = gizleyici(&["password=admin@12345"]);
+        let gizle = |metin| gizleyici.hatirlanani_gizle(metin, |kalip| kalip == "giriş <SECRET>");
+        assert_eq!(gizle("giriş admin@<NUM>"), "giriş <SECRET>");
+        assert_eq!(gizle("stok admin@<NUM>"), "stok admin@<NUM>");
+        assert_eq!(gizle("stok admin@12345"), "stok <SECRET>");
+    }
+
+    /// Öğrenilen değerler kalıptaki halleriyle de tanınır, hataların adları ve sıradan metinler değer
+    /// sayılmaz.
+    #[test]
+    fn kaliptaki_deger_taninir() {
+        let maskeleyici = Masker::default();
+        let satirlar: Vec<&str> = LISTELER.iter().flat_map(|liste| liste.lines()).collect();
+        let listedeki = ogrenilen(&satirlar);
+        assert!(listedeki.degerleri().len() > 50);
+        let degerler = ["kiraz%21vkq", "KIRAZ.vkq.512", "admin@12345", "root-20245!"];
+        for deger in listedeki.degerleri().into_iter().chain(degerler) {
+            let kalipta = maskeleyici.mask(deger);
+            assert!(ogrenilmis_olabilir(&kalipta), "{deger}: {kalipta}");
+        }
+        for metin in [
+            "timeout",
+            "zaman-aşımı",
+            "reddedildi!",
+            "ApiZamanAsimi",
+            "StokYetersizException:",
+            "SQLSTATE[42S02]:",
+            r"App\Hatalar\KotaDoldu(<NUM>)",
+            "E-<NUM>",
+            "port:<NUM>,",
+            "<NUM>",
+            "<UUID>",
+            "/var/www/app/Sepet.php",
+            "app/Kasa.php:<NUM>",
+        ] {
+            assert!(!ogrenilmis_olabilir(metin), "{metin}");
+        }
     }
 
     #[test]
