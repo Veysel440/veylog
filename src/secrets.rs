@@ -423,9 +423,9 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
 /// `mask` for a pattern, if the text could have a secret at all. Also whether `named_values` could find
 /// something in it: then it is asked, which costs the other messages nothing.
 ///
-/// The pass meets every name `named_values` finds a value by, also if it leaves the value as it is:
-/// `password=48213377`. It can be in a part that was replaced, or be an option in the middle of a word,
-/// which is none for the pass: `artisan--password kiraz-2024!`.
+/// The pass meets every name `named_values` finds a value by, also if it leaves the value as it is
+/// (`password=48213377`), or has replaced the part it is in. Only an option in the middle of a word is
+/// none for the pass: `artisan--password kiraz-2024!`. So a text with any option is asked.
 pub fn mask_noting(text: &str) -> (Option<String>, bool) {
     let signs = signs(text);
     if !signs.allow_secret(text) {
@@ -436,7 +436,7 @@ pub fn mask_noting(text: &str) -> (Option<String>, bool) {
     (masked, named)
 }
 
-/// `mask`; also whether the name of a secret was met where its value is looked for.
+/// `mask`; also `Words::named`.
 fn replace(text: &str, target: Target) -> (Option<String>, bool) {
     let bytes = text.as_bytes();
     let mut replaced = String::new();
@@ -852,7 +852,7 @@ struct Writing {
 #[derive(Debug, Default)]
 struct Words {
     last: [(usize, Option<usize>); 6],
-    /// The name of a secret was met where its value is looked for, whatever the value is.
+    /// The name of a secret was met before a separator or in an element, whatever the value is.
     named: bool,
 }
 
@@ -1081,7 +1081,6 @@ fn option(
         return None;
     }
     let name = name_before(text, run.end)?;
-    words.named = true;
     let start = run_end(bytes, after, |byte| byte == b' ');
     if let Some(quoted) = quoted(bytes, start) {
         return hides(name, &text[quoted.clone()], target).then_some(quoted);
