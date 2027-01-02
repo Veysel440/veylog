@@ -90,7 +90,8 @@ pub fn is_remembered(name: &str) -> bool {
     matches!(
         (before | 0x20, last | 0x20),
         (b'r' | b'w', b'd')
-            | (b'e', b'n' | b't' | b'y')
+            | (b'e', b't' | b'y')
+            | (b'e' | b'o', b'n')
             | (b's', b'e' | b'h' | b's')
             | (b'd' | b'r', b'e')
             | (b'l', b'a')
@@ -1489,6 +1490,34 @@ mod tests {
     /// The messages of a list whose lines start with the sign.
     fn examples(list: &'static str, sign: &'static str) -> impl Iterator<Item = &'static str> {
         list.lines().filter_map(move |line| line.strip_prefix(sign))
+    }
+
+    /// The quick looks at a name and at a text let every name through whose value is remembered.
+    #[test]
+    fn no_remembered_name_is_missed() {
+        let names = NAMES
+            .iter()
+            .map(|(name, _)| *name)
+            .chain(["pass", "mail_pass", "DB_PASSWORD"]);
+        let mut remembered = 0;
+        for name in names {
+            let text = format!("{name}=kiraz-2024!x");
+            let found = !look_for_named(&text).is_empty();
+            assert_eq!(is_remembered(name), found, "{name}");
+            assert_eq!(is_remembered(&name.to_uppercase()), found, "{name}");
+            assert!(
+                !found || may_name(&text) && may_name(&text.to_uppercase()),
+                "{name}"
+            );
+            remembered += usize::from(found);
+        }
+        assert!(remembered > 20, "{remembered}");
+        for address in [
+            "mysql://app:kiraz-2024!x@db",
+            r"mysql:\/\/app:kiraz-2024!x@db",
+        ] {
+            assert_eq!(named_values(address), [("kiraz-2024!x", Setting::Chosen)]);
+        }
     }
 
     /// Both lists of examples: each secret is hidden, each ordinary message stays. `held-out.txt` was

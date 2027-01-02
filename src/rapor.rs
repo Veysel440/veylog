@@ -2763,6 +2763,7 @@ mod testler {
     use crate::datetime::TimePoint;
     use crate::depo::{self, DepoAyarlari};
     use crate::okuyucu::YenidenOkuyucu;
+    use crate::surum::Gecis;
     use std::io::Cursor;
 
     const ORNEK_LOG: &str = include_str!("../ornekler/laravel.log");
@@ -4630,6 +4631,93 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
         // Önem sırasında en altta kalan DEBUG kalıbı da gösterilir
         assert!(hepsi.contains("Sepet önbellekten okundu"));
         assert!(!ilk_uc.contains("Sepet önbellekten okundu"));
+    }
+
+    /// Özetin hiçbir alanında kalmaz: satırlarda, değerlerinde, konumlarında, önceki istisnalarda,
+    /// `<DIGER>`in içindekilerde, ani artışlarda, sürüm klasöründe, dosya adlarında.
+    #[test]
+    fn ogrenilen_deger_ozetin_hicbir_alaninda_kalmaz() {
+        const DEGER: &str = "kvz!Bahcesi";
+        let kayit = |sira: usize, mesaj: &str, son: &str| {
+            let (saat, dakika, saniye) = (10 + sira / 3600, sira / 60 % 60, sira % 60);
+            format!("[2026-10-24 {saat}:{dakika:02}:{saniye:02}] a.ERROR: {mesaj}{son}\n")
+        };
+        let istisna = |sira: usize, surum: &str| {
+            let yer = format!("/srv/{DEGER}/releases/{surum}/app/{DEGER}");
+            kayit(
+                sira,
+                "Ödeme reddedildi",
+                &format!(
+                    " {{\"exception\":\"[object] (App\\\\Hata(code: 0): giden {DEGER} at {yer}/A.php:3)\n[stacktrace]\n#0 {yer}/B.php(5): App\\\\B->calis()\n#1 {{main}}\n\n[previous exception] [object] (App\\\\Ic(code: 0): giden {DEGER} at {yer}/C.php:3)\n[stacktrace]\n#0 {{main}}\n\"}}"
+                ),
+            )
+        };
+        // Hiçbir kalıba uymayan uzun mesajlar belleği bitirir, sonrakiler `<DIGER>`e girer
+        let sel = |sira: usize| {
+            let kelime = format!("k{}z ", sira * 7919);
+            kayit(sira, &format!("{DEGER} {}", kelime.repeat(sira - 150)), "")
+        };
+        let duz = |sira: usize| kayit(sira, &format!("giden {DEGER} ve {}", sira % 7), "");
+        let surumler: String = (0..150)
+            .map(|sira| istisna(sira, if sira < 75 { "41" } else { "42" }))
+            .collect();
+        let metin = surumler
+            + &(150..500)
+                .map(sel)
+                .chain((500..620).map(duz))
+                .collect::<String>();
+        let an = |metin: &str| DateTime::from_record(metin);
+        let surum = Nokta::Surum(Some(Gecis {
+            klasor: Some(format!("/srv/{DEGER}/releases")),
+            eski: "41".to_owned(),
+            yeni: "42".to_owned(),
+            eskinin_sonu: an("2026-10-24 10:01:14"),
+            yeninin_ilki: an("2026-10-24 10:01:15"),
+            surenler: Vec::new(),
+        }));
+        let alanlari = |ozet: &Ozet| {
+            let bolumler = (&ozet.karsilastirma, &ozet.ani_artislar);
+            format!("{} {:?} {bolumler:?}", ozet.dosya, ozet.analiz)
+        };
+        for (ayarlar, sinirli) in [
+            (
+                RaporAyarlari {
+                    bellek_siniri: Some(200_000),
+                    ani_artis: Some(1),
+                    ..RaporAyarlari::default()
+                },
+                true,
+            ),
+            (
+                RaporAyarlari {
+                    karsilastir: Some(surum),
+                    ..RaporAyarlari::default()
+                },
+                false,
+            ),
+        ] {
+            let dosya = format!("{DEGER}.log");
+            let adsiz = Ozet::metinden(&dosya, &metin, &ayarlar).unwrap();
+            assert!(alanlari(&adsiz).contains(DEGER));
+            assert_eq!(
+                adsiz
+                    .analiz
+                    .satirlar
+                    .iter()
+                    .any(|satir| !satir.taniklar.is_empty()),
+                sinirli
+            );
+
+            let adi = format!(" {{\"password\":\"{DEGER}\"}} ");
+            let adli = metin.clone() + &kayit(620, "kaydedildi", &adi);
+            let ozet = Ozet::metinden(&dosya, &adli, &ayarlar).unwrap();
+            let yazilan = alanlari(&ozet);
+            let yer = yazilan.find(DEGER);
+            assert_eq!(
+                yer.map(|yer| &yazilan[yer.saturating_sub(200)..yer + 20]),
+                None
+            );
+        }
     }
 
     #[test]

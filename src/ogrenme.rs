@@ -641,6 +641,7 @@ mod testler {
         for (sinir, son, beklenen) in [
             (MESSAGE_LIMIT, "giden kiraz-Bah", "giden <SECRET>"),
             (MESSAGE_LIMIT - 2, "giden kiraz-Bahç", "giden kiraz-Bahç"),
+            (MESSAGE_LIMIT - 3, "giden kiraz-Bah", "giden <SECRET>"),
             (DAMAGED_LIMIT, "giden kira", "giden <SECRET>"),
             (DAMAGED_LIMIT, "giden kir", "giden kir"),
             (DAMAGED_LIMIT - 4, "giden kiraz-Bah", "giden kiraz-Bah"),
@@ -674,7 +675,7 @@ mod testler {
                 assert_eq!(agirlik, liste.agirlik);
                 assert!(liste.degerler.len() <= EN_COK_DEGER && agirlik <= EN_COK_AGIRLIK);
             }
-            for parca in [1, 7, 90, 333] {
+            for parca in [1, 7, 90, 333, 800] {
                 let mut birlesen = Ogrenilen::default();
                 for parca in satirlar.chunks(parca) {
                     birlesen.kat(&ogrenilen(parca));
@@ -704,7 +705,8 @@ mod testler {
         }
         assert!(ogrenilen.doldu());
         let degerler = ogrenilen.degerleri();
-        assert!(degerler.len() > 100, "{}", degerler.len());
+        // Bellekleri sınırlı kalsın diye harflerden oluşanlardan az
+        assert!((100..250).contains(&degerler.len()), "{}", degerler.len());
         let gizleyici = ogrenilen.gizleyici(&Masker::default()).unwrap();
         for deger in degerler {
             let metin = format!("giden {} bitti", deger.replace("\\/", "/"));
