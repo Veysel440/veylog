@@ -1046,7 +1046,7 @@ laravel.log
    sides (`120ms`, `95ms`), two code-like values of the same shape (`ORDER_CREATED`,
    `ORDER_FAILED`), and a position that takes more than 100 different ordinary words in the
    same leaf (such as user names). Messages with nothing but a masked value in common, or with
-   different HTTP methods, never merge. A key or punctuation that every value has stays in the
+   different HTTP methods or `artisan` commands, never merge. A key or punctuation that every value has stays in the
    pattern (`user=<*>,`), and the most frequent values of every `<*>` are counted for the report.
    In a flood of different messages every level has its own share of the tree, and when reading ends
    the room that is left goes to the severe errors that did not get a row.

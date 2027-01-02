@@ -60,7 +60,7 @@ loglardandır.
 
 | Konu | PR | Sonuç |
 |---|---|---|
-| Ham log kaynakları | — | Altı kaynağın dosyaları, boyutları, lisansları ve sağlama değerleri denetlendi. Hiçbiri indirilmedi: kullanıcının onayını bekliyor |
+| Ham log kaynakları | 108 | Altı dosya indirildi, yerelde ölçüldü, silindi: 618.932 kayıt, kayıp yok ([sonuçlar](../DOGRULUK-RAPORU.md#7-gerçek-sunucu-logları)). Bulunan kusur, çok adresli erişim logunun tek satıra çökmesi, düzeltildi |
 | Gerçek Laravel laboratuvarı | 84, 97, 99 | Bilinen cevaplı setler SQLite, MySQL ve PostgreSQL üstünde: [sonuçlar](../../scripts/bulut/laravel/README.md). 97 (düzenli hatalar ve sürüm geçişi) ve 99 (ani artışlar) açık |
 | Laboratuvarın bulduğu gruplama kusurları | 86 | Dört kusurdan üçü düzeldi; değişen bir adla başlayan mesajlar ad başına bir satırda kaldı |
 | Belli saatlerde tekrarlayan hatalar | 87 | `--duzenli`: 22 tür düzenli işin ortalama %95'i bulundu, 6.800 düzensiz satırın birine düzenli dendi |
@@ -123,8 +123,6 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 | Karar | Öneri |
 |---|---|
 | 0.4.0 sürümü | Aşağıda |
-| Gerçek ham logların indirilmesi | Altı dosya, 34,5 MB: bir e-ticaret sitesinin anonim erişim logu (Zenodo 18895701) ile Loghub'ın Apache, Linux, ZooKeeper, Mac ve Hadoop logları (Zenodo 8196385). Yalnızca yerelde ölçülür, sonra silinir |
-| İki ayrı zamanlanmış komutun hatası tek satırda | `Scheduled command ['…' 'artisan' stok:esitle] failed …` ile `… sepet:temizle …` birleşiyor, `--duzenli` ikincisinin düzenini göremiyor |
 
 ## Sürüme hazırlık
 

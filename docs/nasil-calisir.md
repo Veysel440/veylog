@@ -932,6 +932,11 @@ Birleşmenin üç sınırı vardır:
 - **HTTP yöntemi.** Aynı konumunda farklı yöntemler (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`,
   `DELETE`, `OPTIONS`) olan iki mesaj, geri kalanı ne kadar benzerse benzesin birleşmez: erişim
   loglarında on belirtecin sekizi aynıdır ama `GET` ile `DELETE` aynı olay değildir.
+- **Komut adı.** `artisan`'dan sonra yazan komutu farklı olan iki mesaj da birleşmez:
+  `Scheduled command ['…' 'artisan' stok:esitle] failed with exit code [1].` ile aynı cümlenin `sepet:temizle` yazanı iki
+  ayrı görevin hatasıdır. Zamanlayıcının çalıştırdığı başka programlar da (`Scheduled command [yedekle.sh] …`) adlarıyla
+  ayrılır. Komutun seçenekleri (`--tur=gunluk`) değişken kalır. `artisan`, tırnak içindeyse, bir klasörle yazılmışsa
+  (`/srv/app/artisan`) ya da `php`'den sonra geliyorsa komuttur; `New artisan ayse.demir approved` bir cümledir.
 - **Tek kelimelik mesajlar.** Bütün tek belirteçli mesajlar (`Unauthenticated.`,
   `odeme.basarisiz`) aynı yapraktadır; orada değişken konum aranmaz. Rakamsız olanlar yalnızca
   birebir aynıysa birleşir, rakamlı olanlar (kimlikler, özetler) tek bir `<*>` kümesinde

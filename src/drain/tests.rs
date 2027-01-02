@@ -1,5 +1,5 @@
 use super::cluster::common_edges;
-use super::shape::{Shape, has_digit, http_method, token_core, token_shape};
+use super::shape::{Shape, command_name, has_digit, http_method, token_core, token_shape};
 use super::similarity::{
     Comparison, Probe, Shapes, compare, digit_bits, may_pass, passes_threshold,
 };
@@ -703,6 +703,126 @@ fn different_http_methods_are_different_events() {
     assert_eq!(http_method("PUT:"), Some("PUT"));
     for other in ["get", "GETTING", "TRACES", "D", "", "DATE", "İPTAL"] {
         assert_eq!(http_method(other), None, "{other}");
+    }
+}
+
+/// What the scheduler writes when a command fails, as masking leaves it.
+fn scheduled(command: &str) -> String {
+    format!("Scheduled command ['<PATH>' 'artisan' {command}] failed with exit code [<NUM>].")
+}
+
+#[test]
+fn different_commands_are_different_events() {
+    let messages = ["stock:sync", "cart:clean", "stock:sync"].map(scheduled);
+    let messages = messages.each_ref().map(String::as_str);
+    assert_eq!(
+        cluster_one_pass(Settings::default(), &messages),
+        [
+            format!("2 × {}", scheduled("stock:sync")),
+            format!("1 × {}", scheduled("cart:clean")),
+        ]
+    );
+    // Classic Drain knows nothing of commands
+    let classic = Settings {
+        flexible_threshold: false,
+        ..Settings::default()
+    };
+    assert_eq!(cluster_one_pass(classic, &messages).len(), 1);
+    // The options of one command are values
+    let options = ["report:send --kind=daily", "report:send --kind=weekly"].map(scheduled);
+    let options = cluster_one_pass(Settings::default(), &options.each_ref().map(String::as_str));
+    assert_eq!(options.len(), 1, "{options:?}");
+    assert!(options[0].contains("report:send <*>"), "{options:?}");
+    // One command, run with the PHP of two servers
+    let servers = [
+        "Scheduled command ['<PATH>' 'artisan' stock:sync] failed with exit code [<NUM>].",
+        "Scheduled command ['/usr/bin/php' 'artisan' stock:sync] failed with exit code [<NUM>].",
+    ];
+    assert_eq!(cluster_one_pass(Settings::default(), &servers).len(), 1);
+    // A script with its folder is masked; it is not the one without
+    let scripts = ["<PATH>", "backup.sh", "clean.sh", "<PATH>"]
+        .map(|script| format!("Scheduled command [{script}] failed with exit code [<NUM>]."));
+    let scripts = cluster_one_pass(Settings::default(), &scripts.each_ref().map(String::as_str));
+    assert_eq!(scripts.len(), 3, "{scripts:?}");
+    // Options before the name are values, but no name joins them
+    let words = ["--env=test", "--env=live", "migrate", "--env=demo", "down"].map(|word| {
+        format!("The process php artisan {word} exceeded the timeout of <NUM> seconds.")
+    });
+    let result = cluster_one_pass(Settings::default(), &words.each_ref().map(String::as_str));
+    let counts: Vec<&str> = result.iter().map(|row| &row[..1]).collect();
+    assert_eq!(counts, ["3", "1", "1"], "{result:?}");
+    // The commands of two applications
+    let result = cluster_one_pass(
+        Settings::default(),
+        &[
+            "The cron job /srv/shop/artisan stock:sync has failed on this server again",
+            "The cron job /srv/blog/artisan cart:clean has failed on this server again",
+            "The cron job /srv/blog/artisan stock:sync has failed on this server again",
+        ],
+    );
+    let counts: Vec<&str> = result.iter().map(|row| &row[..1]).collect();
+    assert_eq!(counts, ["2", "1"], "{result:?}");
+}
+
+/// More commands than a position may have values (`max_children`): each keeps its pattern, in the
+/// second pass and in a full leaf's marks too.
+#[test]
+fn many_commands_never_become_a_wildcard() {
+    let messages: Vec<String> = (0..300)
+        .map(|i| scheduled(&format!("{}:run", name(i % 150))))
+        .collect();
+    let (clusters, ids) = cluster(&Settings::default(), &messages);
+    assert_eq!(clusters.len(), 150);
+    assert!(clusters.iter().all(|cluster| cluster.count == 2));
+    assert_eq!(ids[..150], ids[150..]);
+}
+
+#[test]
+fn command_names() {
+    let found = |message: &str| {
+        let tokens: Vec<&str> = message.split_whitespace().collect();
+        let names = (0..tokens.len()).filter_map(|i| command_name(&tokens, i));
+        names.collect::<Vec<_>>().join(", ")
+    };
+    for (message, name) in [
+        (
+            "Scheduled command ['<PATH>' 'artisan' stock:sync] failed",
+            "stock:sync",
+        ),
+        (
+            r#"Scheduled command ["<PATH>" "artisan" stock:sync --all] failed"#,
+            "stock:sync",
+        ),
+        ("Scheduled command [backup.sh] failed", "backup.sh"),
+        ("Scheduled command [node <PATH>] failed", "node"),
+        (
+            r#"The command "'<PATH>' 'artisan' 'queue:work'" failed."#,
+            "queue:work",
+        ),
+        ("(php artisan stock:sync) exited", "stock:sync"),
+        (
+            "CMD (<PATH> /srv/shop/artisan schedule:run)",
+            "schedule:run",
+        ),
+        ("/usr/bin/php artisan migrate", "migrate"),
+        ("<PATH> artisan migrate", "migrate"),
+        ("php8.<NUM> artisan stock:sync, twice", "stock:sync"),
+        ("Scheduled command [<PATH>] failed", "<PATH>"),
+        // No name: an option, nothing
+        ("php artisan --version", ""),
+        ("php artisan", ""),
+        // Not the program: the English word, another name that ends with it
+        ("New artisan ayse.demir approved", ""),
+        ("New \"artisan ayse.demir\" approved", ""),
+        ("artisan stock:sync", ""),
+        ("php partisan stock:sync", ""),
+        // Not the scheduler's sentence
+        ("A Scheduled command [backup.sh] failed", ""),
+        ("Scheduled command backup.sh failed", ""),
+        ("Scheduled job [backup.sh] failed", ""),
+        ("Remote command [backup.sh] failed", ""),
+    ] {
+        assert_eq!(found(message), name, "{message}");
     }
 }
 

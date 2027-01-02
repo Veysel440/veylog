@@ -4,7 +4,7 @@ use std::collections::BinaryHeap;
 
 use super::Settings;
 use super::cluster::{Cluster, WILDCARD_SPAN};
-use super::shape::{Shape, has_digit, has_word, http_method, shape_of};
+use super::shape::{Shape, command_name, has_digit, has_word, http_method, name_in, shape_of};
 use super::tree::{Marks, Position, token_mark};
 
 /// The result of comparing a pattern and a message position by position.
@@ -46,8 +46,9 @@ pub(super) struct Comparison {
 ///
 /// `None` when the comparison was given up early: the cluster can no longer pass the threshold,
 /// can no longer reach `best_equal`, the number of equal positions of the best cluster found so
-/// far (`may_pass`), or has another HTTP method at the same position. Such a cluster would not be chosen anyway; the result of a comparison that
-/// is carried to the end is the same as without early rejection.
+/// far (`may_pass`), or has another HTTP method or another command at the same position. Such a
+/// cluster would not be chosen anyway; the result of a comparison that is carried to the end is the
+/// same as without early rejection.
 pub(super) fn compare(
     settings: &Settings,
     cluster: &Cluster,
@@ -69,6 +70,10 @@ pub(super) fn compare(
     for (i, (&span, &t)) in cluster.spans().iter().zip(tokens).enumerate() {
         let (digits, code) = if span == WILDCARD_SPAN {
             result.wildcards += 1;
+            // Only options become a wildcard there
+            if settings.flexible_threshold && other_command(tokens, i, "") {
+                return None;
+            }
             (
                 has_digit_at(message_digits, i, t),
                 shapes.shape(i).is_code(),
@@ -84,6 +89,11 @@ pub(super) fn compare(
             if settings.flexible_threshold
                 && let Some(method) = http_method(t)
                 && http_method(cluster.token_text(span)).is_some_and(|other| other != method)
+            {
+                return None;
+            }
+            if settings.flexible_threshold
+                && other_command(tokens, i, name_in(cluster.token_text(span)))
             {
                 return None;
             }
@@ -128,6 +138,11 @@ pub(super) fn compare(
         }
     }
     Some(result)
+}
+
+/// Is token `i` of the message another command (`shape::command_name`) than the pattern's, `name`?
+fn other_command(tokens: &[&str], i: usize, name: &str) -> bool {
+    command_name(tokens, i).is_some_and(|command| command != name)
 }
 
 /// Does the compared cluster pass the threshold? `len`: the number of tokens of the message

@@ -58,6 +58,58 @@ pub(super) fn http_method(token: &str) -> Option<&str> {
     is_method(name).then_some(name)
 }
 
+/// The quotes a command line, or a part of it, is written in.
+const QUOTES: [char; 3] = ['"', '\'', '`'];
+
+/// The name of the command, if token `i` of the message is where one stands: after Laravel's console
+/// program, or as the program that the scheduler ran.
+///
+/// ```text
+/// Scheduled command ['<PATH>' 'artisan' stock:sync] failed with exit code [<NUM>].  →  stock:sync
+/// Scheduled command [backup.sh] failed with exit code [<NUM>].                      →  backup.sh
+/// php artisan queue:work --once                                                     →  queue:work
+/// ```
+///
+/// The commands of an application are a closed set, and which one failed is the event: two messages
+/// with different commands never merge, as with the HTTP methods (`similarity::compare`).
+pub(super) fn command_name<'a>(tokens: &[&'a str], i: usize) -> Option<&'a str> {
+    // PHP that runs `artisan` is not the command: its path differs from server to server
+    let scheduled = i == 2
+        && tokens[..2] == ["Scheduled", "command"]
+        && tokens[2].starts_with('[')
+        && !(tokens.len() > 3 && is_artisan(tokens, 3));
+    (scheduled || i > 0 && is_artisan(tokens, i - 1)).then(|| name_in(tokens[i]))
+}
+
+/// The name of a command without the quotes and brackets around it: `stock:sync]` → `stock:sync`.
+/// Empty for an option (`--once`): it names nothing.
+pub(super) fn name_in(token: &str) -> &str {
+    match token_core(token).trim_matches(QUOTES) {
+        option if option.starts_with('-') => "",
+        name => name,
+    }
+}
+
+/// Is token `i` Laravel's console program, and not the English word? It is in quotes, as Laravel
+/// writes it (`'artisan'`), in a folder (`/srv/shop/artisan`), or after PHP (`php artisan`).
+fn is_artisan(tokens: &[&str], i: usize) -> bool {
+    let token = tokens[i].trim_start_matches(['(', '[']);
+    let program = token.trim_matches(QUOTES);
+    match program.strip_suffix("artisan") {
+        Some("") if token.starts_with(QUOTES) && token.ends_with(QUOTES) => true,
+        Some("") => i > 0 && is_php(tokens[i - 1]),
+        Some(folder) => folder.ends_with(['/', '\\']),
+        None => false,
+    }
+}
+
+/// `php`, `"/usr/bin/php`, `php8.<NUM>`; a masked path may be PHP.
+fn is_php(token: &str) -> bool {
+    let program = token.trim_start_matches(['(', '[']).trim_matches(QUOTES);
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    name.starts_with("php") || program == "<PATH>"
+}
+
 /// The shape of a token: is it a value that comes from code, or an ordinary word?
 ///
 /// Ordinary words (`Payment`, `received`) consist only of letters. The values that come from code

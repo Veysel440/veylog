@@ -287,6 +287,11 @@ grows with the number of records.
   causes all the errors, or a good part of the traffic, keeps its own row, and `--memory` finds an address that fails for the
   first time. Addresses with a file name (`/css/app.css`) are shown; they were `GET <PATH>`. Messages that are not
   requests do not change. With an older `--memory` file the rows of such a log are new once.
+- The failures of different scheduled commands shared one row: `Scheduled command ['<PATH>' 'artisan' <*>] failed with exit
+  code [<NUM>].` Each command has its own row now, so `--periodic` finds the schedule of each, and `--memory` reports a
+  command that fails for the first time. The same goes for other messages that name an `artisan` command. A memory file
+  of an older version keeps the shared row, which also covers commands that fail later: start a new file to have them
+  reported.
 - A message that is itself a JSON object (`Log::error($response->body())`, `Log::info($model)`) was taken for the
   context of an empty message: all of them shared one row without a text. The message is shown and grouped now;
   `--memory` reports such rows as new once.

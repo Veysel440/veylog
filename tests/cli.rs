@@ -4059,6 +4059,76 @@ fn zamanlanmis_isler() -> String {
         .collect()
 }
 
+/// Laravel'in zamanlayıcısının yazdığı hata: istisnanın yeri her komutta aynı `vendor` dosyasıdır.
+fn komut_hatasi(gun: u32, saat: u32, dakika: u32, komut: &str) -> String {
+    let mesaj = format!(
+        "Scheduled command ['/usr/bin/php8.3' 'artisan' {komut}] failed with exit code [1]."
+    );
+    let dosya = "/srv/app/vendor/laravel/framework/src/Illuminate/Console/Scheduling/ScheduleRunCommand.php:211";
+    format!(
+        "[2026-10-{gun} {saat:02}:{dakika:02}:01] production.ERROR: {mesaj} {{\"exception\":\"[object] (Exception(code: 0): {mesaj} at {dosya})\n[stacktrace]\n#0 {{main}}\n\"}}\n"
+    )
+}
+
+/// Aynı cümleyi yazan iki zamanlanmış komut iki ayrı hatadır: satırları, düzenleri ve hafızadaki
+/// yerleri ayrıdır.
+#[test]
+fn zamanlanmis_komutlar_ayri_hatalardir() {
+    let mut log = String::new();
+    for saat in 0..96 {
+        let (gun, saat) = (19 + saat / 24, saat % 24);
+        log += &komut_hatasi(gun, saat, 17, "stok:esitle");
+        if saat % 4 == 0 {
+            log += &komut_hatasi(gun, saat, 40, "sepet:temizle --gun=30");
+        }
+    }
+    let yol = gecici_dosya("komutlar.log", log.as_bytes());
+    let hafiza = gecici_dosya("komutlar-hafiza.json", b"");
+    fs::remove_file(&hafiza).unwrap();
+    let rapor = |yol: &PathBuf| {
+        let cikti = veylog(&[
+            "--bicim",
+            "json",
+            "--duzenli",
+            "--hafiza",
+            hafiza.to_str().unwrap(),
+            yol.to_str().unwrap(),
+        ]);
+        assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
+        serde_json::from_slice::<serde_json::Value>(&cikti.stdout).unwrap()
+    };
+    let kaliplar = |satirlar: &serde_json::Value| {
+        let satirlar = satirlar.as_array().unwrap().iter();
+        satirlar
+            .map(|satir| {
+                format!(
+                    "{} × {}",
+                    satir["count"],
+                    satir["pattern"].as_str().unwrap()
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let beklenen = [
+        "96 × Scheduled command ['<PATH>' 'artisan' stok:esitle] failed with exit code [<NUM>].",
+        "24 × Scheduled command ['<PATH>' 'artisan' sepet:temizle --gun=<NUM>] failed with exit code [<NUM>].",
+    ];
+    let ilk = rapor(&yol);
+    assert_eq!(kaliplar(&ilk["patterns"]["rows"]), beklenen);
+    assert_eq!(ilk["periodic"]["count"], 2, "{}", ilk["periodic"]);
+
+    // Ertesi gün üçüncü bir komut da bozulur
+    let yarin =
+        ["stok:esitle", "yedek:al", "sepet:temizle --gun=7"].map(|ad| komut_hatasi(23, 5, 0, ad));
+    fs::write(&yol, yarin.concat()).unwrap();
+    assert_eq!(
+        kaliplar(&rapor(&yol)["memory"]["first_seen"]["rows"]),
+        ["1 × Scheduled command ['<PATH>' 'artisan' yedek:al] failed with exit code [<NUM>]."]
+    );
+    fs::remove_file(&hafiza).unwrap();
+    fs::remove_file(&yol).unwrap();
+}
+
 /// Bir raporun düzenli hatalar bölümü; ondan sonra yalnızca hafıza bölümü gelebilir.
 fn duzenli_bolum(cikti: &Output) -> String {
     assert!(cikti.status.success(), "{}", metin(&cikti.stderr));
