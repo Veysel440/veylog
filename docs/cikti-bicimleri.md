@@ -793,7 +793,8 @@ ERROR	1	2026-10-24 10:16:48	2026-10-24 10:16:48	İstek <SAYI> işlenemedi: paket
 - İlk satırın ilk kelimesi listenin durumudur: `TAMAM` (`COMPLETE`), `EKSİK` (`INCOMPLETE`) ya da yazarken durdurulan
   programda `BİTMEDİ` (`NOT FINISHED`). Başlık 768 bayttır, sonu boşlukla dolar: yazarken sonucu bilinmez, yerine
   sonradan konur.
-- Aynı seviyedeki aynı mesajlar bir satırdır; `adet` toplamları ilk satırdaki kayıt sayısını verir. Sıra: önemliden
+- Aynı seviyedeki aynı mesajlar bir satırdır; `adet` toplamları ilk satırdaki kayıt sayısını verir. Başlıkta
+  `# 38 kayıt fazladır` gibi bir satır varsa toplam o kadar çoktur: [neden](nasil-calisir.md#ayrı-liste). Sıra: önemliden
   önemsize, çok görülenden aza, sonra ilk kaydın zamanı. 8 MB'tan çok mesaj bellek sınırından sonra geldiyse bir
   bölümü logdaki sırasıyla başta durur, aynı mesaj da birkaç satırda olabilir.
 - `≈` ile başlayan mesaj o kayıtların kendi mesajı değil, onlara benzeyen bir mesajdır; başlık bunu açıklar.
