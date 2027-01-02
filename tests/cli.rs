@@ -5261,6 +5261,99 @@ fn laravelin_syslog_kayitlari_laravel_log_gibi_okunur() {
     }
 }
 
+/// systemd'nin başlattığı servislerin hataları günlükte INFO önceliğiyle durur. rsyslog'un dosyası,
+/// `journalctl` ve `journalctl -o json` aynı kalıpları, seviyeleri ve istisnaları verir.
+#[test]
+fn servislerin_gunlugu_her_yazilista_ayni_okunur() {
+    let kayitlar = [
+        ("mariadbd", "2026-12-29 10:00:01 0 [ERROR] disk dolu"),
+        ("mariadbd", "2026-12-29 10:00:02 5 [Note] hazir"),
+        (
+            "dockerd",
+            "time=\"2026-12-29T10:00:03+03:00\" level=warning msg=\"kapsayici yavas\"",
+        ),
+        ("odeme", "{\"level\":\"error\",\"msg\":\"ag kopuk\"}"),
+        ("sunucu", "ERROR:magaza.odeme:banka kapali"),
+        ("sunucu", "Error 500"),
+        (
+            "postgres",
+            "[3-1] 2026-12-29 10:00:04.500 UTC [815] a@b FATAL:  parola yanlis",
+        ),
+        (
+            "postgres",
+            "[3-2] 2026-12-29 10:00:04.500 UTC [815] a@b DETAIL:  satir 118",
+        ),
+        (
+            "nginx",
+            "2026/12/29 10:00:05 [error] 12#12: *3 FastCGI sent in stderr: \"PHP message: PHP Fatal error:  Uncaught RuntimeException: Bağlantı yok in /var/www/app/Db.php:12\nStack trace:\n#0 /var/www/app/A.php(9): App\\Db->ac()\n#1 {main}\n  thrown in /var/www/app/Db.php on line 12\" while reading response header from upstream, client: 203.0.113.7",
+        ),
+        (
+            "laravel",
+            "[2026-12-29 10:00:06] production.ERROR: Odeme alinamadi {\"exception\":\"[object] (App\\\\OdemeHatasi(code: 0): kart at /var/www/vendor/a/b/Z.php:88)\n[stacktrace]\n#0 /var/www/vendor/a/b/A.php(12): foo()\n#1 /var/www/app/Odeme.php(37): ode()\n#2 {main}\n\"} ",
+        ),
+    ];
+    let baslik = |program: &str| format!("2026-12-29T10:00:01+03:00 web1 {program}[8]: ");
+    let json = |program: &str, metin: &str| {
+        serde_json::json!({
+            "__REALTIME_TIMESTAMP": "1798527601123456",
+            "_PID": "8",
+            "PRIORITY": "6",
+            "SYSLOG_IDENTIFIER": program,
+            "MESSAGE": metin,
+        })
+        .to_string()
+            + "\n"
+    };
+    let (mut rsyslog, mut satir_satir) = (String::new(), String::new());
+    let (mut gunluk, mut bolunmus) = (String::new(), String::new());
+    for (program, metin) in kayitlar {
+        rsyslog += &(baslik(program) + &metin.replace('\n', "#012") + "\n");
+        gunluk += &json(program, metin);
+        for satir in metin.lines() {
+            satir_satir += &(baslik(program) + satir + "\n");
+            bolunmus += &json(program, satir);
+        }
+    }
+    let oku = |log: &str| {
+        let yol = gecici_dosya("servisler", log.as_bytes());
+        let cikti = veylog(&["--bicim", "json", "--hepsi", yol.to_str().unwrap()]);
+        fs::remove_file(&yol).ok();
+        assert_eq!(metin(&cikti.stderr), "", "{log}");
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        assert_eq!(json["orphan_lines"], 0, "{log}");
+        let satirlar = json["patterns"]["rows"].as_array().unwrap();
+        let mut satirlar: Vec<_> = satirlar
+            .iter()
+            .map(|satir| {
+                let istisna = ["class", "file", "line"].map(|ad| &satir["exception"][ad]);
+                let ozet = serde_json::json!([satir["level"], satir["pattern"], istisna]);
+                ozet.to_string()
+            })
+            .collect();
+        satirlar.sort();
+        (json["levels"].clone(), satirlar)
+    };
+    let beklenen: Vec<String> = [
+        r#"["CRITICAL","Fatal error: Uncaught Bağlantı yok",["RuntimeException","app/Db.php",12]]"#,
+        r#"["CRITICAL","postgres: parola yanlis",[null,null,null]]"#,
+        r#"["ERROR","Odeme alinamadi",["App\\OdemeHatasi","app/Odeme.php",37]]"#,
+        r#"["ERROR","ag kopuk",[null,null,null]]"#,
+        r#"["ERROR","mariadbd: disk dolu",[null,null,null]]"#,
+        r#"["ERROR","sunucu: ERROR:magaza.odeme:banka kapali",[null,null,null]]"#,
+        r#"["INFO","mariadbd: hazir",[null,null,null]]"#,
+        r#"["INFO","sunucu: Error <NUM>",[null,null,null]]"#,
+        r#"["WARNING","dockerd: kapsayici yavas",[null,null,null]]"#,
+    ]
+    .map(str::to_owned)
+    .into();
+    let seviyeler = serde_json::json!({"CRITICAL": 2, "ERROR": 4, "WARNING": 1, "INFO": 2});
+    for log in [&rsyslog, &satir_satir, &gunluk] {
+        assert_eq!(oku(log), (seviyeler.clone(), beklenen.clone()), "{log}");
+    }
+    // Yığın izi başka kayıtlarda kaldığı için yeri bulunmaz
+    assert_eq!(oku(&bolunmus).0, seviyeler, "{bolunmus}");
+}
+
 /// nginx ve PHP-FPM, PHP'nin yazdığını kendi satırlarının içine sarar: kayıt içindekidir.
 #[test]
 fn nginx_ve_fpm_logundaki_php_kayitlari_kendi_loglarindaki_gibi_okunur() {
@@ -5312,6 +5405,12 @@ fn nginx_ve_fpm_logundaki_php_kayitlari_kendi_loglarindaki_gibi_okunur() {
         fpm_kaydi(&format!("NOTICE: PHP message: {hata}")) + &fpm_kaydi(laravel),
     ] {
         assert_eq!(satirlar(&log), beklenen, "{log}");
+        // systemd'nin günlüğünde her satır bir programdan gelir
+        let gunluk: String = log
+            .lines()
+            .map(|satir| format!("2026-12-29T10:00:01+03:00 web1 sunucu[8]: {satir}\n"))
+            .collect();
+        assert_eq!(satirlar(&gunluk), beklenen, "{gunluk}");
     }
 
     // Bir isteğin birden çok mesajından en ağırı

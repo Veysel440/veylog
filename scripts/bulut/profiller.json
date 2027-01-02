@@ -35,17 +35,18 @@
     "sure_dk": 60,
     "hacim": [
       { "tur": "olagan", "mb": 500, "tekrar": 9, "kaynak": ["disk", "akis"] },
-      { "tur": "sel", "mb": 500, "tekrar": 5, "kaynak": ["disk"] }
+      { "tur": "sel", "mb": 500, "tekrar": 5, "kaynak": ["disk"] },
+      { "tur": "syslog", "mb": 500, "tekrar": 5, "kaynak": ["disk"] }
     ],
-    "talimat": [{ "tur": "olagan", "mb": 20 }, { "tur": "sel", "mb": 20 }],
+    "talimat": [{ "tur": "olagan", "mb": 20 }, { "tur": "sel", "mb": 20 }, { "tur": "syslog", "mb": 20 }],
     "dogruluk": [],
     "testler": []
   },
   "iz": {
     "sure_dk": 40,
     "hacim": [],
-    "talimat": [{ "tur": "olagan", "mb": 20 }],
-    "iz": [{ "tur": "olagan", "mb": 20 }],
+    "talimat": [{ "tur": "olagan", "mb": 20 }, { "tur": "syslog", "mb": 20 }],
+    "iz": [{ "tur": "olagan", "mb": 20 }, { "tur": "syslog", "mb": 20 }],
     "ornekleme": [{ "tur": "olagan", "mb": 500, "tekrar": 15 }],
     "dogruluk": [],
     "testler": []
