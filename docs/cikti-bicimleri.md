@@ -24,7 +24,7 @@ JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer 
 | `<EMAIL>` | `<EPOSTA>` | e-posta adresi |
 | `<TIME>` | `<ZAMAN>` | tarih ve saat |
 | `<URL>`, `<UUID>`, `<IP>` | aynı | adres, UUID, IP adresi (IPv4, IPv6) |
-| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)) |
+| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)); `--gizli-dosya`'nın değerleri |
 | `<*>` | aynı | Drain'in değişken konumu; güvenli raporda listede olmayan kelimeler |
 | `<OTHER>` | `<DIGER>` | bellek sınırından sonra hiçbir yere sığmayan kayıtların satırı ([bellek sınırı](nasil-calisir.md#bellek-sınırı)) |
 | `<FILE-1>`, `<CLASS-1>`, `<RELEASE-1>` | aynı | güvenli raporda dosya, sınıf ve sürüm adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |
@@ -716,7 +716,8 @@ karşılığında HTML, Markdown'daki `Örnek` ve `Değerler` sütunlarını ta�
 
 Maskeleme anonimleştirme değildir. Kalıpta kalan bir ad, sınıf ve dosya adları ya da
 tablo adları kurumunuza ait bilgi olabilir. Kurum dışına verilecek bir rapor için `--guvenli`
-vardır ([güvenli rapor](nasil-calisir.md#güvenli-rapor)).
+vardır ([güvenli rapor](nasil-calisir.md#güvenli-rapor)). HTML ya da Markdown onsuz istenirse
+rapor yazıldıktan sonra standart hataya bunu hatırlatan bir satır yazılır; standart çıktı ve çıkış kodu değişmez.
 
 Logdan gelen her metin HTML için kaçırılır, kontrol ve yön değiştiren karakterler görünür
 sembollere çevrilir. Belgenin içerik güvenlik politikası (`Content-Security-Policy`) yalnızca

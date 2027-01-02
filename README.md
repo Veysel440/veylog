@@ -141,6 +141,9 @@ in Turkish; the report around them is in English.
 
 - **Secrets are masked by default.** Passwords, tokens and keys of known shapes become `<SECRET>`
   in every format, samples included. `--mask 'ORDER=SP-[0-9]+'` adds your own rules.
+- **Your own secrets.** `--secrets-file .env` hides the passwords and keys of that file wherever they
+  are in the log, also a password that looks like an ordinary word
+  ([example](#the-secrets-of-your-env-file)). The file is only read if you name it.
 - **A report to share.** `--safe` works the other way round: only words on a list inside the
   program are written, everything else in a message becomes `<*>`
   ([example](#a-report-to-share)).
@@ -284,6 +287,7 @@ veylog [OPTIONS] <log-file>...
 | `--timezone <zone>` | Show times in this time zone: `+03:00`, `-05:30`, `Z` (UTC). Records that carry a time zone are converted to it. | first zone in the log |
 | `--pattern <pattern>` | Format of a line that starts a record: a Monolog format string (`"%datetime% [%level_name%] %message% %context%"`) or a regular expression with named groups. | Laravel's format |
 | `--mask <NAME=REGEX>` | Also replace what this regular expression matches with `<NAME>`, so that messages differing only there form one pattern. With a group only the group is replaced. Can be repeated. | |
+| `--secrets-file <file>` | Hide the passwords, keys and tokens of this `.env` file wherever they are in the log, also encoded as in a URL or in JSON. Values shorter than 8 characters and ordinary words are not taken; the names of their settings are written to standard error, never a value. Can be repeated. | |
 | `--safe` | A report to share: only the words on the program's own list are written from the log, everything else becomes `<*>`; files and the application's classes are numbered. Cannot be combined with `--memory`, `--watch` or `--tui`. | |
 | `--time-format <format>` | Format of the timestamp, as a PHP `date()` string: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` or ISO 8601 |
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
@@ -336,6 +340,9 @@ veylog "storage/logs/laravel-2026-10-*.log"
 
 # Order numbers such as SP-1042 are this application's own: make them a placeholder too
 veylog --mask 'ORDER=SP-[0-9]+' storage/logs/laravel.log
+
+# The passwords and keys in this file are hidden wherever they are in the log
+veylog --secrets-file .env storage/logs/laravel.log
 
 # A report for somebody outside: no names, values, files or classes of the application
 veylog --safe --format html storage/logs/laravel.log > report.html
@@ -418,7 +425,7 @@ these names:
 | `--known` | `--biliniyor` | `--fixed` | `--duzeltildi` |
 | `--unmark` | `--isareti-kaldir` | `--periodic` | `--duzenli` |
 | `--mask` | `--maskele` | `--safe` | `--guvenli` |
-| `--quality` | `--kalite` | | |
+| `--quality` | `--kalite` | `--secrets-file` | `--gizli-dosya` |
 
 ### Filters
 
@@ -888,6 +895,28 @@ before the fix as well: with today's log alone nobody knows how often the error 
 office hours or on working days are not called fixed every evening and weekend
 ([details](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
 
+### The secrets of your .env file
+
+A password that looks like a word is in no list and has no shape. `.env` knows it. In this example the
+file has `DB_PASSWORD=kiraz-bahcesi`, `ODEME_SECRET="limon agaci!"`, an `APP_KEY` and `MAIL_PASSWORD=secret`:
+
+```text
+$ veylog --secrets-file .env storage/logs/laravel.log
+Note: the secret values of 3 settings in .env are hidden wherever they are in the log. The value of 1 setting was not taken, it is short or ordinary: MAIL_PASSWORD.
+...
+  count  level      first     last      pattern
+      1  ERROR      10:00:00  10:00:00  giris denemesi: <SECRET>
+      1  ERROR      10:05:00  10:05:00  odeme istegi reddedildi: <URL>
+                                        sample: odeme istegi reddedildi: https://odeme.ornek.com/v1?anahtar=<SECRET>
+      1  ERROR      10:06:00  10:06:00  odeme yaniti: <SECRET> gecersiz
+```
+
+A value that was taken is in no output, in none of these forms: as it is in the file, encoded as in a URL
+(`limon%20agaci%21`) or escaped as in JSON. Values that were not taken stay in the report: hiding every
+`secret` or `root` would make it unreadable, and the note names their settings. A value of which
+another program wrote only a part is not found either
+([the rules and what is not covered](docs/nasil-calisir.md#env-dosyasındaki-değerler), in Turkish).
+
 ### A report to share
 
 Known secrets are masked in every report, but a name or a password that looks like an ordinary word is
@@ -944,7 +973,7 @@ read; only search, filters, order, copying and the theme choice are missing.
 - **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers, known
   secrets and the like, but it is not anonymization: a name or a company in a message that occurs
   with one value only stays in the pattern. For a report that leaves your company add
-  [`--safe`](#a-report-to-share).
+  [`--safe`](#a-report-to-share); without it veylog writes a line about it to standard error.
 - **Size.** About 70 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 19 MB
   and opens in about three seconds; the page lists 500 groups at a time and searches all of them.
 
@@ -1129,7 +1158,8 @@ cargo test
   of errors not seen yet assumes that the next log is like this one, and that errors do not all come from one outage.
 - veylog shows what happened together, not what caused it: it does not name root causes.
 - Passwords and tokens are recognized by their shape or the name before them; one that looks like an
-  ordinary word stays. `--safe` writes only known words instead.
+  ordinary word stays. `--secrets-file .env` hides the ones your application uses, `--safe` writes only
+  known words instead.
 - `--watch` follows one file; other reports can read several (`veylog "laravel-*.log"`).
 
 The full list is in [limitations](docs/sinirlamalar.md) (in Turkish).
@@ -1207,6 +1237,7 @@ src/
 ├── metin.rs         fast splitting of text at a short separator
 ├── mask.rs          replaces variables with placeholders: <NUM>, <IP>, <PATH>...
 ├── secrets.rs       passwords, tokens and keys of known shapes: <SECRET>
+├── gizli.rs         --secrets-file: reads a .env file and hides its secret values in every line
 ├── safe.rs          --safe: the list of words that may stay, and proofs of what that guarantees
 ├── drain/           Drain: extracts patterns from masked messages
 │   ├── mod.rs       the tree, the clusterer with its cache and the second pass; settings
@@ -1246,6 +1277,7 @@ src/
     └── style.css    dark and light theme, small screens, print
 tests/cli.rs         end-to-end tests that run the compiled binary
 tests/safe.rs        what must not leave the log: secrets, and everything unknown with --safe
+tests/secrets_file.rs  --secrets-file: no value of the file is in any output, on generated logs
 tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
 tests/tui.rs         the interface in a real (pseudo) terminal, on Unix; tui_windows.rs on Windows
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt

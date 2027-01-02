@@ -302,6 +302,10 @@ bir iştir.
   virgülden sonrası `ad=değer`e benzeyen bir parola (`password=ab,cd=ef`), rakamsız ya da 16 karakterden kısa bir
   `code=`, durum bildiren bir kelimeyle aynı olan bir jeton ya da `pass=` değeri (`pass=valid`) ve iki kez
   kodlanmış bir URL (`password%253D`).
+- `--gizli-dosya` yalnızca dosyadan aldığı değerleri, yalnızca bütün olarak bulur. Başka bir programın kestiği,
+  satırlara böldüğü ya da base64'e çevirdiği bir değer kalır; 8 karakterden kısa ve sıradan değerler de. Değer
+  rakamlardan oluşuyorsa onu içeren her sayı gizlenir
+  ([kurallar ve kapsamadıkları](nasil-calisir.md#env-dosyasındaki-değerler)).
 - `--guvenli` okunabilirlikten verir: listede olmayan her kelime `<*>` olduğu için yalnızca
   uygulamaya özgü kelimelerle ayrılan iki hata tek satırda birleşebilir. Fonksiyon ve satır da
   yazılmaz.
