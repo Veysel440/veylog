@@ -282,6 +282,11 @@ grows with the number of records.
 
 ### Fixed
 
+- The requests of an access log with more than a hundred different addresses were one row for each method and status:
+  `GET <*>`. They have a row for each route now: `GET /cart`, `GET /product/<*>`, `GET /user/<*>/orders`. An address that
+  causes all the errors, or a good part of the traffic, keeps its own row, and `--memory` finds an address that fails for the
+  first time. Addresses with a file name (`/css/app.css`) are shown; they were `GET <PATH>`. Messages that are not
+  requests do not change. With an older `--memory` file the rows of such a log are new once.
 - A message that is itself a JSON object (`Log::error($response->body())`, `Log::info($model)`) was taken for the
   context of an empty message: all of them shared one row without a text. The message is shown and grouped now;
   `--memory` reports such rows as new once.

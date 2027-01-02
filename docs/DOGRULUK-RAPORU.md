@@ -1,8 +1,9 @@
 # Doğruluk raporu
 
 28 Aralık 2026. "Önce" her yerde 28 Aralık sabahındaki `main` (`28a3807`), "sonra" aynı günkü değişikliklerin
-birleşmiş hâlidir (`a548d33`). Bütün loglar yapaydır. Çalışan bir şirketin logunda ölçüm yapılmadı; gerçek Laravel'in
-kurgusal bir uygulamada yazdığı loglar [6. bölümdedir](#6-gerçek-laravel).
+birleşmiş hâlidir (`a548d33`). 7. bölüme kadar bütün loglar yapaydır; gerçek Laravel'in kurgusal bir uygulamada yazdığı
+loglar [6. bölümdedir](#6-gerçek-laravel), açık veri kümelerinden gerçek sunucu logları [7. bölümde](#7-gerçek-sunucu-logları).
+Çalışan bir şirketin Laravel logunda ölçüm yapılmadı.
 
 ## Özet
 
@@ -14,6 +15,7 @@ kurgusal bir uygulamada yazdığı loglar [6. bölümdedir](#6-gerçek-laravel).
 | "Güçlü" denen ani artışların yanlışı | %40–51 | %2,3–2,9 | < %5: ulaşıldı, yapay loglarda | PR 31, 48 |
 | Saatlerce süren olayların kaçı bulunuyor? | %21–41 | %81–89 | — | süren artışlar, [bölüm 4](#4-ani-artışlar) |
 | Gerçek Laravel'in yazdığı 29 hata kaç satır? | — | 29–36 | 29 | 31 Aralık, [bölüm 6](#6-gerçek-laravel) |
+| Gerçek bir sitenin 178.939 isteği kaç satır? | 22 | 429 | — | 2 Ocak 2027, [bölüm 7](#7-gerçek-sunucu-logları) |
 
 ## 1. Nadir hatalar
 
@@ -191,3 +193,44 @@ değişmeyen hiçbirini listelemedi. Eksiklerin nedeni, farklı hataların tek s
 Ayar setinde (29 başka hata, 6.280 kayıt) FGA 0,708–0,889, kesinlik 0,9994–1,0000'dır; PostgreSQL'in JSON logunda iki farklı
 kolon hatası birleşti. Bölünen hataların nedeni: mesajın değişen bir adla başlaması, `in (?, ?)` listesinin uzunluğu ve
 yığın izi yazılmayan JSON'da yeni sürümle kayan satır numaraları.
+
+## 7. Gerçek sunucu logları
+
+2 Ocak 2027, yerel bilgisayar. Altı açık veri kümesi: Loghub'ın [Apache, Linux, Mac, ZooKeeper ve Hadoop
+logları](https://zenodo.org/records/8196385) ile bir e-ticaret sitesinin [anonimleştirilmiş erişim
+logu](https://zenodo.org/records/18895701). İki kayıt da CC BY 4.0'dır; [Loghub](https://github.com/logpai/loghub) verisini
+araştırma ve akademik çalışma için sunar. Dosyalar bu ölçümden sonra silindi, hiçbir yere gönderilmedi; burada yalnızca
+sayılar vardır. Kayıtlar, seviyeler ve satır toplamları programdan bağımsız yazılmış bir okuyucuyla sayıldı.
+
+| Log | Dosya | Boyut | Fiziksel satır | Kayıt (ikisi de) | Okunamayan | Rapordaki satır |
+|---|---:|---:|---:|---:|---:|---:|
+| Apache hata logu | 1 | 5,1 MB | 56.482 | 52.004 | 0 | 31 |
+| Linux syslog | 1 | 2,3 MB | 25.567 | 25.567 | 0 | 436 |
+| Mac | 1 | 16,9 MB | 117.283 | 107.145 | 0 | 684 |
+| ZooKeeper | 1 | 10,4 MB | 74.380 | 74.380 | 0 | 68 |
+| Hadoop | 978 | 48,6 MB | 394.310 | 180.897 | 0 | 8.615, 55 raporda |
+| E-ticaret erişim logu | 1 | 28,6 MB | 178.939 | 178.939 | 0 | 22 → 429 |
+
+Kayıttan çok olan satırlar yığın izleri ve devam satırlarıdır. Hiçbir logda program çökmedi; aynı log iki kez aynı raporu verdi. Logun
+seviye yazdığı dört kümede (Apache, ZooKeeper, Hadoop, erişim logu) seviyeler birebir tuttu.
+
+- **Gruplama.** ZooKeeper'ın her kaydı kendisini yazan sınıfı ve satır numarasını taşır; ikisi doğru cevap sayılırsa GA 0,959,
+  FGA 0,679 (84 etiket, 78 kalıp). Öteki loglarda böyle bir cevap yoktur.
+- **Arıza bulma.** Hadoop loglarında hangi işe hangi arızanın verildiği bilinir. Hafızası sağlam işlerle doldurulan program, hiç
+  görmediği bir WARNING ya da üstünü şu kadar işte bildirdi: ağ kesintisi 7 / 7, dolu disk 6 / 9, kapanan makine 16 / 28.
+  Sağlam işler sırayla dışarıda bırakılınca 5 / 11'inde de yeni hata bildirdi: az sayıda sağlam işle doldurulmuş bir hafıza
+  arızayı sağlamdan güvenle ayırmaz.
+- **Bulunan kusur.** Erişim logundaki 6.679 farklı istek 22 satırda toplanmıştı; bütün `GET`ler `GET <*>` idi. Yüzden fazla farklı
+  adresi olan her sitede böyleydi. Düzeltmeyle ([istek adresleri](nasil-calisir.md#istek-adresleri)) 429 satır var ve ilk 20'si
+  kayıtların %75'ini taşır. Kurallar uydurma loglarla seçildi ama kusur bu logda görüldü: bu sayı bağımsız bir sınama
+  değildir. Adreslerin gerçek rotaları bilinmediği için burada doğruluk da ölçülemez. Öteki beş logun raporu değişmedi
+  (Hadoop'ta 978 dosyanın 49'una bakıldı).
+
+Rotası bilinen uydurma sitelerde (16 log, 20.000'er kayıt; ürünler bir klasörde ya da doğrudan kökte), önce → sonra:
+
+| Ürünler | GA | Kesinlik | Duyarlılık | Satır |
+|---|---:|---:|---:|---:|
+| klasörde | 0,011 → 0,608 | 0,190 → 1,000 | 1,000 → 0,513 | 5 → 105 |
+| kökte | 0,012 → 0,592 | 0,190 → 0,927 | 1,000 → 0,649 | 5 → 86 |
+
+Duyarlılığın düşmesi, çok istenen ürünlerin kendi satırlarında kalmasındandır. Önceki 1,000'in anlamı yoktu: her şey tek satırdaydı.

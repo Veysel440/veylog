@@ -207,7 +207,9 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 - `rows` en fazla `--ilk` kadar satırdır; `omitted` dışarıda kalanların sayısıdır. Bütün
   satırlar için `--hepsi`.
 - `variables`: kalıptaki her `<*>` konumu için bir nesne, kalıptaki sırayla; `<*>` yoksa boş
-  dizi. `position` konumun kalıptaki belirteç sırasıdır (1'den), `values` en sık beş değer
+  dizi. `position` konumun kalıptaki belirteç sırasıdır (1'den); adreslerine göre ayrılmış isteklerde
+  ([istek adresleri](nasil-calisir.md#istek-adresleri)) adresin her bölümü bir belirteçtir, `GET /urun/<*>`
+  kalıbında 3'tür. `values` en sık beş değer
   (`value`) adetleriyle (`count`; adede göre azalan, eşitlikte logda önce görülen önce),
   `others` listelenmeyen farklı değer sayısı. `<*>` bir belirtecin ortasında olabilir
   (`kullanıcı=<*>,`): bütün mesajlarda aynı olan kısım kalıpta kalır ve değere katılmaz

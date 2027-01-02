@@ -497,7 +497,7 @@ Uygulamanın çevresindeki loglar da seçenek istemez
 
 | Log | Ne okunur |
 |---|---|
-| nginx ve Apache erişim logları (`combined`, `common`) | Mesaj yöntem ve sorgusuz yoldur: `GET /siparis/<SAYI>`. Seviye durumdan gelir: 5xx ERROR, 4xx WARNING, gerisi INFO. Hataların her durumu ayrı satırdır (`yanıt: HTTP 500`). İstemcinin adresi, kullanıcı ve `Referer` okunmaz. |
+| nginx ve Apache erişim logları (`combined`, `common`) | Mesaj yöntem ve sorgusuz yoldur: `GET /siparis/<SAYI>`. Seviye durumdan gelir: 5xx ERROR, 4xx WARNING, gerisi INFO. Hataların her durumu ayrı satırdır (`yanıt: HTTP 500`). Yüzden fazla farklı adreste satırlar rotalardır: `GET /urun/<*>`. İstemcinin adresi, kullanıcı ve `Referer` okunmaz. |
 | Başka sunucular ve vekiller: IIS (W3C), JSON yazan Caddy, Traefik ve nginx, HAProxy (`httplog`), Squid, AWS yük dengeleyicileri; PHP'nin (`php -S`, `artisan serve`), Django'nun, Flask'ın ve `http.server`ın geliştirme sunucuları | Aynısı: `GET /siparis/<SAYI>` ve durumun seviyesi. IIS'te hangi alanların yazıldığı ayarlanabilir; yol ve durum, yanındaki iki alt koduyla (`500 0 0`), aralarında olmalıdır. |
 | nginx'in hata logu | Zaman, seviye ve `, client: `'a kadar mesaj |
 | PHP'nin ve PHP-FPM'in hata logları, Apache'nin hata logu | Hatanın türü ve mesajı: `Warning: Undefined variable $a in <YOL> on line <SAYI>`. Fatal error ve Parse error CRITICAL, Deprecated NOTICE'tir. Uygulamanın `error_log()` ile yazdığı, başında bir seviye yoksa INFO'dur. İstemci ve `referer` okunmaz. |
@@ -1113,7 +1113,8 @@ sayıları da orada).
   bütün yolu, 61 sel senaryosu ise kaç nadir hatanın satırını koruduğunu ölçer. Bulut testlerinde gerçek
   Laravel üstünde çalışan kurgusal bir mağaza aynısını bizim yazmadığımız loglarda ölçer
   ([sonuçlar](docs/DOGRULUK-RAPORU.md)). Herkese açık 14 [Loghub](https://github.com/logpai/loghub) setinde
-  ortalama gruplama doğruluğu son ölçümde 0,857'ydi.
+  ortalama gruplama doğruluğu son ölçümde 0,857'ydi. Altı gerçek sunucu logu (Apache, Linux, Mac, ZooKeeper, Hadoop ve
+  bir mağazanın erişim logu, 618.932 kayıt) kayıp vermeden okundu ([sayılar](docs/DOGRULUK-RAPORU.md#7-gerçek-sunucu-logları)).
 - **Hız ölçümleri:** `cargo bench` maskelemeyi, Drain'i ve programın bütününü ölçer. 1 GB ve üstü loglar,
   uzun koşular ve stres testleri GitHub Actions'ta, aynı makinede eski bir sürümle yan yana çalışır
   ([nasıl](docs/CLOUD-TEST-MIMARISI.md)).
@@ -1260,6 +1261,7 @@ src/
 │   ├── tree.rs      ağaç düğümleri, yaprak yolları, değişken konumlar, dal anahtarları
 │   ├── similarity.rs mesajın kümeyle karşılaştırılması: esnek eşik, kategorik konumlar
 │   ├── outliers.rs  taşma kümesindeki hangi mesajlar selden ayrılıyor
+│   ├── routes.rs    erişim logundaki isteklerin satırları, adreslerinin bölümlerine göre
 │   ├── shape.rs     belirteç biçimleri (sınıf adı, sabit, tanımlayıcı...) ve token_core
 │   ├── tests.rs     birim testleri
 │   └── semantic_tests.rs deneysel anlamsal kodların testleri

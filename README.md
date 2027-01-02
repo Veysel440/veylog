@@ -581,7 +581,7 @@ The logs around the application need no option either
 
 | Log | What is read |
 |---|---|
-| nginx and Apache access logs (`combined`, `common`) | The message is the method and the path without the query: `GET /orders/<NUM>`. The level comes from the status: 5xx is ERROR, 4xx WARNING, the rest INFO. Errors have a row for each status (`response: HTTP 500`). Client addresses, users and referrers are not read. |
+| nginx and Apache access logs (`combined`, `common`) | The message is the method and the path without the query: `GET /orders/<NUM>`. The level comes from the status: 5xx is ERROR, 4xx WARNING, the rest INFO. Errors have a row for each status (`response: HTTP 500`). Past a hundred different addresses the rows are routes: `GET /product/<*>`. Client addresses, users and referrers are not read. |
 | Other servers and proxies: IIS (W3C), Caddy, Traefik and nginx as JSON, HAProxy (`httplog`), Squid, AWS load balancers, and the development servers of PHP (`php -S`, `artisan serve`), Django, Flask and `http.server` | The same: `GET /orders/<NUM>` and the level of the status. The fields of IIS may be chosen; the path and the status with its two sub-codes (`500 0 0`) must be among them. |
 | nginx error log | The time, the level and the message up to `, client: ` |
 | PHP and PHP-FPM error logs, Apache error log | The kind of the error and its message: `Warning: Undefined variable $a in <PATH> on line <NUM>`. Fatal and parse errors are CRITICAL, deprecations NOTICE. What the application writes with `error_log()` is INFO unless it starts with a level. Clients and referrers are not read. |
@@ -1136,7 +1136,9 @@ How the numbers were measured, every result and what was not measured:
   errors keep their row. A made-up shop that runs on a real Laravel in the cloud tests measures the same on
   logs we did not write ([results](docs/DOGRULUK-RAPORU.md), in Turkish). On 14 public
   [Loghub](https://github.com/logpai/loghub) sets the average grouping accuracy was 0.857 when it was
-  last measured.
+  last measured. Six real server logs (Apache, Linux, Mac, ZooKeeper, Hadoop and the access log of a shop,
+  618,932 records) were read without losing a record
+  ([numbers](docs/DOGRULUK-RAPORU.md#7-gerçek-sunucu-logları)).
 - **Benchmarks:** `cargo bench` measures masking and Drain on
   deterministic workloads (repeated templates, high cardinality, long messages, stack traces,
   malformed input, realistic Laravel logs) and the binary end to end; `tests/accuracy.rs`
@@ -1291,6 +1293,7 @@ src/
 │   ├── tree.rs      tree nodes, leaf paths, variable positions, branch keys
 │   ├── similarity.rs comparison of a message with a cluster: flexible threshold, categorical positions
 │   ├── outliers.rs  which messages of an overflow cluster stand out from the flood
+│   ├── routes.rs    the rows of the requests of an access log, by the segments of their paths
 │   ├── shape.rs     token shapes (class name, constant, identifier...) and token_core
 │   ├── tests.rs     unit tests
 │   └── semantic_tests.rs tests of the experimental semantic codes

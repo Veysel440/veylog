@@ -408,7 +408,8 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   seviye yazmaz; sunucunun yanıtından çıkarılır: 5xx ERROR, 4xx WARNING, gerisi INFO. Mesaj yöntem
   ve yoldur. Yolun `?`'den sonrası okunmaz: her istekte başkadır ve jeton, e-posta taşır. İstemcinin
   adresi, kullanıcı, `Referer` ve tarayıcı da okunmaz, hiçbir rapora girmez. Boş ya da HTTP olmayan
-  bir istek (ör. 80. kapıya gelen TLS) `invalid request` olur.
+  bir istek (ör. 80. kapıya gelen TLS) `invalid request` olur. Yüzden fazla farklı adresi olan bir logda satırlar
+  [adresin bölümlerine göre](#istek-adresleri) kurulur: `GET /urun/<*>`.
 - Yanıt 400 ve üstüyse `HTTP 500` gibi durumu, istisnanın sınıfı gibi, kaydın kimliğine katılır. Aynı
   yolun 404'leri ve 500'leri böylece ayrı satırlardır; `--hafiza` da ikisini ayrı hatırlar. Güvenli
   raporda yalnızca ilk basamağı yazılır (`HTTP 5xx`): o zaten seviyeden bellidir.
@@ -1024,6 +1025,38 @@ fazla değer alan bir konumda) ayrılır; 40 bin farklı kullanıcı adlı logda
 Esnek eşik kapalıyken bilinen farklar, gerçek loglarda görülmeyen girdilerdedir: Drain3
 rakamı Unicode'a göre tanır (`²`, `٣`), belirteçleri Python'un `split()`'iyle böler (`\x1c`
 gibi ayırıcılar da boşluk sayılır) ve mesajda yazılı bir `<*>`'ı joker sayar.
+
+#### İstek adresleri
+
+Bir erişim logunun mesajı iki belirteçtir: `GET /urun/mavi-kazak`. Yüzden fazla ürünü olan bir sitede ikinci
+belirteç değişken sayılır ve bütün istekler `GET <*>` satırında toplanır; 500 dönen `/odeme` binlerce değerden biri
+olur. Oysa adres tek bir değer değil, ağaçta bir yerdir. Bu yüzden saklanmış bütün istekler, rapor kurulurken yöntem
+ve adresin bölümleriyle bir ağaca konur (`src/drain/routes.rs`):
+
+```text
+GET ─┬─ /sepet                      → GET /sepet
+     ├─ /urun ─┬─ /mavi-kazak    ┐
+     │         ├─ /kirmizi-etek  ├─ → GET /urun/<*>
+     │         └─ …              ┘
+     └─ /uye ─ /<*> ─ /siparis      → GET /uye/<*>/siparis
+```
+
+Kökten başlayarak her yerde, ardından gelen bölümler ya sabittir (her biri kendi dalıdır) ya da değerdir (hepsi tek
+`<*>` dalıdır):
+
+1. Rakamlı bir bölüm (`ab12cd`) kimliktir; aynı yerde iki farklısı varsa değerdir. API sürümü (`/v2`) sabittir.
+2. Farklı bölüm sayısı 100'ü geçmiyorsa ötekiler sabittir.
+3. Geçiyorsa yalnızca öne çıkanlar sabittir. Her seviyeye ayrı bakılır: bölüm, o yerdeki kayıtların en az yüzde
+   birindeyse ve ortanca bölümden rastlantıyla açıklanamayacak kadar sıksa (en az iki kat, farkı da ortancanın
+   karekökünün en az üç katı) öne çıkar. O seviyede en çok 10 farklı bölüm varsa hepsi öne çıkar: trafiğin binde biri ama
+   hataların tamamı olan `/odeme` böylece kendi satırında kalır.
+
+Satırlar 1.000'i geçerse 100 sınırı, geçmeyene kadar yarıya indirilir. Seçimler bütün isteklerin toplamlarından
+yapıldığı için satırlar kayıtların sırasına bağlı değildir. İstekler hiç birleşmemişse bu adım
+çalışmaz.
+
+Bir isteğin adresi dosya yolu olarak maskelenmez: `GET /css/site.css`, `GET <PATH>` olmaz. Sayılar, UUID'ler, e-postalar ve
+jetonlar maskelenir.
 
 #### Karışık satırlar
 

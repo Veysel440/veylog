@@ -91,6 +91,7 @@ Ayrıntı ve koşullar aşağıdaki bölümlerdedir. Farklar **[Ölçüm]**'dür
 | `bicim_onerisi.rs` | yeni uyarı | logun boyundan bağımsız: en çok 600 satırın 240'ar baytı | en çok 320 KB satır ve bulunan yerler | kaydı okunan dosyada çalışmaz; okunamayan dosya başına 0,3–5 ms | [aşağıda](#biçim-önerisi-bicim_onerisirs) |
 | `butce.rs` | PR 60 | O(1), aynı | hesap ≤ 576 MB + bir kayıt | 61 sel: ortanca +%0,5 | 196 rapor ve 61 senaryo aynı |
 | `stats.rs` | PR 56 ve 58: yeni istatistik sınamaları | terim sayısıyla doğrusal | O(1) | — | son denetimde bağımsız hesapla fark ≤ 8·10⁻¹² |
+| `drain/routes.rs` | yeni adım | yalnızca birleşmiş isteklerde, O(d·n) | istek başına bölümleri | birkaç adresli erişim logu −%15; gerçek mağaza +59 ms; her adresi başka olan 1,30 → 1,72 sn | [aşağıda](#istek-adresleri-drainroutesrs) |
 | `drain/tree.rs`, `drain/similarity.rs` | değişmedi | mesaj başına O(K·w) | yaprak başına en çok 2.750 küme | — | — |
 | `distinct.rs` | değişmedi | kayıt başına O(1) | 4–8 MB, sonra 64 KB | — | standart hata %0,41 |
 | `tanik.rs` | değişmedi | kayıt başına en çok 64 karşılaştırma | sabit | — | — |
@@ -729,6 +730,36 @@ paylarla en çok 2.750. Dolu bir yaprak yeni mesajı taşma kümesine verir.
 - **[İspat] Önbellek sonucu değiştirmez:** aramanın baktığı her şey o uzunluğun sürümüyle değişir; sürüm aynıysa arama da aynı sonucu verirdi.
 - Arama O(w + K·w); K sabitle sınırlı. **Sıraya bağlıdır**, en iyi kümeleme olduğu iddia edilmez. Neden değişmedi: sorun ağacın aramasında
   değil, dolu yaprağın gösteriminde çıktı; o da A ve C ile çözüldü.
+
+### İstek adresleri (`drain/routes.rs`)
+
+Yüzden fazla farklı adresi olan bir erişim logunda Drain bütün istekleri `GET <*>` yapar. İstekler burada adreslerinin
+bölümlerinden kurulan ağaçla yeniden satırlara ayrılır ([kurallar](nasil-calisir.md#istek-adresleri)).
+
+**Model.** Bir yerin (ağaçta bir düğümün) çocukları c₁…c_k, seviyedeki kayıt sayıları n₁…n_k, toplamları N, ortancaları m'dir.
+k ≤ L (L = 100) ise çocuklar sabittir; değilse çocuk i, n_i·L ≥ N, n_i ≥ 2m ve (n_i − m)² ≥ 9m ise. Sonuncu, rastgele gelen
+istekler için (Poisson, varyans = ortalama) ortalamanın üç standart sapma üstüdür.
+
+- **[İspat] Hiçbir kayıt kaybolmaz ya da iki kez sayılmaz.** Her yerde üyeler, adresi orada biten ve bitmeyenlere, ikinciler
+  çocuklara, çocuklar da sabitlere ve tek bir ortak dala bölünür. Her adım bir bölüntüdür ve derinlik en çok 17'dir. ∎
+- **[İspat] Kayıtların sırası satırları değiştirmez.** Her karar yalnızca bir kümedeki farklı bölümlere ve toplamlarına bakar. ∎
+- **[İspat] Bir yerde bir seviye, 10 ya da daha az farklı bölümü yoksa, en çok L çocuğu sabit yapar:** her birinin payı en az
+  1/L'dir, paylar toplamı 1'dir. ∎
+- **Kanıtlanmayan:** Bir bölümün gerçekten sayfa mı ürün mü olduğu adresten bilinemez. Çok istenen ürün sayfa gibi ayrılır, az
+  istenen sayfa ürünlere karışır. Eşikler seçilmiştir, kanıtlanmamıştır.
+- Zaman beklenen O(d·n): n farklı istek, d derinlik (en çok 17); sınır yarılandıkça en çok 7 kez. Bellek O(n·d).
+
+**[Ölçüm]** Yerel bilgisayar, önceki sürümle dönüşümlü:
+
+| Log | Süre: önce → sonra | Satır: önce → sonra |
+|---|---:|---:|
+| Gerçek bir mağaza, 178.939 istek | 148 → 207 ms | 22 → 429 |
+| Uydurma: 5 adres, 400.000 istek | 120 → 102 ms | değişmedi |
+| Uydurma: 5.000 ürün, 400.000 istek | 258 → 256 ms | 2 → 8 |
+| Uydurma: her isteğin adresi başka, 300.000 istek | 1,30 → 1,72 sn | 2 → 2 |
+
+Gerçek logda ek sürenin nedeni, `<PATH>` olmayan dosya adlı adreslerdir: farklı maskeli mesaj 6.679'dan 14.335'e çıkar.
+Rotaların doğruluğu [doğruluk raporundadır](DOGRULUK-RAPORU.md#7-gerçek-sunucu-logları).
 
 ### Benzerlik (`drain/similarity.rs`)
 

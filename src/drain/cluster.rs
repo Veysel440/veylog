@@ -2,7 +2,8 @@
 
 use std::rc::Rc;
 
-use super::shape::{Brackets, token_core};
+use super::routes;
+use super::shape::{Brackets, http_method, token_core};
 use super::{WILDCARD, WILDCARD_DISPLAY};
 use crate::semantic::CodeKind;
 
@@ -30,6 +31,9 @@ pub struct Cluster {
     edges: Box<[Edges]>,
     /// The number of messages that joined the cluster.
     pub count: usize,
+    /// Is it a route: are its tokens the method and the segments of the path
+    /// (`routes::request_tokens`)?
+    route: bool,
 }
 
 /// The constant text around a wildcard: every message of the cluster has it at this position.
@@ -162,7 +166,53 @@ impl Cluster {
                 .collect(),
             edges: Box::default(),
             count: 1,
+            route: false,
         }
+    }
+
+    /// The cluster of a route: of the tokens of the request `origin`, those at `values` (in order)
+    /// are wildcards. The `/` in front of a value is not part of it: `GET /product/<*>`.
+    pub fn of_route(origin: &Rc<str>, values: &[usize], count: usize) -> Cluster {
+        let bounds: Vec<(usize, usize)> = routes::request_tokens(origin)
+            .map(|token| {
+                let start = token.as_ptr().addr() - origin.as_ptr().addr();
+                (start, start + token.len())
+            })
+            .collect();
+        let mut cluster = Cluster::new(origin, &bounds);
+        cluster.edges = (values.iter())
+            .map(|&index| {
+                let (start, end) = std::mem::replace(&mut cluster.spans[index], WILDCARD_SPAN);
+                Edges {
+                    index: index as u32,
+                    start,
+                    end,
+                    prefix: 1,
+                    suffix: 0,
+                }
+            })
+            .collect();
+        cluster.count = count;
+        cluster.route = true;
+        cluster
+    }
+
+    /// Did requests with different paths become one pattern here? `GET <*>`
+    pub fn merges_requests(&self) -> bool {
+        self.spans.len() == 2
+            && self.spans[0] != WILDCARD_SPAN
+            && self.spans[1] == WILDCARD_SPAN
+            && http_method(self.token_text(self.spans[0])).is_some()
+    }
+
+    /// The tokens of a message of this cluster, as many as the pattern has.
+    pub fn tokens_of<'t>(&self, message: &'t str) -> impl Iterator<Item = &'t str> + use<'t> {
+        let (route, words) = if self.route {
+            (Some(routes::request_tokens(message)), None)
+        } else {
+            (None, Some(message.split_whitespace()))
+        };
+        (route.into_iter().flatten()).chain(words.into_iter().flatten())
     }
 
     /// Are the pattern's tokens at the code positions `codes` the message's tokens, not
@@ -298,7 +348,8 @@ impl Cluster {
         let mut shown = String::new();
         let mut wildcards = Vec::new();
         for (i, token) in self.tokens().enumerate() {
-            if i > 0 {
+            // The segments of a path are written together
+            if i == 1 || i > 1 && !self.route {
                 shown.push(' ');
             }
             if token != WILDCARD {

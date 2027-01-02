@@ -1,6 +1,8 @@
 //! The shape of a token: does it come from code (a class name, a constant, an identifier, an
 //! event name, a quoted key) or is it an ordinary word?
 
+use crate::mask::is_method;
+
 /// Is there at least one digit in it? "120ms", "a1b2", "S3" → yes; "<NUM>", "login" → no.
 pub(super) fn has_digit(token: &str) -> bool {
     token.bytes().any(|byte| byte.is_ascii_digit())
@@ -53,11 +55,7 @@ pub(super) fn http_method(token: &str) -> Option<&str> {
     let name = token
         .trim_start_matches(['"', '\'', '`', '[', '('])
         .trim_end_matches(['"', '\'', '`', ']', ')', ':', ',']);
-    matches!(
-        name,
-        "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
-    )
-    .then_some(name)
+    is_method(name).then_some(name)
 }
 
 /// The shape of a token: is it a value that comes from code, or an ordinary word?

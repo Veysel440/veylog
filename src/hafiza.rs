@@ -56,7 +56,7 @@ use std::process;
 
 use crate::datetime::{DateTime, is_record_time};
 use crate::depo::DIGER;
-use crate::drain::{WILDCARD_DISPLAY as WILDCARD, has_word};
+use crate::drain::{self, WILDCARD_DISPLAY as WILDCARD, has_word};
 use crate::gizli;
 use crate::json::Json;
 use crate::json_okuyucu::{Deger, oku};
@@ -697,7 +697,7 @@ impl Grup {
     /// Kalıbının belirteçleri.
     fn belirtecler(&self) -> impl Iterator<Item = Belirtec<'_>> {
         let mut jokerler = self.jokerler.iter().peekable();
-        self.kalip.split_whitespace().map(move |metin| {
+        drain::tokens(&self.kalip).map(move |metin| {
             let bas = metin.as_ptr().addr() - self.kalip.as_ptr().addr();
             let joker = jokerler.next_if(|&&joker| joker < bas + metin.len());
             Belirtec {
@@ -1388,8 +1388,11 @@ fn jokerleri_coz(kalip: &str, yerler: &Deger<'_>) -> Option<Vec<usize>> {
         let kalan = kalip.get(yer..);
         kalan.is_some_and(|kalan| kalan.starts_with(WILDCARD))
     };
-    let ayri =
-        |cift: &[usize]| cift[0] < cift[1] && kalip[cift[0]..cift[1]].contains(char::is_whitespace);
+    let baslar: Vec<usize> = drain::tokens(kalip)
+        .map(|belirtec| belirtec.as_ptr().addr() - kalip.as_ptr().addr())
+        .collect();
+    let belirteci = |yer: usize| baslar.partition_point(|&bas| bas <= yer);
+    let ayri = |cift: &[usize]| cift[0] < cift[1] && belirteci(cift[0]) != belirteci(cift[1]);
     (yerler.iter().all(gosterir) && yerler.windows(2).all(ayri)).then_some(yerler)
 }
 
@@ -2074,6 +2077,24 @@ mod testler {
         );
         let adres = |adres: &str| satir(0, "INFO", &format!("Giriş {adres}"));
         assert_eq!(doldur(&[&adres("<EMAIL>")]), doldur(&[&adres("a@b.com")]));
+    }
+
+    /// Bir adresin her bölümü ayrı bir belirteçtir (`drain::tokens`), başka bir kelimenin içi değildir.
+    #[test]
+    fn bir_belirtecte_en_cok_bir_joker_vardir() {
+        for (kalip, yerler, gecerli) in [
+            ("GET /uye/<*>/siparis/<*>", "[9, 21]", true),
+            ("GET /<*>/<*>", "[5, 9]", true),
+            ("GET /<*>-<*>", "[5, 9]", false),
+            ("GET /<*>/<*>", "[9, 5]", false),
+            ("GET /<*>/<*>", "[5, 5]", false),
+            ("dosya /<*>/<*>", "[7, 11]", false),
+            ("Kullanıcı <*> <*>", "[12, 16]", true),
+        ] {
+            let yerler_degeri = oku(yerler).unwrap();
+            let okunan = jokerleri_coz(kalip, &yerler_degeri);
+            assert_eq!(okunan.is_some(), gecerli, "{kalip} {yerler}");
+        }
     }
 
     /// `"wildcards"` alanı olmayan eski bir dosya okunur; `<*>`larına joker diye güvenilmez.
