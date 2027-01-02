@@ -114,6 +114,7 @@ use crate::lang;
 use crate::mask::{Masker, safe};
 use crate::metin::{bol, dagitim_koku, konumu, sagdan_konumlar, son_konumu};
 use crate::yigin_izi::YabanciIstisna;
+use crate::zincir::{Halka, Zincir};
 
 mod kayma;
 
@@ -502,24 +503,16 @@ impl Adsizlastirici {
             // Durum, istisnalarınki gibi, logun bir değeridir. İlk basamağı ise kaydın seviyesinden
             // bellidir (5xx ERROR, 4xx WARNING): onu yazmak rapora yeni bir şey katmaz
             format!("{HTTP_SINIFI}{basamak}xx")
-        } else if safe::is_common_class(&iz.sinif) {
-            iz.sinif.clone()
         } else {
-            let siradaki = self.siniflar.len() + 1;
-            let no = *self.siniflar.entry(iz.sinif.clone()).or_insert(siradaki);
-            format!("<CLASS-{no}>")
+            self.sinif(&iz.sinif)
         };
-        let konum = iz.konum.as_ref().map(|yer| {
-            let siradaki = self.yerler.len() + 1;
-            let no = *self.yerler.entry(yer.clone()).or_insert(siradaki);
-            Yer {
-                dosya: format!("<FILE-{no}>"),
-                uye: None,
-                metot: Gosterilen(None),
-                kimlik_satiri: None,
-                satir: Gosterilen(None),
-                surum: None,
-            }
+        let konum = iz.konum.as_ref().map(|yer| Yer {
+            dosya: self.yer(yer.clone()),
+            uye: None,
+            metot: Gosterilen(None),
+            kimlik_satiri: None,
+            satir: Gosterilen(None),
+            surum: None,
         });
         ParmakIzi {
             sinif,
@@ -529,6 +522,40 @@ impl Adsizlastirici {
             http_durumu: None,
             konu: None,
         }
+    }
+
+    /// Önceki istisnaların numaralı hali. Sınıflar parmak izlerindekilerle aynı numaraları alır. Yerlerin
+    /// fonksiyonu bilinmez: yalnızca satırla belirlenmiş bir konumla aynı numarayı alabilirler.
+    pub fn zinciri_uygula(&mut self, zincir: &Zincir<'_>) -> Zincir<'static> {
+        zincir.cevir(|halka| Halka {
+            sinif: Cow::Owned(self.sinif(&halka.sinif)),
+            dosya: halka.dosya.as_deref().map(|dosya| {
+                Cow::Owned(self.yer(Yer {
+                    dosya: dosya.to_owned(),
+                    uye: None,
+                    metot: Gosterilen(None),
+                    kimlik_satiri: halka.satir,
+                    satir: Gosterilen(None),
+                    surum: None,
+                }))
+            }),
+            satir: None,
+        })
+    }
+
+    fn sinif(&mut self, sinif: &str) -> String {
+        if safe::is_common_class(sinif) {
+            return sinif.to_owned();
+        }
+        let siradaki = self.siniflar.len() + 1;
+        let no = *self.siniflar.entry(sinif.to_owned()).or_insert(siradaki);
+        format!("<CLASS-{no}>")
+    }
+
+    fn yer(&mut self, yer: Yer) -> String {
+        let siradaki = self.yerler.len() + 1;
+        let no = *self.yerler.entry(yer).or_insert(siradaki);
+        format!("<FILE-{no}>")
     }
 }
 
@@ -571,6 +598,9 @@ pub struct Istisna<'k> {
     /// Yabancı bir istisnada kodun dağıtıldığı klasör (`dagitim`): yerinden çıkarılmıştır. Kimliğe
     /// katılmaz, taslağa da girmez.
     yabanci_dagitimi: Gosterilen<Option<Cow<'k, str>>>,
+    /// Bu istisnanın sardıkları (`zincir`), yolları logda yazıldığı gibi. Kimliğe katılmaz, taslağa da
+    /// girmez.
+    onceki: Gosterilen<Option<Zincir<'k>>>,
 }
 
 /// İstisnanın metni, logda yazıldığı gibi.
@@ -602,6 +632,11 @@ impl<'k> Istisna<'k> {
         &self.sinif
     }
 
+    /// Kaydın yazdığı önceki istisnalar; yoksa None.
+    pub fn onceki(&self) -> Option<&Zincir<'k>> {
+        self.onceki.0.as_ref()
+    }
+
     /// Kayıtta bir istisna yoksa None. Sırayla: JSON bağlamındaki istisna, metin biçimindeki
     /// bağlamın istisnası, PHP'nin istisna metni, başka bir dilin yığın izi.
     pub fn kayittan(kayit: &'k Kayit<'_>) -> Option<Istisna<'k>> {
@@ -614,6 +649,7 @@ impl<'k> Istisna<'k> {
                 yabanci: false,
                 metin: Gosterilen(None),
                 yabanci_dagitimi: Gosterilen(None),
+                onceki: Gosterilen(None),
             });
         }
         match kayit.json_istisna() {
@@ -645,6 +681,7 @@ impl<'k> Istisna<'k> {
                 kacisli: false,
             })),
             yabanci_dagitimi: Gosterilen(istisna.dagitim),
+            onceki: Gosterilen(None),
         }
     }
 
@@ -658,20 +695,24 @@ impl<'k> Istisna<'k> {
         // 1. İstisna başlığı: "[object] (Sınıf(code: 0): mesaj at /yol/Dosya.php:88)"
         //    `find_map` yineleyiciyi tüketmez, ödünç alır (`&mut`): bulduğu satırda durur,
         //    kalan satırlar aşağıdaki döngüye kalır.
-        let ((sinif, kod, metin), mut baslik_sonu) =
+        let ((sinif, kod, metin), baslik) =
             satirlar.find_map(|satir| sinif_bul(satir).map(|bulunan| (bulunan, satir)))?;
+        let mut baslik_sonu = baslik;
         // Metnin boş olmayan ilk satırı ve o satırın tamamı
         let (mut metin, mut metin_satiri) = (metin, baslik_sonu);
 
         // 2. Başlık "[stacktrace]" satırına kadar sürer: istisna mesajı da çok satırlı
         //    olabilir ve fırlatıldığı yer başlığın son satırının sonundadır. Ardından yığın
-        //    izinin çerçeveleri gelir. "[previous exception]" ile başlayan kısım bu istisnaya
-        //    yol açan önceki istisnadır; onun izi bu hatanın yerini değiştirmez.
+        //    izinin çerçeveleri gelir. "[previous exception]" ile başlayan kısım bu istisnanın
+        //    sardığı önceki istisnadır; onun izi bu hatanın yerini değiştirmez. Kalan satırlar
+        //    bir kez, zincir için gezilir.
         let mut cerceveler = Vec::new();
         let mut yigin_izinde = false;
-        for satir in satirlar {
+        let mut onceki = None;
+        while let Some(satir) = satirlar.next() {
             let kirpilmis = satir.trim();
-            if kirpilmis.starts_with("[previous exception]") {
+            if let Some(ilk) = kirpilmis.strip_prefix(ONCEKI_ISTISNA) {
+                onceki = zinciri_oku(ilk, satirlar).dolu();
                 break;
             } else if kirpilmis == "[stacktrace]" {
                 yigin_izinde = true;
@@ -692,6 +733,12 @@ impl<'k> Istisna<'k> {
             metin = metin_sonu(metin, metin_satiri, yer.as_ref().map(|&(_, bas)| bas));
         }
 
+        // Satır sonları kaçışlı yazıldıysa (`allowInlineLineBreaks` kapalı) zincir de başlığın
+        // satırındadır
+        if onceki.is_none() && !yigin_izinde {
+            onceki = satirdaki_zincir(baslik).dolu();
+        }
+
         // 3. Adaylar içten dışa sıralı: önce istisnanın fırlatıldığı yer, sonra sırayla
         //    oraya giden çağrılar
         // View hatasında şablon, mesajın son satırındadır; o da başlığın son satırıdır
@@ -710,12 +757,13 @@ impl<'k> Istisna<'k> {
                 kacisli: true,
             })),
             yabanci_dagitimi: Gosterilen(None),
+            onceki: Gosterilen(onceki),
         })
     }
 
     /// JSON biçimi: istisna bir nesnedir. Sınıf `class`'tan, fırlatıldığı yer `file`'dan
-    /// (`/yol/X.php:26`), çağrılar varsa `trace` dizisinden okunur. Önceki istisna
-    /// (`previous`) metin biçimindeki gibi okunmaz.
+    /// (`/yol/X.php:26`), çağrılar varsa `trace` dizisinden okunur. Önceki istisnaların
+    /// (`previous`) çağrılarına, metin biçimindeki gibi, bakılmaz.
     fn json_istisnasindan(istisna: &'k Deger<'_>) -> Option<Istisna<'k>> {
         let sinif = istisna.alan("class")?.ham_metin().and_then(sinif_adi)?;
         let yer = istisna.alan("file").and_then(Deger::ham_metin);
@@ -755,6 +803,7 @@ impl<'k> Istisna<'k> {
             yabanci: false,
             metin: Gosterilen(metin.map(|ham| HamMetin { ham, kacisli: true })),
             yabanci_dagitimi: Gosterilen(None),
+            onceki: Gosterilen(json_zinciri(istisna).dolu()),
         })
     }
 
@@ -773,6 +822,15 @@ impl<'k> Istisna<'k> {
         let sablon = sablon_yolu(metin.baslik_sonu)
             .filter(|_| view_hatasi_mi(metin.sinif))
             .map(Cow::Borrowed);
+        // PHP'nin metni en içtekinden başlar
+        let mut onceki = Zincir::default();
+        for onceki_istisna in metin.oncekiler.iter().rev() {
+            onceki.ekle(Halka {
+                sinif: Cow::Borrowed(onceki_istisna.sinif),
+                dosya: Some(Cow::Borrowed(onceki_istisna.dosya)),
+                satir: Some(onceki_istisna.satir),
+            });
+        }
         Istisna {
             sinif: Cow::Borrowed(metin.sinif),
             adaylar: adaylari_kur(Some(firlatildigi), &cerceveler, false),
@@ -783,6 +841,7 @@ impl<'k> Istisna<'k> {
             // Kaydın mesajı zaten istisnanın metnidir
             metin: Gosterilen(None),
             yabanci_dagitimi: Gosterilen(None),
+            onceki: Gosterilen(onceki.dolu()),
         }
     }
 
@@ -811,20 +870,10 @@ impl<'k> Istisna<'k> {
     /// dağıtımların klasörleri) ve binlerce köksüz istisnası olan bir logda süreyi ikisinin
     /// çarpımıyla büyütürdü.
     fn bilinen_kok<'b>(&self, kokler: &'b BTreeSet<String>) -> Option<&'b str> {
-        let mut bulunan: Option<&'b str> = None;
-        for aday in &self.adaylar {
-            let dosya: &str = &aday.konum.dosya;
-            let ayraclar = dosya.match_indices(['/', '\\']);
-            for (konum, ayrac) in ayraclar.take_while(|&(konum, _)| konum < KOK_BOYU_SINIRI) {
-                let Some(kok) = kokler.get(&dosya[..konum + ayrac.len()]) else {
-                    continue;
-                };
-                if bulunan.is_none_or(|onceki| (kok.len(), kok.as_str()) > (onceki.len(), onceki)) {
-                    bulunan = Some(kok);
-                }
-            }
-        }
-        bulunan
+        let adaylar = self.adaylar.iter();
+        adaylar
+            .filter_map(|aday| yolun_koku(&aday.konum.dosya, kokler))
+            .max_by_key(|kok| (kok.len(), *kok))
     }
 
     /// Kaydın proje kökü: kendi yollarında bulunan ya da yoksa `kokler`den biri (logun bütün
@@ -994,6 +1043,7 @@ impl IstisnaTaslagi {
             yabanci: self.yabanci,
             metin: Gosterilen(None),
             yabanci_dagitimi: Gosterilen(None),
+            onceki: Gosterilen(None),
         }
     }
 }
@@ -1090,6 +1140,131 @@ fn satira_yaz(satirlar: &mut HashMap<u32, Option<Box<str>>>, satir: u32, metot: 
             0
         }
     }
+}
+
+/// Bilinen köklerden yolun başında olanların en uzunu.
+fn yolun_koku<'b>(dosya: &str, kokler: &'b BTreeSet<String>) -> Option<&'b str> {
+    let ayraclar = dosya.match_indices(['/', '\\']);
+    let baslar = ayraclar.take_while(|&(konum, _)| konum < KOK_BOYU_SINIRI);
+    // Soldan sağa uzarlar: en uzunu sonuncusudur
+    (baslar.filter_map(|(konum, ayrac)| kokler.get(&dosya[..konum + ayrac.len()])))
+        .last()
+        .map(String::as_str)
+}
+
+/// Önceki bir istisnanın yolu, proje köküne göre ve ayracı `/`. Kök logdan bilinenlerden biridir;
+/// değilse yolun kendisinden bulunur (`Istisna::kok`, `Istisna::dagitim`). O da olmuyorsa yol tamdır.
+fn koke_gore_yol(dosya: &str, kokler: &BTreeSet<String>) -> String {
+    let kok = yolun_koku(dosya, kokler)
+        .or_else(|| vendor_koku(iter::once(dosya)))
+        .or_else(|| klasorden_kok(dosya, &DERLENMIS_SABLON_KLASORLERI))
+        .or_else(|| dagitim_koku(dosya));
+    let goreli = kok.and_then(|kok| dosya.strip_prefix(kok));
+    ayraci_duzelt(goreli.unwrap_or(dosya)).into_owned()
+}
+
+/// Zincirin raporda yazılan hali: yolları `kokler`e göre.
+pub fn koke_gore_zincir(zincir: &Zincir<'_>, kokler: &BTreeSet<String>) -> Zincir<'static> {
+    zincir.cevir(|halka| Halka {
+        sinif: Cow::Owned(halka.sinif.to_string()),
+        dosya: (halka.dosya.as_deref()).map(|dosya| Cow::Owned(koke_gore_yol(dosya, kokler))),
+        satir: halka.satir,
+    })
+}
+
+/// Monolog'un önceki bir istisnadan önce yazdığı.
+const ONCEKI_ISTISNA: &str = "[previous exception]";
+
+/// Metin biçimindeki önceki istisnalar. `ilk`: ilkinin başlık satırının `[previous exception]`'dan
+/// sonrası; `satirlar`: kaydın ondan sonraki satırları. Her birinin başlığı, dıştakininki gibi, birkaç satır
+/// sürebilir ve yeri son satırındadır; yığın izlerinin satırlarında yalnızca nasıl başladıklarına bakılır.
+///
+/// Okunamayan bir başlıkta zincir biter: Monolog çok derin bir zinciri `Over 9 levels deep, aborting
+/// normalization` yazarak bırakır.
+fn zinciri_oku<'k>(ilk: &'k str, satirlar: impl Iterator<Item = &'k str>) -> Zincir<'k> {
+    let mut zincir = Zincir::default();
+    let Some(mut sinif) = onceki_sinif(ilk) else {
+        return zincir;
+    };
+    let (mut baslik_sonu, mut baslikta) = (ilk, true);
+    for satir in satirlar {
+        let kirpilmis = satir.trim();
+        if let Some(sonraki) = kirpilmis.strip_prefix(ONCEKI_ISTISNA) {
+            zincir.ekle(halka(sinif, baslik_sonu));
+            match onceki_sinif(sonraki) {
+                Some(bulunan) => sinif = bulunan,
+                None => return zincir,
+            }
+            (baslik_sonu, baslikta) = (sonraki, true);
+        } else if kirpilmis == "[stacktrace]" {
+            baslikta = false;
+        } else if baslikta && !kirpilmis.is_empty() {
+            baslik_sonu = satir;
+        }
+    }
+    zincir.ekle(halka(sinif, baslik_sonu));
+    zincir
+}
+
+/// Satır sonları `\n` diye yazılmış bir kayıttaki önceki istisnalar; hepsi tek satırdadır.
+fn satirdaki_zincir(satir: &str) -> Zincir<'_> {
+    let mut zincir = Zincir::default();
+    for baslik in satir.split("\\n[previous exception]").skip(1) {
+        let Some(sinif) = onceki_sinif(baslik) else {
+            break;
+        };
+        let baslik = bol(baslik, "\\n[stacktrace]").map_or(baslik, |(baslik, _)| baslik);
+        zincir.ekle(halka(sinif, baslik));
+    }
+    zincir
+}
+
+/// JSON biçimindeki önceki istisnalar: iç içe `previous` nesneleri. Monolog çok derin bir zincirin sonuna
+/// nesne yerine bir metin yazar. Özyinelemeyle değil, döngüyle gidilir: derinliği log belirler.
+fn json_zinciri<'k>(istisna: &'k Deger<'_>) -> Zincir<'k> {
+    let mut zincir = Zincir::default();
+    let mut sonraki = istisna.alan("previous");
+    while let Some(onceki) = sonraki {
+        let sinif = onceki.alan("class").and_then(Deger::ham_metin);
+        let Some(sinif) = sinif.and_then(sinif_adi) else {
+            break;
+        };
+        let yer = onceki.alan("file").and_then(Deger::ham_metin);
+        let yer = yer.and_then(json_yeri);
+        zincir.ekle(Halka {
+            sinif,
+            satir: yer.as_ref().and_then(|yer| yer.satir),
+            dosya: yer.map(|yer| yer.dosya),
+        });
+        sonraki = onceki.alan("previous");
+    }
+    zincir
+}
+
+/// Önceki bir istisnanın başlığındaki sınıf. Nesne `[previous exception]`'dan hemen sonra gelir; başka bir
+/// şey geliyorsa None.
+fn onceki_sinif(baslik: &str) -> Option<Cow<'_, str>> {
+    let baslik = baslik.trim_start().strip_prefix("[object] (")?;
+    sinif_adi(bol(baslik, "(code: ")?.0)
+}
+
+/// `baslik_sonu`: başlığın son satırı. Kayıt yerden önce kesildiyse orada ancak mesajdan bir parça
+/// bulunabilir: yol mutlak değilse ve bir PHP dosyası da değilse yer sayılmaz.
+fn halka<'k>(sinif: Cow<'k, str>, baslik_sonu: &'k str) -> Halka<'k> {
+    let yer = firlatildigi_yer(baslik_sonu).map(|(konum, _)| konum);
+    let yer = yer.filter(|yer| mutlak_mi(&yer.dosya) || yer.dosya.ends_with(".php"));
+    Halka {
+        sinif,
+        satir: yer.as_ref().and_then(|yer| yer.satir),
+        dosya: yer.map(|yer| yer.dosya),
+    }
+}
+
+/// Yol `/`, `\` ya da bir sürücü harfiyle mi başlıyor?
+fn mutlak_mi(dosya: &str) -> bool {
+    dosya.starts_with(['/', '\\'])
+        || (dosya.as_bytes().get(..2))
+            .is_some_and(|bas| bas[0].is_ascii_alphabetic() && bas[1] == b':')
 }
 
 /// Adaylardan uygulama kodundaki ilki ve içinde bulunduğu fonksiyon; iletici satırlar atlanır.
@@ -1474,12 +1649,7 @@ fn firlatildigi_yer(satir: &str) -> Option<(Konum<'_>, usize)> {
             continue;
         };
         let dosya = &satir[bas..iki_nokta];
-        let mutlak = dosya.starts_with(['/', '\\'])
-            || dosya
-                .as_bytes()
-                .get(..2)
-                .is_some_and(|bas| bas[0].is_ascii_alphabetic() && bas[1] == b':');
-        if mutlak {
+        if mutlak_mi(dosya) {
             ilk = Some((dosya, satir_no, konum));
             break;
         }
@@ -2992,6 +3162,7 @@ mod testler {
             yabanci: false,
             metin: Gosterilen(None),
             yabanci_dagitimi: Gosterilen(None),
+            onceki: Gosterilen(None),
         };
         let kokler = |kokler: &[&str]| -> BTreeSet<String> {
             kokler.iter().map(|kok| kok.to_string()).collect()

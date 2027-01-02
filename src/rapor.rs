@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::Hash;
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -47,6 +48,7 @@ use crate::satir_bicimi::SatirBicimi;
 use crate::surum::Suren;
 use crate::susma::Susanlar;
 use crate::tanik::Tanik;
+use crate::zincir::{OncekiIstisnalar, Zincir, onceki_etiketi};
 
 /// Tabloda varsayılan olarak gösterilecek satır sayısı.
 pub const VARSAYILAN_ILK: usize = 10;
@@ -54,7 +56,8 @@ pub const VARSAYILAN_ILK: usize = 10;
 pub const KALIP_GENISLIGI: usize = 80;
 /// Bir `<*>` konumu için gösterilecek en fazla değer sayısı; kalanı "+N başka" olur.
 pub const EN_COK_DEGER: usize = 5;
-/// Bir satırın istisnalarının gösterilecek en fazla farklı metni; kalanı "+N başka" olur.
+/// Bir satırın istisnalarının gösterilecek en fazla farklı metni ve önceki istisnaları; kalanı
+/// "+N başka" olur.
 pub const EN_COK_ISTISNA_METNI: usize = 3;
 /// Yenisinden sonra da yazan eski sürümlerden adı yazılacak olanlar; kalanı "N sürüm daha" olur.
 const EN_COK_SUREN: usize = 3;
@@ -253,6 +256,8 @@ pub struct KalipSatiri {
     pub parmak_izi: Option<ParmakIzi>,
     /// İstisnaların kayıtların mesajlarında yazmayan metinleri; yoksa boş.
     pub istisna_metinleri: IstisnaMetinleri,
+    /// İstisnaların sardığı önceki istisnalar; yoksa boş.
+    pub onceki_istisnalar: OncekiIstisnalar,
     /// Kalıptaki her `<*>` konumunun satırdaki kayıtlarda aldığı değerler, kalıptaki sırayla.
     /// Kalıpta `<*>` yoksa boş.
     pub degiskenler: Vec<DegiskenKonum>,
@@ -448,21 +453,30 @@ pub struct DegiskenKonum {
     pub baska: usize,
 }
 
-/// Bir `<*>` konumunun değerlerini sayar.
-#[derive(Debug, Default)]
-struct DegerSayaci<'d> {
+/// Farklı değerleri sayar: bir `<*>` konumununkileri, istisnaların metinlerini, zincirlerini.
+#[derive(Debug)]
+struct DegerSayaci<'d, T: ?Sized = str> {
     /// Değerler ve kayıt adetleri, ilk görüldükleri sırayla.
-    adetler: Vec<(&'d str, usize)>,
+    adetler: Vec<(&'d T, usize)>,
     /// Değerin `adetler`deki yeri. Yalnızca `ARANAN_DEGER`den çok değer varsa doldurulur:
     /// konumların çoğu birkaç değer alır, onlarda listeye bakmak tablo kurmaktan ucuzdur.
-    yerler: HashMap<&'d str, usize>,
+    yerler: HashMap<&'d T, usize>,
+}
+
+impl<T: ?Sized> Default for DegerSayaci<'_, T> {
+    fn default() -> Self {
+        DegerSayaci {
+            adetler: Vec::new(),
+            yerler: HashMap::new(),
+        }
+    }
 }
 
 /// Bu kadar değere kadar aranan değer listede tek tek aranır (`DegerSayaci`).
 const ARANAN_DEGER: usize = 16;
 
-impl<'d> DegerSayaci<'d> {
-    fn say(&mut self, deger: &'d str, adet: usize) {
+impl<'d, T: Hash + Eq + ToOwned + ?Sized> DegerSayaci<'d, T> {
+    fn say(&mut self, deger: &'d T, adet: usize) {
         let yer = if self.yerler.is_empty() {
             self.adetler.iter().position(|&(bu, _)| bu == deger)
         } else {
@@ -481,21 +495,11 @@ impl<'d> DegerSayaci<'d> {
         }
     }
 
-    /// En çok görülen değerler. `konum`: konumun kalıptaki sırası, 1'den.
-    fn ozetle(&self, konum: usize) -> DegiskenKonum {
-        let (degerler, baska) = self.en_cok(EN_COK_DEGER);
-        DegiskenKonum {
-            konum,
-            degerler,
-            baska,
-        }
-    }
-
     /// En çok görülen `sinir` değer, adetleriyle, ve kaç farklı değerin daha görüldüğü.
-    fn en_cok(&self, sinir: usize) -> (Vec<(String, usize)>, usize) {
+    fn en_cok(&self, sinir: usize) -> (Vec<(T::Owned, usize)>, usize) {
         // Birkaçı gösterilir: hepsini sıralamak yerine şimdiye kadarkilerin en çok görülenleri
         // sıralı tutulur. Aynı adetteki değerler ilk görülme sırasını korur.
-        let mut en_cok: Vec<(&str, usize)> = Vec::with_capacity(sinir + 1);
+        let mut en_cok: Vec<(&T, usize)> = Vec::with_capacity(sinir + 1);
         for &(deger, adet) in &self.adetler {
             let yer = en_cok.partition_point(|&(_, onceki)| onceki >= adet);
             if yer < sinir {
@@ -508,6 +512,18 @@ impl<'d> DegerSayaci<'d> {
             .into_iter()
             .map(|(deger, adet)| (deger.to_owned(), adet));
         (en_cok.collect(), baska)
+    }
+}
+
+impl DegerSayaci<'_> {
+    /// En çok görülen değerler. `konum`: konumun kalıptaki sırası, 1'den.
+    fn ozetle(&self, konum: usize) -> DegiskenKonum {
+        let (degerler, baska) = self.en_cok(EN_COK_DEGER);
+        DegiskenKonum {
+            konum,
+            degerler,
+            baska,
+        }
     }
 }
 
@@ -583,6 +599,9 @@ struct Grup<'d> {
     /// İstisnaların mesajlarda yazmayan metinleri ve metni saklanmamış kayıtlar.
     istisna_metinleri: DegerSayaci<'d>,
     metinsiz: usize,
+    /// Önceki istisnalar ve onları saklanmamış kayıtlar.
+    zincirler: DegerSayaci<'d, Zincir<'static>>,
+    zincirsiz: usize,
     /// İlk alt grubun maskeli mesajının numarası.
     maskeli: usize,
     /// Grupta başka bir maskeli mesaj da var mı?
@@ -613,6 +632,8 @@ impl<'d> Grup<'d> {
             degerler: (0..joker_sayisi).map(|_| DegerSayaci::default()).collect(),
             istisna_metinleri: DegerSayaci::default(),
             metinsiz: 0,
+            zincirler: DegerSayaci::default(),
+            zincirsiz: 0,
             maskeli: ilk_alt_grup.maskeli(),
             cok_mesajli: false,
             diger: false,
@@ -662,10 +683,11 @@ impl<'d> Grup<'d> {
 pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
     // Parmak izleri de bütün log okununca çıkarılır: bir kaydın proje kökü başka kayıtlardan
     // bulunabilir
-    let parmak_izleri = depo.parmak_izleri();
+    let istisnalar = depo.istisnalar();
+    let parmak_izleri = &istisnalar.parmak_izleri;
     // Kayıtlar okunurken kümelendi; kalıplar bütün kayıtlar kümelenince son hallerindedir. Taşma
     // kümelerinde selden ayrılanlar kendi kümeleriyle sona eklenir
-    let ayrilanlar = depo.ayrilanlar(&parmak_izleri);
+    let ayrilanlar = depo.ayrilanlar(parmak_izleri);
     let drain_kumeleri = depo.kumeler().len();
     let kumeler: Vec<&Cluster> = depo.kumeler().iter().chain(&ayrilanlar.kumeler).collect();
 
@@ -681,7 +703,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
     let mut alt_grup_grubu = Vec::with_capacity(depo.alt_gruplar().len());
     // `<OTHER>` satırının grubu
     let mut diger_grubu = None;
-    for (no, (alt_grup, parmak_izi)) in depo.alt_gruplar().iter().zip(&parmak_izleri).enumerate() {
+    for (no, (alt_grup, parmak_izi)) in depo.alt_gruplar().iter().zip(parmak_izleri).enumerate() {
         let kume = match ayrilanlar.kume(no) {
             Some(ayrilan) => drain_kumeleri + ayrilan,
             None => alt_grup.kume(),
@@ -703,6 +725,11 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
             Some(Some(metin)) => gruplar[sira].istisna_metinleri.say(metin, alt_grup.adet()),
             Some(None) => gruplar[sira].metinsiz += alt_grup.adet(),
         }
+        match istisnalar.zincir(alt_grup) {
+            None => {}
+            Some(Some(zincir)) => gruplar[sira].zincirler.say(zincir, alt_grup.adet()),
+            Some(None) => gruplar[sira].zincirsiz += alt_grup.adet(),
+        }
         if depo.digerinde(alt_grup) {
             diger_grubu = Some(sira);
             gruplar[sira].diger = true;
@@ -721,6 +748,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
         .map(|(no, grup)| {
             let (kalip, joker_yerleri) = kumeler[grup.kume].shown_with_wildcards();
             let (metinler, baska) = grup.istisna_metinleri.en_cok(EN_COK_ISTISNA_METNI);
+            let (zincirler, baska_zincir) = grup.zincirler.en_cok(EN_COK_ISTISNA_METNI);
             KalipSatiri {
                 kalip,
                 jokerler: joker_yerleri,
@@ -734,6 +762,11 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
                     metinler,
                     baska,
                     saklanmayan: grup.metinsiz,
+                },
+                onceki_istisnalar: OncekiIstisnalar {
+                    zincirler,
+                    baska: baska_zincir,
+                    saklanmayan: grup.zincirsiz,
                 },
                 degiskenler: grup
                     .degerler
@@ -1603,17 +1636,45 @@ fn karsilastirma_yaz(
 /// Karşılaştırma bölümünün başlığı: "Karşılaştırma: 2026-10-24 15:00:00 öncesi ve sonrası", bir geçişte
 /// "Karşılaştırma: sürüm 41 → 42". Metin, Markdown ve HTML aynı başlığı kullanır.
 pub fn karsilastirma_basligi(karsilastirma: &Karsilastirma) -> String {
+    format!(
+        "{}: {}",
+        lang::pick("Karşılaştırma", "Comparison"),
+        karsilastirilan(karsilastirma)
+    )
+}
+
+/// Neyin iki yanı karşılaştırıldı: "2026-10-24 15:00:00 öncesi ve sonrası", "sürüm 41 → 42".
+fn karsilastirilan(karsilastirma: &Karsilastirma) -> String {
     let nokta = karsilastirma.nokta;
     match (&karsilastirma.gecis, lang::current()) {
-        (None, Lang::Tr) => format!("Karşılaştırma: {nokta} öncesi ve sonrası"),
-        (None, Lang::En) => format!("Comparison: before and after {nokta}"),
-        (Some(gecis), Lang::Tr) => {
-            format!("Karşılaştırma: sürüm {} → {}", gecis.eski, gecis.yeni)
-        }
-        (Some(gecis), Lang::En) => {
-            format!("Comparison: release {} → {}", gecis.eski, gecis.yeni)
-        }
+        (None, Lang::Tr) => format!("{nokta} öncesi ve sonrası"),
+        (None, Lang::En) => format!("before and after {nokta}"),
+        (Some(gecis), Lang::Tr) => format!("sürüm {} → {}", gecis.eski, gecis.yeni),
+        (Some(gecis), Lang::En) => format!("release {} → {}", gecis.eski, gecis.yeni),
     }
+}
+
+/// Bir değişim, bölümünden ayrı yazıldığında: "sürüm 41 → 42, önce 0, sonra 12 kayıt; kanıt: güçlü (40
+/// zaman diliminin 11 tanesinde görüldü)".
+pub fn degisim_metni(degisim: &Degisim, karsilastirma: &Karsilastirma) -> String {
+    let (once, sonra) = (degisim.once, degisim.sonra);
+    let adetler = match lang::current() {
+        Lang::Tr => format!("önce {once}, sonra {sonra} kayıt"),
+        Lang::En => format!(
+            "{} before, {sonra} after",
+            lang::counted(once, "", "record", "records")
+        ),
+    };
+    // İki yarıda da görülenlerinki kanıttan söz eden bir cümledir
+    let etiket = match degisim.dolu {
+        Some(_) => lang::pick("kanıt: ", "evidence: "),
+        None => "",
+    };
+    format!(
+        "{}, {adetler}; {etiket}{}",
+        karsilastirilan(karsilastirma),
+        kanit_metni(degisim, karsilastirma)
+    )
 }
 
 /// Bir geçişin iki yanı arasında kalan kayıtlar: "2 kayıt sayılmadı; hangi sürümün yazdığı
@@ -2245,12 +2306,8 @@ fn satir_yaz(
     }
     // Hangi sunucunun, hangi günün logunda
     for (etiket, liste) in [degerler, ("log: ", &hucreler.dosyalar)] {
-        let etiket_genisligi = etiket.chars().count();
-        let satirlar = degerler_satirlari(liste, KALIP_GENISLIGI - etiket_genisligi);
-        for (sira, parca) in satirlar.iter().enumerate() {
-            let bas = if sira == 0 { etiket } else { "" };
-            writeln!(cikti, "{girinti}{bas:etiket_genisligi$}{parca}")?;
-        }
+        let satirlar = degerler_satirlari(liste, KALIP_GENISLIGI - etiket.chars().count());
+        etiketli_yaz(cikti, &girinti, etiket, &satirlar)?;
     }
     // Kayıtlar bir istisnadan geliyorsa nerede oluştuğunu göster. Dosya yolu kısaltılmaz:
     // terminalde tıklanıp doğrudan açılabilsin. Erişim logunda sunucunun yanıtı gösterilir.
@@ -2274,9 +2331,24 @@ fn satir_yaz(
             KALIP_GENISLIGI - etiket_genisligi,
         )
     });
-    for (sira, parca) in parcalar.iter().enumerate() {
-        let bas = if sira == 0 { &etiket } else { "" };
-        writeln!(cikti, "{girinti}{bas:etiket_genisligi$}{parca}")?;
+    etiketli_yaz(cikti, &girinti, &etiket, &parcalar)?;
+    // İstisnanın sardıkları; yalnızca adları ve yerleri, her zincir kendi satırında
+    let etiket = format!("{}: ", onceki_etiketi());
+    let parcalar = (satir.onceki_istisnalar).parcalar(satir.adet, str::to_owned);
+    etiketli_yaz(cikti, &girinti, &etiket, &parcalar)
+}
+
+/// Bir etiketin satırları: ilki etiketle başlar, ötekiler onun genişliği kadar içeriden.
+fn etiketli_yaz(
+    cikti: &mut impl Write,
+    girinti: &str,
+    etiket: &str,
+    satirlar: &[String],
+) -> io::Result<()> {
+    let genislik = etiket.chars().count();
+    for (sira, satir) in satirlar.iter().enumerate() {
+        let bas = if sira == 0 { etiket } else { "" };
+        writeln!(cikti, "{girinti}{bas:genislik$}{satir}")?;
     }
     Ok(())
 }
@@ -2641,7 +2713,7 @@ mod testler {
         // Az değerde liste, çok değerde tablo kullanılır; sonuç hepsini sıralamakla aynı olmalı
         for farkli in [1, 4, 5, 6, ARANAN_DEGER, ARANAN_DEGER + 1, 200] {
             let degerler: Vec<String> = (0..farkli).map(|no| format!("d{no}")).collect();
-            let mut sayac = DegerSayaci::default();
+            let mut sayac: DegerSayaci<'_> = DegerSayaci::default();
             let mut beklenen: Vec<(String, usize)> =
                 degerler.iter().map(|deger| (deger.clone(), 0)).collect();
             for tur in 0..3 {
@@ -2963,6 +3035,7 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                              önceki istisna: ConnectException (CurlFactory.php:275)
 
 Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
 "#;
@@ -3045,6 +3118,7 @@ Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 gü
                                                       artış: 16:10–16:20 arası 6 kayıt; güçlü
                                                       örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                                       konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                      önceki istisna: ConnectException (CurlFactory.php:275)
 "#;
         assert!(metin.ends_with(beklenen), "{metin}");
     }
@@ -3398,6 +3472,7 @@ Increased (after ≥ 2× as frequent, chance < 1%): 1 (0 strong)
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                 users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                previous exception: ConnectException (CurlFactory.php:275)
 
 Decreased (before ≥ 2× as frequent, chance < 1%): none
 "#;
@@ -3416,6 +3491,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
                                                      spike: 6 records in 16:10–16:20; strong
                                                      sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                      location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                     previous exception: ConnectException (CurlFactory.php:275)
 "#;
         assert!(metin.ends_with(beklenen), "{metin}");
         for (dakika, beklenen) in [

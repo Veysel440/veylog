@@ -315,6 +315,34 @@ fn olc(hatalar: &[Hata], bicim: Bicim, tohum: u64) -> Olcum {
         *satir_boyu.entry(satir).or_default() += 1;
         *grup_boyu.entry(grubu[no]).or_default() += 1;
     }
+    // Her satırın önceki istisnaları, adetleriyle, logda yazılanlardır; iki sürümün klasörü birleşir
+    let mut yazilan: BTreeMap<usize, BTreeMap<String, usize>> = BTreeMap::new();
+    for (&satir, &no) in satirlar.iter().zip(&sira) {
+        let hata = &hatalar[no];
+        if let Some((sinif, _)) = hata.onceki {
+            let (dosya, no) = (hata.atildigi)
+                .or(hata.yeri.map(|(dosya, no, _)| (dosya, no)))
+                .expect("istisnanın bir yeri var");
+            let onceki = format!("{sinif} {dosya}:{no}");
+            *(yazilan.entry(satir).or_default())
+                .entry(onceki)
+                .or_default() += 1;
+        }
+    }
+    for (no, satir) in analiz.satirlar.iter().enumerate() {
+        let oncekiler = &satir.onceki_istisnalar;
+        assert_eq!((oncekiler.baska, oncekiler.saklanmayan), (0, 0));
+        let okunan = oncekiler.zincirler.iter().map(|(zincir, adet)| {
+            let [halka] = zincir.halkalar() else {
+                panic!("tek halka olmalı: {zincir:?}");
+            };
+            let (dosya, no) = (halka.dosya.as_deref().unwrap(), halka.satir.unwrap());
+            (format!("{} {dosya}:{no}", halka.sinif), *adet)
+        });
+        let yazilan = yazilan.remove(&no).unwrap_or_default();
+        assert_eq!(okunan.collect::<BTreeMap<_, _>>(), yazilan);
+    }
+
     let cift = |n: &u64| n * (n - 1) / 2;
     let hepsi = Sonuc {
         dogru_cift: kesisim.values().map(cift).sum(),

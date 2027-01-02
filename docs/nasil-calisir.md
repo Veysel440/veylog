@@ -1158,7 +1158,8 @@ Parmak izi şöyle çıkarılır:
    (`C:\Program Files (x86)\...`) ya da ` at ` içerebilir: ardından `:satır)` gelen ve mutlak
    olan yol seçilir.
 3. Stack trace'in çerçeveleri (`#2 dosya(satır): çağrı`) okunur. `[previous exception]` ile
-   başlayan kısım bu istisnaya yol açan önceki istisnadır; okunmaz.
+   başlayan kısım bu istisnanın sardığı önceki istisnadır: parmak izine katılmaz,
+   [ayrıca gösterilir](#önceki-istisnalar).
 4. Proje kökü vendor klasöründen önceki kısımdır (`/var/www/magaza/`) ve yollardan silinir;
    hiçbir yolda vendor yoksa `/storage/framework/views/` içeren ilk yoldan bulunur. Yollarda
    birden çok vendor geçiyorsa (proje `vendor` adlı bir klasörde, `/home/ali/vendor/magaza/`;
@@ -1254,6 +1255,45 @@ Kalıplar: 1 farklı mesaj → maskeleyince 1 → Drain ile 1 kalıp (eşik 0,7)
 
 Java, Python, .NET, Node.js, Ruby ve Go istisnalarında metin yığın izinin başlığından okunur; iç içe istisnalarda
 sınıfı gösterilen istisnanınkidir.
+
+### Önceki istisnalar
+
+PHP'de yakalanan bir istisna başka bir istisnayla sarılabilir (`new OdemeHatasi('...', previous: $e)`). Laravel bunu
+kendisi de yapar: her `QueryException`'ın içinde PDO'nun istisnası vardır. Monolog hepsini aynı kayda yazar, dıştakinin
+yığın izinden sonra `[previous exception]` ile. veylog bu bağı kurmaz, logdan okur:
+
+```text
+$ veylog --dil tr laravel.log
+...
+  adet  seviye     ilk       son       kalıp
+     6  ERROR      11:00:00  11:00:05  Siparis tamamlanamadi
+                                       kullanıcı: 4
+                                       konum: app/Services/Odeme.php:12, cek() (OdemeHatasi)
+                                       önceki istisna: QueryException (Connection.php:825) ← PDOException (Connector.php:66) ×4
+                                                       RedisException (PhpRedisConnector.php:161) ×2
+```
+
+- **Dıştan içe yazılır.** Satırdaki hatanın doğrudan sardığı istisna baştadır, en derindeki sonda. Ok yalnızca
+  hangisinin hangisini sardığını söyler; "neden" denmez, çünkü logda yazan bu değildir
+  ([araştırma](arastirma-zincir-yasam.md)). Uzun bir zincirin ilk ikisi ve sonuncusu yazılır:
+  `A (a.php:1) ← B (b.php:2) ← +5 başka ← C (c.php:3)`.
+- **Sınıfı ve fırlatıldığı yer gösterilir, mesajı gösterilmez.** Yer çoğunlukla vendor içindedir. Klasörü yalnızca
+  JSON'da yazar. Derlenmiş bir Blade şablonunda dosyanın adı bir özettir; yerine `derlenmiş şablon` yazılır.
+- **Gruplamaz.** Parmak izi aynı kalır. Bir hatanın kayıtları farklı istisnaları sarıyorsa en sık üç zincir
+  adetleriyle yazılır (eşitlikte logda önce görülen), kalanı `+4 başka` olur. Satırın her kaydında aynı zincir
+  varsa adet yazılmaz; adetler satırınkinden azsa öteki kayıtlarda önceki istisna yoktur.
+- **Okunan biçimler.** Monolog'un satır biçimi (yığın izleriyle ya da onlarsız; satır sonları `\n` diye tek satıra
+  yazılmışsa da, syslog'da `#012` ile de), `JsonFormatter`'ın iç içe `previous` nesneleri ve PHP'nin kendi istisna
+  metni (`Next ...`). Sonuncusu en içtekinden başlar; sırası çevrilir.
+- **Yollar proje köküne göredir**, hatanın yerindeki gibi: her dağıtımın kendi klasörü olsa da zincir aynıdır.
+- **Güvenli raporda** sınıflar ve yerler, hatanın kendisindeki gibi, numaradır: `<CLASS-2> (<FILE-7>)`. Aynı numara aynı
+  sınıf ya da yer demektir. Önceki istisnanın fonksiyonu yazılmadığı için bir hatanın fonksiyonla tanınan yeriyle
+  aynı satırda olsa bile ayrı bir numara alır.
+- **Sınırlıdır.** Bir mesajın bir istisnasıyla ilk 256 farklı zincir saklanır; sonrakiler sayılır ama listelenmez:
+  `44 kayıtta listelenmeyenler`. Saklananlar [bellek bütçesine](#bellek-sınırı) yazılır, bütçe dolunca yenisi saklanmaz.
+- **Maliyeti yalnızca zinciri olan kayıtlardadır.** Yığın izi zaten `[previous exception]` satırına kadar okunuyordu;
+  şimdi kalan satırlara da bir kez, yalnızca nasıl başladıklarına bakılır. Yığın izi olmayan istisnalarda başlığın
+  satırı bir kez daha aranır.
 
 ### Satır değil fonksiyon
 
@@ -1669,13 +1709,14 @@ Her kayıttan özet için gerekenler bir depoya alınır:
 
 | Depoda | Ne kadar yer tutar | Ne için |
 |---|---|---|
-| Alt gruplar: maskeli mesajı, Drain kümesi, istisnası (konumun gösterilen satırıyla), istisnasının metni ve seviyesi aynı olan kayıtlar; her birinin kayıt sayısı, ilk kaydının mesajı, ilk ve son zamanı, en geç kaydının sırası | farklı alt grup başına | Kalıp tablosu |
+| Alt gruplar: maskeli mesajı, Drain kümesi, istisnası (konumun gösterilen satırıyla), istisnasının metni, önceki istisnaları ve seviyesi aynı olan kayıtlar; her birinin kayıt sayısı, ilk kaydının mesajı, ilk ve son zamanı, en geç kaydının sırası | farklı alt grup başına | Kalıp tablosu |
 | Her farklı maskeli mesaj, bir kez; Drain'in o mesaj için son bulduğu küme | farklı mesaj başına | Drain |
 | Drain'in kalıpları: kümeyi açan maskeli mesajın metni (yukarıdakiyle paylaşılır) ve belirteçlerinin yerleri | kalıbın belirteci başına 8 bayt | Kalıp tablosu |
 | Kayıt sütunları: kayıtların zamanı ve alt grubu | kayıt başına 1–3 bayt, 64 MB'tan sonra özetlenir | İkinci tur, karşılaştırma, ani artışlar, düzenler |
 | Seyrek dizin: her 1024 kayıtta bir (çok uzun loglarda daha seyrek) kaydın dosyadaki yeri | en fazla birkaç MB | Bir kaydın mesajını yeniden okumak |
 | Parmak izleri, proje kökleri, kökü bekleyen istisnalar | farklı istisna başına | Konum sütunu |
 | İstisnaların mesajda yazmayan metinleri, maskelenmiş | mesaj ve istisna başına en çok 32 farklı metin | `istisna:` satırı |
+| Önceki istisnaların sınıfları ve yerleri | mesaj ve istisna başına en çok 256 farklı zincir | `önceki istisna:` satırı |
 | Farklı ham mesaj sayısı | en fazla 4–8 MB, sonra 64 KB | "45 farklı mesaj" |
 
 Bellek böylece dosyanın boyuyla değil, farklı mesajların sayısı ve uzunluğuyla büyür:

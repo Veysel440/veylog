@@ -180,6 +180,30 @@ fn texts(elements: &[Element], name: &str, class: &str) -> Vec<String> {
     matching.map(|element| element.text.clone()).collect()
 }
 
+/// What the details of the groups gather under "What is known": the number of the row in the group
+/// table, and the names with their sentences. Nothing else may have such a part.
+fn known(elements: &[Element]) -> Vec<(usize, Vec<(String, String)>)> {
+    let mut known: Vec<(usize, Vec<(String, String)>)> = Vec::new();
+    let (mut row, mut inside) = (None, false);
+    for element in elements {
+        if element.name == "tr" {
+            let id = element.attribute("id").and_then(|id| id.strip_prefix('g'));
+            (row, inside) = (id.map(|id| id.parse().unwrap()), false);
+        } else if element.is("p", "known") {
+            known.push((row.expect("a row of the group table"), Vec::new()));
+            inside = true;
+        } else if element.name == "td" {
+            inside = false;
+        } else if inside && element.name == "dt" {
+            let findings = &mut known.last_mut().unwrap().1;
+            findings.push((element.text.clone(), String::new()));
+        } else if inside && element.name == "dd" {
+            known.last_mut().unwrap().1.last_mut().unwrap().1 = element.text.clone();
+        }
+    }
+    known
+}
+
 /// The rows of the group table: count, level number, first and last time as the script sorts
 /// them.
 fn group_keys(elements: &[Element]) -> Vec<[u64; 4]> {
@@ -678,6 +702,188 @@ fn the_periodic_errors_have_the_schedules_of_the_report() {
     let short = html(&["--lang", "en", "--periodic", "--last", "1m", SAMPLE]);
     assert!(short.contains("a log of at least 3 minutes is needed"));
     assert!(short.contains("<dd>not measured</dd>"));
+}
+
+/// An error's details gather what the other parts of the report say about it, only what was asked
+/// for, and only if there is more than one thing to gather.
+#[test]
+fn the_findings_about_a_group_are_together() {
+    let mut log = String::new();
+    for minute in 0..300 {
+        let time = format!("[2026-10-24 {:02}:{:02}", 10 + minute / 60, minute % 60);
+        if minute % 10 == 4 {
+            log += &format!(
+                "{time}:07] local.ERROR: Price list not found {{\"userId\":{minute},\"exception\":\"[object] (App\\\\NoPrices(code: 0): Price list not found at /srv/shop/app/Prices.php:3)\n[previous exception] [object] (PDOException(code: 0): x at /srv/shop/app/Db.php:9)\"}} \n"
+            );
+        }
+        log += &format!("{time}:50] local.INFO: Page {minute} shown\n");
+    }
+    let directory = Log::new("known", "[2026-10-24 09:00:00] local.INFO: Page 1 shown\n");
+    let path = directory.path();
+    let memory = directory.0.join("memory.json");
+    let memory = memory.to_str().unwrap();
+    html(&["--memory", memory, &path]);
+    fs::write(&path, log).unwrap();
+
+    let pair = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+    let previous = pair("Previous exception", "PDOException (Db.php:9)");
+    let users = pair("Users", "30");
+    let page = |options: &[&str]| elements(&html(&[&["--lang", "en"], options, &[&path]].concat()));
+    assert_eq!(
+        known(&page(&[])),
+        [(0, vec![previous.clone(), users.clone()])]
+    );
+    let all = page(&["--periodic", "--memory", memory, "--memory-read-only"]);
+    let schedule = &texts(&all, "td", "period")[0];
+    assert!(schedule.starts_with("every 10 minutes"), "{schedule}");
+    assert_eq!(
+        known(&all),
+        [(
+            0,
+            vec![
+                previous,
+                pair("Schedule", schedule),
+                pair("Memory", "seen for the first time"),
+                users
+            ]
+        )]
+    );
+    // It is there once, not also where a single finding would stand
+    let names = texts(&all, "dt", "");
+    let previous = names.iter().filter(|name| *name == "Previous exception");
+    // In the group table, in the table of the periodic errors and in the one of the memory
+    assert_eq!(previous.count(), 3);
+
+    let turkish = elements(&html(&["--lang", "tr", &path]));
+    assert_eq!(texts(&turkish, "p", "known"), ["Ne biliniyor"]);
+    assert_eq!(
+        known(&turkish)[0].1,
+        [
+            pair("Önceki istisna", "PDOException (Db.php:9)"),
+            pair("Kullanıcı", "30")
+        ]
+    );
+}
+
+/// One finding is not a collection: it stays where it was.
+#[test]
+fn a_single_finding_is_not_gathered() {
+    for options in [
+        &["--compare", "15:00"][..],
+        &["--spikes", "10"],
+        &["--periodic"],
+        &[],
+    ] {
+        let found = elements(&html(&[&["--lang", "en"], options, &[SAMPLE]].concat()));
+        for (row, findings) in known(&found) {
+            let mut names: Vec<&str> = findings.iter().map(|one| one.0.as_str()).collect();
+            names.dedup();
+            assert!(names.len() > 1, "{options:?} {row}: {findings:?}");
+        }
+        // The Redis error has only its mark of the comparison
+        assert!(
+            known(&found).iter().all(|(row, _)| *row != 0),
+            "{options:?}"
+        );
+    }
+    // A chain alone is among the facts of the group
+    let chain = "[2026-10-24 10:00:00] local.ERROR: a {\"exception\":\"[object] (B(code: 0): a at /srv/app/B.php:1)\n[previous exception] [object] (C(code: 0): x at /srv/app/C.php:2)\"} \n";
+    let log = Log::new("single", chain);
+    let found = elements(&html(&["--lang", "en", &log.path()]));
+    assert_eq!(known(&found), []);
+    let names = texts(&found, "dt", "");
+    assert_eq!(
+        names[names.len() - 5..],
+        ["Exception", "File", "Previous exception", "First", "Last"]
+    );
+}
+
+/// A new release, several spikes and a mark: the sentences are those of their own parts, the third
+/// spike is the last one that is told, and no word says that one thing came from another.
+#[test]
+fn the_findings_are_the_sentences_of_their_parts() {
+    let mut log = String::new();
+    let error = |time: &str, release: usize, text: &str| {
+        format!(
+            "[2026-10-24 {time}] local.ERROR: {text} {{\"exception\":\"[object] (RuntimeException(code: 0): {text} at /srv/shop/releases/{release}/app/Queue.php:3)\"}} \n"
+        )
+    };
+    for minute in 0..1_200 {
+        let time = format!("{:02}:{:02}", minute / 60, minute % 60);
+        let release = 41 + usize::from(minute >= 300);
+        if minute % 7 == 0 {
+            log += &error(&format!("{time}:10"), release, "Card declined");
+        }
+        // Five times after the release
+        if minute > 300 && minute % 180 == 30 {
+            for second in 0..40 {
+                log += &error(&format!("{time}:{second:02}"), release, "Queue is full");
+            }
+        }
+    }
+    let log = Log::new("sentences", &log);
+    let path = log.path();
+    let memory = log.0.join("memory.json");
+    let memory = memory.to_str().unwrap();
+    let marked = veylog(&["--memory", memory, "--known", "is full", &path]);
+    assert!(marked.status.success());
+    for lang in ["en", "tr"] {
+        let options = [
+            "--lang",
+            lang,
+            "--compare",
+            "release",
+            "--spikes",
+            "10",
+            "--memory",
+            memory,
+            "--memory-read-only",
+            &path,
+        ];
+        let found = elements(&html(&options));
+        let periods = texts(&found, "td", "period");
+        let [evidence, spikes @ ..] = &periods[..] else {
+            panic!("{periods:?}");
+        };
+        let queue = known(&found);
+        let queue = queue.iter().find(|(_, findings)| findings.len() > 3);
+        let findings = &queue.expect("the queue has findings").1;
+        let (comparison, spike, more, status) = match lang {
+            "en" => (
+                (
+                    "Comparison",
+                    "New: release 41 → 42, 0 records before, 200 after; evidence: ",
+                ),
+                "Spike",
+                "+2 more",
+                ("Status", "known"),
+            ),
+            _ => (
+                (
+                    "Karşılaştırma",
+                    "Yeni: sürüm 41 → 42, önce 0, sonra 200 kayıt; kanıt: ",
+                ),
+                "Ani artış",
+                "+2 başka",
+                ("Durum", "biliniyor"),
+            ),
+        };
+        assert_eq!(spikes.len(), 5, "{spikes:?}");
+        let mut expected = vec![(
+            comparison.0.to_owned(),
+            format!("{}{evidence}", comparison.1),
+        )];
+        let told = spikes[..3].iter().map(String::as_str).chain([more]);
+        expected.extend(told.map(|text| (spike.to_owned(), text.to_owned())));
+        expected.push((status.0.to_owned(), status.1.to_owned()));
+        assert_eq!(findings, &expected);
+        for (name, text) in findings {
+            let said = format!("{name} {text}").to_lowercase();
+            for word in ["cause", "because", "due to", "neden", "yüzünden", "kaynak"] {
+                assert!(!said.contains(word), "{said}");
+            }
+        }
+    }
 }
 
 #[test]

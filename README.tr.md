@@ -48,6 +48,7 @@ Kalıplar: 45 farklı mesaj → maskeleyince 27 → Drain ile 23 kalıp (eşik 0
                                        örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                        kullanıcı: 5
                                        konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                       önceki istisna: ConnectException (CurlFactory.php:275)
      4  ERROR      15:02:11  16:58:12  Undefined array key "kargo_ucreti"
                                        kullanıcı: 4
                                        konum: app/Services/SepetHesaplayici.php:88, toplam() (ErrorException)
@@ -100,6 +101,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
   olmadığını söyler. İstisnanın kendi metni satırın altında, mesajlar gibi maskelenmiş olarak
   yazılır; birden çoksa adetleriyle: `istisna: Kart limiti yetersiz ×3`. Mesajda zaten geçen bir
   metin yinelenmez.
+- **Sardığı istisnalar.** Laravel, bir istisnanın sardığı istisnaları da aynı kayda yazar. En yakınından en
+  derindekine gösterilirler: `önceki istisna: QueryException (Connection.php:825) ← PDOException
+  (Connector.php:66)`. Bağı logun kendisi yazmıştır, tahmin yoktur; gruplama değişmez.
 - **Kaç kişinin başına geldi.** Satırın altındaki `kullanıcı: 90`, kayıtlarındaki farklı kullanıcıların sayısıdır:
   300 hata döngüye girmiş tek bir kullanıcı da olabilir 300 kullanıcı da. Laravel her istisnayla `userId` yazar,
   ayar gerekmez; `--siralama kullanici` en çok kişinin karşılaştığı hataları başa alır. Kullanıcı numaraları
@@ -634,6 +638,7 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                              önceki istisna: ConnectException (CurlFactory.php:275)
 
 Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
 ```
@@ -693,6 +698,7 @@ Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 gü
                                                       artış: 16:10–16:20 arası 6 kayıt; güçlü
                                                       örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                                       konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                      önceki istisna: ConnectException (CurlFactory.php:275)
 ```
 
 Ödeme zaman aşımı günün geri kalanında hiç görülmüyor; 16:10–16:20 diliminde 6 kez. Puan,
@@ -914,6 +920,7 @@ $ veylog --guvenli --ilk 2 ornekler/laravel.log
                                        konum: <FILE-6> (RedisException)
      6  ERROR      16:10:02  16:16:02  <*> error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> byt…
                                        konum: <FILE-5> (ConnectionException)
+                                       önceki istisna: ConnectException (<FILE-7>)
   … 22 satır daha; tümünü görmek için --hepsi
 ```
 

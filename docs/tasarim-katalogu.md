@@ -200,6 +200,9 @@ Seçili grup panelinin durumları:
 | Pencere daraldı | okuyanın seçtiği grup satırında açılır |
 | JavaScript kapalı | panel yok; bütün gruplar `details` ile okunur |
 
+Raporun öteki bölümleri (karşılaştırma, ani artışlar, düzenler, hafıza) ve kayıtlar seçili grup için birden çok şey
+söylüyorsa bunlar ayrıntının sonunda, `Ne biliniyor` başlığının altındadır; sırası hep aynıdır, önem sırası değildir.
+
 Panel seçili satırın metinlerini alır, HTML metni kurmaz ve dosyada olmayan hiçbir bilgiyi
 göstermez. Grupların tamamı yalnızca listede yazar; çizelgede bir sayının üstünde durunca
 kalıbı görünür.

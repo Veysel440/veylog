@@ -48,6 +48,7 @@ Patterns: 45 distinct messages → 27 after masking → 23 Drain patterns (thres
                                         sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                         users: 5
                                         location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                        previous exception: ConnectException (CurlFactory.php:275)
       4  ERROR      15:02:11  16:58:12  Undefined array key "kargo_ucreti"
                                         users: 4
                                         location: app/Services/SepetHesaplayici.php:88, toplam() (ErrorException)
@@ -101,6 +102,9 @@ in Turkish; the report around them is in English.
   text of the exception is listed below the row, masked like messages, with a count when there are
   several: `exception: Card limit exceeded ×3`. A text that the message already contains is not
   repeated.
+- **What it wraps.** Laravel writes the exceptions that an exception was made from into the same record. They
+  are shown from the nearest to the deepest: `previous exception: QueryException (Connection.php:825) ←
+  PDOException (Connector.php:66)`. The link is the log's own, nothing is guessed, and the grouping stays the same.
 - **Who it happens to.** `users: 90` below a row is the number of different users in its records: 300 errors can
   be one user in a loop or 300 users. Laravel writes `userId` with every exception, so there is nothing to set
   up; `--sort users` puts the errors that reach the most users first. The numbers of the users are not shown.
@@ -646,6 +650,7 @@ Increased (after ≥ 2× as frequent, chance < 1%): 1 (0 strong)
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                 users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                previous exception: ConnectException (CurlFactory.php:275)
 
 Decreased (before ≥ 2× as frequent, chance < 1%): none
 ```
@@ -705,6 +710,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
                                                      spike: 6 records in 16:10–16:20; strong
                                                      sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                      location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                     previous exception: ConnectException (CurlFactory.php:275)
 ```
 
 The payment timeout does not appear during the rest of the day, but occurs 6 times in the
@@ -931,6 +937,7 @@ $ veylog --safe --top 2 ornekler/laravel.log
                                         location: <FILE-6> (RedisException)
       6  ERROR      16:10:02  16:16:02  <*> error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes …
                                         location: <FILE-5> (ConnectionException)
+                                        previous exception: ConnectException (<FILE-7>)
   … 22 more rows; use --all to see them all
 ```
 

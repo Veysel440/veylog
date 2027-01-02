@@ -1597,7 +1597,20 @@ fn json_satirlari_ve_windows_yollari() {
             "class": r"Illuminate\Http\Client\ConnectionException",
             "file": "app/Services/OdemeServisi.php",
             "line": 22,
-            "method": null
+            "method": null,
+            "previous": {
+                "values": [{
+                    "exceptions": [{
+                        "class": r"GuzzleHttp\Exception\ConnectException",
+                        "file": "vendor/laravel/framework/src/Illuminate/Http/Client/Factory.php",
+                        "line": 307
+                    }],
+                    "skipped": 0,
+                    "count": 3
+                }],
+                "others": 0,
+                "unlisted_records": 0
+            }
         })
     );
 }
@@ -1653,7 +1666,20 @@ fn view_hatalari_middleware_ve_kok() {
             "class": r"Illuminate\View\ViewException",
             "file": "resources/views/panel/kampanyalar.blade.php",
             "line": null,
-            "method": null
+            "method": null,
+            "previous": {
+                "values": [{
+                    "exceptions": [{
+                        "class": r"Symfony\Component\Routing\Exception\RouteNotFoundException",
+                        "file": "vendor/laravel/framework/src/Illuminate/Routing/UrlGenerator.php",
+                        "line": 542
+                    }],
+                    "skipped": 0,
+                    "count": 2
+                }],
+                "others": 0,
+                "unlisted_records": 0
+            }
         })
     );
 
@@ -1661,7 +1687,9 @@ fn view_hatalari_middleware_ve_kok() {
     let cikti = veylog(&["-b", "markdown", "--hepsi", "ornekler/karisik.log"]);
     let stdout = metin(&cikti.stdout);
     assert!(
-        stdout.contains("| `resources/views/panel/kampanyalar.blade.php` `ViewException` |\n"),
+        stdout.contains(
+            "| `resources/views/panel/kampanyalar.blade.php` `ViewException` — *önceki istisna:* `RouteNotFoundException (UrlGenerator.php:542)` |\n"
+        ),
         "{stdout}"
     );
 }

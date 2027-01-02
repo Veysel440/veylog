@@ -211,7 +211,13 @@ bir iştir.
 - Laravel'in syslog'a yazdığı çok satırlı bir mesajı PHP satır satır gönderir: ilk satırından sonrası ayrı INFO
   kayıtları olur (yığın izinin satırları olmaz). İstisnanın mesajı ikiden çok satırlıysa hatanın yeri bulunmaz,
   sınıfı bulunur. İki sürecin satırları iç içeyse yalnızca sonuncusunun yığın izi okunur. rsyslog'un tek satıra
-  `#012` ile yazdığı kayıtlarda bunların hiçbiri olmaz.
+  `#012` ile yazdığı kayıtlarda bunların hiçbiri olmaz. Yığın izlerinin arasındaki boş satır da ayrı bir syslog
+  satırı olarak geldiyse programın adıyla bir INFO kaydı olur ve ardındaki önceki istisnalar okunmaz.
+- [Önceki istisnalar](nasil-calisir.md#önceki-istisnalar) yalnızca PHP'de okunur: Java'nın `Caused by:`ı, Python'ın ve
+  .NET'in iç içe istisnaları gösterilmez. Monolog'un 1. sürümü (Laravel 5) hepsini aynı başlığın
+  içine yazar (`[object] (A(code: 0): ... at /a.php:3, B(code: 0): ... at /b.php:9)`), o da okunmaz. Yalnızca
+  hatanın okunduğu istisnanınkiler gösterilir; bağlamdaki başka bir anahtarda duran bir istisnanınkiler gösterilmez.
+  Dokuzdan derin bir zincirin kalanını Monolog yazmaz.
 - Redis'in en ağır seviyesi `#` (uyarı) WARNING'dir: Redis hataları ayrı bir seviyeyle yazmaz. SQL Server hatanın
   numarasını ve metnini ayrı kayıtlara yazar: ERROR ya da CRITICAL olan ilkidir, metni INFO görünür.
 - PostgreSQL'in `log_line_prefix`inde kullanıcı ya da veritabanı adı varsa süreç numarası (`[%p]`) da olmalıdır:

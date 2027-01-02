@@ -58,6 +58,16 @@ pub struct IstisnaMetni<'a> {
     pub satir: u32,
     /// Yığın izinin satırları: `#0 /yol/X.php(31): App\...`, en son `#N {main}`
     pub cerceveler: Vec<&'a str>,
+    /// Bu istisnanın sardıkları, metindeki sırayla: en içteki başta.
+    pub oncekiler: Vec<Onceki<'a>>,
+}
+
+/// Önceki bir istisna: sınıfı ve fırlatıldığı yer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Onceki<'a> {
+    pub sinif: &'a str,
+    pub dosya: &'a str,
+    pub satir: u32,
 }
 
 impl IstisnaMetni<'_> {
@@ -97,6 +107,7 @@ pub fn ayristir<'a>(satirlar: impl IntoIterator<Item = &'a str>) -> Option<Istis
     let (mut baslik_ilk, mut baslik_son, mut tek_satir, mut ilk_istisna) = (ilk, ilk, true, true);
     // Yığın izindeyse okunmakta olan istisnanın başlığı ve çerçeveleri
     let mut yigin: Option<(Baslik<'a>, Vec<&'a str>)> = None;
+    let mut oncekiler = Vec::new();
     for satir in satirlar {
         match &mut yigin {
             None if satir.trim_end() == "Stack trace:" => {
@@ -107,6 +118,12 @@ pub fn ayristir<'a>(satirlar: impl IntoIterator<Item = &'a str>) -> Option<Istis
                 if ilk_istisna {
                     aciklama = baslik.aciklama;
                 }
+                // Bir sonrakinin başlığı okundu: son okunan onun sardığıdır
+                oncekiler.extend(son.take().map(|(baslik, _)| Onceki {
+                    sinif: baslik.sinif,
+                    dosya: baslik.dosya,
+                    satir: baslik.satir,
+                }));
                 yigin = Some((baslik, Vec::new()));
             }
             None => {
@@ -139,6 +156,7 @@ pub fn ayristir<'a>(satirlar: impl IntoIterator<Item = &'a str>) -> Option<Istis
         dosya: dis.dosya,
         satir: dis.satir,
         cerceveler,
+        oncekiler,
     })
 }
 
@@ -284,6 +302,7 @@ Stack trace:
                 dosya: "/var/www/magaza/app/Services/OdemeServisi.php",
                 satir: 64,
                 cerceveler: BASIT.lines().skip(2).collect(),
+                oncekiler: Vec::new(),
             }
         );
         assert_eq!(metin.kayit_mesaji(), "Ödeme alınamadı");
@@ -324,6 +343,14 @@ Stack trace:
         );
         assert_eq!(metin.cerceveler.len(), 3);
         assert!(metin.cerceveler[1].contains("UrunController.php(20)"));
+        assert_eq!(
+            metin.oncekiler,
+            [Onceki {
+                sinif: "PDOException",
+                dosya: "/var/www/magaza/vendor/laravel/framework/src/Illuminate/Database/Connectors/Connector.php",
+                satir: 66,
+            }]
+        );
     }
 
     #[test]

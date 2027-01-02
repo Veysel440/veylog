@@ -27,6 +27,7 @@ use crate::rapor::{
     FiltreOzeti, IstisnaMetinleri, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler,
 };
 use crate::surum::Gecis;
+use crate::zincir::{Halka, OncekiIstisnalar, Zincir};
 
 /// Bir JSON değeri. Nesnelerde alanlar eklendikleri sırayla yazılır.
 #[derive(Debug, Clone, PartialEq)]
@@ -721,6 +722,9 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
             if !satir.istisna_metinleri.bos() {
                 alanlar.push(("messages", istisna_metinleri_json(&satir.istisna_metinleri)));
             }
+            if !satir.onceki_istisnalar.bos() {
+                alanlar.push(("previous", onceki_json(&satir.onceki_istisnalar)));
+            }
             Json::Nesne(alanlar)
         }
         _ => Json::Yok,
@@ -797,6 +801,39 @@ fn istisna_metinleri_json(metinler: &IstisnaMetinleri) -> Json {
         ("values", degerler_json(&metinler.metinler)),
         ("others", Json::Sayi(metinler.baska)),
         ("unlisted_records", Json::Sayi(metinler.saklanmayan)),
+    ])
+}
+
+/// İstisnaların sardığı önceki istisnalar. Bir zincirin halkaları dıştan içe sıralıdır; `skipped`,
+/// sonuncusundan hemen önce yazılmayanların sayısıdır.
+fn onceki_json(oncekiler: &OncekiIstisnalar) -> Json {
+    let halka = |halka: &Halka<'_>| {
+        Json::Nesne(vec![
+            ("class", metin(&halka.sinif)),
+            ("file", halka.dosya.as_deref().map_or(Json::Yok, metin)),
+            (
+                "line",
+                (halka.satir).map_or(Json::Yok, |satir| Json::Sayi(satir as usize)),
+            ),
+        ])
+    };
+    let zincir = |(zincir, adet): &(Zincir<'_>, usize)| {
+        Json::Nesne(vec![
+            (
+                "exceptions",
+                Json::Dizi(zincir.halkalar().iter().map(halka).collect()),
+            ),
+            ("skipped", Json::Sayi(zincir.atlanan())),
+            ("count", Json::Sayi(*adet)),
+        ])
+    };
+    Json::Nesne(vec![
+        (
+            "values",
+            Json::Dizi(oncekiler.zincirler.iter().map(zincir).collect()),
+        ),
+        ("others", Json::Sayi(oncekiler.baska)),
+        ("unlisted_records", Json::Sayi(oncekiler.saklanmayan)),
     ])
 }
 

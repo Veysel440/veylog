@@ -74,6 +74,11 @@ pub fn istisna_metni_payi(metin: &str) -> usize {
     200 + metin.len()
 }
 
+/// Bir istisnanın önceki istisnaları; `boy` adlarının ve yollarının boyu. Raporda bir kopyaları olur.
+pub fn zincir_payi(boy: usize) -> usize {
+    200 + 2 * boy
+}
+
 /// Bir alt grup. `ornek`: kendi örneğinin boyu; maskeli mesajla paylaşıyorsa 0. `istisna`:
 /// istisnası varsa boyu; o zaman kendi satırını açabilir, kalıp ve örnek o satıra kopyalanır,
 /// kalıptaki `joker` konumun her biri için de bir değer listesi tutulur.

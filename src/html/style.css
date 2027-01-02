@@ -921,6 +921,18 @@ details:not([open]) code {
 .detail dd {
   font-family: var(--mono);
 }
+/* What the other parts of the report say about the group: sentences, not names */
+.known {
+  margin: 16px 0 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+.known + .detail {
+  margin-top: 4px;
+}
+.known + .detail dd {
+  font-family: inherit;
+}
 details[open] + .about {
   display: none;
 }
@@ -1143,6 +1155,12 @@ footer p {
 }
 #panel dd {
   font: 14px/1.5 var(--mono);
+}
+#panel .known + dl {
+  margin-top: 6px;
+}
+#panel .known + dl dd {
+  font-family: inherit;
 }
 
 @media (prefers-reduced-motion: no-preference) {

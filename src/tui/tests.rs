@@ -856,6 +856,40 @@ fn long_unicode_text_fits_its_column() {
     assert!(shown.contains("👩\u{200d}💻 e\u{301}n son"), "{shown}");
 }
 
+/// What an exception wraps is under it, each chain on its own line; the label only once.
+#[test]
+fn previous_exceptions_are_in_the_details() {
+    let record = |second: usize, previous: &str| {
+        format!(
+            "[2026-10-24 10:00:0{second}] local.ERROR: Sorgu {{\"exception\":\"[object] (App\\\\Hata(code: 0): Sorgu at /srv/app/A.php:5)\n[previous exception] [object] ({previous})\"}} \n"
+        )
+    };
+    let log = [
+        record(0, "PDOException(code: 0): x at /srv/app/K\u{1b}[2J.php:7"),
+        record(1, "PDOException(code: 0): x at /srv/app/K\u{1b}[2J.php:7"),
+        record(2, "RedisException(code: 0): x at /srv/app/R.php:9"),
+    ]
+    .concat();
+    let summary = report(&log, &all_rows());
+    for (lang, label) in [(Lang::Tr, "Önceki"), (Lang::En, "Previous")] {
+        let _lang = lang::scoped(lang);
+        let mut app = App::new(&summary);
+        let rows = screen(&mut app, 200, 36);
+        let first = (rows.iter().position(|row| row.contains("PDOException"))).unwrap();
+        let chain = "PDOException (K␛[2J.php:7) ×2";
+        assert!(rows[first].contains(chain), "{rows:?}");
+        let [one, two] = [&rows[first], &rows[first + 1]];
+        assert!(one.contains(&format!("│ {label}  ")), "{one}");
+        // Under the first one
+        let column = |row: &str, text: &str| row[..row.find(text).unwrap()].chars().count();
+        assert_eq!(
+            column(one, "PDO"),
+            column(two, "RedisException (R.php:9) ×1")
+        );
+        assert!(!two.contains(label), "{two}");
+    }
+}
+
 #[test]
 fn missing_locations_are_said() {
     let log = "\
