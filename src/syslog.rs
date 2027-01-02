@@ -1103,6 +1103,7 @@ mod testler {
             r#"okunamadi: 203.0.113.5 - - [29/Dec/2026:10:00:01 +0300] "GET /a HTTP/1.1" 404 12"#,
             r#"su okunamadi: 203.0.113.5 - - [29/Dec/2026:10:00:01 +0300] "GET /a HTTP/1.1" 404 12"#,
             "[29-Dec-2026 10:00:01 UTC] Odeme alinamadi: banka kapali",
+            "[isci 3] PHP Warning:  kopuk",
             "2026/12/29 09:16:11 kopuk",
             "2026-12-29 09:16:11 kopuk",
             "time=2026-12-29T09:15:46Z msg=kopuk",

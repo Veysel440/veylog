@@ -1406,6 +1406,9 @@ mod testler {
                 "odeme basladi: 5",
             ),
         ]);
+        // Seviyesi yazmayan da kendi dosyasında bir kayıttır
+        let seviyesiz = "[29-Dec-2026 10:00:01 UTC] odeme basladi: 5";
+        assert!(ayristir(seviyesiz).is_some() && seviyeli(seviyesiz).is_none());
         for satir in [
             "[29-Dec-2026 10:00:01 UTC] PHP Stack trace:",
             "[29-Dec-2026 10:00:01 UTC] PHP   1. {main}() /srv/a.php:0",
