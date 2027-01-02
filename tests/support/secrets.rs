@@ -1,10 +1,14 @@
 //! What the tests that look for made-up secrets in everything the program writes have in common.
 
-use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{self, Command, Output, Stdio};
+
+// Not every test needs all of it
+#[allow(dead_code)]
+mod made_up;
+pub use made_up::*;
 
 /// Every form of output, with the sections that are only written on request.
 pub const FORMATS: [&[&str]; 8] = [
@@ -90,58 +94,6 @@ pub fn written(output: &Output) -> String {
 
 pub fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-pub struct Random(pub u64);
-
-impl Random {
-    pub fn below(&mut self, limit: usize) -> usize {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005) + 1;
-        (self.0 >> 33) as usize % limit
-    }
-
-    pub fn of(&mut self, alphabet: &str, length: usize) -> String {
-        let letters: Vec<char> = alphabet.chars().collect();
-        (0..length)
-            .map(|_| letters[self.below(letters.len())])
-            .collect()
-    }
-}
-
-pub const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
-pub const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-#[allow(dead_code)]
-pub const SIGNS: &str = "!@#$%^&*()-_=+[]{};:'\",.<>/?\\|`~ ";
-
-/// As PHP's `json_encode` writes it, without the quotes.
-pub fn json(value: &str) -> String {
-    let mut json = String::new();
-    for letter in value.chars() {
-        match letter {
-            '"' | '\\' | '/' => json.extend(['\\', letter]),
-            '\n' => json.push_str("\\n"),
-            ' '..='~' => json.push(letter),
-            _ => {
-                for unit in letter.encode_utf16(&mut [0; 2]) {
-                    write!(json, "\\u{unit:04x}").unwrap();
-                }
-            }
-        }
-    }
-    json
-}
-
-/// As PHP's `rawurlencode` writes it.
-pub fn percent(value: &str) -> String {
-    let mut encoded = String::new();
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
-            encoded.push(byte.into());
-        } else {
-            write!(encoded, "%{byte:02X}").unwrap();
-        }
-    }
-    encoded
 }
 
 /// What of the value is in the text, in any of its forms; also a part of six letters and digits.
