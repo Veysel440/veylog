@@ -137,6 +137,11 @@ durum 120 log; "önce" PR 48:
 Zayıf yan: kayıtları kümeler hâlinde gelen kalıplar. Orada bulunan olay 2–8 puan artarken güçlü denenlerin yanlışı da
 3–7 puan arttı. Zayıf denen artışlar listede kalır.
 
+**Gerçek Laravel loglarında** (1 Ocak 2027, `laravel-202701012044-1c0948`): zamanı ve sayısı önceden bilinen yedi artışın
+(üç ile on dakikada 20–80 kayıt) yedisi de kendi satırında ve bütün kayıtlarıyla bulundu, başka hiçbir satıra artış denmedi; üç
+veritabanında ve iki biçimde aynı. Yedi olay bir oran vermez, oranları yukarıdaki yapay loglar ölçer
+([laboratuvar](../scripts/bulut/laravel/README.md#sonuç)).
+
 ## 5. Kök neden
 
 Programda yok. [Araştırma](https://github.com/Veysel440/veylog/pull/34): zaman yakınlığından kurulan bağların
@@ -176,6 +181,12 @@ Düzeltmeler bitene kadar bakılmayan üçüncü sette (`kapali`: 27 yeni hata, 
 
 Bu set o kusurların türlerini yoklamak için yazıldı; kusurlar orada gerçek bir logdakinden sıktır.
 [Tamamı ve kalanlar](../scripts/bulut/laravel/README.md#düzeltmelerden-sonra).
+
+**Düzenler ve sürüm geçişi.** 1 Ocak 2027, `laravel-202701011921-e8fb2f`. Beklenen cevaplar loglardan önce yazıldı. `--duzenli`
+yeni setteki 8 düzenli hatanın 6'sını, öteki setlerdeki 6'nın hepsini buldu; düzensiz hiçbir hataya düzenli demedi.
+`--karsilastir surum` geçişi her logda doğru buldu; değişen 10 hatanın satır biçiminde 10'unu, JSON'da 8'ini doğru listeye koydu,
+değişmeyen hiçbirini listelemedi. Eksiklerin nedeni, farklı hataların tek satırda birleşmesidir
+([ayrıntısı](../scripts/bulut/laravel/README.md#sonuç)).
 
 Ayar setinde (29 başka hata, 6.280 kayıt) FGA 0,708–0,889, kesinlik 0,9994–1,0000'dır; PostgreSQL'in JSON logunda iki farklı
 kolon hatası birleşti. Bölünen hataların nedeni: mesajın değişen bir adla başlaması, `in (?, ?)` listesinin uzunluğu ve

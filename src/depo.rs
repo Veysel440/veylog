@@ -1011,6 +1011,7 @@ impl Depo {
                 detect: ayarlar.drain.detect(),
                 custom: ayarlar.maskeler,
                 safe: ayarlar.guvenli,
+                hidden_values: ayarlar.satir_bicimi.gizli().is_some(),
             },
             kumeleyici: Clusterer::new(ayarlar.drain),
             filtre: ayarlar.filtre,
@@ -1623,6 +1624,11 @@ impl Depo {
     /// `DIGER` satırındaki mesaj türlerinden izlenenler; satır yoksa boş.
     pub fn taniklar(&self) -> &Taniklar {
         &self.taniklar
+    }
+
+    /// Alt grup `DIGER` satırında mı sayıldı (`digerine_yaz`)?
+    pub fn digerinde(&self, alt: &AltGrup) -> bool {
+        alt.eksik() && self.maskeli_mesaj(alt.maskeli()) == DIGER
     }
 
     /// Numarası verilen maskeli mesaj (`AltGrup::maskeli`).

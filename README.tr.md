@@ -144,6 +144,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Gizli veriler kendiliğinden maskelenir.** Bilinen biçimlerdeki parola, jeton ve anahtarlar,
   örnekler dahil her biçimde `<GIZLI>` olur. `--maskele 'SIPARIS=SP-[0-9]+'` kendi kurallarınızı
   ekler.
+- **Kendi gizli değerleriniz.** `--gizli-dosya .env` o dosyadaki parolaları ve anahtarları logda
+  geçtikleri her yerde gizler; sıradan bir kelimeye benzeyen parolayı da
+  ([örnek](#env-dosyanızdaki-gizli-değerler)). Dosya ancak siz adını verirseniz okunur.
 - **Paylaşılacak rapor.** `--guvenli` ters yoldan gider: yalnızca programın içindeki listede bulunan
   kelimeler yazılır, mesajdaki öteki her şey `<*>` olur ([örnek](#paylaşılacak-rapor)).
 - **Güvenilmeyen girdi.** Log mesajlarındaki kontrol karakterleri ve görünmeyen karakterler terminale
@@ -284,6 +287,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--saat-dilimi <dilim>` | Zamanları bu saat diliminde göster: `+03:00`, `-05:30`, `Z` (UTC). Saat dilimi yazılı kayıtlar bu dilime çevrilir. | logda yazılı ilk dilim |
 | `--desen <desen>` | Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi (`"%datetime% [%level_name%] %message% %context%"`) ya da adlandırılmış gruplu bir düzenli ifade. | Laravel'in biçimi |
 | `--maskele <AD=DESEN>` | Bu düzenli ifadeye uyan parçalar da `<AD>` olsun: yalnızca orada ayrılan mesajlar tek kalıp olur. Desende grup varsa yalnızca grup değişir. Yinelenebilir. | |
+| `--gizli-dosya <dosya>` | Bu `.env` dosyasındaki parolaları, anahtarları ve jetonları logda geçtikleri her yerde gizle; URL'deki ya da JSON'daki gibi kodlanmış olsalar da. 8 karakterden kısa değerler ve sıradan kelimeler alınmaz; standart hataya ayarlarının adı yazılır, hiçbir değer yazılmaz. Yinelenebilir. | |
 | `--guvenli` | Paylaşılabilir rapor: logdan yalnızca programın listesindeki kelimeler yazılır, öteki her şey `<*>` olur; dosyalar ve uygulamanın sınıfları numaralanır. `--hafiza`, `--izle` ve `--arayuz` ile kullanılamaz. | |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
@@ -336,6 +340,9 @@ veylog "storage/logs/laravel-2026-10-*.log"
 
 # SP-1042 gibi sipariş numaraları bu uygulamaya özgü: onlar da yer tutucu olsun
 veylog --maskele 'SIPARIS=SP-[0-9]+' storage/logs/laravel.log
+
+# Bu dosyadaki parolalar ve anahtarlar logda geçtikleri her yerde gizlensin
+veylog --gizli-dosya .env storage/logs/laravel.log
 
 # Dışarıdan birine verilecek rapor: uygulamanın adı, değeri, dosyası, sınıfı yazılmaz
 veylog --dil tr --guvenli --bicim html storage/logs/laravel.log > rapor.html
@@ -415,7 +422,7 @@ seçili dildeki adları gösterir:
 | `--biliniyor` | `--known` | `--duzeltildi` | `--fixed` |
 | `--isareti-kaldir` | `--unmark` | `--duzenli` | `--periodic` |
 | `--maskele` | `--mask` | `--guvenli` | `--safe` |
-| `--kalite` | `--quality` | | |
+| `--kalite` | `--quality` | `--gizli-dosya` | `--secrets-file` |
 
 ### Filtreler
 
@@ -486,13 +493,13 @@ Uygulamanın çevresindeki loglar da seçenek istemez
 | Başka sunucular ve vekiller: IIS (W3C), JSON yazan Caddy, Traefik ve nginx, HAProxy (`httplog`), Squid, AWS yük dengeleyicileri; PHP'nin (`php -S`, `artisan serve`), Django'nun, Flask'ın ve `http.server`ın geliştirme sunucuları | Aynısı: `GET /siparis/<SAYI>` ve durumun seviyesi. IIS'te hangi alanların yazıldığı ayarlanabilir; yol ve durum, yanındaki iki alt koduyla (`500 0 0`), aralarında olmalıdır. |
 | nginx'in hata logu | Zaman, seviye ve `, client: `'a kadar mesaj |
 | PHP'nin ve PHP-FPM'in hata logları, Apache'nin hata logu | Hatanın türü ve mesajı: `Warning: Undefined variable $a in <YOL> on line <SAYI>`. Fatal error ve Parse error CRITICAL, Deprecated NOTICE'tir. Uygulamanın `error_log()` ile yazdığı, başında bir seviye yoksa INFO'dur. İstemci ve `referer` okunmaz. |
-| Zamanı ve seviyesi yazan metin logları: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, terminal günlüğü), Go (zap, slog, `log`), Ruby (`Logger`, Rails), Rust (`tracing`, `env_logger`), PostgreSQL, MySQL, MariaDB, Redis, ClickHouse, SQL Server, Kafka, RabbitMQ, Elasticsearch, Supervisor, PM2 (`--time`), AWS Lambda, cloud-init... | Seviye, modülün adı ve mesaj: `magaza.odeme: baglanti koptu`. Kaydı iki satıra yazan `java.util.logging` de okunur. İstisnanın sınıfı ve uygulamadaki yeri yığın izinden gelir (Java, Python, .NET, Node.js, Ruby, Go). Zamanla seviye arasında yalnızca `[main]`, bir sayı ya da ` - ad - ` gibi alanlar bulunabilir. Seviyesi yazmayan satırlar (yığın izleri) bir önceki kaydındır. |
+| Zamanı ve seviyesi yazan metin logları: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, terminal günlüğü), Go (zap, slog, `log`), Ruby (`Logger`, Rails), Rust (`tracing`, `env_logger`), PostgreSQL, MySQL, MariaDB, Redis, ClickHouse, SQL Server, Kafka, RabbitMQ, Elasticsearch, Supervisor, PM2 (`--time`), AWS Lambda, cloud-init... | Seviye, modülün adı ve mesaj: `magaza.odeme: baglanti koptu`. Kaydı iki satıra yazan `java.util.logging` de okunur. İstisnanın sınıfı ve uygulamadaki yeri yığın izinden gelir (Java, Python, .NET, Node.js, Ruby, Go). Zamanla seviye arasında yalnızca `[main]`, bir sayı ya da ` - ad - ` gibi alanlar ve PostgreSQL'in yazdığı oturum (`[812] magaza@magaza ERROR:`) bulunabilir. Seviyesi yazmayan satırlar (yığın izleri) bir önceki kaydındır. |
 | Aynı loglar, yalnızca saatle: Logback'in varsayılanı (`10:00:01.123 [main] ERROR ...`), Serilog'un terminal biçimi (`[10:00:01 ERR] ...`) | Günler dosyanın son değiştiği andan geriye sayılarak bulunur; standart hataya bir not yazılır. 23 saatten uzun bir sessizlik böyle bir logda görülemez. |
 | `anahtar=değer` satırları, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | Bir zaman (`time`, `ts`, `t`...), mesaj (`msg`, `message`, yoksa `err`; hiçbiri yoksa öteki çiftler) ve seviye (`level`, `lvl`...). |
 | Laravel'in `queue:work`, `schedule:run` ve `serve` komutlarının çıktısı (supervisor'ın `worker.log`u) | Durum ve iş ya da komut: `FAIL:App\Jobs\OdemeAl` (ERROR), `DONE:rapor:gonder`. |
-| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 ve 5424), `journalctl`, `heroku logs` | Program ve mesajı: `sshd: Failed password for root`. Geleneksel biçimde yıl yazmaz: dosyanın tarihinden bulunur, logun son bir yılı için doğrudur. Seviye satırda yazıyorsa (`<34>`, `error:`) okunur, yoksa INFO'dur. Laravel'in (`syslog` sürücüsü), Monolog'un ve PHP'nin kayıtları kendi dosyalarındaki gibi, istisnalarıyla okunur. |
+| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 ve 5424), `journalctl`, `heroku logs` | Program ve mesajı: `sshd: Failed password for root`. Geleneksel biçimde yıl yazmaz: dosyanın tarihinden bulunur, logun son bir yılı için doğrudur. Seviye satırda yazıyorsa (`error:`, `<34>`) okunur, yoksa INFO'dur. Bir servisin kendi zamanı ve seviyesiyle yazdığı satır (`mariadbd[812]: 2026-12-29 10:00:01 0 [ERROR] disk dolu`) o seviyededir: MariaDB, PostgreSQL, Docker, nginx, Kubernetes, Java, Python... Laravel'in (`syslog` sürücüsü), Monolog'un ve PHP'nin kayıtları kendi dosyalarındaki gibi, istisnalarıyla okunur. |
 | klog ve glog (Kubernetes, Google'ın kütüphaneleri: `E1229 10:00:01.123456 1 file.go:138] ...`), Android'in `logcat`'i | Dosya ya da etiket, ve mesaj. Yıl syslog'daki gibi bulunur. |
-| JSON nesneleri: satır başına bir tane, birden çok satıra yayılmış ya da bir dizide (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash, `journalctl -o json`, MongoDB, GELF, OpenTelemetry, Google Cloud...) | Bir zaman (`time`, `timestamp`, `@timestamp`, `ts`...), bir mesaj (`message`, `msg`, `event`...) ve varsa seviye (`level`, `severity`, `levelname`...). Seviyesi yazmayan kayıt INFO'dur. |
+| JSON nesneleri: satır başına bir tane, birden çok satıra yayılmış ya da bir dizide (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash, `journalctl -o json`, MongoDB, PostgreSQL'in `jsonlog`u, GELF, OpenTelemetry, Google Cloud...) | Bir zaman (`time`, `timestamp`, `@timestamp`, `ts`...), bir mesaj (`message`, `msg`, `event`...) ve varsa seviye (`level`, `severity`, `levelname`...). Seviyesi yazmayan kayıt INFO'dur. |
 
 Bunlara Laravel'in ilk kaydına kadar bakılır: ondan sonra böyle bir satır bir kaydın parçasıdır.
 
@@ -878,6 +885,27 @@ yaklaşık sekiz saat, günde iki kez gelen için dört gün gerekir. Rapor düz
 logundan hatanın eskiden ne sıklıkta geldiği anlaşılmaz. Yalnızca mesaide ya da hafta içi gelen hatalar her akşam ve her
 hafta sonu düzelmiş sayılmaz ([ayrıntılar](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
 
+### .env dosyanızdaki gizli değerler
+
+Kelimeye benzeyen bir parolanın ne listesi vardır ne biçimi; onu `.env` bilir. Bu örnekte dosyada
+`DB_PASSWORD=kiraz-bahcesi`, `ODEME_SECRET="limon agaci!"`, bir `APP_KEY` ve `MAIL_PASSWORD=secret` var:
+
+```text
+$ veylog --gizli-dosya .env storage/logs/laravel.log
+Not: .env içindeki 3 ayarın gizli değeri logda geçtiği her yerde gizleniyor. 1 ayarın değeri alınmadı, kısa ya da sıradan: MAIL_PASSWORD.
+...
+  adet  seviye     ilk       son       kalıp
+     1  ERROR      10:00:00  10:00:00  giris denemesi: <GIZLI>
+     1  ERROR      10:05:00  10:05:00  odeme istegi reddedildi: <URL>
+                                       örnek: odeme istegi reddedildi: https://odeme.ornek.com/v1?anahtar=<SECRET>
+     1  ERROR      10:06:00  10:06:00  odeme yaniti: <GIZLI> gecersiz
+```
+
+Alınan bir değer şu yazılışlarının hiçbiriyle hiçbir çıktıda yer almaz: dosyada yazdığı gibi, URL'deki gibi
+kodlanmış (`limon%20agaci%21`), JSON'daki gibi kaçışlı. Alınmayan değerler raporda kalır: her `secret` ya da
+`root` gizlense rapor okunmaz olurdu; not bu ayarların adını yazar. Başka bir programın yalnızca bir parçasını
+yazdığı değer de bulunmaz ([kurallar ve kapsamadıkları](docs/nasil-calisir.md#env-dosyasındaki-değerler)).
+
 ### Paylaşılacak rapor
 
 Bilinen gizli veriler her raporda maskelenir, ama sıradan bir kelimeye benzeyen bir ad ya da parola
@@ -932,7 +960,8 @@ okunur; yalnızca arama, filtreler, sıralama, kopyalama ve tema seçimi olmaz.
   proje dışındaki klasörler (`/home/ali/app/Cart.php` yerine `…/Cart.php`).
 - **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı, bilinen gizli veri gibi değerleri
   değiştirir ama anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı
-  kalıpta kalır. Şirketinizin dışına çıkacak bir rapora [`--guvenli`](#paylaşılacak-rapor) ekleyin.
+  kalıpta kalır. Şirketinizin dışına çıkacak bir rapora [`--guvenli`](#paylaşılacak-rapor) ekleyin;
+  eklemezseniz veylog standart hataya bunu hatırlatan bir satır yazar.
 - **Boyut.** Varsayılan 10 satırla yaklaşık 70 KB. 20.000 gruplu bir rapor (`--hepsi`) 19 MB
   tutar ve yaklaşık üç saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
 
@@ -1093,14 +1122,17 @@ cargo test
   `HTTP 500 for order 5` tek satırdadır.
 - Her nadir hata selden sağ çıkmaz. Bir kez görülen ve selin kelimeleriyle yazılmış olan ya da bellek
   sınırından sonra gelen bir hata sayılır, ama kendi satırı olmayabilir. Rapor böyle satırları karışık
-  diye işaretler.
+  diye işaretler. ERROR ve üstünde kendi satırı olmayan kayıt varsa raporun başındaki bir uyarı kaç
+  tane olduklarını ve hangi aralıkta geldiklerini söyler, onları gösteren komutu yazar. Selin kendisi o
+  seviyedeyse seviye filtresi onları ayıramaz; uyarı o zaman bunu söyler.
 - Saat dilimi yazılmamış kayıtlar (Laravel'in varsayılan biçimi) raporun diliminde yazılmış
   sayılır; `--saat-dilimi` onların zamanını değiştiremez.
 - Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır. Yapay
   günlerde güçlü denen artışların %2–4'ü gerçek bir olay değildi; kayıtları düzensiz kümeler hâlinde gelen
   kalıplarda %23–30'u.
 - Parolalar ve jetonlar biçimlerinden ya da önlerindeki addan tanınır; sıradan bir kelimeye benzeyen
-  kalır. `--guvenli` yalnızca bilinen kelimeleri yazar.
+  kalır. `--gizli-dosya .env` uygulamanızın kullandıklarını gizler, `--guvenli` yalnızca bilinen
+  kelimeleri yazar.
 - `--duzenli` üç tur ister: her gece çalışan bir iş için üç günlük, haftada bir çalışan için üç haftalık log. Aylık
   düzenleri bilmez, her çalışmasında saatlerce aralıksız hata yazan bir gece işini de bulmaz; yerel saate kurulmuş bir
   iş, UTC yazan bir logda saatler değişince bir saat kayar.
@@ -1136,6 +1168,7 @@ src/
 ├── kullanici.rs     bir satır kaç farklı kullanıcının başına geldi: 1024'e kadar kesin, sonrası tahmin
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
 ├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
+├── gorunmeyen.rs    kendi satırı olmayan hatalar: uyarı ve onları gösteren komut
 ├── acici.rs         gzip ve zip dosyalarını okur: kütüphanesiz DEFLATE, CRC-32 ile denetlenir
 ├── acici/           öteki sıkıştırmalar ve tar, onlar da kütüphanesiz
 │   ├── ortak.rs     ortak yanları: girdi, açılan verinin penceresi, bir yere gitmek
@@ -1183,6 +1216,7 @@ src/
 ├── metin.rs         metni kısa bir ayraçtan hızlı böler
 ├── mask.rs          değişkenleri yer tutucularla değiştirir: <SAYI>, <IP>, <YOL>...
 ├── secrets.rs       bilinen biçimlerdeki parola, jeton ve anahtarlar: <GIZLI>
+├── gizli.rs         --gizli-dosya: .env dosyasını okur, gizli değerlerini her satırda gizler
 ├── safe.rs          --guvenli: kalabilecek kelimelerin listesi, neyi güvenceye aldığı ve ispatları
 ├── drain/           Drain: maskelenmiş mesajlardan kalıp çıkarır
 │   ├── mod.rs       ağaç, önbellekli kümeleyici ve ikinci geçiş; ayarlar
@@ -1222,6 +1256,7 @@ src/
     └── style.css    koyu ve açık tema, dar ekran, baskı
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
 tests/safe.rs        logdan çıkmaması gerekenler: gizli veriler, --guvenli ile bilinmeyen her şey
+tests/secrets_file.rs  --gizli-dosya: dosyanın hiçbir değeri hiçbir çıktıda yok, üretilmiş loglarda
 tests/html.rs        HTML rapor: sayıları, yapısı ve içinde olmaması gerekenler
 tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te; Windows'ta tui_windows.rs
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu

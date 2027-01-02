@@ -749,6 +749,31 @@ fn the_counts_of_the_file_the_filter_and_the_search_are_different() {
 }
 
 #[test]
+fn errors_without_a_row_are_counted_on_the_screen() {
+    let log = crate::ani_artis::ilgisiz_sel(3_000, "ERROR").concat();
+    let summary = report(&log, &all_rows());
+    let unseen = summary.analiz.gorunmeyenler.as_ref().unwrap().adet();
+    let mut app = App::new(&summary);
+    let counts = |app: &mut App, width| screen(app, width, 24)[1].clone();
+    let expected = format!("Satırı olmayan ERROR+: {unseen}");
+    assert!(
+        counts(&mut app, 80).contains(&expected),
+        "{}",
+        counts(&mut app, 80)
+    );
+    let _lang = lang::scoped(Lang::En);
+    let expected = format!("ERROR+ without a row: {unseen}");
+    assert!(
+        counts(&mut app, 80).contains(&expected),
+        "{}",
+        counts(&mut app, 80)
+    );
+
+    let mut app = App::new(&sample());
+    assert!(!text(&mut app, 120, 24).contains("without a row"));
+}
+
+#[test]
 fn the_english_screen_has_no_turkish() {
     let _language = lang::scoped(Lang::En);
     let log = "[2026-10-24 10:00:00] local.ERROR: Cart 15 failed\n\

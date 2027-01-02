@@ -25,11 +25,12 @@ use std::sync::Arc;
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::{DateTime, TimeZone, format_duration, format_duration_full};
-use crate::depo::{AltGrup, DIGER, Depo, DilimSayilari, EksikKayitlar};
+use crate::depo::{AltGrup, Depo, DilimSayilari, EksikKayitlar};
 use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{Cluster, Settings, Wildcard};
 use crate::duzenli::Duzenliler;
 use crate::filtre::Filtre;
+use crate::gorunmeyen::{Cagri, Gorunmeyenler, Oneri};
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
@@ -207,6 +208,9 @@ pub struct RaporAyarlari {
     /// Deponun bellek sınırı, bayt olarak; None ise varsayılanı (`butce`). Seçeneği yoktur,
     /// testler küçültür.
     pub bellek_siniri: Option<usize>,
+    /// Programın çağrılışı: rapor aynı logu yeniden okuyan bir komut önerebilsin. Aynen
+    /// yinelenemiyorsa (boru) ya da komut raporda gizlenen bir şeyi yazardıysa None.
+    pub cagri: Option<Arc<Cagri>>,
 }
 
 impl Default for RaporAyarlari {
@@ -227,6 +231,7 @@ impl Default for RaporAyarlari {
             maskeler: Arc::default(),
             guvenli: false,
             bellek_siniri: None,
+            cagri: None,
         }
     }
 }
@@ -543,6 +548,8 @@ pub struct KalipAnalizi {
     /// Her alt grubun satırı: `satirlar` içindeki sırası. Karşılaştırma ve ani artış kayıtları
     /// bununla satırlara sayar.
     pub alt_grup_satiri: Vec<usize>,
+    /// ERROR ve üstündeki, kendi satırı olmayan kayıtlar; hepsinin satırı varsa None.
+    pub gorunmeyenler: Option<Gorunmeyenler>,
 }
 
 impl KalipAnalizi {
@@ -599,6 +606,8 @@ struct Grup<'d> {
     maskeli: usize,
     /// Grupta başka bir maskeli mesaj da var mı?
     cok_mesajli: bool,
+    /// `<OTHER>` satırı mı?
+    diger: bool,
 }
 
 impl<'d> Grup<'d> {
@@ -627,6 +636,7 @@ impl<'d> Grup<'d> {
             zincirsiz: 0,
             maskeli: ilk_alt_grup.maskeli(),
             cok_mesajli: false,
+            diger: false,
         }
     }
 
@@ -720,8 +730,9 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
             Some(Some(zincir)) => gruplar[sira].zincirler.say(zincir, alt_grup.adet()),
             Some(None) => gruplar[sira].zincirsiz += alt_grup.adet(),
         }
-        if alt_grup.eksik() && depo.maskeli_mesaj(alt_grup.maskeli()) == DIGER {
+        if depo.digerinde(alt_grup) {
             diger_grubu = Some(sira);
+            gruplar[sira].diger = true;
         }
         alt_grup_grubu.push(sira);
     }
@@ -776,6 +787,13 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
             }
         })
         .collect();
+    // Olağan logda böyle bir satır yoktur: alt gruplar bir kez daha gezilmez
+    let gizli = |grup: usize| satirlar[grup].karisik || gruplar[grup].diger;
+    let gorunmeyenler = (0..satirlar.len()).any(gizli).then(|| {
+        Gorunmeyenler::bul(depo, ayarlar.drain.leaf_limit(), |no| {
+            gizli(alt_grup_grubu[no])
+        })
+    });
     let mut sira: Vec<usize> = (0..satirlar.len()).collect();
     ayarlar.siralama.uygula(&mut sira, &satirlar);
     // Grubun sıralanmış listedeki yeri
@@ -799,6 +817,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
         kalip_sayisi: kumeler.len(),
         satirlar: sirali,
         alt_grup_satiri: alt_grup_grubu.iter().map(|&grup| yeri[grup]).collect(),
+        gorunmeyenler: gorunmeyenler.flatten(),
     }
 }
 
@@ -1358,6 +1377,19 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             etiket("Karışık", "Mixed"),
             karisik_aciklamasi(karisiklar)
         )?;
+    }
+    if let Some(gorunmeyenler) = &ozet.analiz.gorunmeyenler {
+        writeln!(
+            cikti,
+            "{}{}",
+            etiket("Uyarı", "Warning"),
+            gorunmeyenler.cumlesi()
+        )?;
+        for Oneri { once, kod, sonra } in gorunmeyenler.oneriler(ozet.ayarlar.cagri.as_deref()) {
+            // Değerlerin sütununda; komut tek satırdadır, olduğu gibi kopyalanabilsin
+            let kod = kod.unwrap_or_default();
+            writeln!(cikti, "{:18}{once}{kod}{sonra}", "")?;
+        }
     }
     if let Some((en_eski, en_yeni)) = &ozet.zaman_araligi {
         writeln!(
@@ -4604,7 +4636,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
 
         // <OTHER> satırı içindeki türlerden birkaçını gösterir, öteki satırlar göstermez
         let (diger, otekiler): (Vec<_>, Vec<_>) =
-            (ozet.analiz.satirlar.iter()).partition(|satir| satir.kalip == DIGER);
+            (ozet.analiz.satirlar.iter()).partition(|satir| satir.kalip == depo::DIGER);
         let [diger] = diger[..] else {
             panic!("tek satır: {diger:?}");
         };

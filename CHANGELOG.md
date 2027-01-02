@@ -12,6 +12,23 @@ grows with the number of records.
 
 ### Added
 
+- Severe errors that have no row of their own are announced: in a flood of different messages, or past the memory
+  limit, some records are counted in a mixed row or in `<OTHER>`. If records of ERROR or above are among them, the top
+  of the report now says how many are CRITICAL or above and how many ERROR, from when to when, and gives the command
+  that shows them: the same log read with only that level, because the level filter drops the flood before it is
+  grouped. If the flood is at that level itself, the warning says that the filter does not help. The command repeats
+  the options that decide how the log is read, and quotes file names for sh and PowerShell; for standard input,
+  `--safe` and `--mask` only the options to add are written. Text, Markdown, HTML and `--watch` have the warning, the
+  interface the number, JSON `patterns.without_own_row`. Other reports do not change.
+- The secrets of your application: `--secrets-file .env` (`--gizli-dosya`) hides the passwords, keys and tokens of that
+  file wherever they are in the log, also a password that looks like an ordinary word. A value that was taken is in no
+  output as it is, encoded as in a URL or escaped as in JSON; an older `--memory` file is cleaned as well. Passwords
+  inside addresses (`DATABASE_URL`) count, values shorter than 8 characters and ordinary words (`local`, `password`) are
+  not taken: standard error says how many and names their settings, never a value. The file is read as Laravel reads it
+  and only if it is named; one that cannot be used is an error with exit code 1. Values that another program cut or
+  encoded in another way are not found.
+- A report in Markdown or HTML without `--safe` ends with one line on standard error that says there is a report to
+  share. Standard output and the exit codes do not change.
 - The exceptions that an error wraps: Laravel writes them into the same record, and below the location of a row it now
   says which (`previous exception: QueryException (Connection.php:825) ← PDOException (Connector.php:66)`), from the
   nearest to the deepest. It is the link the log itself has written, not a guess. The groups do not change; if the
@@ -98,6 +115,12 @@ grows with the number of records.
   level, context, exception and place, so an error gives the same row as in `laravel.log`. Before, such a record was
   INFO, its context was a part of the message, and each line of a stack trace was a record of its own. The same goes
   for records written as JSON, of Laravel's `JsonFormatter` and of any program that writes its level (`{"level":50,"msg":...}`).
+- So is what other services write to syslog or to the journal of systemd with a time and a level of their own:
+  `mariadbd[812]: 2026-12-29 10:00:01 0 [ERROR] disk full` is an ERROR with the message `mariadbd: disk full`. Before,
+  these records were INFO, or had the priority the journal gives to everything a program prints, and their own time
+  was a part of the message. MariaDB, MySQL, PostgreSQL, nginx, Redis, Docker, containerd, Kubernetes, and what
+  programs in Java, Python, Ruby, Rust and Go usually write. The records that PostgreSQL sends to syslog in parts
+  (`[3-1] ERROR: ...`, `[3-2] STATEMENT: ...`) are one record each.
 - The records of Laravel and PHP that nginx (`FastCGI sent in stderr: "PHP message: ..."`) and PHP-FPM (`child 12 said
   into stderr: "..."`) wrap in their own lines are read as in their own files, with exception, place and level. A PHP
   warning in the error log of nginx is now a WARNING, not an ERROR, and a fatal error is CRITICAL; with PHP-FPM each
@@ -134,7 +157,8 @@ grows with the number of records.
   slog, PostgreSQL, MySQL, Supervisor and others. The layouts are not listed one by one: between the time and
   the level only fields such as `[main]`, a number or ` - name - ` are allowed, so a sentence that begins with
   a time is not a record. The message is the name of the module and the text; lines without a level, such as
-  stack traces, belong to the record before them.
+  stack traces, belong to the record before them. PostgreSQL may also write the session before the level, as it
+  does on Debian, Ubuntu and Amazon RDS (`[812] shop@shop ERROR:`), and its JSON logs (`jsonlog`) are read too.
 - Compressed logs are read as they are: `veylog laravel-2026-10-24.log.gz`. gzip, xz, bzip2, zstd and lz4 files,
   also from a pipe, and zip and tar files are recognized by their first bytes and decompressed while reading, without a
   library and without writing the text of a file to the disk. The report is the same as that of the plain file.
@@ -147,7 +171,8 @@ grows with the number of records.
 - syslog is read without any option: the traditional format, rsyslog's with ISO 8601 times and RFC 5424.
   The traditional format does not write the year; it is found from the date of the file, or from now for
   standard input and `--watch`. That is right for every record of the last year of the file. The message is
-  the program and its text; the host name and the process number are left out.
+  the program and its text; the host name and the process number are left out. The level is the one the text begins
+  with (`error: ...`, `ERROR ...`), otherwise that of the priority (`<34>`), otherwise INFO.
 - JSON logs whose objects are written over several lines, or are in an array, are read like those with one
   object per line. An object that was cut off does not take the records after it with it.
 - nginx and Apache access logs, the nginx error log and logs with one JSON object per line (zap, logrus,
@@ -257,6 +282,10 @@ grows with the number of records.
   row. `--memory` and `--safe` do not use the name.
 - An exception that follows another object in the context (`"user":"[object] (App\\User: ...)"`) is found.
 - `public/frankenphp-worker.php` (Octane) and `bin/console` (Symfony) are not shown as the place of an error.
+- On Windows, Monolog 3.10 (January 2026) and later write `/` for every backslash in a stack trace, also in the
+  names of classes. The template of an error in a Blade view was not found then, an error behind a middleware was
+  placed at the middleware's `$next($request)`, and JSON showed `App/Services/Cart->total`. `--memory` reports such
+  rows as new once.
 - `--since 15:00` in a log whose last record is at 00:10 matches no record, since a time alone means the log's last
   day. A note on standard error now says so and how to ask for the day before.
 - One record dated in the future no longer moves the window of `--last` and `--since 15:00` to itself: a record more

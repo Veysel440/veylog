@@ -24,7 +24,7 @@ JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer 
 | `<EMAIL>` | `<EPOSTA>` | e-posta adresi |
 | `<TIME>` | `<ZAMAN>` | tarih ve saat |
 | `<URL>`, `<UUID>`, `<IP>` | aynı | adres, UUID, IP adresi (IPv4, IPv6) |
-| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)) |
+| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)); `--gizli-dosya`'nın değerleri |
 | `<*>` | aynı | Drain'in değişken konumu; güvenli raporda listede olmayan kelimeler |
 | `<OTHER>` | `<DIGER>` | bellek sınırından sonra hiçbir yere sığmayan kayıtların satırı ([bellek sınırı](nasil-calisir.md#bellek-sınırı)) |
 | `<FILE-1>`, `<CLASS-1>`, `<RELEASE-1>` | aynı | güvenli raporda dosya, sınıf ve sürüm adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |
@@ -194,6 +194,16 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 - `mixed` yalnızca [karışık satırlar](nasil-calisir.md#karışık-satırlar) varsa vardır: `rows` kaç
   satır, `records` onlardaki kayıt sayısıdır. O satırların kendisinde de `"mixed": true` yazar;
   öteki satırlarda bu alan yoktur.
+- `without_own_row` yalnızca ERROR ve üstünde
+  [kendi satırı olmayan](nasil-calisir.md#kendi-satırı-olmayan-hatalar) kayıt varsa vardır. `critical`
+  (CRITICAL ve üstü) ve `error` birer nesne ya da `null`'dur: `records` kaç kayıt, `mixed` kaçı karışık
+  satırlarda, `other` kaçı `<OTHER>` satırında, `first` ve `last` ilk ve son zamanları. `separate` onları
+  ayıracak seviye filtreleridir, bir ya da iki tane. `level` filtrenin seviyesidir; `separates` ise
+  `"all"` (hepsini ayırır), `"some"` (ayrılmayanlar kalabilir) ya da `"none"` (raporda bu seviyenin
+  altında kayıt yok, filtre bir şey değiştirmez). `command` hazır komuttur: yazdığınız seçenekler
+  yazıldıkları gibi, eklenenler her dilde İngilizce (`--level error --all`). `"none"` ise ya da aynı
+  çağrı yinelenemiyorsa (standart girdi, boru, `--maskele`, `--guvenli`, tırnaklanamayan bir ad)
+  `null`'dur. `--ilk` yüzünden yazılmayan satırlar burada sayılmaz, onlar `omitted`'dadır.
 - `rows` en fazla `--ilk` kadar satırdır; `omitted` dışarıda kalanların sayısıdır. Bütün
   satırlar için `--hepsi`.
 - `variables`: kalıptaki her `<*>` konumu için bir nesne, kalıptaki sırayla; `<*>` yoksa boş
@@ -755,7 +765,8 @@ karşılığında HTML, Markdown'daki `Örnek` ve `Değerler` sütunlarını ta�
 
 Maskeleme anonimleştirme değildir. Kalıpta kalan bir ad, sınıf ve dosya adları ya da
 tablo adları kurumunuza ait bilgi olabilir. Kurum dışına verilecek bir rapor için `--guvenli`
-vardır ([güvenli rapor](nasil-calisir.md#güvenli-rapor)).
+vardır ([güvenli rapor](nasil-calisir.md#güvenli-rapor)). HTML ya da Markdown onsuz istenirse
+rapor yazıldıktan sonra standart hataya bunu hatırlatan bir satır yazılır; standart çıktı ve çıkış kodu değişmez.
 
 Logdan gelen her metin HTML için kaçırılır, kontrol ve yön değiştiren karakterler görünür
 sembollere çevrilir. Belgenin içerik güvenlik politikası (`Content-Security-Policy`) yalnızca

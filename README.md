@@ -145,6 +145,9 @@ in Turkish; the report around them is in English.
 
 - **Secrets are masked by default.** Passwords, tokens and keys of known shapes become `<SECRET>`
   in every format, samples included. `--mask 'ORDER=SP-[0-9]+'` adds your own rules.
+- **Your own secrets.** `--secrets-file .env` hides the passwords and keys of that file wherever they
+  are in the log, also a password that looks like an ordinary word
+  ([example](#the-secrets-of-your-env-file)). The file is only read if you name it.
 - **A report to share.** `--safe` works the other way round: only words on a list inside the
   program are written, everything else in a message becomes `<*>`
   ([example](#a-report-to-share)).
@@ -288,6 +291,7 @@ veylog [OPTIONS] <log-file>...
 | `--timezone <zone>` | Show times in this time zone: `+03:00`, `-05:30`, `Z` (UTC). Records that carry a time zone are converted to it. | first zone in the log |
 | `--pattern <pattern>` | Format of a line that starts a record: a Monolog format string (`"%datetime% [%level_name%] %message% %context%"`) or a regular expression with named groups. | Laravel's format |
 | `--mask <NAME=REGEX>` | Also replace what this regular expression matches with `<NAME>`, so that messages differing only there form one pattern. With a group only the group is replaced. Can be repeated. | |
+| `--secrets-file <file>` | Hide the passwords, keys and tokens of this `.env` file wherever they are in the log, also encoded as in a URL or in JSON. Values shorter than 8 characters and ordinary words are not taken; the names of their settings are written to standard error, never a value. Can be repeated. | |
 | `--safe` | A report to share: only the words on the program's own list are written from the log, everything else becomes `<*>`; files and the application's classes are numbered. Cannot be combined with `--memory`, `--watch` or `--tui`. | |
 | `--time-format <format>` | Format of the timestamp, as a PHP `date()` string: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` or ISO 8601 |
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
@@ -340,6 +344,9 @@ veylog "storage/logs/laravel-2026-10-*.log"
 
 # Order numbers such as SP-1042 are this application's own: make them a placeholder too
 veylog --mask 'ORDER=SP-[0-9]+' storage/logs/laravel.log
+
+# The passwords and keys in this file are hidden wherever they are in the log
+veylog --secrets-file .env storage/logs/laravel.log
 
 # A report for somebody outside: no names, values, files or classes of the application
 veylog --safe --format html storage/logs/laravel.log > report.html
@@ -422,7 +429,7 @@ these names:
 | `--known` | `--biliniyor` | `--fixed` | `--duzeltildi` |
 | `--unmark` | `--isareti-kaldir` | `--periodic` | `--duzenli` |
 | `--mask` | `--maskele` | `--safe` | `--guvenli` |
-| `--quality` | `--kalite` | | |
+| `--quality` | `--kalite` | `--secrets-file` | `--gizli-dosya` |
 
 ### Filters
 
@@ -570,13 +577,13 @@ The logs around the application need no option either
 | Other servers and proxies: IIS (W3C), Caddy, Traefik and nginx as JSON, HAProxy (`httplog`), Squid, AWS load balancers, and the development servers of PHP (`php -S`, `artisan serve`), Django, Flask and `http.server` | The same: `GET /orders/<NUM>` and the level of the status. The fields of IIS may be chosen; the path and the status with its two sub-codes (`500 0 0`) must be among them. |
 | nginx error log | The time, the level and the message up to `, client: ` |
 | PHP and PHP-FPM error logs, Apache error log | The kind of the error and its message: `Warning: Undefined variable $a in <PATH> on line <NUM>`. Fatal and parse errors are CRITICAL, deprecations NOTICE. What the application writes with `error_log()` is INFO unless it starts with a level. Clients and referrers are not read. |
-| Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, the console logger), Go (zap, slog, `log`), Ruby (`Logger`, Rails), Rust (`tracing`, `env_logger`), PostgreSQL, MySQL, MariaDB, Redis, ClickHouse, SQL Server, Kafka, RabbitMQ, Elasticsearch, Supervisor, PM2 (`--time`), AWS Lambda, cloud-init... | The level, the name of the module and the message: `shop.payment: connection lost`. Java's `java.util.logging`, which writes a record on two lines, is read too. The class of the exception and its place in the application come from the stack trace (Java, Python, .NET, Node.js, Ruby, Go). Only fields like `[main]`, a number or ` - name - ` may stand between the time and the level. Lines without a level, such as stack traces, belong to the record before them. |
+| Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, the console logger), Go (zap, slog, `log`), Ruby (`Logger`, Rails), Rust (`tracing`, `env_logger`), PostgreSQL, MySQL, MariaDB, Redis, ClickHouse, SQL Server, Kafka, RabbitMQ, Elasticsearch, Supervisor, PM2 (`--time`), AWS Lambda, cloud-init... | The level, the name of the module and the message: `shop.payment: connection lost`. Java's `java.util.logging`, which writes a record on two lines, is read too. The class of the exception and its place in the application come from the stack trace (Java, Python, .NET, Node.js, Ruby, Go). Only fields like `[main]`, a number or ` - name - ` may stand between the time and the level, and the session that PostgreSQL writes there (`[812] shop@shop ERROR:`). Lines without a level, such as stack traces, belong to the record before them. |
 | The same logs with a time of day only: Logback's default (`10:00:01.123 [main] ERROR ...`), Serilog's console (`[10:00:01 ERR] ...`) | The dates are counted back from when the file was last changed; a note on standard error says so. A silence longer than 23 hours cannot be seen in such a log. |
 | `key=value` lines, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | A time (`time`, `ts`, `t`...), the message (`msg`, `message`, otherwise `err`; without them the other pairs) and the level (`level`, `lvl`...). |
 | The output of Laravel's `queue:work`, `schedule:run` and `serve` (`worker.log` of supervisor) | The status and the job or command: `FAIL:App\Jobs\ChargeCard` (ERROR), `DONE:reports:send`. |
-| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424), `journalctl`, `heroku logs` | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`<34>`, `error:`), otherwise INFO. The records of Laravel (`syslog` driver), Monolog and PHP are read as in their own files, with their exceptions. |
+| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424), `journalctl`, `heroku logs` | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`error:`, `<34>`), otherwise INFO. What a service writes with a time and a level of its own (`mariadbd[812]: 2026-12-29 10:00:01 0 [ERROR] disk full`) has that level: MariaDB, PostgreSQL, Docker, nginx, Kubernetes, Java, Python... The records of Laravel (`syslog` driver), Monolog and PHP are read as in their own files, with their exceptions. |
 | klog and glog (Kubernetes, Google's libraries: `E1229 10:00:01.123456 1 file.go:138] ...`), Android's `logcat` | The file or the tag and the message. The year is found as for syslog. |
-| JSON objects, one per line, indented over several lines or in an array (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash, `journalctl -o json`, MongoDB, GELF, OpenTelemetry, Google Cloud...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
+| JSON objects, one per line, indented over several lines or in an array (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash, `journalctl -o json`, MongoDB, PostgreSQL's `jsonlog`, GELF, OpenTelemetry, Google Cloud...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
 
 They are only looked for until the first record of Laravel: after it, such a line is part of a
 record.
@@ -894,6 +901,28 @@ before the fix as well: with today's log alone nobody knows how often the error 
 office hours or on working days are not called fixed every evening and weekend
 ([details](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
 
+### The secrets of your .env file
+
+A password that looks like a word is in no list and has no shape. `.env` knows it. In this example the
+file has `DB_PASSWORD=kiraz-bahcesi`, `ODEME_SECRET="limon agaci!"`, an `APP_KEY` and `MAIL_PASSWORD=secret`:
+
+```text
+$ veylog --secrets-file .env storage/logs/laravel.log
+Note: the secret values of 3 settings in .env are hidden wherever they are in the log. The value of 1 setting was not taken, it is short or ordinary: MAIL_PASSWORD.
+...
+  count  level      first     last      pattern
+      1  ERROR      10:00:00  10:00:00  giris denemesi: <SECRET>
+      1  ERROR      10:05:00  10:05:00  odeme istegi reddedildi: <URL>
+                                        sample: odeme istegi reddedildi: https://odeme.ornek.com/v1?anahtar=<SECRET>
+      1  ERROR      10:06:00  10:06:00  odeme yaniti: <SECRET> gecersiz
+```
+
+A value that was taken is in no output, in none of these forms: as it is in the file, encoded as in a URL
+(`limon%20agaci%21`) or escaped as in JSON. Values that were not taken stay in the report: hiding every
+`secret` or `root` would make it unreadable, and the note names their settings. A value of which
+another program wrote only a part is not found either
+([the rules and what is not covered](docs/nasil-calisir.md#env-dosyasındaki-değerler), in Turkish).
+
 ### A report to share
 
 Known secrets are masked in every report, but a name or a password that looks like an ordinary word is
@@ -951,7 +980,7 @@ read; only search, filters, order, copying and the theme choice are missing.
 - **Check it before you share it.** Masking replaces e-mail addresses, IP addresses, numbers, known
   secrets and the like, but it is not anonymization: a name or a company in a message that occurs
   with one value only stays in the pattern. For a report that leaves your company add
-  [`--safe`](#a-report-to-share).
+  [`--safe`](#a-report-to-share); without it veylog writes a line about it to standard error.
 - **Size.** About 70 KB for the default 10 rows. A report with 20,000 groups (`--all`) is 19 MB
   and opens in about three seconds; the page lists 500 groups at a time and searches all of them.
 
@@ -1123,7 +1152,9 @@ cargo test
   logged as plain messages, share a row.
 - Not every rare error survives a flood. One that is seen once and written in the flood's own words, or
   comes after the memory limit is reached, is counted but may have no row of its own. The report marks
-  such rows as mixed.
+  such rows as mixed. If records of ERROR or above have no row of their own, a warning at the top of the
+  report says how many, from when to when, and gives the command that shows them. If the flood itself is at
+  that level, no level filter can separate them, and the warning says that instead.
 - Records without a time zone (Laravel's default format) are taken to be in the report's time
   zone; `--timezone` cannot change their times.
 - Spike detection ignores daily cycles, which is why only WARNING and above are considered. In
@@ -1136,7 +1167,8 @@ cargo test
   of errors not seen yet assumes that the next log is like this one, and that errors do not all come from one outage.
 - veylog shows what happened together, not what caused it: it does not name root causes.
 - Passwords and tokens are recognized by their shape or the name before them; one that looks like an
-  ordinary word stays. `--safe` writes only known words instead.
+  ordinary word stays. `--secrets-file .env` hides the ones your application uses, `--safe` writes only
+  known words instead.
 - `--watch` follows one file; other reports can read several (`veylog "laravel-*.log"`).
 
 The full list is in [limitations](docs/sinirlamalar.md) (in Turkish).
@@ -1167,6 +1199,7 @@ src/
 ├── kullanici.rs     how many different users a row happened to: exact up to 1024, then an estimate
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── girdiler.rs      several files: * and ? in names, the order of the files
+├── gorunmeyen.rs    errors with no row of their own: the warning and the command that shows them
 ├── acici.rs         reads gzip and zip files: DEFLATE without a library, checked with CRC-32
 ├── acici/           the other compressions and tar, without a library either
 │   ├── ortak.rs     what they share: the input, the window of past output, seeking
@@ -1214,6 +1247,7 @@ src/
 ├── metin.rs         fast splitting of text at a short separator
 ├── mask.rs          replaces variables with placeholders: <NUM>, <IP>, <PATH>...
 ├── secrets.rs       passwords, tokens and keys of known shapes: <SECRET>
+├── gizli.rs         --secrets-file: reads a .env file and hides its secret values in every line
 ├── safe.rs          --safe: the list of words that may stay, and proofs of what that guarantees
 ├── drain/           Drain: extracts patterns from masked messages
 │   ├── mod.rs       the tree, the clusterer with its cache and the second pass; settings
@@ -1253,6 +1287,7 @@ src/
     └── style.css    dark and light theme, small screens, print
 tests/cli.rs         end-to-end tests that run the compiled binary
 tests/safe.rs        what must not leave the log: secrets, and everything unknown with --safe
+tests/secrets_file.rs  --secrets-file: no value of the file is in any output, on generated logs
 tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
 tests/tui.rs         the interface in a real (pseudo) terminal, on Unix; tui_windows.rs on Windows
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt

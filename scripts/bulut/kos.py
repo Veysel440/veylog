@@ -574,7 +574,7 @@ class Kosu:
     def testler(self):
         komutlar = {
             "birim": ["--bin", "veylog", "--test", "accuracy", "--test", "cli", "--test", "html",
-                      "--test", "safe"],
+                      "--test", "safe", "--test", "secrets_file"],
             "laboratuvar": ["--release", "--test", "accuracy_lab"],
             "tam-dogruluk": ["--release", "--test", "accuracy_lab", "full_profile", "--",
                              "--ignored", "--exact", "--nocapture"],
@@ -648,13 +648,15 @@ class Kosu:
                          f"kayıt, {k['artis_mb_saat']} MB/saat"]
         if self.sonuc["laravel"]:
             adlar = ["kayit", "ga", "fga", "pa", "kesinlik", "duyarlilik", "f1", "yanlis_birlesme",
-                     "yanlis_ayrilma", "sizan"]
+                     "yanlis_ayrilma", "sizan", "duzenli_hata", "duzenli_bulunan", "duzenli_yanlis",
+                     "artis_hata", "artis_bulunan", "artis_yanlis", "gecis_dogru", "surum_hata", "surum_bulunan", "surum_yanlis"]
             satirlar += ["", "| Laravel logu | " + " | ".join(adlar) + " |",
                          "|---|" + "---:|" * len(adlar)]
         for l in self.sonuc["laravel"]:
             olculer = dict(l["olculer"])
             satirlar.append(f"| {l['ad']} {l['bicim']} | " +
-                            " | ".join(f"{olculer[ad]:g}" for ad in adlar) + " |")
+                            " | ".join(f"{olculer[ad]:g}" if ad in olculer else "–" for ad in adlar) +
+                            " |")
         for t in self.sonuc["testler"]:
             satirlar += ["", f"- {t['ad']}: {t['gecen']} geçti, {t['kalan']} kaldı"]
         return "\n".join(satirlar) + "\n"

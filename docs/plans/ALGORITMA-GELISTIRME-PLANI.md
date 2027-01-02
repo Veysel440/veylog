@@ -1,8 +1,7 @@
 # Algoritma geliştirme planı
 
-28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. 30 Aralık'ta
-[matematik raporundaki](../ALGORITMA-MATEMATIK-RAPORU.md) altı geliştirmenin hepsi `main`'dedir (PR 48–63). İstisnanın kendi
-metnini gösteren değişiklik [PR 64](https://github.com/Veysel440/veylog/pull/64)'tedir.
+28 Aralık 2026'da başladı. Bu dosya programın durumunu tutar; yeni bir oturum buradan sürer. 1 Ocak 2027'de PR 94'e
+kadar hepsi `main`'dedir; açık olanlar [aşağıda](#gerçekçi-loglarla-doğruluk-ve-yeni-algoritmalar) yazar.
 
 ## Değişmeyen kurallar
 
@@ -30,6 +29,10 @@ metnini gösteren değişiklik [PR 64](https://github.com/Veysel440/veylog/pull/
 | 10 | Kararlılık | 35 | Bitti; 30 ve 120 dakika temiz: [kararlılık](../KARARLILIK-RAPORU.md) |
 | 11 | Birden çok çekirdek | 49 | 4 çekirdekte süre %45–62 kısalır, 100 GB 390 sn; raporlar aynı: [ölçümler](../BENCHMARK-RAPORU.md#birden-çok-çekirdek) |
 | 12 | Algoritmaların matematiği | 50–60 | İspatlar, sınırlar ve ölçümler: [rapor](../ALGORITMA-MATEMATIK-RAPORU.md) |
+| 13 | Daha çok log türü | 66–68, 71, 75–80 | Bitti: syslog, systemd'nin günlüğü, Heroku, AWS, Docker Swarm, nginx, PHP-FPM, `queue:work`, `schedule:run` |
+| 14 | Gizli veri, hafıza ve sayılar | 62, 69, 70, 72–74 | Bitti |
+| 15 | Hatanın metni, dosyası ve kullanıcıları; bilinen hatalar | 64, 81–83 | Bitti |
+| 16 | Gerçekçi loglarla doğruluk ve yeni algoritmalar | 84– | [Aşağıda](#gerçekçi-loglarla-doğruluk-ve-yeni-algoritmalar) |
 
 Aşama 12'nin parçaları:
 
@@ -49,6 +52,38 @@ Aşama 12'nin parçaları:
 Birleştirmeden önce iki bağımsız kod incelemesi altı hata buldu (uzun mesajlarda süre, artış etiketi, sayının bir
 eksilmesi, ayrılan mesajların belleği, sınırdan sonra yanlış satır, hafıza başlığının sayısı). Her biri önce düşen
 bir testle düzeltildi.
+
+## Gerçekçi loglarla doğruluk ve yeni algoritmalar
+
+31 Aralık'ta başladı: gerçek Laravel'in yazdığı kurgusal loglar, sekiz algoritma adayı ve bulut testleri. Sayılar yapay
+loglardandır.
+
+| Konu | PR | Sonuç |
+|---|---|---|
+| Ham log kaynakları | — | Altı kaynağın dosyaları, boyutları, lisansları ve sağlama değerleri denetlendi. Hiçbiri indirilmedi: kullanıcının onayını bekliyor |
+| Gerçek Laravel laboratuvarı | 84, 97, 99 | Bilinen cevaplı setler SQLite, MySQL ve PostgreSQL üstünde: [sonuçlar](../../scripts/bulut/laravel/README.md). 97 (düzenli hatalar ve sürüm geçişi) ve 99 (ani artışlar) açık |
+| Laboratuvarın bulduğu gruplama kusurları | 86 | Dört kusurdan üçü düzeldi; değişen bir adla başlayan mesajlar ad başına bir satırda kaldı |
+| Belli saatlerde tekrarlayan hatalar | 87 | `--duzenli`: 22 tür düzenli işin ortalama %95'i bulundu, 6.800 düzensiz satırın birine düzenli dendi |
+| Bir kelimeyle ayrılan olaylar | 88 | İki kural denendi, ikisi de alınmadı: [araştırma](../arastirma-farkli-olaylar.md) |
+| Dağıtım ve sürüm farkı | 85, 90, 91 | Her değişikliğin kanıtı güçlü ya da zayıf; `--karsilastir surum` geçişi logdan bulur |
+| Önem puanı | 85 | Yapılmadı: "önemli"nin yedi tanımında kazanan yöntem değişiyor: [araştırma](../arastirma-surum-onem-kalite.md) |
+| Olay zinciri ve kök neden | 94 | Yapılmadı: neden logdan çıkarılamaz, zaman yakınlığından kurulan bağların beşte biri yanlış: [araştırma](../arastirma-zincir-yasam.md) |
+| Log kalitesi ve kapsam | 85, 89 | `--kalite`: logda neyin yazmadığı ve daha kaç hatanın görülmediği |
+| Hatanın yaşam döngüsü | 92, 94 | "Düzeltildi" denen hatanın susması ne kadar şey söylüyor; her satıra bir durum adı yapılmadı |
+| Tanınmayan log biçimi | 93 | Denenmiş bir `--desen` önerilir; kurallar bittikten sonra hazırlanan, desenle anlatılabilen 170 logun 126'sında doğru |
+| Hatası kaybolan loglar | 95, 100, 98 | Açık: PostgreSQL ve MariaDB; syslog içindeki servisler; Windows'ta yeni Monolog |
+
+PR 84–94'ün hızı, öncesine göre, bulutta: 500 MB'ta sekiz dizilişin ortancası işlemci −%1,2, talimat +%0,1
+(`yerlesim-202701011906-ea4a92`); 100 GB iki tekrarda 429 → 433 sn, tepe bellek 110 MB (`hacim-100-202701011820-831664`).
+PR 84–91'in deneme birleşiminde, üçer tekrar: 1 GB diskten 3,41 → 3,56 sn (`hacim-kucuk-202701011227-30abc4`), 10 GB akıştan
+38,8 → 39,1 sn (`hacim-10-202701011239-053de0`).
+
+Açık PR'ların (95, 97–100) deneme birleşimi `main`'e göre, 500 MB: Laravel logu −%0,8, aynı hatanın seli −%0,2, syslog +%1,2
+(`hiz-202701020850-ddc3ac`). Gerçek MariaDB, PostgreSQL, Redis, nginx ve Docker ile 24 denetimin 24'ü geçti (`gercek-202701012104-69be9f`).
+
+Sıradaki işler, kullanıcının 1 Ocak'ta onayladığı sırayla; her biri ayrı PR olacak: `.env` dosyasındaki değerleri gizlemek ve
+güvenli raporu hatırlatmak; kendi satırı olmayan kritik hataları söylemek; önceki istisna (K1) ve "Ne biliniyor" bölümü; o hataların
+tam listesi; gizli değerleri logdan öğrenmek.
 
 ## 100 GB'ta süre
 
@@ -74,7 +109,7 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 | Çok satırlı yığın izleri ve bellek sınırı dolmuş selde 10.000 nadir hata | Mesajlara bütçede yer kalmıyor (1.003 ve 2.203'ü korunuyor) |
 | `--safe` raporda gizlenen durum kodları okurken bellek harcar | Yalnızca sınıra ulaşan logda `<OTHER>` sayısını etkileyebilir |
 
-30 Aralık'taki kod incelemesinin doğrulanan dört bulgusu ve onları düzelten PR'lar (ilk üçü `main`'de):
+30 Aralık'taki kod incelemesinin doğrulanan dört bulgusu ve onları düzelten PR'lar (hepsi `main`'de):
 
 | Bulgu | Örnek | Düzelten |
 |---|---|---|
@@ -87,21 +122,21 @@ sekiz dizilişin ortancası +%0,7, 500 MB'ta +%0,5.
 
 | Karar | Öneri |
 |---|---|
-| `[previous exception]` satırını raporda göstermek | Evet: logun kendi yazdığı bağdır, tahmin değildir ([K1](KOK-NEDEN-ARASTIRMASI.md)) |
 | 0.4.0 sürümü | Aşağıda |
+| Gerçek ham logların indirilmesi | Altı dosya, 34,5 MB: bir e-ticaret sitesinin anonim erişim logu (Zenodo 18895701) ile Loghub'ın Apache, Linux, ZooKeeper, Mac ve Hadoop logları (Zenodo 8196385). Yalnızca yerelde ölçülür, sonra silinir |
+| İki ayrı zamanlanmış komutun hatası tek satırda | `Scheduled command ['…' 'artisan' stok:esitle] failed …` ile `… sepet:temizle …` birleşiyor, `--duzenli` ikincisinin düzenini göremiyor |
 
 ## Sürüme hazırlık
 
 | Koşul | Durum |
 |---|---|
-| Testler | 1.340'tan çok test geçti; Clippy ve biçim temiz |
-| CI | Linux, macOS, Windows, biçim ve en düşük Rust sürümü geçti (PR 58) |
+| Testler | 1.547 test geçti; Clippy ve biçim temiz (1 Ocak) |
+| CI | Linux, macOS, Windows, biçim ve en düşük Rust sürümü `main`'de geçti (1 Ocak) |
 | Doğruluk | 61 senaryoda gerileme yok |
 | Bellek ve kararlılık | 100 GB'ta 107–110 MB (tek çekirdekte 80); iki saatlik izleme temiz |
 | Hız | 4 çekirdekte 10 ve 100 GB yarı sürede: [ölçümler](../ALGORITMA-MATEMATIK-RAPORU.md#1-10-ve-100-gb) |
 | Belgeler | README, kullanım belgeleri ve raporlar güncel |
 | Sürüm numarası | `Cargo.toml` 0.4.0; yayımlanan son sürüm 0.3.0 |
 
-Yukarıdaki dört bulgu bir sürümden önce düzeltilmelidir. Sürüm
-çıkarılırsa önce CHANGELOG'daki `[Unreleased]` ile hiç yayımlanmamış `[0.4.0]` tek başlıkta birleştirilmelidir.
+Sürüm çıkarılırsa önce CHANGELOG'daki `[Unreleased]` ile hiç yayımlanmamış `[0.4.0]` tek başlıkta birleştirilmelidir.
 Etiket ve yayın kullanıcının kararıdır.

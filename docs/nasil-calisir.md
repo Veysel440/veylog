@@ -276,7 +276,7 @@ veylog --desen '(?P<zaman>\S+ \S+) (?P<seviye>\w+) +(?P<mesaj>.*)' app.log
   satırlı mesajlar), Laravel'in biçimindeki gibi. JSON satırları her biçimde tanınır.
 - Seviye büyük küçük harf ayrımı olmadan okunur. Laravel'in adlarından başka şunlar da olur:
   başka araçların adları ve kısaltmaları (`WARN`, `WRN`; `ERR`, `FAIL`, `SEVERE`; `CRIT`,
-  `FATAL`, `FTL`, `PANIC` CRITICAL; `EMERG`; `INFORMATION`, `CONFIG` INFO; `TRACE`,
+  `FATAL`, `FTL`, `PANIC` CRITICAL; `EMERG`; `INFORMATION`, `CONFIG`, `LOG` INFO; `TRACE`,
   `VERBOSE`, `VRB`, `DBG`, `FINE` DEBUG), bütün bu adların en az üç harflik başları (`INF`,
   `ERRO`, `WARNI`: Monolog'un `setMaxLevelNameLength`'i ve logrus böyle yazar) ve Monolog'un
   sayıları (100 DEBUG … 600 EMERGENCY). Desene ve zamana uyup bilinmeyen bir seviye yakalayan
@@ -438,7 +438,9 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   bunyan'ınkidir (10 … 60). Seviyesi yazmayan kayıt INFO'dur (Serilog olağan seviyeyi yazmaz).
   Yazılı olup da tanınmayan da INFO sayılır, ama kaç tane olduğu bir uyarıyla söylenir.
 
-  systemd'nin `PRIORITY`si ve GELF'in `level`ı syslog'un derecesidir (3 ERROR'dur). MongoDB'nin kayıtları
+  systemd'nin `PRIORITY`si ve GELF'in `level`ı syslog'un derecesidir (3 ERROR'dur). systemd'nin `MESSAGE`ı bir syslog
+  satırının metni gibi okunur: içinde yazan seviye `PRIORITY`den önce gelir. `PRIORITY`, `SYSLOG_IDENTIFIER` gibi bir
+  alanı da yoksa `MESSAGE` sıradan bir mesajdır. MongoDB'nin kayıtları
   `t`, `s`, `c` ve `msg` alanlarından okunur. Mesajı olmayan, ya da mesajı her istekte aynı olan
   (`handled request`) bir kayıtta yöntem, yol ve durum varsa kayıt bir istektir: Caddy, Traefik ve
   nginx'in JSON `log_format`ı.
@@ -461,12 +463,29 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     satırıyla başlıyorsa veylog bunun için uyarır.
 - **syslog** (`src/syslog.rs`) üç yazılışıyla okunur: geleneksel (RFC 3164, `Dec 29 10:00:01`), rsyslog'un
   ISO 8601 zamanlısı ve RFC 5424. Mesaj programın adı ve metnidir; makinenin adı ve sürecin numarası
-  okunmaz. Seviye `<34>` gibi bir önekten ya da mesajın başındaki seviye adından (`error: `, `<warn> `)
-  gelir, yoksa INFO'dur: "failed" gibi kelimelerden seviye çıkarılmaz.
+  okunmaz. Seviye mesajın başındaki seviye adından (`error: `, `<warn> `, `ERROR `), o yoksa `<34>` gibi bir
+  önekten gelir, o da yoksa INFO'dur: "failed" gibi kelimelerden seviye çıkarılmaz.
 
   `journalctl`in öteki yazılışları da okunur: `-o short-precise` (`Dec 29 10:00:01.123456`) ve `-o short-full`
   (`Tue 2026-12-29 10:00:01 +03`). Heroku'nun logu (`2026-12-29T10:00:01.123456+00:00 app[web.1]: ...`) makinenin
   adı olmayan bir syslog satırıdır; yönlendiricisinin seviyesi `at=error`dan gelir.
+
+  **Servislerin kendi kayıtları.** systemd'nin başlattığı bir servisin ekrana yazdığı her satır günlüğe aynı (INFO)
+  öncelikle girer; zamanı ve seviyesi metnin içinde kalır:
+
+  ```text
+  Dec 29 10:00:01 web1 mariadbd[812]: 2026-12-29 10:00:01 0 [ERROR] InnoDB: disk dolu
+  Dec 29 10:00:01 web1 dockerd[742]: time="2026-12-29T10:00:01.123Z" level=error msg="kapsayici yok"
+  ```
+
+  Metnin tamamı, servisin kendi dosyasında seviyesi yazan bir kayıt olacaksa öyle okunur: `mariadbd: InnoDB: disk
+  dolu`, ERROR. Zaman syslog'unkidir. Seviyesi syslog'un önceliğinden kesindir: Docker, kapsayıcının standart
+  hataya yazdığı her satırı hata önceliğiyle gönderir. Çekirdek ayrıdır: takılan bir işi `INFO: task ...` diye, ama hata
+  önceliğiyle bildirir; onun önceliği geçerlidir. Bu sayfadaki biçimlerin yalnızca seviyesi yazanlarına bakılır,
+  sunucuların `combined` erişim loguna da; Go'nun `log`u ve PHP'nin `error_log()`u gibi seviyesiz bir metnin önceliği
+  geçerli kalır. Bir erişim satırını kendi mesajının içinde alıntılayan kayıt bir istek sayılmaz.
+  PostgreSQL bir kaydı syslog'a parça parça gönderir: kayıt ilk parçadır (`[3-1] ERROR:  ...`), ötekiler
+  (`[3-2] STATEMENT:  ...`) onun devamıdır.
 
   **Laravel ve PHP.** Laravel'in `syslog` sürücüsünün (`laravel[3]: [2026-12-29 10:00:01] production.ERROR: ...`),
   Monolog'un ve Symfony'nin zamansız yazdığı (`app.ERROR: ...`) ve PHP'nin (`php-fpm[12]: PHP Fatal error: ...`)
@@ -500,6 +519,12 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
     ve iş parçacığı her satırda başkadır, okunmaz. Ada yapışık satır numarası da (`odeme.py:42`) atılır.
   - Seviyesi yazmayan satır bir önceki kaydın devamıdır: yığın izleri, PostgreSQL'in `DETAIL` satırları.
   - PostgreSQL'in `LOG`'u ve loguru'nun `SUCCESS`'i INFO'dur.
+  - PostgreSQL seviyeden önce oturumu da yazabilir; hangi alanları yazacağı `log_line_prefix`ten gelir.
+    Debian ve Ubuntu'da `[812] magaza@magaza ERROR:  ...`, pgBadger'ın önerdiği ayarda
+    `[812]: user=magaza,db=magaza ERROR:  ...`, Amazon RDS'te `:10.0.0.5(51234):magaza@magaza:[812]:ERROR:  ...`.
+    Alanlar tek tek okunmaz. Satır, köşeli parantezde süreç numarası yazıyorsa ve PostgreSQL'in seviyelerinden
+    birinin ardında iki nokta ile iki boşluk varsa kayıttır; numarasız bir ayarda hatalar okunmaz.
+  - MariaDB tek haneli saati boşlukla doldurur: `2026-12-29  9:00:01`.
   - `java.util.logging` kaydı iki satıra yazar: zaman ve yer, altında seviye ve metin. İkisi birlikte bir
     kayıttır; ikinci satır beklenen gibi değilse ilki de kayıt sayılmaz.
   - .NET'in terminal biçimi metni alttaki satıra yazar: kaydın mesajı modülün adı ve o satırdır.
@@ -643,6 +668,60 @@ ad geliyorsa değer orada biter (`password=abc,user=x`).
 
 Örnek mesaj ve değerler de bu taramadan geçer. Biçime bakan her tarama gibi eksik kalabilir:
 sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
+
+### .env dosyasındaki değerler
+
+`--gizli-dosya .env` o parolayı da bulur, çünkü biçimine değil değerin kendisine bakar: dosyadaki gizli
+değerler logda nerede geçerse geçsin `<GIZLI>` olur (`src/gizli.rs`). Program kendiliğinden bir `.env`
+aramaz; dosya ancak adı verilirse okunur. Seçenek yinelenebilir.
+
+**Hangi değerler alınır.** Adı gizli olan ayarlarınki; adlara yukarıdaki kurallar karar verir, `.env`'de
+`_KEY` ile biten her ad da sayılır. Ayarın adı ne olursa olsun, değerinin içindeki parola da: `DATABASE_URL`
+ve `REDIS_URL`'deki parola, Sentry adresindeki anahtar, Slack webhook'unun yolu. Adresin geri kalanı (sunucu,
+kullanıcı, veritabanı) gizlenmez.
+
+**Hangileri alınmaz.** Raporu bozacak olanlar:
+
+- 8 karakterden kısa ya da dörtten az farklı karakteri olan değerler. Kısa bir değer başka metinlerin içinde şans
+  eseri de geçer: 6 onaltılık basamak bir milyon özetin içinde ortalama iki kez, 8 basamak yüzde bir
+  olasılıkla.
+- Sıradan değerler: en çok üç bilinen kelimeden ve kısa sayılardan oluşanlar (`password`, `changeme`,
+  `connection-refused`, `127.0.0.1`, `2026-10-24`).
+- Programın ürettiği bir anahtarın adını taşıyıp anahtara benzemeyenler: `SESSION_COOKIE=magaza_session`,
+  `PASSPORT_PRIVATE_KEY=storage/oauth-private.key`.
+- `null`, `true`, `false`, `empty` ve boş değerler; bunlar sayılmaz da.
+
+Standart hataya kaç ayarın alındığı, alınmayanların sayısı ve en çok beşinin adı yazılır. Değer yazılmaz. Hiçbir
+değer alınmadıysa bu bir uyarıdır.
+
+**Dosya nasıl okunur.** Laravel'in okuduğu gibi (`vlucas/phpdotenv`): `export`, tek ve çift tırnak, kaçışlar,
+`#` ile başlayan açıklamalar, tırnak içinde birkaç satır süren değerler (bir PEM anahtarının her satırı ve bütünü
+aranır), CRLF, BOM. `${AD}` yerine dosyada daha önce geçen ayarın değeri konur; ortam değişkenlerine bakılmaz.
+Tırnaksız `a#b` Laravel için `a`dır; yanlış yazılmış bir parola da logda kalmasın diye `a#b` da aranır.
+Okunamayan, klasör olan, 64 KB'tan büyük, UTF-8 olmayan ya da tırnağı kapanmayan bir dosya hatadır: log okunmadan 1
+koduyla çıkılır, mesajda dosyanın içeriği yoktur.
+
+**Nerede ve hangi yazılışları aranır.** Her satırda, kaydı toplayan koda girer girmez: satır bundan sonra bölünür,
+kesilir, maskelenir ve saklanır. Örnekler, bağlam, yığın izi, hafıza, `--izle` ve arayüz satırı oradan alır.
+Değer dosyada yazdığı gibi, URL'de kodlanmış (`%21`, iki kez kodlanmışsa `%2521`) ve JSON'daki gibi kaçışlı
+(`\/`, `\"`, `\u00e7`, iç içe JSON'daki `\\\"`) yazılışıyla bulunur. Bütün değerler tek bir düzenli ifadedir, uzunlar
+önce; satır bir kez taranır. Dosya adları ve önceden doldurulmuş bir hafıza dosyasının kalıpları da taranır.
+Seçenek verilmediyse satırlar taranmaz.
+
+**Gruplar.** Değer geçmeyen bir logun raporu seçenekle ve seçeneksiz bayt bayt aynıdır. Değer bir URL'nin ya da
+yolun içindeyse kalıp yine `<URL>` ya da `<YOL>` olur. `--guvenli` ile birlikte verilebilir: orada da
+listedeki kelimelerden oluşan dört kelimelik bir parolayı gizler.
+
+**Ne ölçüldü.** `tests/secrets_file.rs` rastgele değerlerle `.env` dosyaları ve bu değerleri mesajda, bağlamda,
+istisnada, yığın izinde, adreste, JSON'da ve programın mesajı kestiği yerde taşıyan loglar üretir. Kural
+yazılırken kullanılmayan 40 tohumla 320 değerin hiçbiri 440 çıktıda (metin, JSON, Markdown, HTML, `--guvenli`,
+`--izle`, boru, birkaç dosya) ve 80 hafıza dosyasında bulunmadı; altı harf ve rakamlık parçaları da arandı.
+
+**Kapsamadıkları:** başka bir programın yalnızca bir parçasını yazdığı değer (PHP yığın izindeki argümanları 15
+karakterde keser) ya da iki satıra böldüğü; base64'e, özete ya da HTML'e çevrilmiş değer; UTF-8 olmayan bir
+logdaki Türkçe harfli parola; alınmayan değerler; ortam değişkenlerinden gelen `${AD}`. Çok satırlı bir
+anahtarın 8 karakterden kısa son satırı, tek başına bir satırda duruyorsa kalır. `--izle` bir satırın sonunu beklemeden
+okuyacak olursa değerin ilk yarısı görülebilir. Borudan gelen girdinin geçici kopyası diskte ham haliyle durur.
 
 ### Güvenli rapor
 
@@ -937,6 +1016,38 @@ taşma kümeleri arasında eşit bölünür. Kalan yer, taşan öteki CRITICAL v
 İstisnası olan kayıtlara bakılmaz; onları parmak izi zaten ayırır. Selin kelimeleriyle yazılmış ve bir kez
 görülmüş bir hatayı büyük bir selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
 çizimde o ana kadar okunanla (süre sınırı varsa penceredekilerle) yeniden yapılır.
+
+#### Kendi satırı olmayan hatalar
+
+Selden ayırmadan sonra da bazı önemli kayıtlar karışık bir satırda ya da [bellek sınırından](#bellek-sınırı)
+sonraki `<DIGER>` satırında kalabilir. Sayıları tamdır ama tabloda görünmezler. ERROR ve üstünde böyle bir
+kayıt varsa rapor bunu başında söyler (`src/gorunmeyen.rs`):
+
+```text
+  Karışık       : 2 satırda 501 kayıt; çok fazla farklı mesaj olduğu için toplandılar, aynı hata olmayabilirler
+  Uyarı         : 400 ERROR kaydı (2026-10-24 10:28:20 → 2026-10-24 10:34:59) tabloda ayrı görünmüyor: kendi satırı yok, karışık satırlarda sayıldı
+                  Ayrı görmek için: veylog --lang tr --seviye error --hepsi storage/logs/laravel.log
+```
+
+**Sayım.** CRITICAL ve üstü ile ERROR ayrı sayılır. Her [alt grubun](#akışlı-okuma-ve-bellek) seviyesi tektir, kayıt sayısı, ilk ve
+son zamanı tamdır; uyarı karışık ve `<DIGER>` satırlarındakileri toplar. Bir kaydın alt grubu, onun da satırı tek
+olduğu için kendi satırında sayılanlarla uyarıdakilerin toplamı o seviyedeki bütün kayıtlardır. Yalnızca böyle bir
+satır varsa hesaplanır, okurken bir iş yapılmaz. `--ilk` yüzünden yazılmayan satırlar uyarıya girmez: satırları
+vardır, tablonun altında "… satır daha" diye söylenir.
+
+**Komut.** `--seviye` kayıtları maskelemeden ve kümelemeden önce eler, yani düşük seviyeli bir sel o okumada ne
+yaprak ne bellek harcar. O seviye ve üstünde bir yaprağın aldığından (1 000) çok farklı mesaj yoksa hiçbir yaprak
+dolamaz, hepsi ayrılır; mesajı saklanmamış her kayıt burada ayrı bir mesaj sayılır. Bellek sınırına ulaşıldıysa bir
+koşul daha vardır: en çok 10 000 alt grup. Bu kesin değildir, her birine ortalama 50 KB yeteceğini varsayar. Bu
+koşullar tutmuyorsa komutun yanına hepsinin ayrılmayabileceği yazılır; çoğu zaman yine ayrılırlar. Raporda daha düşük
+seviyeli kayıt yoksa sel o seviyededir ve filtre bir şey değiştirmez: komut yazılmaz, zaman aralığını daraltmak
+önerilir.
+
+Komut, logu aynı biçimde okuyan seçenekleri (`--baslangic`, `--desen`, `--gizli-dosya`…) ve dosyaları yazıldıkları
+gibi yineler; çıktı biçimini, karşılaştırmayı, `--hafiza`yı yinelemez, hiçbir dosyayı değiştirmez. Boşluklu adlar
+tırnaklanır. Şu durumlarda komut yerine yalnızca eklenecek seçenekler yazılır: log standart girdiden ya da bir borudan
+okunduysa, `--guvenli` ya da `--maskele` verildiyse (yol ve desen gizli olabilir), ad `--gizli-dosya`nın bir değerini
+taşıyorsa ya da bir kabuğa güvenle yazılamıyorsa. HTML raporu klasörleri hiç göstermediği için, klasörlü bir yolda da böyledir.
 
 #### Gevşek kalıptaki önemli hatalar
 
@@ -1404,6 +1515,11 @@ yazılır: `C:\\Users\\İrem\\Herd\\magaza\\vendor\\...`. Yol okunurken kaçış
 (logda `public\\index.php`) aynı yolla tanınır. Gerçek bir geliştirme logunda migration hatalarının
 konumu böylece migration dosyası olarak bulundu; önceden vendor'daki `Connection.php:822`
 görünüyordu.
+
+Monolog 3.10 (Ocak 2026) ve sonrası, Windows'ta istisnanın yerindeki ve yığın izindeki her ters bölüyü `/` yapar,
+sınıf adlarındakileri de: `C:/Users/İrem/Herd/magaza/app/Services/Sepet.php(12): App/Models/Urun->fiyat()`.
+Mesajdaki `(View: C:\Users\...)` olduğu gibi kalır. Bu yüzden şablonun yolu kökle ayraçların yazılışına bakılmadan
+karşılaştırılır; sınıf ve fonksiyon adlarındaki `/` de `\` sayılır: PHP'de bir adda `/` olamaz.
 
 ## Saat dilimleri
 

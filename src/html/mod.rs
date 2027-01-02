@@ -23,6 +23,7 @@ use std::io::{self, Write};
 use crate::ani_artis::AniArtislar;
 use crate::datetime::{DateTime, format_duration};
 use crate::duzenli::Duzenliler;
+use crate::gorunmeyen::Oneri;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::kalite::Kalite;
@@ -176,6 +177,24 @@ fn write_facts(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if let Some(mixed) = ozet.analiz.karisiklar() {
         write_fact(cikti, pick("Karışık", "Mixed"), karisik_aciklamasi(mixed))?;
+    }
+    if let Some(unseen) = &ozet.analiz.gorunmeyenler {
+        write!(
+            cikti,
+            "<div><dt>{}</dt><dd>{}",
+            text(pick("Uyarı", "Warning")),
+            text(unseen.cumlesi())
+        )?;
+        // This format never shows a folder (`dosya_adi`), so neither does the command
+        let call = ozet.ayarlar.cagri.as_deref();
+        for Oneri { once, kod, sonra } in unseen.oneriler(call.filter(|call| !call.klasorlu())) {
+            write!(cikti, "<br>{}", text(once))?;
+            if let Some(command) = &kod {
+                write!(cikti, "<code>{}</code>", untrusted(command))?;
+            }
+            write!(cikti, "{}", text(sonra))?;
+        }
+        writeln!(cikti, "</dd></div>")?;
     }
     Ok(())
 }

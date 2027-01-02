@@ -32,6 +32,7 @@ use std::sync::Arc;
 use regex::Regex;
 
 use crate::datetime::{self, DateTime};
+use crate::gizli::GizliDegerler;
 use crate::json_okuyucu::{self, Onek};
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
@@ -54,6 +55,9 @@ pub struct SatirBicimi {
     tarih: Option<DateTime>,
     /// Log yalnızca saat yazıyorsa satırlarının günleri (`saatli`).
     gunler: Option<Arc<Gunler>>,
+    /// `--gizli-dosya`: satırlarda gizlenecek değerler. Burada, çünkü satır okuyan her yol bir biçimle
+    /// kurulur: gizlemeden okuyan bir yol olamaz.
+    gizli: Option<Arc<GizliDegerler>>,
 }
 
 /// Derlenmiş bir desen ve gruplarının numaraları.
@@ -234,7 +238,29 @@ impl SatirBicimi {
             zaman,
             tarih: None,
             gunler: None,
+            gizli: None,
         })
+    }
+
+    /// Aynı biçim, satırlarında bu değerler gizlenerek.
+    pub fn gizleyen(&self, degerler: GizliDegerler) -> SatirBicimi {
+        SatirBicimi {
+            gizli: Some(Arc::new(degerler)),
+            ..self.clone()
+        }
+    }
+
+    /// Satırlarda gizlenecek değerler; `--gizli-dosya` verilmediyse None.
+    pub fn gizli(&self) -> Option<&GizliDegerler> {
+        self.gizli.as_deref()
+    }
+
+    /// Metin, gizlenecek değerler varsa onların yerine `<SECRET>` ile.
+    pub fn gizle<'m>(&self, metin: &'m str) -> Cow<'m, str> {
+        match &self.gizli {
+            Some(gizli) => gizli.gizle(metin),
+            None => Cow::Borrowed(metin),
+        }
     }
 
     /// Aynı biçim, en geç `tarih`te yazılmış bir log için.
@@ -583,12 +609,12 @@ fn bos_ekleri_at(mut mesaj: &str) -> &str {
 /// - başka araçların adları ve kısaltmaları: log4j ve NLog'un `TRACE`, `WARN`, `FATAL`'ı,
 ///   Serilog'un `VRB`, `DBG`, `INF`, `WRN`, `ERR`, `FTL`'si, syslog'un `CRIT`, `EMERG`'i,
 ///   .NET'in `Information`, `fail`, `dbug`, `trce`'si, Java'nın `SEVERE`, `CONFIG`, `FINE`'ı,
-///   Go'nun `PANIC`'i;
+///   Go'nun `PANIC`'i, PostgreSQL'in ve NestJS'in `LOG`'u;
 /// - bu adların en az üç harflik başları: Monolog'un `setMaxLevelNameLength`'i ve logrus
 ///   `ERRO`, `WARN`, `DEBU` yazar;
 /// - Monolog'un sayıları (`%level%`): `100`–`600`.
 pub(crate) fn seviye_oku(metin: &str) -> Option<Seviye> {
-    const DIGER: [(&str, Seviye); 31] = [
+    const DIGER: [(&str, Seviye); 32] = [
         ("WARN", Seviye::Warning),
         ("WRN", Seviye::Warning),
         ("ERR", Seviye::Error),
@@ -602,6 +628,7 @@ pub(crate) fn seviye_oku(metin: &str) -> Option<Seviye> {
         ("EMERG", Seviye::Emergency),
         ("INFORMATION", Seviye::Info),
         ("CONFIG", Seviye::Info),
+        ("LOG", Seviye::Info),
         ("TRACE", Seviye::Debug),
         ("TRC", Seviye::Debug),
         ("TRCE", Seviye::Debug),
@@ -985,6 +1012,7 @@ mod testler {
             ("CONFIG", Seviye::Info),
             ("FINEST", Seviye::Debug),
             ("PANIC", Seviye::Critical),
+            ("LOG", Seviye::Info),
             ("550", Seviye::Alert),
             ("ERRO", Seviye::Error),
             ("WARNI", Seviye::Warning),
