@@ -21,7 +21,7 @@ ve Flysystem gerçekten üretiyor.
 4. Her kayıt üç yere yazılır: `laravel.log` (Laravel'in satır biçimi), `laravel-json.log` (kapsayıcılardaki
    `JsonFormatter`, yığın izi yok) ve `dogru.jsonl` (beklenen grup, seviye, kalıp, zaman ve sürüm).
 5. `src/laravel_gercek.rs` logları okumadan rapora kadar bütün zincirden geçirir ve ölçer;
-   `--duzenli` ve `--karsilastir surum`un cevaplarını `beklenen.txt` ile karşılaştırır.
+   `--duzenli`, `--ani-artis` ve `--karsilastir surum`un cevaplarını `beklenen.txt` ile karşılaştırır.
 
 Aynısı SQLite, MySQL ve PostgreSQL ile yapılır; mesajları birbirinden farklıdır.
 
@@ -150,9 +150,15 @@ Değişmeyen hataların kodu da yeni sürümde üç satır aşağıdadır. Geçi
 bilinerek hesaplanır: eski sürümün son, yeninin ilk istisnası. Denetlenenler: klasör, iki sürüm, bu iki an, her hatanın
 listesi ve kanıtı ve önce, arada, sonra kaç kez sayıldığı.
 
+**Ani artışlar.** Öteki üç setin takviminde yedi ani artış vardır: üç ile on dakika arasında 20–80 kayıt. `--ani-artis` her
+birini kendi satırında ve bütün kayıtlarıyla bulmalı, başka hiçbir satırda artış bulmamalıdır. `duzen` ve `surum`da
+sorulmaz: orada her gün toplu gelen kayıtlar ve yeni sürümle başlayan hatalar vardır, onlara artış demek de dememek de
+yanlış sayılmaz.
+
 ### Sonuç
 
-1 Ocak 2027, `laravel-202701011921-e8fb2f`, `31b5628`. Üç veritabanında da aynı:
+1 Ocak 2027, `laravel-202701011921-e8fb2f`, `31b5628`; ani artışlar `laravel-202701012044-1c0948`, `371a721`. Üç
+veritabanında da aynı:
 
 | Denetlenen | Satır | JSON |
 |---|---:|---:|
@@ -160,6 +166,8 @@ listesi ve kanıtı ve önce, arada, sonra kaç kez sayıldığı.
 | `duzen`: düzenli denen düzensiz hata | 0 / 8 | 0 / 8 |
 | `ayar`, `son`, `kapali`: bulunan düzenli hata | 6 / 6 | 6 / 6 |
 | `ayar`, `son`, `kapali`: düzenli denen başka hata | 0 | 0 |
+| `ayar`, `son`, `kapali`: kendi satırında ve bütün kayıtlarıyla bulunan ani artış | 7 / 7 | 7 / 7 |
+| `ayar`, `son`, `kapali`: başka bir satırda bulunan artış | 0 | 0 |
 | `surum`: geçişin klasörü, sürümleri ve iki anı | doğru | doğru |
 | `surum`: doğru listede ve doğru kanıtla duran değişmiş hata | 10 / 10 | 8 / 10 |
 | `surum`: değişti denen değişmemiş hata | 0 / 8 | 0 / 8 |

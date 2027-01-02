@@ -137,6 +137,11 @@ durum 120 log; "önce" PR 48:
 Zayıf yan: kayıtları kümeler hâlinde gelen kalıplar. Orada bulunan olay 2–8 puan artarken güçlü denenlerin yanlışı da
 3–7 puan arttı. Zayıf denen artışlar listede kalır.
 
+**Gerçek Laravel loglarında** (1 Ocak 2027, `laravel-202701012044-1c0948`): zamanı ve sayısı önceden bilinen yedi artışın
+(üç ile on dakikada 20–80 kayıt) yedisi de kendi satırında ve bütün kayıtlarıyla bulundu, başka hiçbir satıra artış denmedi; üç
+veritabanında ve iki biçimde aynı. Yedi olay bir oran vermez, oranları yukarıdaki yapay loglar ölçer
+([laboratuvar](../scripts/bulut/laravel/README.md#sonuç)).
+
 ## 5. Kök neden
 
 Programda yok. [Araştırma](https://github.com/Veysel440/veylog/pull/34): zaman yakınlığından kurulan bağların

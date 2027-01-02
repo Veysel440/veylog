@@ -83,7 +83,8 @@ Sonuç dosyaları güvenilmeyen veri sayılır; içlerindeki hiçbir şey çalı
 - Depo, RUN_ID, profil, ölçülen iki commit ve betiklerin commit'i görev kaydındakiyle aynıdır.
 - Dosyaların özetleri tutar, alanlar şemadakilerden ibarettir, birimler birbiriyle tutarlıdır.
 - Profildeki her ölçüm tam bir kez vardır; eksik, fazla ya da yinelenen ölçüm yoktur.
-- Sonuç görevden eski değildir ve başka bir görevin kopyası değildir.
+- Sonuç görevden eski değildir ve başka bir görevin kopyası değildir. Laravel laboratuvarında kopya aranmaz: sonucunda süre
+  olmadığından aynı davranan iki sürüm birebir aynı sonucu verir.
 - GitHub'ın iş kaydı aynı işi, aynı istek commit'ini ve başarıyı gösterir.
 
 Kabul edilen sonuç bir kez işlenir; ikinci `degerlendir` çıkış kodu 3 ile reddedilir. Süren bir görev
@@ -111,8 +112,8 @@ reddedilmez, kaydı değişmeden çıkış kodu 4 döner.
   bilinen sayılarla karşılaştırır (`gercek.py`). Hiçbir şey indirilmez; makineden yalnızca denetimlerin adı ve
   kalma nedeni çıkar.
 - `laravel` profili kurgusal bir mağazayı gerçek Laravel ile, SQLite, MySQL ve PostgreSQL üstünde çalıştırır ve
-  raporu bilinen cevapla karşılaştırır (`magaza.py`, [`laravel/`](../scripts/bulut/laravel/README.md)). `--duzenli`
-  ve `--karsilastir surum` da [denetlenir](../scripts/bulut/laravel/README.md#düzenler-ve-sürüm-geçişi). Paketler
+  raporu bilinen cevapla karşılaştırır (`magaza.py`, [`laravel/`](../scripts/bulut/laravel/README.md)). `--duzenli`,
+  `--ani-artis` ve `--karsilastir surum` da [denetlenir](../scripts/bulut/laravel/README.md#düzenler-ve-sürüm-geçişi). Paketler
   yalnızca geçici makineye, sabit sürümle kurulur; dış servislerin yerinde aynı makinedeki sahte bir sunucu vardır.
 - `benzerler` profili veylog'u aynı makinede ve aynı logla başka araçların yanında ölçer (`benzerler.py`):
   GoAccess, lnav, angle-grinder, Drain3 ve alt sınır olarak `wc -l`. Araçlar yalnızca geçici makineye, sabit
