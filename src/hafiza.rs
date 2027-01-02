@@ -51,6 +51,7 @@ use std::process;
 use crate::datetime::{DateTime, is_record_time};
 use crate::depo::DIGER;
 use crate::drain::{WILDCARD_DISPLAY as WILDCARD, has_word};
+use crate::gizli::GizliDegerler;
 use crate::json::Json;
 use crate::json_okuyucu::{Deger, oku};
 use crate::kayit::Seviye;
@@ -185,6 +186,8 @@ fn maske_kimligi(yazilan: &str) -> String {
 #[derive(Debug)]
 pub struct Hafiza {
     secenek: HafizaSecenegi,
+    /// Dosyanın raporda ve mesajlarda yazılan yolu.
+    yazilan_yol: String,
     /// Dosyanın okunan metni; dosya yoktuysa None.
     metin: Option<String>,
     ayarlar: Option<Ayarlar>,
@@ -326,6 +329,7 @@ impl Hafiza {
     pub fn ac(secenek: &HafizaSecenegi) -> Result<Hafiza, HafizaHatasi> {
         let mut hafiza = Hafiza {
             secenek: secenek.clone(),
+            yazilan_yol: secenek.dosya.display().to_string(),
             metin: None,
             ayarlar: None,
             gruplar: Vec::new(),
@@ -358,6 +362,30 @@ impl Hafiza {
         hafiza.isaretler = isaretler;
         hafiza.metin = Some(metin);
         Ok(hafiza)
+    }
+
+    /// Gizli değerleri (`--gizli-dosya`) dosyanın eski gruplarında, işaretlerinde ve aranacak metinlerde
+    /// de gizler: seçenek verilmeden yazılmış bir dosya onları taşıyor olabilir. Kalıplar yeni
+    /// raporunkilere benzer, bilinen hata bilinen kalır.
+    pub fn gizle(&mut self, degerler: &GizliDegerler) {
+        self.yazilan_yol = degerler.gizle(&self.yazilan_yol).into_owned();
+        let isaretlenen = self.isaretler.iter_mut().map(|isaret| &mut isaret.grup);
+        for grup in self.gruplar.iter_mut().chain(isaretlenen) {
+            grup.gizle(degerler);
+        }
+        for islem in &mut self.secenek.islemler {
+            let (Islem::Isaretle(_, metin) | Islem::Kaldir(metin)) = islem;
+            *metin = degerler.gizle(metin).into_owned();
+        }
+        // Yalnızca gizlenen değerde ayrılan gruplar artık birdir
+        self.gruplar.sort_by(|a, b| a.anahtar().cmp(&b.anahtar()));
+        self.gruplar.dedup_by(|sonraki, onceki| {
+            let ayni = sonraki.anahtar() == onceki.anahtar();
+            if ayni {
+                onceki.kat(sonraki);
+            }
+            ayni
+        });
     }
 
     /// Hafıza başka ayarlarla doldurulduysa uyarı: kalıplar değişeceği için bilinen gruplar
@@ -425,7 +453,7 @@ impl Hafiza {
 
     /// Dosyanın mesajlarda gösterilecek yolu.
     pub fn yolu(&self) -> String {
-        gorunur(&self.secenek.dosya.display().to_string()).into_owned()
+        gorunur(&self.yazilan_yol).into_owned()
     }
 
     /// Komut satırındaki işaretlemeleri uygular; `guncelle` dosyaya yazar. Dönen: her birinin
@@ -485,7 +513,7 @@ impl Hafiza {
             ilk_kez.clear();
         }
         HafizaOzeti {
-            dosya: self.secenek.dosya.display().to_string(),
+            dosya: self.yazilan_yol.clone(),
             yeni_dosya,
             ilk_kez,
             gorulen: gorulen.len(),
@@ -637,6 +665,26 @@ impl Grup {
         self.seviye = self.seviye.max(diger.seviye);
         self.ilk = self.ilk.min(diger.ilk);
         self.son = self.son.max(diger.son);
+    }
+
+    fn gizle(&mut self, degerler: &GizliDegerler) {
+        // Jokerlerin yerleri kayar: aralarındaki metinler tek tek gizlenir
+        let mut kalip = String::with_capacity(self.kalip.len());
+        let mut son = 0;
+        for joker in &mut self.jokerler {
+            kalip.push_str(&degerler.gizle(&self.kalip[son..*joker]));
+            son = *joker + WILDCARD.len();
+            *joker = kalip.len();
+            kalip.push_str(WILDCARD);
+        }
+        kalip.push_str(&degerler.gizle(&self.kalip[son..]));
+        self.kalip = kalip;
+        if let Some(istisna) = &mut self.istisna {
+            let adlari = [&mut istisna.dosya, &mut istisna.uye].into_iter().flatten();
+            for ad in adlari.chain([&mut istisna.sinif]) {
+                *ad = degerler.gizle(ad).into_owned();
+            }
+        }
     }
 
     /// Kimliği ve dosyadaki sırası: istisnalar sınıf, dosya ve fonksiyona göre; sonra kalıba göre.
@@ -1346,6 +1394,7 @@ mod testler {
                 salt_okunur: false,
                 islemler: Vec::new(),
             },
+            yazilan_yol: "hafiza.json".to_owned(),
             metin: metin.map(str::to_owned),
             ayarlar,
             gruplar,
@@ -1389,6 +1438,45 @@ mod testler {
         format!(
             "[2026-10-24 10:00:00] local.ERROR: Sepet boş {{\"exception\":\"[object] (App\\\\Hatalar\\\\SepetHatasi(code: 0): Sepet boş at /var/www/app/Services/Sepet.php:{no})\n[stacktrace]\n#0 /var/www/vendor/laravel/framework/src/a.php(5): App\\\\Services\\\\Sepet->{fonksiyon}()\n#1 {{main}}\n\"}}\n"
         )
+    }
+
+    /// Seçenek verilmeden doldurulmuş bir dosya gizlenince, baştan beri gizlenen loglardan doldurulmuş
+    /// gibi olur: yalnızca değerde ayrılan gruplar birleşir, `<*>` yerleri kaymaz.
+    #[test]
+    fn eski_dosyadaki_degerler_gizlenir() {
+        let degerler = crate::gizli::metinden("DB_PASSWORD=kiraz-bahcesi\nA_SECRET=sunflower\n");
+        let mut log =
+            istisna(12, "sunflower") + &istisna(12, "topla").replace("Sepet.php", "sunflower.php");
+        for (no, kelime) in ["ali", "ayse", "veli", "can"].into_iter().enumerate() {
+            let mesaj = format!(
+                "sunflower ile {kelime} girdi, sonra kiraz-bahcesi denendi ve {kelime} atıldı"
+            );
+            log += &satir(no as u32, "ERROR", &mesaj);
+        }
+        log += &satir(8, "ERROR", "parola sunflower yanlış");
+        log += &satir(9, "ERROR", "parola kiraz-bahcesi yanlış");
+        let gizlenen = doldur(&[&degerler.gizle(&log)]);
+        assert!(
+            gizlenen.contains("<*>") && !gizlenen.contains("sunflower"),
+            "{gizlenen}"
+        );
+
+        let eski = doldur(&[&log]);
+        assert!(
+            eski.contains("sunflower") && eski.contains("kiraz-bahcesi"),
+            "{eski}"
+        );
+        let mut hafiza = hafiza(Some(&eski));
+        hafiza.secenek.islemler = vec![Islem::Kaldir("sunflower ile".to_owned())];
+        hafiza.yazilan_yol = "sunflower.json".to_owned();
+        hafiza.gizle(&degerler);
+        let ayarlar = hafiza.ayarlar.as_ref().unwrap();
+        assert_eq!(yaz(ayarlar, &hafiza.gruplar, &[]), gizlenen);
+        assert_eq!(hafiza.yolu(), "<SECRET>.json");
+        assert_eq!(
+            hafiza.secenek.islemler,
+            [Islem::Kaldir("<SECRET> ile".to_owned())]
+        );
     }
 
     /// Hafıza HTTP durumunu saklamaz: raporun iki satırı dosyada bir gruptur, başlık onu söyler.

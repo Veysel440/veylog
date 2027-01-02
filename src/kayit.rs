@@ -694,7 +694,9 @@ impl KayitToplayici {
     /// Bir satırı işler. `konum`: satırın girdideki bayt konumu.
     pub fn satir<A: KayitAlici + ?Sized>(&mut self, satir: &str, konum: u64, alici: &mut A) {
         self.sayilar.satir += 1;
-        let satir = satir_basi(satir);
+        // Her şeyden önce: bundan sonra satır bölünür, kesilir, saklanır
+        let satir = self.bicim.gizle(satir);
+        let satir = satir_basi(&satir);
         if self.canli != Canli::Degil {
             // İlk kaydı tarihli bir logdaki saatli bir satır, bir kaydın metnidir
             if self.canli == Canli::Belirsiz && self.baglam != Baglam::Yok {

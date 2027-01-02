@@ -48,6 +48,57 @@ enum Name {
     Code,
 }
 
+/// What the name of a setting says about its value (`setting`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    /// A password: every word can be one.
+    Chosen,
+    /// A key or a token: a program made it.
+    Made,
+}
+
+/// Is this the name of a setting whose value is a secret: `DB_PASSWORD`, `STRIPE_SECRET`, `APP_KEY`?
+pub fn setting(name: &str) -> Option<Setting> {
+    name_before(name, name.len()).map(|kind| match kind {
+        Name::Chosen | Name::Pass { .. } => Setting::Chosen,
+        Name::Made | Name::Authorization | Name::Csrf | Name::Code => Setting::Made,
+    })
+}
+
+/// The secrets inside the value of a setting, whatever its name is: the password of an address and a
+/// user that is a key (`https://<key>@sentry.io/1`), a webhook, `?token=...`, the keys of a Laravel
+/// application. As they are written: a password in an address can be encoded.
+pub fn inside(value: &str) -> Vec<&str> {
+    let bytes = value.as_bytes();
+    let mut words = Words::default();
+    let mut found = Vec::new();
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            b':' if bytes[i..].starts_with(b"://") => {
+                let user = address_user(&value[i + 3..]);
+                let (user, password) = user.split_once(':').unwrap_or((user, ""));
+                let key = user.len() >= KEY_LENGTH && opaque(user);
+                found.extend(key.then_some(user));
+                found.extend(Some(password).filter(|password| !password.is_empty()));
+                found.extend(webhook(bytes, i + 3).map(|path| &value[path]));
+            }
+            b':' => found.extend(app_key(value, i).map(|key| &value[key])),
+            b'=' => {
+                let part = self::value(value, i, &mut words, Target::Sample);
+                found.extend(part.map(|part| &value[part]));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// What stands before the `@` of an address; empty if it has none.
+fn address_user(address: &str) -> &str {
+    let authority = address.split(['/', '?', '#']).next().unwrap_or_default();
+    authority.rsplit_once('@').map_or("", |(user, _)| user)
+}
+
 /// The ends of the names whose value is a secret, without `_` and `-` and in lower case: `password`
 /// is the end of `DB_PASSWORD`, `token` that of `X-XSRF-TOKEN`. Letters outside ASCII are compared as
 /// they are, so `şifre` is here in each of its cases. `pass`, `code` and `pin` are the ends of too many
@@ -516,7 +567,7 @@ fn iban(word: &str) -> bool {
 }
 
 /// Not a word of a language: a digit, a sign of Base64 or a capital letter inside.
-fn opaque(value: &str) -> bool {
+pub fn opaque(value: &str) -> bool {
     last_sign(value.as_bytes()).is_some()
 }
 
@@ -1040,6 +1091,36 @@ mod tests {
 
     fn sample(text: &str) -> String {
         mask(text, Target::Sample).unwrap_or_else(|| text.to_owned())
+    }
+
+    #[test]
+    fn names_of_settings() {
+        for name in ["DB_PASSWORD", "MAIL_PASS", "db_passwd", "STRIPE_SECRET"] {
+            assert_eq!(setting(name), Some(Setting::Chosen), "{name}");
+        }
+        for name in ["APP_KEY", "API_TOKEN", "SESSION_COOKIE"] {
+            assert_eq!(setting(name), Some(Setting::Made), "{name}");
+        }
+        for name in ["", "APP_NAME", "DB_HOST", "PASSWORD_TIMEOUT", "CACHE_STORE"] {
+            assert_eq!(setting(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn secrets_inside_a_setting() {
+        const KEY: &str = "b1946ac92492d2347c6235b4d2611184";
+        for (value, expected) in [
+            ("mysql://app:kiraz@db:3306/shop", vec!["kiraz"]),
+            ("mysql://app:p%40ss:x@db/shop", vec!["p%40ss:x"]),
+            ("redis://:kiraz@cache", vec!["kiraz"]),
+            ("mysql://app@db/shop", vec![]),
+            ("mysql://db/shop?a=b@c", vec![]),
+            (&format!("https://{KEY}@o1.ingest.sentry.io/1"), vec![KEY]),
+            ("https://h.test/?token=x1y2&page=2", vec!["x1y2"]),
+            ("local", vec![]),
+        ] {
+            assert_eq!(inside(value), expected, "{value}");
+        }
     }
 
     /// The marker is not a word of any rule: what is checked is that it is gone.

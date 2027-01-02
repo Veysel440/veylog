@@ -355,6 +355,11 @@ fn placeholder(text: &str, custom: &impl Fn(&str) -> bool) -> Option<usize> {
         .then_some(name.len() + 2)
 }
 
+/// Is it a word of the list? In small letters.
+pub fn is_listed(word: &str) -> bool {
+    KNOWN.contains(word)
+}
+
 /// Is it a word of the list, in small letters, capitalized or in capitals?
 fn is_word(word: &str) -> bool {
     if KNOWN.contains(word) {

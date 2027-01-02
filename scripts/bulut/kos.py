@@ -574,7 +574,7 @@ class Kosu:
     def testler(self):
         komutlar = {
             "birim": ["--bin", "veylog", "--test", "accuracy", "--test", "cli", "--test", "html",
-                      "--test", "safe"],
+                      "--test", "safe", "--test", "secrets_file"],
             "laboratuvar": ["--release", "--test", "accuracy_lab"],
             "tam-dogruluk": ["--release", "--test", "accuracy_lab", "full_profile", "--",
                              "--ignored", "--exact", "--nocapture"],

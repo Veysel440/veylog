@@ -140,6 +140,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Gizli veriler kendiliğinden maskelenir.** Bilinen biçimlerdeki parola, jeton ve anahtarlar,
   örnekler dahil her biçimde `<GIZLI>` olur. `--maskele 'SIPARIS=SP-[0-9]+'` kendi kurallarınızı
   ekler.
+- **Kendi gizli değerleriniz.** `--gizli-dosya .env` o dosyadaki parolaları ve anahtarları logda
+  geçtikleri her yerde gizler; sıradan bir kelimeye benzeyen parolayı da
+  ([örnek](#env-dosyanızdaki-gizli-değerler)). Dosya ancak siz adını verirseniz okunur.
 - **Paylaşılacak rapor.** `--guvenli` ters yoldan gider: yalnızca programın içindeki listede bulunan
   kelimeler yazılır, mesajdaki öteki her şey `<*>` olur ([örnek](#paylaşılacak-rapor)).
 - **Güvenilmeyen girdi.** Log mesajlarındaki kontrol karakterleri ve görünmeyen karakterler terminale
@@ -280,6 +283,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--saat-dilimi <dilim>` | Zamanları bu saat diliminde göster: `+03:00`, `-05:30`, `Z` (UTC). Saat dilimi yazılı kayıtlar bu dilime çevrilir. | logda yazılı ilk dilim |
 | `--desen <desen>` | Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi (`"%datetime% [%level_name%] %message% %context%"`) ya da adlandırılmış gruplu bir düzenli ifade. | Laravel'in biçimi |
 | `--maskele <AD=DESEN>` | Bu düzenli ifadeye uyan parçalar da `<AD>` olsun: yalnızca orada ayrılan mesajlar tek kalıp olur. Desende grup varsa yalnızca grup değişir. Yinelenebilir. | |
+| `--gizli-dosya <dosya>` | Bu `.env` dosyasındaki parolaları, anahtarları ve jetonları logda geçtikleri her yerde gizle; URL'deki ya da JSON'daki gibi kodlanmış olsalar da. 8 karakterden kısa değerler ve sıradan kelimeler alınmaz; standart hataya ayarlarının adı yazılır, hiçbir değer yazılmaz. Yinelenebilir. | |
 | `--guvenli` | Paylaşılabilir rapor: logdan yalnızca programın listesindeki kelimeler yazılır, öteki her şey `<*>` olur; dosyalar ve uygulamanın sınıfları numaralanır. `--hafiza`, `--izle` ve `--arayuz` ile kullanılamaz. | |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
@@ -332,6 +336,9 @@ veylog "storage/logs/laravel-2026-10-*.log"
 
 # SP-1042 gibi sipariş numaraları bu uygulamaya özgü: onlar da yer tutucu olsun
 veylog --maskele 'SIPARIS=SP-[0-9]+' storage/logs/laravel.log
+
+# Bu dosyadaki parolalar ve anahtarlar logda geçtikleri her yerde gizlensin
+veylog --gizli-dosya .env storage/logs/laravel.log
 
 # Dışarıdan birine verilecek rapor: uygulamanın adı, değeri, dosyası, sınıfı yazılmaz
 veylog --dil tr --guvenli --bicim html storage/logs/laravel.log > rapor.html
@@ -411,7 +418,7 @@ seçili dildeki adları gösterir:
 | `--biliniyor` | `--known` | `--duzeltildi` | `--fixed` |
 | `--isareti-kaldir` | `--unmark` | `--duzenli` | `--periodic` |
 | `--maskele` | `--mask` | `--guvenli` | `--safe` |
-| `--kalite` | `--quality` | | |
+| `--kalite` | `--quality` | `--gizli-dosya` | `--secrets-file` |
 
 ### Filtreler
 
@@ -872,6 +879,27 @@ yaklaşık sekiz saat, günde iki kez gelen için dört gün gerekir. Rapor düz
 logundan hatanın eskiden ne sıklıkta geldiği anlaşılmaz. Yalnızca mesaide ya da hafta içi gelen hatalar her akşam ve her
 hafta sonu düzelmiş sayılmaz ([ayrıntılar](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
 
+### .env dosyanızdaki gizli değerler
+
+Kelimeye benzeyen bir parolanın ne listesi vardır ne biçimi; onu `.env` bilir. Bu örnekte dosyada
+`DB_PASSWORD=kiraz-bahcesi`, `ODEME_SECRET="limon agaci!"`, bir `APP_KEY` ve `MAIL_PASSWORD=secret` var:
+
+```text
+$ veylog --gizli-dosya .env storage/logs/laravel.log
+Not: .env içindeki 3 ayarın gizli değeri logda geçtiği her yerde gizleniyor. 1 ayarın değeri alınmadı, kısa ya da sıradan: MAIL_PASSWORD.
+...
+  adet  seviye     ilk       son       kalıp
+     1  ERROR      10:00:00  10:00:00  giris denemesi: <GIZLI>
+     1  ERROR      10:05:00  10:05:00  odeme istegi reddedildi: <URL>
+                                       örnek: odeme istegi reddedildi: https://odeme.ornek.com/v1?anahtar=<SECRET>
+     1  ERROR      10:06:00  10:06:00  odeme yaniti: <GIZLI> gecersiz
+```
+
+Alınan bir değer şu yazılışlarının hiçbiriyle hiçbir çıktıda yer almaz: dosyada yazdığı gibi, URL'deki gibi
+kodlanmış (`limon%20agaci%21`), JSON'daki gibi kaçışlı. Alınmayan değerler raporda kalır: her `secret` ya da
+`root` gizlense rapor okunmaz olurdu; not bu ayarların adını yazar. Başka bir programın yalnızca bir parçasını
+yazdığı değer de bulunmaz ([kurallar ve kapsamadıkları](docs/nasil-calisir.md#env-dosyasındaki-değerler)).
+
 ### Paylaşılacak rapor
 
 Bilinen gizli veriler her raporda maskelenir, ama sıradan bir kelimeye benzeyen bir ad ya da parola
@@ -925,7 +953,8 @@ okunur; yalnızca arama, filtreler, sıralama, kopyalama ve tema seçimi olmaz.
   proje dışındaki klasörler (`/home/ali/app/Cart.php` yerine `…/Cart.php`).
 - **Paylaşmadan önce bakın.** Maskeleme e-posta, IP, sayı, bilinen gizli veri gibi değerleri
   değiştirir ama anonimleştirme değildir: mesajda hep aynı değerle geçen bir kişi ya da şirket adı
-  kalıpta kalır. Şirketinizin dışına çıkacak bir rapora [`--guvenli`](#paylaşılacak-rapor) ekleyin.
+  kalıpta kalır. Şirketinizin dışına çıkacak bir rapora [`--guvenli`](#paylaşılacak-rapor) ekleyin;
+  eklemezseniz veylog standart hataya bunu hatırlatan bir satır yazar.
 - **Boyut.** Varsayılan 10 satırla yaklaşık 70 KB. 20.000 gruplu bir rapor (`--hepsi`) 19 MB
   tutar ve yaklaşık üç saniyede açılır; sayfa grupları 500'er listeler, aramayı hepsinde yapar.
 
@@ -1093,7 +1122,8 @@ cargo test
   günlerde güçlü denen artışların %2–4'ü gerçek bir olay değildi; kayıtları düzensiz kümeler hâlinde gelen
   kalıplarda %23–30'u.
 - Parolalar ve jetonlar biçimlerinden ya da önlerindeki addan tanınır; sıradan bir kelimeye benzeyen
-  kalır. `--guvenli` yalnızca bilinen kelimeleri yazar.
+  kalır. `--gizli-dosya .env` uygulamanızın kullandıklarını gizler, `--guvenli` yalnızca bilinen
+  kelimeleri yazar.
 - `--duzenli` üç tur ister: her gece çalışan bir iş için üç günlük, haftada bir çalışan için üç haftalık log. Aylık
   düzenleri bilmez, her çalışmasında saatlerce aralıksız hata yazan bir gece işini de bulmaz; yerel saate kurulmuş bir
   iş, UTC yazan bir logda saatler değişince bir saat kayar.
@@ -1176,6 +1206,7 @@ src/
 ├── metin.rs         metni kısa bir ayraçtan hızlı böler
 ├── mask.rs          değişkenleri yer tutucularla değiştirir: <SAYI>, <IP>, <YOL>...
 ├── secrets.rs       bilinen biçimlerdeki parola, jeton ve anahtarlar: <GIZLI>
+├── gizli.rs         --gizli-dosya: .env dosyasını okur, gizli değerlerini her satırda gizler
 ├── safe.rs          --guvenli: kalabilecek kelimelerin listesi, neyi güvenceye aldığı ve ispatları
 ├── drain/           Drain: maskelenmiş mesajlardan kalıp çıkarır
 │   ├── mod.rs       ağaç, önbellekli kümeleyici ve ikinci geçiş; ayarlar
@@ -1215,6 +1246,7 @@ src/
     └── style.css    koyu ve açık tema, dar ekran, baskı
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
 tests/safe.rs        logdan çıkmaması gerekenler: gizli veriler, --guvenli ile bilinmeyen her şey
+tests/secrets_file.rs  --gizli-dosya: dosyanın hiçbir değeri hiçbir çıktıda yok, üretilmiş loglarda
 tests/html.rs        HTML rapor: sayıları, yapısı ve içinde olmaması gerekenler
 tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te; Windows'ta tui_windows.rs
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu
