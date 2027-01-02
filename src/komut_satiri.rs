@@ -31,7 +31,6 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use crate::ani_artis::{EN_DUSUK_SEVIYE, EN_UZUN_DILIM};
@@ -393,7 +392,10 @@ const OKUMA_SECENEKLERI: [&str; 22] = [
 ///
 /// Argümanlar `OsString`'dir: işletim sisteminin verdiği ham hali. Linux'ta bir dosya adı
 /// geçerli UTF-8 olmayabilir; `String`'e çevirmeye zorlamak programı çökertirdi.
-pub fn ayristir<I>(argumanlar: I) -> Result<Komut, SecenekHatasi>
+///
+/// `cagri`: logu yeniden okuyacak bir komut için argümanların yazıldığı hali. Ayarlardan ayrıdır:
+/// `--ilk` ile `--top` aynı ayardır ama aynı yazı değildir.
+pub fn ayristir_kaydederek<I>(argumanlar: I, cagri: &mut Cagri) -> Result<Komut, SecenekHatasi>
 where
     I: IntoIterator<Item = OsString>,
 {
@@ -419,7 +421,6 @@ where
     let mut hafiza_salt_okunur = false;
     let mut islemler: Vec<(&'static str, Islem)> = Vec::new();
     let mut secenekler_bitti = false;
-    let mut cagri = Cagri::default();
     let tumu: Vec<OsString> = argumanlar.into_iter().collect();
     let mut argumanlar = tumu.iter().cloned();
 
@@ -493,11 +494,6 @@ where
         }
     }
 
-    // Komutu rapor yazar: güvenli raporun gizlediği yol ve bir maskenin deseni (bir müşterinin adı
-    // olabilir) raporda görünmesin
-    if !rapor.guvenli && maskeler.is_empty() {
-        rapor.cagri = Some(Arc::new(cagri));
-    }
     rapor.maskeler = maskeler.into();
     // `--son` aralığın başını kendisi belirler: başka bir sınırla çelişir
     if rapor.filtre.son.is_some() {
@@ -681,7 +677,16 @@ where
     })))
 }
 
-/// Ayrıştırılırken biriken seçenekler: `ayristir`ın yerel değişkenleri.
+/// Yalnızca ayarlar gerektiğinde.
+#[cfg(test)]
+pub fn ayristir<I>(argumanlar: I) -> Result<Komut, SecenekHatasi>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    ayristir_kaydederek(argumanlar, &mut Cagri::default())
+}
+
+/// Ayrıştırılırken biriken seçenekler: `ayristir_kaydederek`in yerel değişkenleri.
 struct Durum<'a> {
     rapor: &'a mut RaporAyarlari,
     bicim: &'a mut Bicim,

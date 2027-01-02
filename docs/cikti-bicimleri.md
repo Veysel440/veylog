@@ -168,8 +168,8 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
   satırlarda, `other` kaçı `<OTHER>` satırında, `first` ve `last` ilk ve son zamanları. `separate` onları
   ayıracak seviye filtreleridir, bir ya da iki tane. `level` filtrenin seviyesidir; `separates` ise
   `"all"` (hepsini ayırır), `"some"` (ayrılmayanlar kalabilir) ya da `"none"` (raporda bu seviyenin
-  altında kayıt yok, filtre bir şey değiştirmez). `command` hazır komuttur, her dilde İngilizce seçenek
-  adlarıyla; `"none"` ise ya da aynı çağrı yinelenemiyorsa (standart girdi, boru, `--maskele`,
+  altında kayıt yok, filtre bir şey değiştirmez). `command` hazır komuttur: yazdığınız seçenekler
+  yazıldıkları gibi, eklenenler her dilde İngilizce (`--level error --all`). `"none"` ise ya da aynı çağrı yinelenemiyorsa (standart girdi, boru, `--maskele`,
   `--guvenli`, tırnaklanamayan bir ad) `null`'dur. `--ilk` yüzünden yazılmayan satırlar burada sayılmaz,
   onlar `omitted`'dadır.
 - `rows` en fazla `--ilk` kadar satırdır; `omitted` dışarıda kalanların sayısıdır. Bütün

@@ -15,12 +15,13 @@
 
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::datetime::DateTime;
 use crate::depo::Depo;
 use crate::kayit::Seviye;
 use crate::lang::{self, Lang};
-use crate::rapor::gorunur;
+use crate::rapor::{RaporAyarlari, gorunur};
 
 /// Önerilen komutun en uzun hali, bayt: yüzlerce dosya adı raporun başını doldurmasın.
 const EN_UZUN_KOMUT: usize = 1_000;
@@ -289,6 +290,12 @@ impl Cagri {
         self.dosyalar.push(ad.clone());
     }
 
+    /// Rapor bu çağrıyı yazabilir mi? Güvenli rapor yolu gizler; bir maskenin deseni ise bir
+    /// müşterinin adı olabilir, maskesiz bir komut da onun gizlediğini gösterirdi.
+    pub fn yazilabilir(self, ayarlar: &RaporAyarlari) -> Option<Arc<Cagri>> {
+        (!ayarlar.guvenli && ayarlar.maskeler.is_empty()).then(|| Arc::new(self))
+    }
+
     /// Bir dosyanın klasörü de yazılmış mı?
     pub fn klasorlu(&self) -> bool {
         let ayrac = |bayt: &u8| matches!(bayt, b'/' | b'\\' | b':');
@@ -362,7 +369,7 @@ mod testler {
     use super::*;
     use crate::ani_artis::{ilgisiz_kelime, ilgisiz_sel};
     use crate::depo::{DIGER, DepoAyarlari};
-    use crate::komut_satiri::{self, Komut, Secenekler};
+    use crate::komut_satiri::{self, Komut};
     use crate::rapor::{KalipAnalizi, Ozet, RaporAyarlari, kaliplari_cikar, metin_yaz};
 
     const ORNEK_LOG: &str = include_str!("../ornekler/laravel.log");
@@ -411,17 +418,21 @@ mod testler {
         ayarlar
     }
 
-    fn secenekler(argumanlar: &[&str]) -> Secenekler {
-        match komut_satiri::ayristir(argumanlar.iter().map(OsString::from)) {
-            Ok(Komut::Ozet(secenekler)) => *secenekler,
+    /// Programın bu argümanlarla kurduğu ayarlar, çağrılışıyla; dosyalara bakılmaz.
+    fn ayarlari(argumanlar: &[&str]) -> RaporAyarlari {
+        let mut cagri = Cagri::default();
+        let argumanlar = argumanlar.iter().map(OsString::from);
+        let mut rapor = match komut_satiri::ayristir_kaydederek(argumanlar, &mut cagri) {
+            Ok(Komut::Ozet(secenekler)) => secenekler.rapor,
             diger => panic!("özet bekleniyordu: {diger:?}"),
-        }
+        };
+        rapor.cagri = cagri.yazilabilir(&rapor);
+        rapor
     }
 
     /// Bu argümanlarla önerilen komut, CRITICAL için.
     fn komutu(argumanlar: &[&str], dil: Lang) -> Option<String> {
-        let cagri = secenekler(argumanlar).rapor.cagri?;
-        cagri.komut(Seviye::Critical, dil)
+        ayarlari(argumanlar).cagri?.komut(Seviye::Critical, dil)
     }
 
     /// Log metninden ve kayıtların satırlarından, kayıt kayıt: kendi satırı olmayanlar ve olanların
@@ -745,7 +756,7 @@ mod testler {
     fn cagrili(argumanlar: &[&str]) -> RaporAyarlari {
         RaporAyarlari {
             bellek_siniri: DOLU,
-            ..secenekler(argumanlar).rapor
+            ..ayarlari(argumanlar)
         }
     }
 
