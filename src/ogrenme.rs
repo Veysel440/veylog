@@ -675,7 +675,7 @@ mod testler {
                 assert_eq!(agirlik, liste.agirlik);
                 assert!(liste.degerler.len() <= EN_COK_DEGER && agirlik <= EN_COK_AGIRLIK);
             }
-            for parca in [1, 7, 90, 333, 800] {
+            for parca in [1, 7, 90, 333, 800, 900] {
                 let mut birlesen = Ogrenilen::default();
                 for parca in satirlar.chunks(parca) {
                     birlesen.kat(&ogrenilen(parca));

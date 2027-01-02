@@ -4679,44 +4679,44 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
             let bolumler = (&ozet.karsilastirma, &ozet.ani_artislar);
             format!("{} {:?} {bolumler:?}", ozet.dosya, ozet.analiz)
         };
-        for (ayarlar, sinirli) in [
-            (
-                RaporAyarlari {
-                    bellek_siniri: Some(200_000),
-                    ani_artis: Some(1),
-                    ..RaporAyarlari::default()
-                },
-                true,
-            ),
-            (
-                RaporAyarlari {
-                    karsilastir: Some(surum),
-                    ..RaporAyarlari::default()
-                },
-                false,
-            ),
+        let artisli = deneme_logu().replace("Kuyruk dolu", &format!("Kuyruk {DEGER} dolu")) + "\n";
+        let sinirli = RaporAyarlari {
+            bellek_siniri: Some(200_000),
+            ..RaporAyarlari::default()
+        };
+        let artis = RaporAyarlari {
+            ani_artis: Some(1),
+            ..RaporAyarlari::default()
+        };
+        let karsilastirma = RaporAyarlari {
+            karsilastir: Some(surum),
+            ..RaporAyarlari::default()
+        };
+        // Öğrenilmezse değerin her çalıştırmada asıl bakılan yerde de görünmesi beklenir
+        let tanikta: fn(&Ozet) -> String = |ozet| {
+            let satirlar = ozet.analiz.satirlar.iter();
+            format!(
+                "{:?}",
+                satirlar.flat_map(|s| &s.taniklar).collect::<Vec<_>>()
+            )
+        };
+        let artista: fn(&Ozet) -> String = |ozet| format!("{:?}", ozet.ani_artislar);
+        let geciste: fn(&Ozet) -> String = |ozet| format!("{:?}", ozet.karsilastirma);
+        for (metin, ayarlar, yeri) in [
+            (&metin, sinirli, tanikta),
+            (&artisli, artis, artista),
+            (&metin, karsilastirma, geciste),
         ] {
             let dosya = format!("{DEGER}.log");
-            let adsiz = Ozet::metinden(&dosya, &metin, &ayarlar).unwrap();
-            assert!(alanlari(&adsiz).contains(DEGER));
-            assert_eq!(
-                adsiz
-                    .analiz
-                    .satirlar
-                    .iter()
-                    .any(|satir| !satir.taniklar.is_empty()),
-                sinirli
-            );
+            let adsiz = Ozet::metinden(&dosya, metin, &ayarlar).unwrap();
+            assert!(yeri(&adsiz).contains(DEGER));
 
             let adi = format!(" {{\"password\":\"{DEGER}\"}} ");
-            let adli = metin.clone() + &kayit(620, "kaydedildi", &adi);
+            let adli = metin.clone() + &kayit(7_200, "kaydedildi", &adi);
             let ozet = Ozet::metinden(&dosya, &adli, &ayarlar).unwrap();
             let yazilan = alanlari(&ozet);
-            let yer = yazilan.find(DEGER);
-            assert_eq!(
-                yer.map(|yer| &yazilan[yer.saturating_sub(200)..yer + 20]),
-                None
-            );
+            let parca = |yer: usize| yazilan.get(yer.saturating_sub(200)..yer + 20);
+            assert_eq!(yazilan.find(DEGER).map(parca), None);
         }
     }
 
