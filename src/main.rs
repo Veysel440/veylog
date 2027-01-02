@@ -7,6 +7,7 @@ mod accuracy_source_formats;
 mod acici;
 mod ani_artis;
 mod artisan;
+mod ayri_liste;
 mod bicim_onerisi;
 mod butce;
 mod columns;
@@ -78,6 +79,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use acici::Akis;
+use ayri_liste::AyriListe;
 use bicim_onerisi::Oneri;
 use datetime::{DateTime, TimePoint};
 use depo::{Depo, DepoAyarlari};
@@ -207,14 +209,38 @@ fn main() {
         secenekler.rapor.duzeltilmeler = hafiza.duzeltilmeler();
     }
 
+    // Liste de: oluşturulamıyorsa log boşuna okunmasın. Dosya adları çözüldükten sonra: `*.log`
+    // onu da okumasın
+    let mut liste = secenekler.rapor.ayri_yaz.as_ref().map(|dosya| {
+        AyriListe::ac(dosya).unwrap_or_else(|hata| {
+            eprintln!("{}", liste_hatasi(dosya, &bicim, &hata));
+            process::exit(1);
+        })
+    });
     let sonuc = if cok_dosya {
-        coklu_ozet_cikar(&secenekler, &dosyalar, &yol_metni, &gosterilen_yol)
+        coklu_ozet_cikar(
+            &secenekler,
+            &dosyalar,
+            &yol_metni,
+            &gosterilen_yol,
+            &mut liste,
+        )
     } else {
-        ozet_cikar(&secenekler, standart_girdi, &yol_metni, &gosterilen_yol)
+        ozet_cikar(
+            &secenekler,
+            standart_girdi,
+            &yol_metni,
+            &gosterilen_yol,
+            &mut liste,
+        )
     };
     let mut ozet = match sonuc {
         Ok(ozet) => ozet,
-        Err(hata) => hata_bildir(hata, &gosterilen_yol),
+        Err(hata) => {
+            // `exit` düşürmez: yarım liste burada silinir
+            drop(liste);
+            hata_bildir(hata, &gosterilen_yol)
+        }
     };
     // Paylaşılacak raporda dosyanın klasörleri (kullanıcı adı, müşteri) yazılmaz
     let adlar = if secenekler.rapor.guvenli {
@@ -240,9 +266,10 @@ fn main() {
     let mut isaretlenenler = Vec::new();
     if let Some(hafiza) = &mut hafiza {
         let son = ozet.zaman_araligi.map(|(_, son)| son);
-        isaretlenenler = hafiza
-            .isaretle(&ozet.analiz, son)
-            .unwrap_or_else(|hata| isaret_hatasi(&hata));
+        isaretlenenler = hafiza.isaretle(&ozet.analiz, son).unwrap_or_else(|hata| {
+            liste.take().into_iter().for_each(AyriListe::vazgec);
+            isaret_hatasi(&hata)
+        });
         if let Some(isaretler) = hafiza.satir_isaretleri(&ozet.analiz) {
             ozet.isaretle(isaretler);
         }
@@ -281,7 +308,16 @@ fn main() {
     };
     // Tamponda kalan son satırlar `flush` ile yazılır; varsa hatası da burada ortaya çıkar.
     // `and_then`: yazma başarılıysa flush'ı da dene, ilk hatayı döndür.
-    yazma_sonucunu_denetle(yazildi.and_then(|()| cikti.flush()));
+    let yazildi = yazildi.and_then(|()| cikti.flush());
+    // Rapor yazılamadıysa da listenin sonucu söylenir
+    let mut liste_yazildi = true;
+    if let (Some(liste), Some(dosya)) = (liste, &secenekler.rapor.ayri_yaz) {
+        let sonuc = liste.notu(&gosterilen_dosya(dosya, &bicim));
+        liste_yazildi = sonuc.is_ok();
+        let notu = sonuc.unwrap_or_else(|hata| liste_hatasi(dosya, &bicim, &hata));
+        eprintln!("{notu}");
+    }
+    yazma_sonucunu_denetle(yazildi);
     if matches!(secenekler.bicim, Bicim::Markdown | Bicim::Html) && !secenekler.rapor.guvenli {
         eprintln!("{}", paylasma_notu());
     }
@@ -305,6 +341,10 @@ fn main() {
         for isaretlenen in isaretlenenler {
             eprintln!("veylog: {isaretlenen}");
         }
+    }
+
+    if !liste_yazildi {
+        process::exit(1);
     }
 
     // `--fail-on`: rapor yazıldıktan sonra; tutan koşullar standart hataya
@@ -366,11 +406,39 @@ fn yalin_ad(yol: &Path) -> String {
     ad.to_string_lossy().into_owned()
 }
 
+/// Dosyanın mesajlarda gösterilecek adı.
+fn gosterilen_dosya(yol: &Path, bicim: &SatirBicimi) -> String {
+    let yol = yol.display().to_string();
+    gorunur(&bicim.gizle(&yol)).into_owned()
+}
+
 /// Hafıza dosyası kullanılamadı: hatayı yazar ve 1 koduyla çıkar.
 fn hafiza_hatasi(yol: &Path, bicim: &SatirBicimi, hata: &HafizaHatasi) -> ! {
-    let yol = yol.display().to_string();
-    eprintln!("veylog: {}: {hata}", gorunur(&bicim.gizle(&yol)));
+    eprintln!("veylog: {}: {hata}", gosterilen_dosya(yol, bicim));
     process::exit(1);
+}
+
+/// `--ayri-yaz`ın dosyası yazılamadı: hata mesajı.
+fn liste_hatasi(yol: &Path, bicim: &SatirBicimi, hata: &io::Error) -> String {
+    let (yol, secenek) = (
+        gosterilen_dosya(yol, bicim),
+        lang::option_name("--ayri-yaz"),
+    );
+    let var = hata.kind() == io::ErrorKind::AlreadyExists;
+    match (lang::current(), var) {
+        (Lang::Tr, true) => format!(
+            "veylog: {yol} zaten var; {secenek} var olan bir dosyanın üzerine yazmaz, başka bir ad verin"
+        ),
+        (Lang::En, true) => format!(
+            "veylog: {yol} already exists; {secenek} does not overwrite a file, give another name"
+        ),
+        (Lang::Tr, false) => {
+            format!("veylog: {yol} yazılamadı, kendi satırı olmayan kayıtların listesi yok: {hata}")
+        }
+        (Lang::En, false) => format!(
+            "veylog: cannot write {yol}, there is no list of the records without a separate row: {hata}"
+        ),
+    }
 }
 
 /// İşaretlenecek grup bulunamadı: hatayı yazar ve 1 koduyla çıkar. Rapor yazılmaz, dosya değişmez.
@@ -435,6 +503,8 @@ fn dil_sec(argumanlar: &[OsString]) {
 pub(crate) enum Hata {
     /// Girdi okunamadı.
     Okuma(io::Error),
+    /// Birden çok dosyadan birindeki hata, dosyanın gösterilen adıyla.
+    Dosyada(Box<Hata>, String),
     /// Standart girdinin geçici kopyası yazılamadı.
     Kopya(io::Error),
     /// Filtrenin aralığı boş.
@@ -460,6 +530,7 @@ fn hata_bildir(hata: Hata, gosterilen_yol: &str) -> ! {
             }
             process::exit(1);
         }
+        Hata::Dosyada(hata, dosya) => hata_bildir(*hata, &dosya),
         Hata::Kopya(hata) => {
             match lang::current() {
                 Lang::Tr => eprintln!("veylog: girdi geçici bir dosyaya kopyalanamadı: {hata}"),
@@ -518,6 +589,7 @@ fn ozet_cikar(
     standart_girdi: bool,
     yol_metni: &str,
     gosterilen_yol: &str,
+    liste: &mut Option<AyriListe>,
 ) -> Result<Ozet, Hata> {
     let mut rapor = secenekler.rapor.clone();
     let on_tarama = rapor.filtre.sonu_gerekir();
@@ -556,7 +628,7 @@ fn ozet_cikar(
                 okuyucu::oku(&mut girdi, &bicim, alici).map_err(Hata::Okuma)?;
                 girdi.seek(SeekFrom::Start(0)).map_err(Hata::Okuma)
             })?;
-            depo = depoyu_doldur(&rapor, &bicim, en_yeni, &mut girdi)?;
+            depo = depoyu_doldur(&rapor, &bicim, en_yeni, &mut girdi, liste)?;
             Some(girdi)
         }
         None => {
@@ -625,10 +697,11 @@ fn ozet_cikar(
                             &bicim,
                             en_yeni,
                             BufReader::with_capacity(TAMPON, kopyasi),
+                            liste,
                         )?;
                         kopya = Some(gecici);
                     } else {
-                        depo = depoyu_doldur(&rapor, &bicim, None, &mut kopyalayan)?;
+                        depo = depoyu_doldur(&rapor, &bicim, None, &mut kopyalayan, liste)?;
                         // Kopya yalnızca ani artışların örnekleri için: yazılamadıysa (disk
                         // dolu) rapor yine çıkar, örnekler depodakilerden seçilir
                         match kopyayi_bitir(kopyalayan) {
@@ -638,7 +711,7 @@ fn ozet_cikar(
                         }
                     }
                 }
-                None => depo = depoyu_doldur(&rapor, &bicim, None, ic)?,
+                None => depo = depoyu_doldur(&rapor, &bicim, None, ic, liste)?,
             }
             None
         }
@@ -685,47 +758,54 @@ fn ozet_cikar(
     if kaynak.degisti() {
         degisti_uyarisi(gosterilen_yol);
     }
+    *liste = listeyi_bitir(&mut depo, &ozet);
     Ok(ozet)
+}
+
+/// Okuma bitti: kendi satırı olmayan kayıtların listesini (`--ayri-yaz`) tamamlar.
+fn listeyi_bitir(depo: &mut Depo, ozet: &Ozet) -> Option<AyriListe> {
+    let mut liste = depo.listeyi_al()?;
+    liste.bitir(depo, &ozet.analiz);
+    Some(liste)
 }
 
 /// Birden çok dosyayı tek bir log gibi okur ve özetler (`girdiler`). Dosyaların her biri en
 /// fazla iki kez, `--karsilastir surum` ile dört kez baştan sona okunur; örnekler için bir kısmı yeniden açılıp okunabilir.
 ///
-/// Hangi dosyada olduğu bilinen bir hata burada, dosyanın adıyla bildirilir.
+/// Hangi dosyada olduğu bilinen bir hata dosyanın adıyla döner (`Hata::Dosyada`).
 fn coklu_ozet_cikar(
     secenekler: &Secenekler,
     dosyalar: &[girdiler::Secilen],
     yol_metni: &str,
     gosterilen_yol: &str,
+    liste: &mut Option<AyriListe>,
 ) -> Result<Ozet, Hata> {
     let mut rapor = secenekler.rapor.clone();
     let bicim = &secenekler.rapor.satir_bicimi;
     let dilim = rapor.saat_dilimi;
-    let girdiler = girdiler::hazirla(dosyalar, bicim, dilim)
-        .unwrap_or_else(|(hata, ad)| hata_bildir(hata, &gorunur(&ad)));
-    let ac = |girdi: &girdiler::Girdi| {
-        girdi
-            .ac()
-            .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)))
-    };
+    let dosyada = |hata: Hata, ad: &str| Hata::Dosyada(Box::new(hata), gorunur(ad).into_owned());
+    let girdiler =
+        girdiler::hazirla(dosyalar, bicim, dilim).map_err(|(hata, ad)| dosyada(hata, &ad))?;
+    let okunamadi = |hata, girdi: &girdiler::Girdi| dosyada(Hata::Okuma(hata), &girdi.ad);
+    let ac = |girdi: &girdiler::Girdi| girdi.ac().map_err(|hata| okunamadi(hata, girdi));
     let mut sonu = filtre::LogunSonu::default();
     if rapor.filtre.sonu_gerekir() {
         let mut cevirici = datetime::ZoneConverter::new(dilim);
         for girdi in &girdiler {
-            let bulunan = okuyucu::dosyadaki_en_yeni_zaman(ac(girdi), &girdi.bicim, &mut cevirici)
-                .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)));
+            let bulunan = okuyucu::dosyadaki_en_yeni_zaman(ac(girdi)?, &girdi.bicim, &mut cevirici)
+                .map_err(|hata| okunamadi(hata, girdi))?;
             sonu.birlestir(bulunan);
         }
     }
     let en_yeni = logun_sonu(sonu, gosterilen_yol);
     gecisi_ara(&mut rapor, en_yeni, gosterilen_yol, |alici| {
         for girdi in &girdiler {
-            okuyucu::oku(ac(girdi), &girdi.bicim, alici)
-                .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gorunur(&girdi.ad)));
+            okuyucu::oku(ac(girdi)?, &girdi.bicim, alici).map_err(|hata| okunamadi(hata, girdi))?;
         }
         Ok(())
     })?;
     let mut depo = Depo::new(depo_ayarlari(&rapor, en_yeni)?);
+    depo.listeye_yaz(liste.take());
     let mut toplam = OkumaSonucu::default();
     let mut onerilen = None;
     let mut paylar = Vec::with_capacity(girdiler.len());
@@ -734,9 +814,9 @@ fn coklu_ozet_cikar(
             depo.yeni_dosya();
         }
         let gosterilen_ad = gorunur(&girdi.ad);
-        let mut acik = ac(girdi);
+        let mut acik = ac(girdi)?;
         let sonuc = paralel::oku(&mut acik, &girdi.bicim, &mut depo)
-            .unwrap_or_else(|hata| hata_bildir(Hata::Okuma(hata), &gosterilen_ad));
+            .map_err(|hata| okunamadi(hata, girdi))?;
         okuma_uyarilari(
             sonuc,
             Some(&mut acik),
@@ -766,6 +846,7 @@ fn coklu_ozet_cikar(
         degisti_uyarisi(gosterilen_yol);
     }
     ozet.dosyalari_koy(paylar, depo.dosya_paylari());
+    *liste = listeyi_bitir(&mut depo, &ozet);
     Ok(ozet)
 }
 
@@ -885,18 +966,23 @@ fn filtreyi_coz(
     rapor.filtre.coz(en_yeni).map(Some).map_err(Hata::Filtre)
 }
 
-/// Filtreyi logun sonuna göre çözer, girdiyi okuyup depoyu doldurur.
+/// Filtreyi logun sonuna göre çözer, girdiyi okuyup depoyu doldurur. `liste`: okunurken deponundur,
+/// `listeyi_bitir` geri alır.
 fn depoyu_doldur(
     rapor: &RaporAyarlari,
     bicim: &SatirBicimi,
     en_yeni: Option<datetime::DateTime>,
     girdi: impl io::BufRead + Send,
+    liste: &mut Option<AyriListe>,
 ) -> Result<Depo, Hata> {
     let ayarlar = DepoAyarlari {
         satir_bicimi: bicim.clone(),
         ..depo_ayarlari(rapor, en_yeni)?
     };
-    Depo::doldur(ayarlar, girdi).map_err(Hata::Okuma)
+    let mut depo = Depo::new(ayarlar);
+    depo.listeye_yaz(liste.take());
+    depo.oku(girdi).map_err(Hata::Okuma)?;
+    Ok(depo)
 }
 
 /// Deponun ayarları. `en_yeni`: ön taramada bulunan en yeni kaydın zamanı; filtre logun

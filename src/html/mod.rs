@@ -187,7 +187,10 @@ fn write_facts(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         )?;
         // This format never shows a folder (`dosya_adi`), so neither does the command
         let call = ozet.ayarlar.cagri.as_deref();
-        for Oneri { once, kod, sonra } in unseen.oneriler(call.filter(|call| !call.klasorlu())) {
+        for Oneri { once, kod, sonra } in unseen.oneriler(
+            call.filter(|call| !call.klasorlu()),
+            ozet.ayarlar.ayri_yaz.is_some(),
+        ) {
             write!(cikti, "<br>{}", text(once))?;
             if let Some(command) = &kod {
                 write!(cikti, "<code>{}</code>", untrusted(command))?;

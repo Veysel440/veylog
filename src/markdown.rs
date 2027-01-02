@@ -76,8 +76,10 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             once,
             kod: komut,
             sonra,
-        } in gorunmeyenler.oneriler(ozet.ayarlar.cagri.as_deref())
-        {
+        } in gorunmeyenler.oneriler(
+            ozet.ayarlar.cagri.as_deref(),
+            ozet.ayarlar.ayri_yaz.is_some(),
+        ) {
             let komut = komut.map(|komut| kod(&komut)).unwrap_or_default();
             writeln!(cikti, "  - {once}{komut}{sonra}")?;
         }
