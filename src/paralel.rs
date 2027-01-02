@@ -46,6 +46,7 @@ use crate::mask::Masker;
 use crate::okuyucu::{self, OkumaSonucu, SatirOkuyucu};
 use crate::parmak_izi::{Istisna, IstisnaTaslagi, gosterilecek_metin};
 use crate::satir_bicimi::{SatirBicimi, Tanima};
+use crate::zincir::Zincir;
 
 /// Bir parçanın boyu, bayt olarak.
 const PARCA: usize = 1 << 20;
@@ -106,12 +107,14 @@ struct Is {
 /// Bir parçanın işlenmiş kayıtları.
 pub struct Islenmis {
     pub kayitlar: Vec<IslenmisKayit>,
-    /// Parçanın birbirinden farklı kayıtları: aynı seviye, maskeli mesaj, istisna ve istisna
-    /// metni.
+    /// Parçanın birbirinden farklı kayıtları: aynı seviye, maskeli mesaj, istisna, istisna metni ve
+    /// önceki istisnalar.
     pub cesitler: Vec<Cesit>,
     /// Çeşitlerin istisnaları, her biri bir kez: aynı istisna başka mesajlarla ve metinlerle de gelir,
     /// yığın izi ise bir kaydın en uzun parçasıdır.
     pub istisnalar: Vec<IstisnaTaslagi>,
+    /// İstisnaların önceki istisnaları, her biri bir kez.
+    pub zincirler: Vec<Zincir<'static>>,
     /// Çeşitlerin maskeli mesajları ve istisna metinleri art arda.
     pub maskeliler: String,
     /// Filtreye uymadığı için burada elenen kayıtların en yenisi, raporun saat diliminde.
@@ -149,6 +152,8 @@ pub struct Cesit {
     pub maskelendi: bool,
     /// `Islenmis::istisnalar`daki sırası.
     pub istisna: Option<u32>,
+    /// `Islenmis::zincirler`deki sırası.
+    pub zincir: Option<u32>,
     /// İstisnanın mesajın söylemediği metninin `Islenmis::maskeliler`deki yeri; yoksa boş.
     istisna_metni: Range<usize>,
 }
@@ -311,6 +316,7 @@ fn oku_ile<R: BufRead + Send>(
                 filtre,
                 sozluk: HashMap::default(),
                 istisna_sirasi: HashMap::default(),
+                zincir_sirasi: HashMap::default(),
                 metinler: MetinHafizasi::default(),
             };
             let sonuc_ver = sonuc_ver.clone();
@@ -570,6 +576,8 @@ struct Isci {
     sozluk: Sozluk,
     /// Parçanın istisnalarının özetleri → sıraları.
     istisna_sirasi: Sozluk,
+    /// Parçanın zincirlerinin özetleri → sıraları.
+    zincir_sirasi: Sozluk,
     metinler: MetinHafizasi,
 }
 
@@ -648,6 +656,7 @@ impl Isci {
     fn isle(&mut self, is: Is) -> Sonuc {
         self.sozluk.clear();
         self.istisna_sirasi.clear();
+        self.zincir_sirasi.clear();
         self.metinler.yeni_parca();
         let baglam = match is.bas {
             Bas::Tahmin(baglam) => baglam,
@@ -659,6 +668,7 @@ impl Isci {
             kayitlar: Vec::new(),
             cesitler: Vec::new(),
             istisnalar: Vec::new(),
+            zincirler: Vec::new(),
             maskeliler: String::new(),
             elenen_en_yeni: None,
             elenen_uclar: None,
@@ -677,6 +687,7 @@ impl Isci {
             kayitlar,
             cesitler,
             istisnalar,
+            zincirler,
             maskeliler,
             elenen_en_yeni,
             elenen_uclar,
@@ -694,6 +705,7 @@ impl Isci {
                 kayitlar,
                 cesitler,
                 istisnalar,
+                zincirler,
                 maskeliler,
                 elenen_en_yeni,
                 elenenler,
@@ -722,6 +734,7 @@ struct Isleyen<'i> {
     kayitlar: Vec<IslenmisKayit>,
     cesitler: Vec<Cesit>,
     istisnalar: Vec<IstisnaTaslagi>,
+    zincirler: Vec<Zincir<'static>>,
     maskeliler: String,
     elenen_en_yeni: Option<DateTime>,
     /// Yalnızca seviyesiyle elenenlerin en eskisi ve en yenisi: aynı andakilerin ilki ve sonuncusu.
@@ -810,12 +823,18 @@ impl Isleyen<'_> {
         istisna: Option<&Istisna<'_>>,
     ) -> u32 {
         let istisna_no = istisna.map(|istisna| self.istisna_no(istisna));
+        let zincir = istisna.and_then(Istisna::onceki);
+        let zincir = zincir.map(|zincir| self.zincir_no(zincir));
         let mut ozetleyici = HizliOzet::default();
         maskeli.hash(&mut ozetleyici);
         ozetleyici.write_u8(seviye as u8);
         istisna_no.hash(&mut ozetleyici);
+        if let Some(zincir) = zincir {
+            zincir.hash(&mut ozetleyici);
+        }
         let ayni = |cesit: &Cesit, maskeliler: &str| {
             (cesit.seviye, cesit.maskelendi, cesit.istisna) == (seviye, maskelendi, istisna_no)
+                && cesit.zincir == zincir
                 && maskeliler[cesit.maskeli.clone()] == *maskeli
         };
 
@@ -867,6 +886,7 @@ impl Isleyen<'_> {
                 istisna_metni: son..self.maskeliler.len(),
                 maskelendi,
                 istisna: istisna_no,
+                zincir,
             });
             sozluk.insert(ozet, no);
             no
@@ -890,6 +910,22 @@ impl Isleyen<'_> {
         let no = kucuk(self.istisnalar.len());
         self.istisnalar.push(istisna.taslak());
         self.isci.istisna_sirasi.insert(ozet, no);
+        no
+    }
+
+    /// Zincirin parçadaki sırası, `istisna_no` gibi.
+    fn zincir_no(&mut self, zincir: &Zincir<'_>) -> u32 {
+        let mut ozetleyici = HizliOzet::default();
+        zincir.hash(&mut ozetleyici);
+        let ozet = ozetleyici.finish();
+        if let Some(&no) = self.isci.zincir_sirasi.get(&ozet)
+            && self.zincirler[no as usize] == *zincir
+        {
+            return no;
+        }
+        let no = kucuk(self.zincirler.len());
+        self.zincirler.push(zincir.sahiplen());
+        self.isci.zincir_sirasi.insert(ozet, no);
         no
     }
 }
@@ -940,13 +976,14 @@ mod testler {
 
     /// Deponun rapora giren her şeyi.
     fn icerik(depo: &Depo, sonuc: OkumaSonucu) -> String {
+        let istisnalar = depo.istisnalar();
         format!(
             "{sonuc:?}\n{:#?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
             depo.alt_gruplar(),
             depo.kumeler(),
             depo.kayitlar().collect::<Vec<_>>(),
             depo.maskeli_mesajlar(),
-            depo.parmak_izleri(),
+            istisnalar.parmak_izleri,
             depo.dizin(),
             (depo.ham_mesajlar().count(), depo.maskeli_mesaj_sayisi()),
             depo.seviye_sayilari(),
@@ -954,7 +991,7 @@ mod testler {
             (depo.saat_dilimi(), depo.dilim_sayilari()),
             (depo.eksikler(), depo.taniklar(), depo.kullanicilar()),
             (depo.alt_gruplar().iter())
-                .map(|alt| depo.istisna_metni(alt))
+                .map(|alt| (depo.istisna_metni(alt), istisnalar.zincir(alt)))
                 .collect::<Vec<_>>(),
         )
     }
@@ -1016,6 +1053,8 @@ mod testler {
         "[2026-10-24 10:$S] production.ERROR: RuntimeException: bitti $N in /srv/app/Is.php:$N\nStack trace:\n#0 {main}",
         "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $K reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} ",
         "[2026-10-24 10:$S] production.ERROR: Sipariş tamamlanamadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Kart $N reddedildi at /var/www/magaza/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\"} {\"user_id\":\"$K\"}",
+        "[2026-10-24 10:$S] production.ERROR: Sorgu olmadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Sorgu olmadı at /var/www/magaza/releases/$N/app/Sepet.php:7)\n[stacktrace]\n#0 {main}\n\n[previous exception] [object] (App\\\\$K(code: 0): x at /var/www/magaza/app/Db.php:$N)\n[stacktrace]\n#0 {main}\n\"} ",
+        "[2026-10-24 10:$S] production.ERROR: Sorgu olmadı {\"exception\":\"[object] (App\\\\Hata(code: 0): Sorgu olmadı at /var/www/magaza/app/Sepet.php:7)\n[previous exception] [object] (PDOException(code: 0): x at /var/www/magaza/app/Db.php:$N)\n[previous exception] [object] (RuntimeException(code: 0): x at /var/www/magaza/app/Db.php:1)\"} ",
         "devam satırı $K",
         "",
     ];
@@ -1023,6 +1062,7 @@ mod testler {
         r#"{"message":"Kullanıcı $N giriş yaptı","context":{},"level":200,"level_name":"INFO","channel":"local","datetime":"2026-10-24T10:$S.000000+03:00","extra":{"user_id":$N}}"#,
         r#"{"message":"Ödeme $K reddedildi","context":{"userId":$N,"exception":{"class":"PDOException","message":"x","code":0,"file":"/var/www/app/Db.php:$N"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
         r#"{"message":"Ödeme alınamadı","context":{"exception":{"class":"PDOException","message":"bağlantı $K koptu","code":0,"file":"/var/www/app/Db.php:9"}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
+        r#"{"message":"Ödeme alınamadı","context":{"exception":{"class":"App\\Hata","message":"bağlantı koptu","code":0,"file":"/var/www/app/Db.php:9","previous":{"class":"PDOException","message":"$K","code":0,"file":"/var/www/app/Db.php:$N"}}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+00:00","extra":{}}"#,
         r#"{"message":"yarım kalan $K","context":{},"level":400,"level_name":"ERR"#,
         r#"{"message":"bir{"message":"Yapışık $N","context":{},"level":300,"level_name":"WARNING","channel":"local","datetime":"2026-10-24T10:$S+03:00","extra":{}}"#,
     ];

@@ -1063,6 +1063,16 @@ fn write_cells(
             breakable(function)
         )?;
     }
+    // Names only, no directories: what the page promises at its end
+    let chains = row.onceki_istisnalar.parcalar(row.adet, str::to_owned);
+    if !chains.is_empty() {
+        write!(
+            cikti,
+            "<dt>{}</dt><dd class=\"find\">{}</dd>",
+            text(pick("Önceki istisna", "Previous exception")),
+            untrusted(&chains.join(", "))
+        )?;
+    }
     writeln!(
         cikti,
         "<dt>{}</dt><dd>{first}</dd><dt>{}</dt><dd>{last}</dd></dl></details>",

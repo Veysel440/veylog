@@ -611,6 +611,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         lang::pick("Dosya", "File"),
         lang::pick("Fonksiyon", "Function"),
         lang::pick("Neden", "Reason"),
+        lang::pick("Önceki", "Previous"),
         lang::pick("İlk", "First"),
         lang::pick("Son", "Last"),
         lang::pick("Kalıp", "Pattern"),
@@ -626,6 +627,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         file,
         function,
         reason,
+        previous,
         first,
         last,
         pattern,
@@ -701,6 +703,11 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
             for (index, text) in texts.iter().enumerate() {
                 let label = if index == 0 { reason } else { "" };
                 field(label, text, Style::new());
+            }
+            let chains = row.onceki_istisnalar.parcalar(row.adet, str::to_owned);
+            for (index, chain) in chains.iter().enumerate() {
+                let label = if index == 0 { previous } else { "" };
+                field(label, chain, Style::new());
             }
         }
         None => field(
