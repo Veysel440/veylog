@@ -1055,20 +1055,25 @@ mod testler {
         }
     }
 
-    /// Parça sınırı da gizlenmiş satırda aranır: kanalı gizli bir değer olan satır bir başlık değildir.
+    /// Parça sınırı da gizlenmiş satırda aranır: `<SECRET>` bu desenin kanalına uymaz, gizlenince başlık
+    /// olmaktan çıkan bir satır önceki kaydın devamıdır.
     #[test]
     fn gizli_degerler_parcalarda_da_gizlenir() {
         let degerler = crate::gizli::metinden("DB_PASSWORD=kiraz-bahcesi\nA_SECRET=sunflower\n");
-        let ayarlar = DepoAyarlari {
-            satir_bicimi: SatirBicimi::default().gizleyen(degerler),
+        let ayarlar = |bicim: SatirBicimi| DepoAyarlari {
+            satir_bicimi: bicim.gizleyen(degerler.clone()),
             ..DepoAyarlari::default()
         };
+        let desen = r"^\[(?P<zaman>[^\]]+)\] \w+\.(?P<seviye>\w+): (?P<mesaj>.*)";
+        let desenli = ayarlar(SatirBicimi::new(Some(desen), None).expect("geçerli"));
+        let ayarlar = ayarlar(SatirBicimi::default());
         let gizli: &[&str] = &[
             "[2026-10-24 10:$S] sunflower.ERROR: bitti $N",
             "[2026-10-24 10:$S] production.ERROR: kiraz-bahcesi $K",
             r#"{"message":"$K sunflower","context":{},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+03:00","extra":{}}"#,
         ];
         for tohum in 0..6 {
+            ayni_mi(&log(&gizli[..2], 300, tohum), &desenli, "desenli");
             for (ad, sablonlar) in [("metin", METIN), ("json", JSON), ("genel", GENEL)] {
                 let log = log(&[sablonlar, gizli].concat(), 300, tohum);
                 ayni_mi(&log, &ayarlar, ad);
