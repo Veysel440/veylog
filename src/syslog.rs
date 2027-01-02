@@ -1062,7 +1062,7 @@ mod testler {
             "2026/12/29 09:16:11 kopuk",
             "2026-12-29 09:16:11 kopuk",
             "time=2026-12-29T09:15:46Z msg=kopuk",
-            "level=garip msg=kopuk",
+            "time=2026-12-29T09:15:46Z level=garip msg=kopuk",
             "A start job is running",
             "Error 500",
             "ERRORS 3",
