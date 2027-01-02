@@ -31,6 +31,7 @@ use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{Cluster, Settings, Wildcard};
 use crate::duzenli::Duzenliler;
 use crate::filtre::Filtre;
+use crate::gizli;
 use crate::gorunmeyen::{Cagri, Gorunmeyenler, Oneri};
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
@@ -43,6 +44,7 @@ use crate::kayit::{SatirSayilari, Seviye};
 use crate::kullanici::KullaniciSayisi;
 use crate::lang::{self, Lang};
 use crate::mask::CustomMask;
+use crate::ogrenme::Gizleyici;
 use crate::okuyucu::OrnekKaynagi;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
@@ -278,6 +280,30 @@ pub struct KalipSatiri {
     pub dosyalar: SatirDosyalari,
     /// Hafızadaki işareti (`Ozet::isaretle`).
     pub isaret: Option<SatirIsareti>,
+}
+
+impl KalipSatiri {
+    /// Öğrenilen gizli değerleri satırın metinlerinde gizler (`Ozet::ogrenilenleri_gizle`).
+    fn gizle(&mut self, gizleyici: &Gizleyici) {
+        let (ornek, ornekte) = gizleyici.ornegi_gizle(&self.ornek);
+        let maskeli = |metin: &str| gizleyici.maskeliyi_gizle(metin, ornekte);
+        gizli::kalibi_gizle(&mut self.kalip, &mut self.jokerler, maskeli);
+        let degerler = (self.degiskenler.iter_mut()).flat_map(|konum| &mut konum.degerler);
+        for (metin, _) in degerler.chain(&mut self.istisna_metinleri.metinler) {
+            *metin = maskeli(metin);
+        }
+        for tanik in &mut self.taniklar {
+            tanik.kalip = maskeli(&tanik.kalip);
+            tanik.sinif = tanik.sinif.as_deref().map(maskeli);
+        }
+        if let Some(izi) = &mut self.parmak_izi {
+            izi.gizle(maskeli);
+        }
+        for (zincir, _) in &mut self.onceki_istisnalar.zincirler {
+            zincir.gizle(maskeli);
+        }
+        self.ornek = ornek;
+    }
 }
 
 /// Bir satırın kayıtlarının geldiği dosyalar. Tek dosya okunduysa, ya da paylar bilinmiyorsa
@@ -1024,6 +1050,9 @@ pub struct Ozet {
     /// `--hafiza` verildiyse önceki raporlarla karşılaştırma; özet çıkarıldıktan sonra konur.
     pub hafiza: Option<HafizaOzeti>,
     pub ayarlar: RaporAyarlari,
+    /// Logda adıyla geçen gizli değerler (`ogrenme`): yukarıdaki metinlerde gizlendiler. Sonradan
+    /// konacak adlar ve hafıza için de gerekir.
+    pub gizleyici: Option<Arc<Gizleyici>>,
 }
 
 /// Birden çok dosya okunduysa her birinin payı.
@@ -1068,7 +1097,7 @@ impl Ozet {
         let kalite = (ayarlar.kalite).then(|| Kalite::hesapla(depo, &analiz, ayarlar));
         let susanlar = Susanlar::hesapla(depo, &analiz, &ayarlar.duzeltilmeler);
         let sayilar = depo.sayilar();
-        Ok(Ozet {
+        let mut ozet = Ozet {
             dosya,
             dosyalar: Vec::new(),
             satir_sayisi: sayilar.satir,
@@ -1098,7 +1127,41 @@ impl Ozet {
             susanlar,
             hafiza: None,
             ayarlar: ayarlar.clone(),
-        })
+            gizleyici: depo.gizleyici(),
+        };
+        ozet.ogrenilenleri_gizle();
+        Ok(ozet)
+    }
+
+    /// Öğrenilen gizli değerleri logdan gelen bütün metinlerde gizler. Hesap bitmiştir: satırlar,
+    /// sayıları ve sıraları değişmez.
+    fn ogrenilenleri_gizle(&mut self) {
+        let Some(gizleyici) = &self.gizleyici else {
+            return;
+        };
+        let yalin = |metin: &str| gizleyici.gizle(metin);
+        self.dosya = yalin(&self.dosya);
+        for satir in &mut self.analiz.satirlar {
+            satir.gizle(gizleyici);
+        }
+        for artis in (self.ani_artislar.iter_mut()).flat_map(|artislar| &mut artislar.artislar) {
+            artis.ornek = yalin(&artis.ornek);
+        }
+        let gecis = self.karsilastirma.as_mut().and_then(|k| k.gecis.as_mut());
+        if let Some(gecis) = gecis {
+            gecis.gizle(yalin);
+        }
+        // Önerilen komut: içinde değer geçen bir ad gizlenirse komut çalışmaz, yazılmaz
+        let degeri_var = |cagri: &mut Arc<Cagri>| cagri.geciyor(|metin| yalin(metin) != metin);
+        self.ayarlar.cagri.take_if(degeri_var);
+    }
+
+    /// Raporda yazacak dosya adını değiştirir.
+    pub fn dosyayi_koy(&mut self, ad: String) {
+        self.dosya = match &self.gizleyici {
+            Some(gizleyici) => gizleyici.gizle(&ad),
+            None => ad,
+        };
     }
 
     /// Okunan dosyaları ve her satırın kayıtlarının hangilerinden geldiğini koyar.
@@ -1114,6 +1177,11 @@ impl Ozet {
 
     /// `dosyalar`daki adlar değişti: satırlar da yenilerini yazsın.
     pub fn dosya_adlari_degisti(&mut self) {
+        if let Some(gizleyici) = &self.gizleyici {
+            for dosya in &mut self.dosyalar {
+                dosya.ad = gizleyici.gizle(&dosya.ad);
+            }
+        }
         let adlar = Arc::new(DosyaAdlari::yeni(&self.dosyalar));
         for satir in &mut self.analiz.satirlar {
             satir.dosyalar.adlar = Arc::clone(&adlar);
@@ -2702,6 +2770,7 @@ mod testler {
     use crate::datetime::TimePoint;
     use crate::depo::{self, DepoAyarlari};
     use crate::okuyucu::YenidenOkuyucu;
+    use crate::surum::Gecis;
     use std::io::Cursor;
 
     const ORNEK_LOG: &str = include_str!("../ornekler/laravel.log");
@@ -4569,6 +4638,93 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
         // Önem sırasında en altta kalan DEBUG kalıbı da gösterilir
         assert!(hepsi.contains("Sepet önbellekten okundu"));
         assert!(!ilk_uc.contains("Sepet önbellekten okundu"));
+    }
+
+    /// Özetin hiçbir alanında kalmaz: satırlarda, değerlerinde, konumlarında, önceki istisnalarda,
+    /// `<DIGER>`in içindekilerde, ani artışlarda, sürüm klasöründe, dosya adlarında.
+    #[test]
+    fn ogrenilen_deger_ozetin_hicbir_alaninda_kalmaz() {
+        const DEGER: &str = "kvz!Bahcesi";
+        let kayit = |sira: usize, mesaj: &str, son: &str| {
+            let (saat, dakika, saniye) = (10 + sira / 3600, sira / 60 % 60, sira % 60);
+            format!("[2026-10-24 {saat}:{dakika:02}:{saniye:02}] a.ERROR: {mesaj}{son}\n")
+        };
+        let istisna = |sira: usize, surum: &str| {
+            let yer = format!("/srv/{DEGER}/releases/{surum}/app/{DEGER}");
+            kayit(
+                sira,
+                "Ödeme reddedildi",
+                &format!(
+                    " {{\"exception\":\"[object] (App\\\\Hata(code: 0): giden {DEGER} at {yer}/A.php:3)\n[stacktrace]\n#0 {yer}/B.php(5): App\\\\B->calis()\n#1 {{main}}\n\n[previous exception] [object] (App\\\\Ic(code: 0): giden {DEGER} at {yer}/C.php:3)\n[stacktrace]\n#0 {{main}}\n\"}}"
+                ),
+            )
+        };
+        // Hiçbir kalıba uymayan uzun mesajlar belleği bitirir, sonrakiler `<DIGER>`e girer
+        let sel = |sira: usize| {
+            let kelime = format!("k{}z ", sira * 7919);
+            kayit(sira, &format!("{DEGER} {}", kelime.repeat(sira - 150)), "")
+        };
+        let duz = |sira: usize| kayit(sira, &format!("giden {DEGER} ve {}", sira % 7), "");
+        let surumler: String = (0..150)
+            .map(|sira| istisna(sira, if sira < 75 { "41" } else { "42" }))
+            .collect();
+        let metin = surumler
+            + &(150..500)
+                .map(sel)
+                .chain((500..620).map(duz))
+                .collect::<String>();
+        let an = |metin: &str| DateTime::from_record(metin);
+        let surum = Nokta::Surum(Some(Gecis {
+            klasor: Some(format!("/srv/{DEGER}/releases")),
+            eski: "41".to_owned(),
+            yeni: "42".to_owned(),
+            eskinin_sonu: an("2026-10-24 10:01:14"),
+            yeninin_ilki: an("2026-10-24 10:01:15"),
+            surenler: Vec::new(),
+        }));
+        let alanlari = |ozet: &Ozet| {
+            let bolumler = (&ozet.karsilastirma, &ozet.ani_artislar);
+            format!("{} {:?} {bolumler:?}", ozet.dosya, ozet.analiz)
+        };
+        let artisli = deneme_logu().replace("Kuyruk dolu", &format!("Kuyruk {DEGER} dolu")) + "\n";
+        let sinirli = RaporAyarlari {
+            bellek_siniri: Some(200_000),
+            ..RaporAyarlari::default()
+        };
+        let artis = RaporAyarlari {
+            ani_artis: Some(1),
+            ..RaporAyarlari::default()
+        };
+        let karsilastirma = RaporAyarlari {
+            karsilastir: Some(surum),
+            ..RaporAyarlari::default()
+        };
+        // Öğrenilmezse değerin her çalıştırmada asıl bakılan yerde de görünmesi beklenir
+        let tanikta: fn(&Ozet) -> String = |ozet| {
+            let satirlar = ozet.analiz.satirlar.iter();
+            format!(
+                "{:?}",
+                satirlar.flat_map(|s| &s.taniklar).collect::<Vec<_>>()
+            )
+        };
+        let artista: fn(&Ozet) -> String = |ozet| format!("{:?}", ozet.ani_artislar);
+        let geciste: fn(&Ozet) -> String = |ozet| format!("{:?}", ozet.karsilastirma);
+        for (metin, ayarlar, yeri) in [
+            (&metin, sinirli, tanikta),
+            (&artisli, artis, artista),
+            (&metin, karsilastirma, geciste),
+        ] {
+            let dosya = format!("{DEGER}.log");
+            let adsiz = Ozet::metinden(&dosya, metin, &ayarlar).unwrap();
+            assert!(yeri(&adsiz).contains(DEGER));
+
+            let adi = format!(" {{\"password\":\"{DEGER}\"}} ");
+            let adli = metin.clone() + &kayit(7_200, "kaydedildi", &adi);
+            let ozet = Ozet::metinden(&dosya, &adli, &ayarlar).unwrap();
+            let yazilan = alanlari(&ozet);
+            let parca = |yer: usize| yazilan.get(yer.saturating_sub(200)..yer + 20);
+            assert_eq!(yazilan.find(DEGER).map(parca), None);
+        }
     }
 
     #[test]

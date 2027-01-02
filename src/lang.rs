@@ -212,6 +212,20 @@ pub fn placeholders(pattern: &str) -> Cow<'_, str> {
     result
 }
 
+/// The pattern that `placeholders` shows as `shown`.
+pub fn stored_placeholders(shown: &str) -> Cow<'_, str> {
+    if current() == Lang::En || !shown.contains('<') {
+        return Cow::Borrowed(shown);
+    }
+    let mut result = Cow::Borrowed(shown);
+    for (en, tr) in PLACEHOLDERS {
+        if result.contains(tr) {
+            result = Cow::Owned(result.replace(tr, en));
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

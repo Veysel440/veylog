@@ -86,6 +86,14 @@ impl<'k> Zincir<'k> {
         }
     }
 
+    /// Sınıf ve dosya adlarının her birini `gizle`nin verdiğiyle değiştirir.
+    pub fn gizle(&mut self, gizle: impl Fn(&str) -> String) {
+        for halka in &mut self.halkalar {
+            halka.sinif = Cow::Owned(gizle(&halka.sinif));
+            halka.dosya = (halka.dosya.as_deref()).map(|dosya| Cow::Owned(gizle(dosya)));
+        }
+    }
+
     pub fn halkalar(&self) -> &[Halka<'k>] {
         &self.halkalar
     }
