@@ -162,6 +162,16 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 - `mixed` yalnızca [karışık satırlar](nasil-calisir.md#karışık-satırlar) varsa vardır: `rows` kaç
   satır, `records` onlardaki kayıt sayısıdır. O satırların kendisinde de `"mixed": true` yazar;
   öteki satırlarda bu alan yoktur.
+- `without_own_row` yalnızca ERROR ve üstünde
+  [kendi satırı olmayan](nasil-calisir.md#kendi-satırı-olmayan-hatalar) kayıt varsa vardır. `critical`
+  (CRITICAL ve üstü) ve `error` birer nesne ya da `null`'dur: `records` kaç kayıt, `mixed` kaçı karışık
+  satırlarda, `other` kaçı `<OTHER>` satırında, `first` ve `last` ilk ve son zamanları. `separate` onları
+  ayıracak seviye filtreleridir, bir ya da iki tane. `level` filtrenin seviyesidir; `separates` ise
+  `"all"` (hepsini ayırır), `"some"` (ayrılmayanlar kalabilir) ya da `"none"` (raporda bu seviyenin
+  altında kayıt yok, filtre bir şey değiştirmez). `command` hazır komuttur: yazdığınız seçenekler
+  yazıldıkları gibi, eklenenler her dilde İngilizce (`--level error --all`). `"none"` ise ya da aynı
+  çağrı yinelenemiyorsa (standart girdi, boru, `--maskele`, `--guvenli`, tırnaklanamayan bir ad)
+  `null`'dur. `--ilk` yüzünden yazılmayan satırlar burada sayılmaz, onlar `omitted`'dadır.
 - `rows` en fazla `--ilk` kadar satırdır; `omitted` dışarıda kalanların sayısıdır. Bütün
   satırlar için `--hepsi`.
 - `variables`: kalıptaki her `<*>` konumu için bir nesne, kalıptaki sırayla; `<*>` yoksa boş

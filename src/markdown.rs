@@ -14,6 +14,7 @@ use std::io::{self, Write};
 use crate::ani_artis::AniArtislar;
 use crate::datetime::format_duration;
 use crate::duzenli::Duzenliler;
+use crate::gorunmeyen::Oneri;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::karsilastirma::Karsilastirma;
@@ -49,14 +50,11 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         )?;
     }
     if let Some(eksikler) = &ozet.analiz.eksikler {
-        let aciklama = bellek_aciklamasi(eksikler);
         writeln!(
             cikti,
             "- **{}:** {}",
             lang::pick("Bellek sınırı", "Memory limit"),
-            aciklama
-                .replace("<OTHER>", "`<OTHER>`")
-                .replace("<DIGER>", "`<DIGER>`")
+            diger_kodla(&bellek_aciklamasi(eksikler))
         )?;
     }
     if let Some(karisiklar) = ozet.analiz.karisiklar() {
@@ -66,6 +64,23 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             lang::pick("Karışık", "Mixed"),
             karisik_aciklamasi(karisiklar)
         )?;
+    }
+    if let Some(gorunmeyenler) = &ozet.analiz.gorunmeyenler {
+        writeln!(
+            cikti,
+            "- **{}:** {}",
+            lang::pick("Uyarı", "Warning"),
+            diger_kodla(&gorunmeyenler.cumlesi())
+        )?;
+        for Oneri {
+            once,
+            kod: komut,
+            sonra,
+        } in gorunmeyenler.oneriler(ozet.ayarlar.cagri.as_deref())
+        {
+            let komut = komut.map(|komut| kod(&komut)).unwrap_or_default();
+            writeln!(cikti, "  - {once}{komut}{sonra}")?;
+        }
     }
     if let Some(filtre) = &ozet.filtre {
         writeln!(
@@ -575,6 +590,11 @@ fn istisna_metinleri(satir: &KalipSatiri) -> String {
         return String::new();
     }
     format!(" — *{}:* {}", istisna_etiketi(), parcalar.join(", "))
+}
+
+/// Açıklamadaki `<OTHER>` satırının adı kod olarak: Markdown onu bir HTML etiketi sanmasın.
+fn diger_kodla(aciklama: &str) -> String {
+    (aciklama.replace("<OTHER>", "`<OTHER>`")).replace("<DIGER>", "`<DIGER>`")
 }
 
 /// Metni Markdown satır içi kodu olarak yazar: `metin`

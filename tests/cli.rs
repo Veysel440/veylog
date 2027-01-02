@@ -5677,3 +5677,167 @@ fn genel_json_logunda_taninmayan_seviye_bildirilir() {
     assert_eq!(json["records"], 2);
     fs::remove_file(&yol).ok();
 }
+
+/// Yaprağı dolduran bir INFO seli ve aynı istisnayla biten 900 farklı ERROR: bir kısmı karışık bir
+/// satırda sayılır. Kelimeler güvenli raporda da görünenlerdendir; öteki kelimeler orada `<*>` olur
+/// ve bütün mesajlar tek kalıba girerdi.
+fn karisan_hatalar() -> String {
+    const KELIMELER: [&str; 32] = [
+        "account",
+        "backup",
+        "cache",
+        "database",
+        "email",
+        "factory",
+        "gateway",
+        "handler",
+        "image",
+        "job",
+        "key",
+        "library",
+        "machine",
+        "network",
+        "object",
+        "package",
+        "queue",
+        "record",
+        "schema",
+        "table",
+        "user",
+        "value",
+        "warehouse",
+        "year",
+        "invoice",
+        "payment",
+        "order",
+        "printer",
+        "driver",
+        "folder",
+        "index",
+        "token",
+    ];
+    let mut durum = 7_u64;
+    let mut kelime = || {
+        durum ^= durum >> 12;
+        durum ^= durum << 25;
+        durum ^= durum >> 27;
+        KELIMELER[(durum.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 59) as usize]
+    };
+    let mut log = String::new();
+    for no in 0..2_100 {
+        let kelimeler: Vec<&str> = (0..6).map(|_| kelime()).collect();
+        let mesaj = kelimeler.join(" ");
+        let (seviye, sonu) = match no < 1_200 {
+            true => ("INFO", ""),
+            false => (
+                "ERROR",
+                r#" {"exception":"[object] (App\\Hata(code: 0): x at /srv/app/A.php:9)"}"#,
+            ),
+        };
+        log += &format!(
+            "[2026-10-24 10:{:02}:{:02}] local.{seviye}: request failed {mesaj}{sonu}\n",
+            no / 60,
+            no % 60
+        );
+    }
+    log
+}
+
+/// Uyarının altındaki komut, kabuğun böleceği gibi argümanlarına bölünmüş.
+fn onerilen_komut(rapor: &str) -> Option<Vec<String>> {
+    let bas = rapor.find("Ayrı görmek için: ")? + "Ayrı görmek için: ".len();
+    let komut = rapor[bas..].lines().next()?;
+    let mut argumanlar = Vec::new();
+    for (sira, parca) in komut.split('"').enumerate() {
+        match sira % 2 {
+            1 => argumanlar.push(parca.to_string()),
+            _ => argumanlar.extend(parca.split_whitespace().map(str::to_string)),
+        }
+    }
+    Some(argumanlar)
+}
+
+#[test]
+fn onerilen_komut_hatalari_kendi_satirinda_gosterir() {
+    let log = karisan_hatalar();
+    let dosya = gecici_dosya("karisan hatalar.log", log.as_bytes());
+    let ek = gecici_dosya(
+        "ek.log",
+        b"[2026-10-24 09:00:00] local.ERROR: Disk dolu kiraz-bahcesi\n",
+    );
+    let env = gecici_dosya("onerilen.env", b"DB_PASSWORD=kiraz-bahcesi\n");
+    let [dosya, ek, env] = [&dosya, &ek, &env].map(|yol| yol.to_str().unwrap());
+
+    for (argumanlar, hatalar) in [
+        (&["--ilk", "5", dosya][..], 900),
+        (&[dosya, "-b", "markdown", ek], 901),
+        // Aralık da yinelenir: ikinci dosyadaki hata dışarıda kalır
+        (&["--baslangic", "2026-10-24 10:15", ek, dosya], 900),
+        (&["--gizli-dosya", env, dosya, ek], 901),
+    ] {
+        let rapor = metin(&veylog(argumanlar).stdout);
+        assert!(rapor.contains("Uyarı"), "{argumanlar:?}: {rapor}");
+        let onerilen =
+            onerilen_komut(&rapor.replace('`', "")).unwrap_or_else(|| panic!("komut yok: {rapor}"));
+        assert_eq!(onerilen[0], "veylog");
+        let onerilen: Vec<&str> = onerilen[1..].iter().map(String::as_str).collect();
+        let cikti = veylog(&onerilen);
+        assert!(cikti.status.success(), "{onerilen:?}");
+        let yeni = metin(&cikti.stdout);
+        assert!(
+            !yeni.contains("Uyarı") && !yeni.contains("Karışık"),
+            "{yeni}"
+        );
+        // İlk raporun gizlediğini önerilen komut da gizler
+        let gizli = argumanlar.contains(&"--gizli-dosya");
+        let gorunen = hatalar == 901 && !gizli;
+        assert_eq!(yeni.contains("kiraz-bahcesi"), gorunen, "{yeni}");
+        let json = veylog(&[&onerilen[..], &["-b", "json"]].concat());
+        let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        let seviyeler = serde_json::json!({ "ERROR": hatalar });
+        assert_eq!(json["levels"], seviyeler, "{argumanlar:?}");
+        // Birkaçı kelimeleri rastlantıyla benzediği için aynı kalıptadır
+        let satirlar = json["patterns"]["groups"].as_u64().unwrap();
+        assert!(satirlar > 880, "{argumanlar:?}: {satirlar}");
+    }
+    for yol in [dosya, ek, env] {
+        fs::remove_file(yol).ok();
+    }
+}
+
+/// Aynı ad verilerek yeniden okunamayan ya da yolu gizlenen bir log: komut yerine eklenecek
+/// seçenekler yazılır.
+#[test]
+fn yinelenemeyen_cagrida_eklenecek_secenekler_yazilir() {
+    let log = karisan_hatalar();
+    let mut surec = komut()
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("veylog çalıştırılamadı");
+    let mut girdi = surec.stdin.take().unwrap();
+    girdi.write_all(log.as_bytes()).unwrap();
+    drop(girdi);
+    let standart = metin(&surec.wait_with_output().unwrap().stdout);
+
+    let dosya = gecici_dosya("gizli musteri.log", log.as_bytes());
+    let dosya = dosya.to_str().unwrap();
+    let guvenli = metin(&veylog(&["--guvenli", dosya]).stdout);
+    let maskeli = metin(&veylog(&["--maskele", "MUSTERI=Zeynep", dosya]).stdout);
+    for rapor in [&standart, &guvenli, &maskeli] {
+        assert!(
+            rapor.contains("sonuna şunu ekleyerek yeniden çalıştırın: --seviye error --hepsi\n"),
+            "{rapor}"
+        );
+        assert!(!rapor.contains(": veylog "), "{rapor}");
+    }
+    let klasor = std::env::temp_dir();
+    assert!(!guvenli.contains(klasor.to_str().unwrap()), "{guvenli}");
+    assert!(!maskeli.contains("Zeynep"), "{maskeli}");
+
+    // Söylenen yapılınca hatalar ayrılır
+    let sonra = metin(&veylog(&["--guvenli", dosya, "--seviye", "error", "--hepsi"]).stdout);
+    assert!(!sonra.contains("Uyarı"), "{sonra}");
+    fs::remove_file(dosya).ok();
+}

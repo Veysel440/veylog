@@ -1115,7 +1115,9 @@ cargo test
   `HTTP 500 for order 5` tek satırdadır.
 - Her nadir hata selden sağ çıkmaz. Bir kez görülen ve selin kelimeleriyle yazılmış olan ya da bellek
   sınırından sonra gelen bir hata sayılır, ama kendi satırı olmayabilir. Rapor böyle satırları karışık
-  diye işaretler.
+  diye işaretler. ERROR ve üstünde kendi satırı olmayan kayıt varsa raporun başındaki bir uyarı kaç
+  tane olduklarını ve hangi aralıkta geldiklerini söyler, onları gösteren komutu yazar. Selin kendisi o
+  seviyedeyse seviye filtresi onları ayıramaz; uyarı o zaman bunu söyler.
 - Saat dilimi yazılmamış kayıtlar (Laravel'in varsayılan biçimi) raporun diliminde yazılmış
   sayılır; `--saat-dilimi` onların zamanını değiştiremez.
 - Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır. Yapay
@@ -1159,6 +1161,7 @@ src/
 ├── kullanici.rs     bir satır kaç farklı kullanıcının başına geldi: 1024'e kadar kesin, sonrası tahmin
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
 ├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
+├── gorunmeyen.rs    kendi satırı olmayan hatalar: uyarı ve onları gösteren komut
 ├── acici.rs         gzip ve zip dosyalarını okur: kütüphanesiz DEFLATE, CRC-32 ile denetlenir
 ├── acici/           öteki sıkıştırmalar ve tar, onlar da kütüphanesiz
 │   ├── ortak.rs     ortak yanları: girdi, açılan verinin penceresi, bir yere gitmek

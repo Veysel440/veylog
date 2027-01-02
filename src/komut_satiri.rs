@@ -37,6 +37,7 @@ use crate::ani_artis::{EN_DUSUK_SEVIYE, EN_UZUN_DILIM};
 use crate::datetime::{TimePoint, TimeZone};
 use crate::filtre::{milisaniye_ayristir, sure_ayristir};
 use crate::gate::{self, Condition};
+use crate::gorunmeyen::Cagri;
 use crate::hafiza::HafizaSecenegi;
 use crate::hafiza::isaret::{Islem, Karar};
 use crate::izle::{EN_KISA_ARALIK, EN_UZUN_ARALIK, VARSAYILAN_ARALIK, aralik_yaz};
@@ -361,11 +362,44 @@ pub fn dil_bul(argumanlar: &[OsString]) -> Option<Lang> {
     bulunan
 }
 
+/// Logun nasıl okunduğunu ve satırların nasıl kurulduğunu belirleyen seçenekler: raporun önerdiği
+/// komut bunları yineler (`Cagri`). Seviye ve satır sınırı orada yeniden verilir; ötekiler çıktıyı,
+/// karşılaştırmayı ya da hafızayı ilgilendirir. Maskeler burada değildir: onlarla komut yazılmaz.
+const OKUMA_SECENEKLERI: [&str; 24] = [
+    "--gizli-dosya",
+    "--secrets-file",
+    "-e",
+    "--esik",
+    "--threshold",
+    "--konum",
+    "--location",
+    "-s",
+    "--siralama",
+    "--sort",
+    "--baslangic",
+    "--since",
+    "--bitis",
+    "--until",
+    "--son",
+    "--last",
+    "--saat-dilimi",
+    "--timezone",
+    "--desen",
+    "--pattern",
+    "--zaman-bicimi",
+    "--time-format",
+    "--dil",
+    "--lang",
+];
+
 /// Program adından sonraki argümanları okur.
 ///
 /// Argümanlar `OsString`'dir: işletim sisteminin verdiği ham hali. Linux'ta bir dosya adı
 /// geçerli UTF-8 olmayabilir; `String`'e çevirmeye zorlamak programı çökertirdi.
-pub fn ayristir<I>(argumanlar: I) -> Result<Komut, SecenekHatasi>
+///
+/// `cagri`: logu yeniden okuyacak bir komut için argümanların yazıldığı hali. Ayarlardan ayrıdır:
+/// `--ilk` ile `--top` aynı ayardır ama aynı yazı değildir.
+pub fn ayristir_kaydederek<I>(argumanlar: I, cagri: &mut Cagri) -> Result<Komut, SecenekHatasi>
 where
     I: IntoIterator<Item = OsString>,
 {
@@ -392,7 +426,8 @@ where
     let mut gizli_dosyalar: Vec<PathBuf> = Vec::new();
     let mut islemler: Vec<(&'static str, Islem)> = Vec::new();
     let mut secenekler_bitti = false;
-    let mut argumanlar = argumanlar.into_iter();
+    let tumu: Vec<OsString> = argumanlar.into_iter().collect();
+    let mut argumanlar = tumu.iter().cloned();
 
     while let Some(arguman) = argumanlar.next() {
         // Seçenekler "-" ile başlar. Tek başına "-" ve "--"dan sonraki her şey dosya adıdır.
@@ -410,11 +445,13 @@ where
                 if arguman.is_empty() {
                     return Err(SecenekHatasi::BosDosyaAdi);
                 }
+                cagri.dosya(&arguman);
                 dosyalar.push(PathBuf::from(arguman));
                 continue;
             }
         };
 
+        let bas = tumu.len() - argumanlar.len() - 1;
         let (ad, bitisik) = ad_ve_bitisik_deger(&secenek);
         let sonuc = secenek_isle(
             &secenek,
@@ -441,6 +478,11 @@ where
         );
         match sonuc {
             Ok(Some(komut)) => return Ok(komut),
+            // Seçenek ve ayrı yazıldıysa değeri
+            Ok(None) if OKUMA_SECENEKLERI.contains(&sadelestir(ad).as_str()) => {
+                let yol = ["--gizli-dosya", "--secrets-file"].contains(&sadelestir(ad).as_str());
+                cagri.secenek(&tumu[bas..tumu.len() - argumanlar.len()], yol);
+            }
             Ok(None) => {}
             // Tek tireyle yazılmış bir uzun seçenek (`-hepsi`) kısa seçenek ve değeri sayılıp
             // yanlış bir hata verirdi ("-h değer almaz"): uzun seçeneği önerilir
@@ -643,7 +685,16 @@ where
     })))
 }
 
-/// Ayrıştırılırken biriken seçenekler: `ayristir`ın yerel değişkenleri.
+/// Yalnızca ayarlar gerektiğinde.
+#[cfg(test)]
+pub fn ayristir<I>(argumanlar: I) -> Result<Komut, SecenekHatasi>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    ayristir_kaydederek(argumanlar, &mut Cagri::default())
+}
+
+/// Ayrıştırılırken biriken seçenekler: `ayristir_kaydederek`in yerel değişkenleri.
 struct Durum<'a> {
     rapor: &'a mut RaporAyarlari,
     bicim: &'a mut Bicim,

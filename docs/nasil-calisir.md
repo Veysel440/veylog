@@ -1017,6 +1017,38 @@ taşma kümeleri arasında eşit bölünür. Kalan yer, taşan öteki CRITICAL v
 görülmüş bir hatayı büyük bir selden ayıracak bir bilgi yoktur, o karışık satırda kalır. Canlı izlemede ayırma her
 çizimde o ana kadar okunanla (süre sınırı varsa penceredekilerle) yeniden yapılır.
 
+#### Kendi satırı olmayan hatalar
+
+Selden ayırmadan sonra da bazı önemli kayıtlar karışık bir satırda ya da [bellek sınırından](#bellek-sınırı)
+sonraki `<DIGER>` satırında kalabilir. Sayıları tamdır ama tabloda görünmezler. ERROR ve üstünde böyle bir
+kayıt varsa rapor bunu başında söyler (`src/gorunmeyen.rs`):
+
+```text
+  Karışık       : 2 satırda 501 kayıt; çok fazla farklı mesaj olduğu için toplandılar, aynı hata olmayabilirler
+  Uyarı         : 400 ERROR kaydı (2026-10-24 10:28:20 → 2026-10-24 10:34:59) tabloda ayrı görünmüyor: kendi satırı yok, karışık satırlarda sayıldı
+                  Ayrı görmek için: veylog --lang tr --seviye error --hepsi storage/logs/laravel.log
+```
+
+**Sayım.** CRITICAL ve üstü ile ERROR ayrı sayılır. Her [alt grubun](#akışlı-okuma-ve-bellek) seviyesi tektir, kayıt sayısı, ilk ve
+son zamanı tamdır; uyarı karışık ve `<DIGER>` satırlarındakileri toplar. Bir kaydın alt grubu, onun da satırı tek
+olduğu için kendi satırında sayılanlarla uyarıdakilerin toplamı o seviyedeki bütün kayıtlardır. Yalnızca böyle bir
+satır varsa hesaplanır, okurken bir iş yapılmaz. `--ilk` yüzünden yazılmayan satırlar uyarıya girmez: satırları
+vardır, tablonun altında "… satır daha" diye söylenir.
+
+**Komut.** `--seviye` kayıtları maskelemeden ve kümelemeden önce eler, yani düşük seviyeli bir sel o okumada ne
+yaprak ne bellek harcar. O seviye ve üstünde bir yaprağın aldığından (1 000) çok farklı mesaj yoksa hiçbir yaprak
+dolamaz, hepsi ayrılır; mesajı saklanmamış her kayıt burada ayrı bir mesaj sayılır. Bellek sınırına ulaşıldıysa bir
+koşul daha vardır: en çok 10 000 alt grup. Bu kesin değildir, her birine ortalama 50 KB yeteceğini varsayar. Bu
+koşullar tutmuyorsa komutun yanına hepsinin ayrılmayabileceği yazılır; çoğu zaman yine ayrılırlar. Raporda daha düşük
+seviyeli kayıt yoksa sel o seviyededir ve filtre bir şey değiştirmez: komut yazılmaz, zaman aralığını daraltmak
+önerilir.
+
+Komut, logu aynı biçimde okuyan seçenekleri (`--baslangic`, `--desen`, `--gizli-dosya`…) ve dosyaları yazıldıkları
+gibi yineler; çıktı biçimini, karşılaştırmayı, `--hafiza`yı yinelemez, hiçbir dosyayı değiştirmez. Boşluklu adlar
+tırnaklanır. Şu durumlarda komut yerine yalnızca eklenecek seçenekler yazılır: log standart girdiden ya da bir borudan
+okunduysa, `--guvenli` ya da `--maskele` verildiyse (yol ve desen gizli olabilir), ad `--gizli-dosya`nın bir değerini
+taşıyorsa ya da bir kabuğa güvenle yazılamıyorsa. HTML raporu klasörleri hiç göstermediği için, klasörlü bir yolda da böyledir.
+
 #### Gevşek kalıptaki önemli hatalar
 
 Konumlarının yarısından çoğu joker olan bir kalıp (`Islem <*> <*> <*>`) birçok olayı toplayabilir. İçine tek bir

@@ -2190,6 +2190,46 @@ mod testler {
     }
 
     #[test]
+    fn kendi_satiri_olmayan_hatalar_her_cizimde_sayilir() {
+        let satirlar = crate::ani_artis::ilgisiz_sel(3_000, "ERROR");
+        let son = crate::datetime::DateTime::from_record("2026-10-24 10:49:59");
+        let yazilan = Yazilan::default();
+
+        let butun = secenekler(&["--izle", "deneme.log"]);
+        let mut izleyici_ = izleyici(&butun, &yazilan);
+        let mut adetler = Vec::new();
+        for parca in satirlar.chunks(1_000) {
+            izleyici_.isle(parca.concat().as_bytes());
+            izleyici_.bitir();
+            let ozet = izleyici_.ozetle().ok().unwrap();
+            let uyari = ozet.analiz.gorunmeyenler;
+            adetler.push(uyari.as_ref().map_or(0, |uyari| uyari.adet()));
+            assert_eq!(adetler.len() < 2, uyari.is_none());
+        }
+        assert!(adetler[1] < adetler[2], "{adetler:?}");
+
+        // Pencerenin dışında kalanlar uyarıdan da çıkar
+        let pencere = secenekler(&["--izle", "--son", "20dk", "deneme.log"]);
+        let mut izleyici_ = izleyici(&pencere, &yazilan);
+        izleyici_.isle(satirlar.concat().as_bytes());
+        izleyici_.bitir();
+        let ozet = izleyici_.ozetle().ok().unwrap();
+        let hata = ozet.analiz.gorunmeyenler.as_ref().unwrap().hata.unwrap();
+        let satirdakiler = (ozet.analiz.satirlar.iter()).filter(|satir| !satir.karisik);
+        let satirdakiler: usize = satirdakiler.map(|satir| satir.adet).sum();
+        assert_eq!(hata.adet() + satirdakiler, 1_201);
+        assert!(hata.ilk.epoch_seconds() >= son.epoch_seconds() - 1_200);
+        assert_eq!(hata.son, son);
+        let mut rapor = Vec::new();
+        crate::rapor::metin_yaz(&mut rapor, &ozet).unwrap();
+        let rapor = String::from_utf8(rapor).unwrap();
+        assert!(
+            rapor.contains("Seviye filtresi ERROR kayıtlarını ayırmaz"),
+            "{rapor}"
+        );
+    }
+
+    #[test]
     fn kayan_pencere_her_cizimde_en_yeni_kayda_gore() {
         let secenekler = secenekler(&["--izle", "--son", "1sa", "deneme.log"]);
         let yazilan = Yazilan::default();

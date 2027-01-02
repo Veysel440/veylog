@@ -1520,6 +1520,11 @@ impl Depo {
         &self.taniklar
     }
 
+    /// Alt grup `DIGER` satırında mı sayıldı (`digerine_yaz`)?
+    pub fn digerinde(&self, alt: &AltGrup) -> bool {
+        alt.eksik() && self.maskeli_mesaj(alt.maskeli()) == DIGER
+    }
+
     /// Numarası verilen maskeli mesaj (`AltGrup::maskeli`).
     pub fn maskeli_mesaj(&self, no: usize) -> &str {
         &self.maskeliler[no]

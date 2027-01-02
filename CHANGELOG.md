@@ -12,6 +12,14 @@ grows with the number of records.
 
 ### Added
 
+- Severe errors that have no row of their own are announced: in a flood of different messages, or past the memory
+  limit, some records are counted in a mixed row or in `<OTHER>`. If records of ERROR or above are among them, the top
+  of the report now says how many are CRITICAL or above and how many ERROR, from when to when, and gives the command
+  that shows them: the same log read with only that level, because the level filter drops the flood before it is
+  grouped. If the flood is at that level itself, the warning says that the filter does not help. The command repeats
+  the options that decide how the log is read, and quotes file names for sh and PowerShell; for standard input,
+  `--safe` and `--mask` only the options to add are written. Text, Markdown, HTML and `--watch` have the warning, the
+  interface the number, JSON `patterns.without_own_row`. Other reports do not change.
 - The secrets of your application: `--secrets-file .env` (`--gizli-dosya`) hides the passwords, keys and tokens of that
   file wherever they are in the log, also a password that looks like an ordinary word. A value that was taken is in no
   output as it is, encoded as in a URL or escaped as in JSON; an older `--memory` file is cleaned as well. Passwords
