@@ -1,6 +1,6 @@
 //! Synthetic logs for the cloud tests. One file, no dependencies: `rustc -O uretec.rs`.
 //!
-//! `uretec hacim <olagan|sel> <bytes> <seed>`
+//! `uretec hacim <olagan|sel|syslog> <bytes> <seed>`
 //! `uretec dogruluk <scenario> <flood records> <rare patterns> <dar|genis> <seed>`
 //! `uretec erisim <bytes> <seed>`: an nginx access log in the combined format
 //! `uretec diger <flood records> <seed>`
@@ -92,6 +92,45 @@ fn volume(kind: &str, target: u64, seed: u64) -> io::Result<()> {
                 10 + template
             );
         }
+        line.push(b'\n');
+        out.write_all(&line)?;
+        bytes += line.len() as u64;
+        records += 1;
+    }
+    out.flush()?;
+    eprintln!("{{\"records\":{records},\"bytes\":{bytes}}}");
+    Ok(())
+}
+
+/// The syslog of a server: none of the messages names a level or is a record of a service.
+fn syslog(target: u64, seed: u64) -> io::Result<()> {
+    let mut rng = Rng(seed);
+    let mut out = BufWriter::with_capacity(1 << 20, io::stdout().lock());
+    let (mut bytes, mut records) = (0u64, 0u64);
+    let mut line = Vec::with_capacity(4096);
+    while bytes < target {
+        line.clear();
+        let clock = records / 4;
+        write!(
+            line,
+            "Jun {:2} {:02}:{:02}:{:02} web1 ",
+            clock / 86_400 % 28 + 1,
+            clock / 3600 % 24,
+            clock / 60 % 60,
+            clock % 60,
+        )?;
+        let address = format!("10.{}.{}.{}", rng.below(250), rng.below(250), rng.below(250));
+        let (pid, port) = (rng.below(30_000), rng.below(60_000));
+        match rng.below(8) {
+            0 => write!(line, "sshd[{pid}]: Failed password for invalid user u{} from {address} port {port} ssh2", rng.below(900)),
+            1 => write!(line, "sshd[{pid}]: Connection closed by authenticating user root {address} port {port} [preauth]"),
+            2 => write!(line, "systemd[1]: Started session-{pid}.scope - Session {pid} of User deploy."),
+            3 => write!(line, "CRON[{pid}]: (root) CMD (cd /srv/magaza && php artisan schedule:run >> /dev/null 2>&1)"),
+            4 => write!(line, "kernel: [{pid}.{port:06}] [UFW BLOCK] IN=eth0 OUT= SRC={address} DST=10.0.0.1 LEN=40 PROTO=TCP SPT={port} DPT=22"),
+            5 => write!(line, "NetworkManager[812]: <info>  [17985{pid:05}.{port:04}] dhcp4 (eth0): state changed new lease, address={address}"),
+            6 => write!(line, "postfix/smtpd[{pid}]: connect from mail{}.example.com[{address}]", rng.below(50)),
+            _ => write!(line, "dnsmasq[{pid}]: query[A] api{}.example.com from {address}", rng.below(40)),
+        }?;
         line.push(b'\n');
         out.write_all(&line)?;
         bytes += line.len() as u64;
@@ -319,6 +358,7 @@ fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize| args[i].parse::<u64>().expect("a number");
     let result = match args.first().map(String::as_str) {
+        Some("hacim") if args.len() == 4 && args[1] == "syslog" => syslog(number(2), number(3)),
         Some("hacim") if args.len() == 4 => volume(&args[1], number(2), number(3)),
         Some("dogruluk") if args.len() == 6 => {
             assert!(number(2) / number(3) >= 4, "at least 4 flood records per rare pattern");

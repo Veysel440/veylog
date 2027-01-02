@@ -214,14 +214,24 @@ fn kod_mu(deger: &str) -> bool {
     let sinif = deger.contains('\\')
         && (deger.split('\\').filter(|parca| !parca.is_empty()))
             .all(|parca| ad(parca) && parca.starts_with(char::is_uppercase));
-    let yol =
-        deger.starts_with(['/', '~', '.']) && deger[1..].contains('/') || gizli::dosya_yolu(deger);
+    let yol_harfleri = |harf: char| harf.is_alphanumeric() || "/\\:._-~+".contains(harf);
+    let yol = (["/", "~/", "./", "../"].iter()).any(|bas| {
+        deger
+            .strip_prefix(bas)
+            .is_some_and(|geri| geri.contains('/'))
+    }) || gizli::dosya_yolu(deger);
+    // `Hash::make`, `$this->parola`, `https://...`: iki yanı da ad olan. Rastgele bir parolada da
+    // `::` bulunabilir
+    let uye = ["::", "->", "://"].iter().any(|ayrac| {
+        deger.split_once(ayrac).is_some_and(|(sahibi, geri)| {
+            sahibi.trim_start_matches(['$', '\\']).split('\\').all(ad)
+                && geri.starts_with(|harf: char| harf.is_alphabetic() || harf == '$')
+        })
+    });
     cagri
         || sinif
-        || yol
-        || ["::", "->", "://"]
-            .iter()
-            .any(|isaret| deger.contains(isaret))
+        || yol && deger.chars().all(yol_harfleri)
+        || uye
         || deger.strip_prefix('$').is_some_and(ad)
 }
 
@@ -405,6 +415,21 @@ mod gecici {
         let liste = std::env::var("PROB").unwrap();
         let (mut art, mut gorulen, mut ogrenilen) = (0, 0, 0);
         for satir in std::fs::read_to_string(&liste).unwrap().lines() {
+            if std::env::var("HAM").is_ok() {
+                println!(
+                    "HAM {:?} {:?}",
+                    secrets::named_values(satir),
+                    secrets::named_values(satir)
+                        .iter()
+                        .map(|(d, t)| (
+                            secrets::opaque(d),
+                            gizli::alinir_mi(d, *t),
+                            kod_mu(d),
+                            secrets::mask(d, Target::Pattern)
+                        ))
+                        .collect::<Vec<_>>()
+                );
+            }
             if let Some(m) = satir.strip_prefix("+ ") {
                 let temiz = m.replace(['⟦', '⟧'], "");
                 let gizliler: Vec<&str> = m

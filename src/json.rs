@@ -13,6 +13,7 @@ use std::io::{self, Write};
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_AZ_MAD, EN_DUSUK_SEVIYE, ESIK};
 use crate::datetime::DateTime;
 use crate::duzenli::{Duzen, DuzenliHata, Duzenliler};
+use crate::gorunmeyen::{Cagri, Gorunmeyenler, Sayim, Yol};
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::Durum;
@@ -20,11 +21,13 @@ use crate::kalite::{Kalite, Kapsam, en_cok};
 use crate::karsilastirma::{
     ANLAMLILIK, ARTIS_KATI, Degisim, EN_AZ_KAYIT, Kanit, Karsilastirma, Pencere, YANLIS_PAYI,
 };
+use crate::lang::Lang;
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     FiltreOzeti, IstisnaMetinleri, KalipSatiri, Ozet, SaatDilimiOzeti, gorunmezler,
 };
 use crate::surum::Gecis;
+use crate::zincir::{Halka, OncekiIstisnalar, Zincir};
 
 /// Bir JSON değeri. Nesnelerde alanlar eklendikleri sırayla yazılır.
 #[derive(Debug, Clone, PartialEq)]
@@ -229,6 +232,11 @@ fn ozet_json(ozet: &Ozet) -> Json {
             ]),
         ));
     }
+    // Yalnızca ERROR ve üstünde kendi satırı olmayan bir kayıt varsa
+    if let Some(gorunmeyenler) = &analiz.gorunmeyenler {
+        let cagri = ozet.ayarlar.cagri.as_deref();
+        kaliplar.push(("without_own_row", gorunmeyenler_json(gorunmeyenler, cagri)));
+    }
     // Yalnızca kural verildiyse; normal raporun biçimi değişmez
     if !ozet.ayarlar.maskeler.is_empty() {
         let kurallar = ozet.ayarlar.maskeler.iter();
@@ -268,6 +276,43 @@ fn ozet_json(ozet: &Ozet) -> Json {
         alanlar.push(("memory", hafiza_json(ozet, hafiza)));
     }
     Json::Nesne(alanlar)
+}
+
+/// Kendi satırı olmayan kayıtların JSON'u. "critical" CRITICAL, ALERT ve EMERGENCY'dir; böyle bir
+/// kayıt yoksa null'dur. "separate" onları ayıracak seviye filtreleridir: "separates" filtrenin ne
+/// kadarını ayıracağı ("all", "some", "none"), "command" hazır komut. Filtre bir şey ayırmıyorsa ya
+/// da çağrı aynen yinelenemiyorsa null'dur.
+fn gorunmeyenler_json(gorunmeyenler: &Gorunmeyenler, cagri: Option<&Cagri>) -> Json {
+    let sayim_json = |sayim: &Option<Sayim>| match sayim {
+        Some(sayim) => Json::Nesne(vec![
+            ("records", Json::Sayi(sayim.adet())),
+            ("mixed", Json::Sayi(sayim.karisik)),
+            ("other", Json::Sayi(sayim.diger)),
+            ("first", zaman(sayim.ilk)),
+            ("last", zaman(sayim.son)),
+        ]),
+        None => Json::Yok,
+    };
+    let yollar = gorunmeyenler.yollar.iter().map(|yol| {
+        let (seviye, ayirir, komut) = match *yol {
+            Yol::Filtrele { seviye, yeter } => (
+                seviye,
+                if yeter { "all" } else { "some" },
+                cagri.and_then(|cagri| cagri.komut(seviye, Lang::En)),
+            ),
+            Yol::Daralt { seviye } => (seviye, "none", None),
+        };
+        Json::Nesne(vec![
+            ("level", metin(seviye.ad())),
+            ("separates", metin(ayirir)),
+            ("command", komut.as_deref().map_or(Json::Yok, metin)),
+        ])
+    });
+    Json::Nesne(vec![
+        ("critical", sayim_json(&gorunmeyenler.kritik)),
+        ("error", sayim_json(&gorunmeyenler.hata)),
+        ("separate", Json::Dizi(yollar.collect())),
+    ])
 }
 
 /// Hafızanın JSON'u: "seen_groups" ve "unseen_groups" hafızadaki grupların bu raporda
@@ -677,6 +722,9 @@ fn satir_alanlari(satir: &KalipSatiri) -> Vec<(&'static str, Json)> {
             if !satir.istisna_metinleri.bos() {
                 alanlar.push(("messages", istisna_metinleri_json(&satir.istisna_metinleri)));
             }
+            if !satir.onceki_istisnalar.bos() {
+                alanlar.push(("previous", onceki_json(&satir.onceki_istisnalar)));
+            }
             Json::Nesne(alanlar)
         }
         _ => Json::Yok,
@@ -753,6 +801,39 @@ fn istisna_metinleri_json(metinler: &IstisnaMetinleri) -> Json {
         ("values", degerler_json(&metinler.metinler)),
         ("others", Json::Sayi(metinler.baska)),
         ("unlisted_records", Json::Sayi(metinler.saklanmayan)),
+    ])
+}
+
+/// İstisnaların sardığı önceki istisnalar. Bir zincirin halkaları dıştan içe sıralıdır; `skipped`,
+/// sonuncusundan hemen önce yazılmayanların sayısıdır.
+fn onceki_json(oncekiler: &OncekiIstisnalar) -> Json {
+    let halka = |halka: &Halka<'_>| {
+        Json::Nesne(vec![
+            ("class", metin(&halka.sinif)),
+            ("file", halka.dosya.as_deref().map_or(Json::Yok, metin)),
+            (
+                "line",
+                (halka.satir).map_or(Json::Yok, |satir| Json::Sayi(satir as usize)),
+            ),
+        ])
+    };
+    let zincir = |(zincir, adet): &(Zincir<'_>, usize)| {
+        Json::Nesne(vec![
+            (
+                "exceptions",
+                Json::Dizi(zincir.halkalar().iter().map(halka).collect()),
+            ),
+            ("skipped", Json::Sayi(zincir.atlanan())),
+            ("count", Json::Sayi(*adet)),
+        ])
+    };
+    Json::Nesne(vec![
+        (
+            "values",
+            Json::Dizi(oncekiler.zincirler.iter().map(zincir).collect()),
+        ),
+        ("others", Json::Sayi(oncekiler.baska)),
+        ("unlisted_records", Json::Sayi(oncekiler.saklanmayan)),
     ])
 }
 

@@ -23,10 +23,13 @@ const KINDS: [(&str, bool); 7] = [
     ("words with hyphens", false),
 ];
 
+/// The words of the learned secrets. The others have words of their own: a word that is shown because
+/// of them is not a part of a learned one.
 const WORDS: [&str; 12] = [
     "papatya", "zambak", "karanfil", "lavanta", "menekse", "sardunya", "tavsan", "kaplumba",
     "nergis", "begonya", "leylak", "ortanca",
 ];
+const OTHER_WORDS: [&str; 4] = ["kirlangic", "kumsal", "yakamoz", "gelincik"];
 
 fn secret(random: &mut Random, kind: usize) -> String {
     let mut word = || WORDS[random.below(WORDS.len())];
@@ -54,7 +57,12 @@ fn secret(random: &mut Random, kind: usize) -> String {
         3 => random.of("0123456789abcdef", 17) + "a7",
         4 => "4".to_owned() + &random.of("0123456789", 9),
         5 => random.of(LOWER, 10),
-        _ => format!("{}-{}-{}", word(), random.of(LOWER, 6), random.of(LOWER, 4)),
+        _ => format!(
+            "{}-{}-{}",
+            OTHER_WORDS[random.below(4)],
+            random.of(LOWER, 6),
+            random.of(LOWER, 4)
+        ),
     }
 }
 
@@ -224,6 +232,9 @@ fn look_for_leaks(seeds: Range<u64>) -> Missed {
                     let line: String = line.chars().take(300).collect();
                     println!("{seed} {format:?}: {:?} in {line}", values[kind]);
                     println!("   named: {}", names[kind]);
+                    if let Ok(folder) = std::env::var("KEEP") {
+                        std::fs::copy(&with, format!("{folder}/{seed}.log")).unwrap();
+                    }
                 }
             }
         }

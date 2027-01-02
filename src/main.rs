@@ -21,6 +21,7 @@ mod gate;
 mod genel_log;
 mod girdiler;
 mod gizli;
+mod gorunmeyen;
 mod guven;
 mod hafiza;
 mod html;
@@ -65,6 +66,7 @@ mod tui;
 mod yigin_izi;
 mod yilsiz;
 mod zarf;
+mod zincir;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -82,6 +84,7 @@ use bicim_onerisi::Oneri;
 use datetime::{DateTime, TimePoint};
 use depo::{Depo, DepoAyarlari};
 use filtre::FiltreHatasi;
+use gorunmeyen::Cagri;
 use hafiza::isaret::IsaretHatasi;
 use hafiza::{Hafiza, HafizaHatasi};
 use karsilastirma::Nokta;
@@ -112,7 +115,8 @@ fn main() {
     // programı çökertir. `skip(1)`: ilk argüman programın kendi adıdır.
     let argumanlar: Vec<OsString> = env::args_os().skip(1).collect();
     dil_sec(&argumanlar);
-    let mut secenekler = match komut_satiri::ayristir(argumanlar) {
+    let mut cagri = Cagri::default();
+    let mut secenekler = match komut_satiri::ayristir_kaydederek(argumanlar, &mut cagri) {
         Ok(Komut::Ozet(secenekler)) => *secenekler,
         Ok(Komut::Yardim) => {
             yazma_sonucunu_denetle(io::stdout().write_all(komut_satiri::yardim_metni().as_bytes()));
@@ -146,6 +150,9 @@ fn main() {
     });
     if dosyalar.len() > 1 && secenekler.izleme.is_some() {
         kullanim_hatasi(&SecenekHatasi::IzlemeTekDosyaIzler);
+    }
+    if dosyalar.iter().all(|yol| gorunmeyen::yeniden_okunur(yol)) {
+        secenekler.rapor.cagri = cagri.yazilabilir(&secenekler.rapor);
     }
     secenekler.dosya.clone_from(&dosyalar[0]);
     let dosyalar = girdiler::arsivleri_ac(dosyalar);

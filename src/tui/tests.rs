@@ -749,6 +749,31 @@ fn the_counts_of_the_file_the_filter_and_the_search_are_different() {
 }
 
 #[test]
+fn errors_without_a_row_are_counted_on_the_screen() {
+    let log = crate::ani_artis::ilgisiz_sel(3_000, "ERROR").concat();
+    let summary = report(&log, &all_rows());
+    let unseen = summary.analiz.gorunmeyenler.as_ref().unwrap().adet();
+    let mut app = App::new(&summary);
+    let counts = |app: &mut App, width| screen(app, width, 24)[1].clone();
+    let expected = format!("Satırı olmayan ERROR+: {unseen}");
+    assert!(
+        counts(&mut app, 80).contains(&expected),
+        "{}",
+        counts(&mut app, 80)
+    );
+    let _lang = lang::scoped(Lang::En);
+    let expected = format!("ERROR+ without a row: {unseen}");
+    assert!(
+        counts(&mut app, 80).contains(&expected),
+        "{}",
+        counts(&mut app, 80)
+    );
+
+    let mut app = App::new(&sample());
+    assert!(!text(&mut app, 120, 24).contains("without a row"));
+}
+
+#[test]
 fn the_english_screen_has_no_turkish() {
     let _language = lang::scoped(Lang::En);
     let log = "[2026-10-24 10:00:00] local.ERROR: Cart 15 failed\n\
@@ -829,6 +854,40 @@ fn long_unicode_text_fits_its_column() {
         .collect();
     assert!(shown.contains(&long), "{shown}");
     assert!(shown.contains("👩\u{200d}💻 e\u{301}n son"), "{shown}");
+}
+
+/// What an exception wraps is under it, each chain on its own line; the label only once.
+#[test]
+fn previous_exceptions_are_in_the_details() {
+    let record = |second: usize, previous: &str| {
+        format!(
+            "[2026-10-24 10:00:0{second}] local.ERROR: Sorgu {{\"exception\":\"[object] (App\\\\Hata(code: 0): Sorgu at /srv/app/A.php:5)\n[previous exception] [object] ({previous})\"}} \n"
+        )
+    };
+    let log = [
+        record(0, "PDOException(code: 0): x at /srv/app/K\u{1b}[2J.php:7"),
+        record(1, "PDOException(code: 0): x at /srv/app/K\u{1b}[2J.php:7"),
+        record(2, "RedisException(code: 0): x at /srv/app/R.php:9"),
+    ]
+    .concat();
+    let summary = report(&log, &all_rows());
+    for (lang, label) in [(Lang::Tr, "Önceki"), (Lang::En, "Previous")] {
+        let _lang = lang::scoped(lang);
+        let mut app = App::new(&summary);
+        let rows = screen(&mut app, 200, 36);
+        let first = (rows.iter().position(|row| row.contains("PDOException"))).unwrap();
+        let chain = "PDOException (K␛[2J.php:7) ×2";
+        assert!(rows[first].contains(chain), "{rows:?}");
+        let [one, two] = [&rows[first], &rows[first + 1]];
+        assert!(one.contains(&format!("│ {label}  ")), "{one}");
+        // Under the first one
+        let column = |row: &str, text: &str| row[..row.find(text).unwrap()].chars().count();
+        assert_eq!(
+            column(one, "PDO"),
+            column(two, "RedisException (R.php:9) ×1")
+        );
+        assert!(!two.contains(label), "{two}");
+    }
 }
 
 #[test]

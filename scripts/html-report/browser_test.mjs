@@ -383,6 +383,9 @@ const tests = {
       Fonksiyon: "App\\Services\\SepetHesaplayici->toplam",
       İlk: "2026-10-24 15:02:11",
       Son: "2026-10-24 16:58:12",
+      Karşılaştırma:
+        "Yeni: 2026-10-24 15:00:00 öncesi ve sonrası, önce 0, sonra 4 kayıt; kanıt: zayıf, tesadüf olabilir (12 zaman diliminin 3 tanesinde görüldü)",
+      Kullanıcı: "4",
     });
     assert.equal(now.level, "ERROR");
     await shoot("panel");
@@ -795,6 +798,36 @@ const tests = {
     assert.equal(await copied("details[open] .copy"), expected);
     await size(1440, 900);
   },
+  async "what the parts of the report say about one group is together in its details"() {
+    await size(1440, 900);
+    await system("light");
+    const options = ["--lang", "en", "--all", "--compare", "15:00", "--spikes", "10"];
+    await open(report("known", [...options, SAMPLE]));
+    await choose("cURL");
+    await panelOf("/OdemeServisi.php:64");
+    const known = await inPage(() => {
+      const title = document.querySelector("#panel .known");
+      return [title.textContent, ...[...title.nextElementSibling.querySelectorAll("dt")].map((name) => name.textContent)];
+    });
+    assert.deepEqual(known, ["What is known", "Previous exception", "Comparison", "Spike", "Users"]);
+    const { facts } = await panel();
+    assert.equal(facts["Previous exception"], "ConnectException (CurlFactory.php:275)");
+    assert.equal(facts.Spike, "6 records in 16:10–16:20; strong");
+    await inPage(() => document.querySelector("#panel .known").scrollIntoView());
+    await shoot("known");
+    // One finding is not a collection
+    await choose("Redis");
+    assert.equal(await inPage(() => document.querySelectorAll("#panel .known").length), 0);
+    // In the row of a small screen it is the same
+    await choose("cURL");
+    await size(390, 844);
+    await sleep(100);
+    await inPage(() => document.querySelector("details[open] .known").scrollIntoView());
+    await shoot("known-390");
+    assert.match(await inPage(() => document.querySelector("#group-table details[open] .known + dl").textContent), /^Previous exception/);
+    await size(1440, 900);
+  },
+
   async "narrow and wide screens, long text, no location"() {
     const long = "select `a` from `" + "very_long_table_name_".repeat(30) + "` where x = 👩‍💻 " + "word ".repeat(80);
     const log =

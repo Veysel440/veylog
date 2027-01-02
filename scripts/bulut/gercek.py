@@ -243,6 +243,16 @@ class Denetim:
         iste(not notsuz or not hata, f"uyarı: {hata[:80]}")
         return json.loads(sonuc.stdout)
 
+    @staticmethod
+    def arsivdeki(rapor, alan):
+        """A field of the report, with each pattern's files named as they are inside the archive."""
+        if alan != "patterns":
+            return rapor[alan]
+        satirlar = [dict(satir, files=[dict(d, file=os.path.basename(d["file"]).removesuffix(".gz"))
+                                       for d in satir.get("files") or []])
+                    for satir in rapor[alan]["rows"]]
+        return dict(rapor[alan], rows=satirlar)
+
     def magaza(self, yol, onek="", sinif=None, dosya=None, info=1, debug=1, notsuz=True):
         """What every little shop program logs: five numbered errors, a warning, a start."""
         rapor = self.rapor(yol, notsuz=notsuz)
@@ -391,21 +401,68 @@ class Denetim:
         iste(rapor["orphan_lines"] == 0, "sahipsiz satır")
 
     def postgresql(self):
+        """The session before the level (`log_line_prefix`): the default, Debian and Ubuntu, the
+        example of the manual, pgBadger, Google Cloud, Zalando's image for Kubernetes, Amazon RDS;
+        the JSON log; and syslog, read from systemd's journal as lines and as JSON."""
         dizin = sorted(glob.glob("/usr/lib/postgresql/*/bin"))[-1]
-        veri, log = self.yol("pg"), self.yol("pg.log")
+        veri = self.yol("pg")
         self.calistir(f"{dizin}/initdb", "-D", veri, "-A", "trust", "-U", "magaza")
-        self.calistir("sh", "-c", f"{dizin}/pg_ctl -D {veri} -l {log} -w "
-                      f"-o '-p 15432 -k {self.k}' start >/dev/null 2>&1")
-        try:
-            for no in range(5):
-                self.calistir("psql", "-h", self.k, "-p", 15432, "-U", "magaza", "postgres", "-c",
-                              f"select tutar{no} from siparis", dogrula=False)
-        finally:
-            self.calistir(f"{dizin}/pg_ctl", "-D", veri, "-m", "fast", "-w", "stop")
-        rapor = self.rapor(log)
-        iste(rapor["levels"].get("ERROR") == 5, f"seviyeler {rapor['levels']}")
-        iste(rapor["patterns"]["rows"][0]["count"] == 5, "hatalar ayrı gruplarda")
-        iste(rapor["orphan_lines"] == 0, "sahipsiz satır")
+        onekler = ["%m [%p] ", "%m [%p] %q%u@%d ", "%m [%p] %q%u@%d/%a ",
+                   "%t [%p]: user=%u,db=%d,app=%a,client=%h ", "%m [%p]: [%l-1] db=%d,user=%u ",
+                   "%t [%p]: [%l-1] %c %x %d %u %a %h ", "%t:%r:%u@%d:[%p]:"]
+        ayarlar = [f"log_line_prefix = '{onek}'" for onek in onekler]
+        ayarlar.append(f"log_destination = 'jsonlog'\nlogging_collector = on\n"
+                       f"log_directory = '{self.k}'\nlog_filename = 'pg-nesne.log'")
+        ayarlar.append("log_destination = 'syslog'\nlogging_collector = off\nlog_line_prefix = ''")
+        baslangic = int(time.time())
+        for no, ayar in enumerate(ayarlar):
+            log = self.yol(f"pg-{no}.log")
+            with open(f"{veri}/postgresql.conf", "a") as dosya:
+                dosya.write(f"{ayar}\n")
+            self.calistir("sh", "-c", f"{dizin}/pg_ctl -D {veri} -l {log} -w "
+                          f"-o '-p 15432 -k {self.k}' start >/dev/null 2>&1")
+            try:
+                self.hatali_sorgular("psql", "-h", self.k, "-p", 15432, "-U", "magaza")
+            finally:
+                self.calistir(f"{dizin}/pg_ctl", "-D", veri, "-m", "fast", "-w", "stop")
+            if "syslog" not in ayar:
+                self.postgresql_logu(self.yol("pg-nesne.json") if "jsonlog" in ayar else log, ayar)
+        time.sleep(1)
+        for bicim in ("short", "json"):
+            self.postgresql_logu(self.yaz(f"pg-syslog-{bicim}.log", self.calistir(
+                "sudo", "journalctl", "-t", "postgres", f"--since=@{baslangic}", "-o", bicim,
+                "--no-pager", "-q").stdout), f"syslog, {bicim}")
+
+    def debian_postgresql(self):
+        """The cluster of Debian's package, with its own settings."""
+        oku = lambda: self.calistir("sudo", "sh", "-c",
+                                    "cat /var/log/postgresql/postgresql-*-main.log", dogrula=False).stdout
+        onceki = len(oku())
+        self.calistir("sudo", "systemctl", "start", "postgresql")
+        self.hatali_sorgular("sudo", "-u", "postgres", "psql")
+        self.calistir("sudo", "systemctl", "stop", "postgresql")
+        metin = oku()[onceki:]
+        iste("@postgres ERROR:  " in metin, "Debian'ın öneki")
+        self.postgresql_logu(self.yaz("pg-debian.log", metin), "Debian")
+
+    def hatali_sorgular(self, *psql):
+        for no in range(5):
+            self.calistir(*psql, "-c", f"select tutar{no} from siparis", "postgres", dogrula=False)
+        self.calistir(*psql, "-c", "select 1", "olmayan", dogrula=False)
+
+    def postgresql_logu(self, yol, ayar):
+        """Every line with a level is a record: five errors in one group and a failed connection."""
+        seviyeli = re.compile(r'\{"timestamp"|\d{4}-.*?[ :](DEBUG|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC):  '
+                              r'|.*?( postgres\[\d+\]: |"MESSAGE":")\[\d+-1\] ')
+        with open(yol) as dosya:
+            kayit = sum(1 for satir in dosya if seviyeli.match(satir))
+        rapor = self.rapor(yol)
+        iste(rapor["records"] == kayit, f"{ayar}: {rapor['records']} / {kayit} kayıt")
+        iste(rapor["levels"].get("ERROR") == 5 and rapor["levels"].get("CRITICAL") == 1,
+             f"{ayar}: seviyeler {rapor['levels']}")
+        hatalar = [s["count"] for s in rapor["patterns"]["rows"] if s["level"] == "ERROR"]
+        iste(hatalar == [5], f"{ayar}: hataların grupları {hatalar}")
+        iste(rapor["orphan_lines"] == 0, f"{ayar}: sahipsiz satır")
 
     def mysql(self):
         self.calistir("sudo", "systemctl", "start", "mysql")
@@ -442,21 +499,41 @@ class Denetim:
              f"{rapor['records']} / {satir} kayıt, {rapor['orphan_lines']} sahipsiz")
 
     def journal_json(self):
-        """systemd's journal: the same records as syslog lines and as JSON, with their levels."""
-        birim = ["sudo", "journalctl", "--no-pager", "-q", "-n", "2000"]
-        ham = self.calistir(*birim, "-o", "json").stdout
-        satirlar = [json.loads(s) for s in ham.splitlines()]
-        satirlar = [s for s in satirlar if isinstance(s.get("MESSAGE"), str) and s["MESSAGE"]]
+        """systemd's journal as JSON: every message is a record. Its level is the priority, unless the
+        message writes a level of its own, as Docker's do: those are checked against that one."""
+        satirlar = {}
+        for secim in ([], ["-t", "dockerd", "-t", "containerd"]):
+            ham = self.calistir("sudo", "journalctl", *secim, "--no-pager", "-q", "-n", "2000", "-o", "json")
+            satirlar |= {s["__CURSOR"]: s for s in map(json.loads, ham.stdout.splitlines())}
+        satirlar = [s for s in satirlar.values() if isinstance(s.get("MESSAGE"), str) and s["MESSAGE"]]
         log = self.yaz("journal.json", "".join(json.dumps(s) + "\n" for s in satirlar))
         rapor = self.rapor(log)
-        iste(len(satirlar) > 100 and rapor["records"] == len(satirlar),
-             f"{rapor['records']} / {len(satirlar)} kayıt")
+        # PostgreSQL sends a record in parts; the later ones belong to the first
+        parca = re.compile(r"\[\d+-(?!1\])\d+\] ")
+        kayit = sum(1 for s in satirlar
+                    if s.get("SYSLOG_IDENTIFIER") != "postgres" or not parca.match(s["MESSAGE"]))
+        iste(len(satirlar) > 100 and rapor["records"] == kayit,
+             f"{rapor['records']} / {kayit} kayıt, {len(satirlar)} satır")
         adlar = ["EMERGENCY", "ALERT", "CRITICAL", "ERROR", "WARNING", "NOTICE", "INFO", "DEBUG"]
-        beklenen = {}
+        # A word, and not one that may be a level or the start of a time or a field
+        duz = re.compile(r"(?!(?i:emerg|alert|crit|err|warn|notice|info|debug|trace|fatal|panic|fail|severe))"
+                         r"(?![IWEF]\d{4} )[A-Za-z][\w.-]*[ :]")
+        logfmt = re.compile(r'time="[^"]+" level=(\w+) ')
+        turler = {"oncelik": ([], lambda s: adlar[int(s.get("PRIORITY", 6))]),
+                  "logfmt": ([], lambda s: logfmt.match(s["MESSAGE"])[1].upper())}
         for satir in satirlar:
-            ad = adlar[int(satir.get("PRIORITY", 6))]
-            beklenen[ad] = beklenen.get(ad, 0) + 1
-        iste(rapor["levels"] == beklenen, f"seviyeler {rapor['levels']}, beklenen {beklenen}")
+            if logfmt.match(satir["MESSAGE"]):
+                turler["logfmt"][0].append(satir)
+            elif duz.match(satir["MESSAGE"]):
+                turler["oncelik"][0].append(satir)
+        for ad, (secilen, seviye) in turler.items():
+            iste(len(secilen) > 3, f"{ad}: {len(secilen)} kayıt")
+            beklenen = {}
+            for satir in secilen:
+                beklenen[seviye(satir)] = beklenen.get(seviye(satir), 0) + 1
+            rapor = self.rapor(self.yaz(f"journal-{ad}.json",
+                                        "".join(json.dumps(s) + "\n" for s in secilen)))
+            iste(rapor["levels"] == beklenen, f"{ad}: seviyeler {rapor['levels']}, beklenen {beklenen}")
 
     def kubectl_klog(self):
         """klog, the library of the components of Kubernetes."""
@@ -658,7 +735,8 @@ class Denetim:
             rapor = self.rapor(yol)
             iste([d["records"] for d in rapor["files"]] == [3000] * 3, f"{yol}: dosyalar")
             for alan in ("records", "levels", "time_range", "patterns"):
-                iste(rapor[alan] == beklenen[alan], f"{os.path.basename(yol)}: {alan}")
+                iste(self.arsivdeki(rapor, alan) == self.arsivdeki(beklenen, alan),
+                     f"{os.path.basename(yol)}: {alan}")
         iste(len(paketler) >= 5, f"{len(paketler)} zip")
 
     def tar_dosyalari(self):
@@ -688,7 +766,8 @@ class Denetim:
                     ad = os.path.basename(yol)
                     iste([d["records"] for d in rapor["files"]] == [3000] * 3, f"{ad}: dosyalar")
                     for alan in ("records", "levels", "time_range", "patterns"):
-                        iste(rapor[alan] == beklenen[alan], f"{ad}: {alan}")
+                        iste(self.arsivdeki(rapor, alan) == self.arsivdeki(beklenen, alan),
+                             f"{ad}: {alan}")
                     if sira != "karisik":
                         boru = self.boru(yol)
                         iste(boru["records"] == 9000, f"{ad}: borudan {boru['records']}")
@@ -698,7 +777,8 @@ class Denetim:
     def hepsi(self):
         """(name, reason or None) of each check."""
         for ad in ("java_util_logging", "python_logging", "php_hata_logu", "go_slog", "go_panik",
-                   "ruby_logger", "ruby_istisnasi", "node_hatalari", "dotnet_konsolu", "nginx", "apache", "postgresql", "mysql", "syslog",
+                   "ruby_logger", "ruby_istisnasi", "node_hatalari", "dotnet_konsolu", "nginx", "apache", "postgresql",
+                   "debian_postgresql", "mysql", "syslog",
                    "docker_gunlugu", "kapsayicilar", "cloud_init", "journal_json",
                    "kubectl_klog", "gelistirme_sunuculari", "sikistirma", "zip_dosyalari",
                    "tar_dosyalari"):

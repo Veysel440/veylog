@@ -82,6 +82,17 @@ bir iştir.
   selin kelimeleriyle yazılmış bir hata ise sayılır, kendi satırı olmaz. Tersine, selin bazı mesajları da
   gereksiz yere kendi satırını alabilir. Rapor kalan satırları
   [karışık](nasil-calisir.md#karışık-satırlar) diye işaretler.
+- [Kendi satırı olmayan hataların](nasil-calisir.md#kendi-satırı-olmayan-hatalar) uyarısı yalnızca karışık ve
+  `<DIGER>` satırlarındaki ERROR ve üstü kayıtları sayar. Şunları söylemez:
+  - Selin kendisi de ERROR ise uyarı selin kayıtlarını da sayar; kaçının nadir bir hata olduğu bilinmez. Seviye
+    filtresi onları ayırmaz, rapor da bunu yazar. Zaman aralığını daraltmak ayırabilir, ama hangi aralığın
+    yeteceği söylenmez.
+  - Gevşek bir kalıpta (`Islem <*> <*>`) toplanan farklı hatalar. Bu satır karışık sayılmaz. `--guvenli` raporda
+    bilinmeyen kelimeler `<*>` olduğu için birleşen hatalar da böyledir.
+  - WARNING ve altındaki kayıtlar.
+- Uyarıdaki komut sh ve PowerShell için yazılır. Windows'un eski komut satırında (cmd) bir dosya adında ya da
+  desende `$`, `!` ya da ters tırnak varsa komut çalışmaz; `%PATH%` gibi bir değişken adı da değişir. Log bu
+  arada uzadıysa ya da döndürüldüyse komut yeni halini okur.
 
 ## Parmak izi
 
@@ -187,14 +198,30 @@ bir iştir.
   yıla kayar. Tarihi korunmadan kopyalanmış eski bir dosyada bütün yıllar yanlış olabilir; ay, gün, saat
   ve kayıtların arası doğrudur (yılbaşını aşan log dışında). Zamanı UTC mi yerel mi, satırda yazmaz.
   Aynısı klog ve `logcat` için de geçerlidir.
-- syslog'da seviye çoğu zaman yazmaz: böyle bir kayıt, bir hata bile olsa INFO sayılır. systemd'nin günlüğünde
-  seviye vardır ama yalnızca `journalctl -o json` yazar.
+- syslog'da seviye çoğu zaman yazmaz: metninde de yazmıyorsa (`sshd: Failed password`) kayıt, bir hata bile olsa INFO
+  sayılır. systemd'nin günlüğünde seviye vardır ama yalnızca `journalctl -o json` yazar; çekirdeğin uyarıları ve
+  hataları ancak orada görünür.
+- Bir servisin syslog'daki ya da systemd'nin günlüğündeki kaydı tek satırdan okunur. Java'nın ve Python'un yığın
+  izleri ayrı INFO kayıtları olur: kaydın seviyesi ve mesajı bulunur, istisnanın sınıfı ve yeri bulunmaz. Kaydını iki
+  satıra yazan .NET'in terminal günlüğünde seviye, modülün adını yazan satırındır (`fail: Magaza.Odeme[0]`); hatanın
+  metni ayrı bir INFO kaydı olur. PostgreSQL'in, syslog'a değil ekrana yazdığı `DETAIL` ve `STATEMENT` satırları da
+  INFO'dur.
+- `journalctl -o json`da Laravel'in JSON yazan kayıtlarının (`JsonFormatter`) seviyesi ve mesajı okunur, istisnası
+  okunmaz.
 - Laravel'in syslog'a yazdığı çok satırlı bir mesajı PHP satır satır gönderir: ilk satırından sonrası ayrı INFO
   kayıtları olur (yığın izinin satırları olmaz). İstisnanın mesajı ikiden çok satırlıysa hatanın yeri bulunmaz,
   sınıfı bulunur. İki sürecin satırları iç içeyse yalnızca sonuncusunun yığın izi okunur. rsyslog'un tek satıra
-  `#012` ile yazdığı kayıtlarda bunların hiçbiri olmaz.
+  `#012` ile yazdığı kayıtlarda bunların hiçbiri olmaz. Yığın izlerinin arasındaki boş satır da ayrı bir syslog
+  satırı olarak geldiyse programın adıyla bir INFO kaydı olur ve ardındaki önceki istisnalar okunmaz.
+- [Önceki istisnalar](nasil-calisir.md#önceki-istisnalar) yalnızca PHP'de okunur: Java'nın `Caused by:`ı, Python'ın ve
+  .NET'in iç içe istisnaları gösterilmez. Monolog'un 1. sürümü (Laravel 5) hepsini aynı başlığın
+  içine yazar (`[object] (A(code: 0): ... at /a.php:3, B(code: 0): ... at /b.php:9)`), o da okunmaz. Yalnızca
+  hatanın okunduğu istisnanınkiler gösterilir; bağlamdaki başka bir anahtarda duran bir istisnanınkiler gösterilmez.
+  Dokuzdan derin bir zincirin kalanını Monolog yazmaz.
 - Redis'in en ağır seviyesi `#` (uyarı) WARNING'dir: Redis hataları ayrı bir seviyeyle yazmaz. SQL Server hatanın
   numarasını ve metnini ayrı kayıtlara yazar: ERROR ya da CRITICAL olan ilkidir, metni INFO görünür.
+- PostgreSQL'in `log_line_prefix`inde kullanıcı ya da veritabanı adı varsa süreç numarası (`[%p]`) da olmalıdır:
+  yoksa hatalar kayıt değil, önceki kaydın devamı sayılır. CSV logu kendiliğinden okunmaz, `--desen` ister.
 - Oracle'ın `alert` logu (zaman ayrı bir satırdadır) okunmaz.
 - Satırlara yayılmış bir JSON nesnesi 1 MB'ı geçerse okunmaz, satırları yetim ya da devam sayılır. Bir
   nesnenin kapandığı satırda başlayan sonraki nesne (`}, {`) okunur; önünde önceki nesnenin alanları da

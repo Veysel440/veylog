@@ -14,6 +14,7 @@ use std::io::{self, Write};
 use crate::ani_artis::AniArtislar;
 use crate::datetime::format_duration;
 use crate::duzenli::Duzenliler;
+use crate::gorunmeyen::Oneri;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::karsilastirma::Karsilastirma;
@@ -26,6 +27,7 @@ use crate::rapor::{
     kullanici_etiketi, ondalik, ondalik_kisa, suren_cumlesi, tanik_etiketi, tanik_notu,
     zaman_goster,
 };
+use crate::zincir::onceki_etiketi;
 
 /// Özeti Markdown olarak yazar. `--ilk` ve `--siralama` burada da geçerlidir.
 pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
@@ -49,14 +51,11 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
         )?;
     }
     if let Some(eksikler) = &ozet.analiz.eksikler {
-        let aciklama = bellek_aciklamasi(eksikler);
         writeln!(
             cikti,
             "- **{}:** {}",
             lang::pick("Bellek sınırı", "Memory limit"),
-            aciklama
-                .replace("<OTHER>", "`<OTHER>`")
-                .replace("<DIGER>", "`<DIGER>`")
+            diger_kodla(&bellek_aciklamasi(eksikler))
         )?;
     }
     if let Some(karisiklar) = ozet.analiz.karisiklar() {
@@ -66,6 +65,23 @@ pub fn yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             lang::pick("Karışık", "Mixed"),
             karisik_aciklamasi(karisiklar)
         )?;
+    }
+    if let Some(gorunmeyenler) = &ozet.analiz.gorunmeyenler {
+        writeln!(
+            cikti,
+            "- **{}:** {}",
+            lang::pick("Uyarı", "Warning"),
+            diger_kodla(&gorunmeyenler.cumlesi())
+        )?;
+        for Oneri {
+            once,
+            kod: komut,
+            sonra,
+        } in gorunmeyenler.oneriler(ozet.ayarlar.cagri.as_deref())
+        {
+            let komut = komut.map(|komut| kod(&komut)).unwrap_or_default();
+            writeln!(cikti, "  - {once}{komut}{sonra}")?;
+        }
     }
     if let Some(filtre) = &ozet.filtre {
         writeln!(
@@ -436,9 +452,10 @@ fn satir_yaz(
         ornek(hucreler.ornek, &satir.kalip),
         degerler(satir),
         format!(
-            "{}{}{}{}{}",
+            "{}{}{}{}{}{}",
             konum(satir),
             istisna_metinleri(satir),
+            onceki_istisnalar(satir),
             isaret(satir),
             kullanicilar(hucreler),
             dosyalar(hucreler)
@@ -577,6 +594,20 @@ fn istisna_metinleri(satir: &KalipSatiri) -> String {
     format!(" — *{}:* {}", istisna_etiketi(), parcalar.join(", "))
 }
 
+/// Açıklamadaki `<OTHER>` satırının adı kod olarak: Markdown onu bir HTML etiketi sanmasın.
+fn diger_kodla(aciklama: &str) -> String {
+    (aciklama.replace("<OTHER>", "`<OTHER>`")).replace("<DIGER>", "`<DIGER>`")
+}
+
+/// Sonra önceki istisnalar: `` — *önceki istisna:* `PDOException (Connector.php:66)` ×3 ``. Yoksa boş.
+fn onceki_istisnalar(satir: &KalipSatiri) -> String {
+    let parcalar = satir.onceki_istisnalar.parcalar(satir.adet, kod);
+    if parcalar.is_empty() {
+        return String::new();
+    }
+    format!(" — *{}:* {}", onceki_etiketi(), parcalar.join(", "))
+}
+
 /// Metni Markdown satır içi kodu olarak yazar: `metin`
 ///
 /// Metnin içinde ters tırnak varsa (SQL'deki `siparisler` gibi) tek tırnaklı çerçeve kodu
@@ -672,7 +703,7 @@ mod testler {
 
 | Önce | Sonra | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---|---|---|---|---|---|---|
-| 1 | 5 (15,4 kat, zayıf) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` *kullanıcı:* 5 |
+| 1 | 5 (15,4 kat, zayıf) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` — *önceki istisna:* `ConnectException (CurlFactory.php:275)` *kullanıcı:* 5 |
 
 #### Azalanlar (önce ≥ 2 kat sık, tesadüf ihtimali < %1): yok
 "#;
@@ -694,7 +725,7 @@ mod testler {
 
 | Zirve | Olağan | Puan | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---:|---:|---|---|---|---|---|---|---|
-| 6 (16:10–16:20) | 0 | 4,0 (güçlü) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` |
+| 6 (16:10–16:20) | 0 | 4,0 (güçlü) | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` — *önceki istisna:* `ConnectException (CurlFactory.php:275)` |
 "#;
         let ani_artisli = |dakika| {
             let ayarlar = RaporAyarlari {

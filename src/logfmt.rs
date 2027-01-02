@@ -29,9 +29,20 @@ struct Cift<'a> {
 
 /// Satır böyle bir kayıtsa kayıt.
 pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
-    // Bu logların hiçbirinde olmayan satırların hemen hepsi ilk kelimede elenir
-    let (ilk, _) = satir.split_once('=')?;
-    if !anahtar_mi(ilk) {
+    oku(satir).map(|(kayit, _)| kayit)
+}
+
+/// Seviyesi yazan bir kayıtsa kayıt.
+pub fn seviyeli(satir: &str) -> Option<GenelKayit<'_>> {
+    oku(satir).and_then(|(kayit, seviyeli)| seviyeli.then_some(kayit))
+}
+
+/// Satırın kaydı; seviyesi yazıyor muydu?
+fn oku(satir: &str) -> Option<(GenelKayit<'_>, bool)> {
+    // Bu logların hiçbirinde olmayan satırların hemen hepsi ilk kelimede elenir: `=` bütün satırda
+    // aranmaz, ilk anahtarın hemen ardında olmalıdır
+    let ilk = satir.bytes().position(|bayt| !anahtarda_olur(bayt))?;
+    if !(1..=128).contains(&ilk) || satir.as_bytes()[ilk] != b'=' {
         return None;
     }
     let sirasi = |adlar: &[&str], ek: &[&str], ad: &str| {
@@ -67,12 +78,13 @@ pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
         return None;
     }
     let okunan = seviye.map(|(_, ad)| seviye_adi(ad));
-    Some(GenelKayit {
+    let kayit = GenelKayit {
         seviye: okunan.flatten().unwrap_or(Seviye::Info),
         taninmayan_seviye: okunan == Some(None),
         mesaj: mesaj.map_or_else(|| oteki_ciftler(satir), |(_, mesaj)| mesaj),
         ..GenelKayit::yeni(zaman)
-    })
+    };
+    Some((kayit, okunan.flatten().is_some()))
 }
 
 /// Zaman ve seviye dışındaki çiftler, yazıldıkları gibi.
@@ -101,12 +113,8 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
     seviye_oku(ad)
 }
 
-fn anahtar_mi(ad: &str) -> bool {
-    !ad.is_empty()
-        && ad.len() <= 128
-        && ad
-            .bytes()
-            .all(|bayt| bayt.is_ascii_alphanumeric() || b"_.-@/".contains(&bayt))
+fn anahtarda_olur(bayt: u8) -> bool {
+    matches!(bayt, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'@' | b'/')
 }
 
 /// Satırın çiftleri. Değeri olmayan bir kelimenin değeri boştur.
@@ -312,9 +320,15 @@ mod testler {
             "Baglanti koptu time=2026-12-29T07:00:01Z msg=a",
             "SELECT * FROM a WHERE time=2026-12-29T07:00:01Z",
             "https://x.test/?time=2026-12-29T07:00:01Z&msg=a",
+            "= time=2026-12-29T07:00:01Z msg=a",
         ] {
             assert_eq!(oku(satir), None, "{satir}");
         }
+        // Anahtarda geçebilen her işaret
+        assert!(oku("aZ0_.-@/=1 time=2026-12-29T07:00:01Z msg=a").is_some());
+        let uzun = |boy| format!("{}=1 time=2026-12-29T07:00:01Z msg=a", "a".repeat(boy));
+        assert!(oku(&uzun(128)).is_some());
+        assert_eq!(oku(&uzun(129)), None);
     }
 
     #[test]

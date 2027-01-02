@@ -274,6 +274,11 @@ fn counts(frame: &mut Frame, area: Rect, app: &App) {
         let label = lang::pick("Karışık satır:", "Mixed rows:");
         parts.push((2, format!("{label} {}", mixed.satir)));
     }
+    // An important record that no row shows: only what is always there is more important
+    if let Some(unseen) = &summary.analiz.gorunmeyenler {
+        let label = lang::pick("Satırı olmayan ERROR+:", "ERROR+ without a row:");
+        parts.push((1, format!("{label} {}", unseen.adet())));
+    }
     let total = summary.analiz.satirlar.len();
     parts.push((
         0,
@@ -611,6 +616,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         lang::pick("Dosya", "File"),
         lang::pick("Fonksiyon", "Function"),
         lang::pick("Neden", "Reason"),
+        lang::pick("Önceki", "Previous"),
         lang::pick("İlk", "First"),
         lang::pick("Son", "Last"),
         lang::pick("Kalıp", "Pattern"),
@@ -626,6 +632,7 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
         file,
         function,
         reason,
+        previous,
         first,
         last,
         pattern,
@@ -701,6 +708,11 @@ fn detail_lines(app: &App, row: &KalipSatiri, width: usize) -> Vec<Line<'static>
             for (index, text) in texts.iter().enumerate() {
                 let label = if index == 0 { reason } else { "" };
                 field(label, text, Style::new());
+            }
+            let chains = row.onceki_istisnalar.parcalar(row.adet, str::to_owned);
+            for (index, chain) in chains.iter().enumerate() {
+                let label = if index == 0 { previous } else { "" };
+                field(label, chain, Style::new());
             }
         }
         None => field(

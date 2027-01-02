@@ -18,7 +18,8 @@
 //! parantezli bir metin, bir sayı ya da ayraçlar (`-`, `|`, sekme) arasında tek bir kelime.
 //! Seviyeden önce bunlardan başka bir şey varsa satır kayıt sayılmaz: `10:00:01 Yedek alındı,
 //! ERROR yok` bir cümledir. Seviyesi yazmayan satır da kayıt değildir, bir öncekinin devamıdır:
-//! Java ve Python'un yığın izleri böyle ayrılır.
+//! Java ve Python'un yığın izleri böyle ayrılır. Tek ayrık durum PostgreSQL'dir: seviyeden önce
+//! oturumu da yazabilir (`postgresql`).
 //!
 //! **Mesaj** kaydı yazan modülün adı ve metindir: `magaza.odeme: baglanti koptu`. Sürecin ve iş
 //! parçacığının adı her satırda başkadır, modül adının önündeyse okunmaz.
@@ -46,15 +47,29 @@ const ALAN_SINIRI: usize = 6;
 
 /// Satır bu loglardan birinin kaydıysa kayıt.
 pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
-    match satir.as_bytes().first()? {
-        b'[' if fpm_devami(satir) => None,
-        b'[' => php(satir)
-            .or_else(|| apache(satir))
+    oku(satir, true).or_else(|| go_kaydi(satir))
+}
+
+/// `ayristir` gibi, ama seviyesini yazmayan Go ve PHP kayıtları olmadan.
+pub fn seviyeli(satir: &str) -> Option<GenelKayit<'_>> {
+    oku(satir, false)
+}
+
+fn oku(satir: &str, seviyesiz_de: bool) -> Option<GenelKayit<'_>> {
+    match satir.as_bytes() {
+        [b'[', ..] if fpm_devami(satir) => None,
+        // Apache'nin ve PHP'nin sunucusunun zamanı günün adıyla başlar
+        [b'[', b'0'..=b'9', ..] => {
+            php(satir, seviyesiz_de).or_else(|| zamanla_baslayan(satir, zaman_oku))
+        }
+        [b'[', ..] => apache(satir)
             .or_else(|| php_sunucusu(satir))
-            .or_else(|| zamanla_baslayan(satir, zaman_oku))
             .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
-        b'0'..=b'9' => zamanla_baslayan(satir, zaman_oku).or_else(|| go_kaydi(satir)),
-        _ => ruby(satir).or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
+        [b'0'..=b'9', ..] => zamanla_baslayan(satir, zaman_oku),
+        // Bir cümlenin ikinci harfi küçüktür
+        [b'A'..=b'Z', b',', ..] => ruby(satir),
+        [b'A'..=b'Z', b'A'..=b'Z', ..] => seviyeyle_baslayan(satir, zaman_oku),
+        _ => None,
     }
 }
 
@@ -129,9 +144,57 @@ fn zamanla_baslayan<'a>(
     if let Some((seviye, modul, metin)) = python_varsayilani(kalan) {
         return Some(kayit(zaman, seviye, Some(modul), metin));
     }
-    let (seviye, onceki, kalan) = seviyeyi_bul(kalan)?;
+    let Some((seviye, onceki, kalan)) = seviyeyi_bul(kalan) else {
+        let (seviye, metin) = postgresql(kalan)?;
+        return Some(kayit(zaman, seviye, None, metin));
+    };
     let (modul, metin) = modulu_ayir(kalan);
     Some(kayit(zaman, seviye, modul.or(onceki), metin))
+}
+
+/// PostgreSQL seviyeden önce oturumu da yazabilir (`log_line_prefix`). Zamandan sonrası:
+///
+/// ```text
+///  [812] magaza@magaza ERROR:  a                    Debian ve Ubuntu
+///  [812]: [3-1] user=magaza,db=magaza ERROR:  a     pgBadger, Google Cloud
+/// :10.0.0.5(51234):magaza@magaza:[812]:ERROR:  a    Amazon RDS
+/// ```
+///
+/// Hangi alanların yazıldığı ayara bağlıdır ve bir alanda boşluk olabilir (programın adı); bu yüzden
+/// tek tek okunmazlar. Kaydı ele veren, köşeli parantezdeki süreç numarası ve seviyenin ardındaki iki
+/// nokta ile iki boşluktur. Arada `: ` varsa satır bir cümledir, PostgreSQL'in hatasını aktarıyordur:
+/// `[812] Odeme alinamadi: SQLSTATE[42P01]: Undefined table: 7 ERROR:  ...`. `DETAIL`, `STATEMENT`
+/// gibi satırların seviyesi yoktur, kaydın devamıdırlar.
+fn postgresql(metin: &str) -> Option<(Seviye, &str)> {
+    // `812`, satırın sırasıyla `812-3`, oturumun numarası `672c8a1f.4b1`
+    let numara_mi = |alan: &str| {
+        !alan.is_empty()
+            && (alan.bytes()).all(|bayt| bayt.is_ascii_hexdigit() || b"-.".contains(&bayt))
+    };
+    let (onek, seviye, mesaj) = postgresql_seviyesi(metin)?;
+    let (surec, oturum) = match onek.strip_prefix(':') {
+        Some(geri) => {
+            let (oturum, surec) = geri.trim_end_matches([' ', ':']).rsplit_once(":[")?;
+            (surec.strip_suffix(']')?, oturum)
+        }
+        None => {
+            let geri = onek.trim_start_matches(' ').strip_prefix('[')?;
+            let (surec, oturum) = geri.split_once(']')?;
+            (surec, oturum.strip_prefix(':').unwrap_or(oturum))
+        }
+    };
+    (numara_mi(surec) && !oturum.contains(": ")).then_some((seviye, mesaj))
+}
+
+/// Seviyeden öncesi, PostgreSQL'in seviyesi ve mesaj: `magaza@magaza ERROR:  a`.
+pub fn postgresql_seviyesi(metin: &str) -> Option<(&str, Seviye, &str)> {
+    const SEVIYELER: [&str; 8] = [
+        "DEBUG", "LOG", "INFO", "NOTICE", "WARNING", "ERROR", "FATAL", "PANIC",
+    ];
+    let (bas, mesaj) = metin.split_once(":  ")?;
+    let (onek, ad) = bas.split_at(bas.rfind([' ', ':']).map_or(0, |yer| yer + 1));
+    let seviye = seviye_adi(ad).filter(|_| SEVIYELER.contains(&ad))?;
+    Some((onek, seviye, mesaj))
 }
 
 /// .NET'in terminal biçimi, zamandan sonrası: `fail: Magaza.Odeme[0]` ve, tek satıra yazıyorsa,
@@ -156,11 +219,7 @@ fn dotnet(metin: &str) -> Option<(Seviye, &str, &str)> {
 /// Ruby'nin `Logger`ı: `E, [2026-12-29T10:00:01.123456 #12] ERROR -- magaza: baglanti koptu`.
 /// Programın adı boş olabilir.
 fn ruby(satir: &str) -> Option<GenelKayit<'_>> {
-    let (harf, kalan) = satir.split_once(", [")?;
-    if harf.len() != 1 {
-        return None;
-    }
-    let (zaman, kalan) = zaman_oku(kalan)?;
+    let (zaman, kalan) = zaman_oku(satir.get(1..)?.strip_prefix(", [")?)?;
     let (surec, kalan) = kalan.split_once(']')?;
     if !surec.trim().starts_with('#') {
         return None;
@@ -170,7 +229,11 @@ fn ruby(satir: &str) -> Option<GenelKayit<'_>> {
         "ANY" => Seviye::Info,
         ad => seviye_adi(ad)?,
     };
-    let (modul, metin) = kalan.split_once(": ")?;
+    // syslog satırın sonundaki boşluğu atar
+    let (modul, metin) = match kalan.strip_suffix(':') {
+        Some(modul) => (modul, ""),
+        None => kalan.split_once(": ")?,
+    };
     let modul = Some(modul).filter(|modul| !modul.is_empty());
     Some(GenelKayit {
         // Rails istisnaya boş bir satırla başlar
@@ -252,7 +315,7 @@ fn pm2(satir: &str) -> Option<GenelKayit<'_>> {
 }
 
 /// Redis ve Valkey: `123:M 29 Dec 2026 10:00:01.123 # mesaj`. Sürecin rolü okunmaz.
-fn redis(satir: &str) -> Option<GenelKayit<'_>> {
+pub fn redis(satir: &str) -> Option<GenelKayit<'_>> {
     let (surec, kalan) = satir.split_once(' ')?;
     let (no, rol) = surec.split_once(':')?;
     if !no.bytes().all(|bayt| bayt.is_ascii_digit()) || !["M", "S", "C", "X"].contains(&rol) {
@@ -543,8 +606,8 @@ fn seviye_adi(ad: &str) -> Option<Seviye> {
     if ad.len() == 3 && !KISA.iter().any(|kisa| ad.eq_ignore_ascii_case(kisa)) {
         return None;
     }
-    // PostgreSQL'in ve loguru'nun olağan kayıtları
-    if ad.eq_ignore_ascii_case("log") || ad.eq_ignore_ascii_case("success") {
+    // loguru'nun olağan kaydı
+    if ad.eq_ignore_ascii_case("success") {
         return Some(Seviye::Info);
     }
     seviye_oku(ad)
@@ -575,8 +638,10 @@ pub fn zaman_oku(metin: &str) -> ZamanSonucu<'_> {
         let an = metin.get(..19)?;
         let an = match an.get(4..5)? {
             "/" => Cow::Owned(an.replacen('/', "-", 2)),
-            // ClickHouse
-            "." => Cow::Owned(an.replacen('.', "-", 2)),
+            // ClickHouse; `1234.567890] ` çekirdeğin syslog'daki satırıdır
+            "." if an.as_bytes()[7] == b'.' => Cow::Owned(an.replacen('.', "-", 2)),
+            // MariaDB tek haneli saati boşlukla doldurur: `2026-12-29  9:00:01`
+            _ if an.as_bytes()[10..12] == *b"  " => Cow::Owned(an.replacen("  ", " 0", 1)),
             _ => Cow::Borrowed(an),
         };
         (an, metin.get(19..)?)
@@ -649,13 +714,9 @@ fn dilim_oku(metin: &str) -> (&str, &str) {
     }
 }
 
-/// PHP'nin hata logu ve PHP-FPM'inki. Saat dilimi adla yazılır (`Europe/Istanbul`): `UTC` dışında
-/// farkı bilinmez, zaman dilimi yazılmamış sayılır.
-fn php(satir: &str) -> Option<GenelKayit<'_>> {
-    let (zaman, metin) = satir.strip_prefix('[')?.split_once("] ")?;
-    if zaman.as_bytes().get(2) != Some(&b'-') {
-        return None;
-    }
+/// PHP'nin hata logundaki zaman, `29-Dec-2026 10:00:01 UTC`. Saat dilimi adla yazılır
+/// (`Europe/Istanbul`): `UTC` dışında farkı bilinmez, zaman dilimi yazılmamış sayılır.
+fn php_zamani(zaman: &str) -> Option<Cow<'_, str>> {
     let (an, dilim) = match zaman.get(20..)?.split_once(' ') {
         Some((_, ad)) if ad != "UTC" => {
             let ad_mi = |bayt: u8| bayt.is_ascii_alphanumeric() || b"/_+-:".contains(&bayt);
@@ -666,9 +727,29 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
         }
         _ => zaman_oku(zaman)?,
     };
-    if !dilim.is_empty() {
+    dilim.is_empty().then_some(an)
+}
+
+/// PHP'nin bir hatasının, önünde kendi zamanı da varsa, zamanından sonrası: `PHP Fatal error: ...`.
+pub fn php_zamansiz(metin: &str) -> &str {
+    let zamansiz = || {
+        let (zaman, kalan) = metin.strip_prefix('[')?.split_once("] ")?;
+        let zamanli = kalan.starts_with("PHP ")
+            && (php_zamani(zaman).is_some() || apache_zamani(zaman).is_some());
+        zamanli.then_some(kalan)
+    };
+    zamansiz().unwrap_or(metin)
+}
+
+/// PHP'nin hata logu ve PHP-FPM'inki. `seviyesiz_de`: uygulamanın `error_log()` ile yazdığı,
+/// seviyesi olmayan bir metin de mi?
+fn php(satir: &str, seviyesiz_de: bool) -> Option<GenelKayit<'_>> {
+    // `[29-Dec-2026 ...`; çekirdeğin syslog'daki satırları da köşeli parantezle başlar
+    if satir.as_bytes().get(3) != Some(&b'-') {
         return None;
     }
+    let (zaman, metin) = satir.strip_prefix('[')?.split_once("] ")?;
+    let an = php_zamani(zaman)?;
     if let Some(FpmSatiri::Kayit(seviye, mesaj, ek)) = fpm_satiri(metin) {
         return Some(GenelKayit {
             seviye,
@@ -678,10 +759,10 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
             ..GenelKayit::yeni(an)
         });
     }
-    let (seviye, metin) = php_mesaji(metin)?;
+    let (seviye, metin) = php_seviyesi(metin)?;
     let bos = matches!(&metin, Cow::Borrowed(metin) if metin.is_empty());
-    (!bos).then_some(GenelKayit {
-        seviye,
+    (!bos && (seviyesiz_de || seviye.is_some())).then_some(GenelKayit {
+        seviye: seviye.unwrap_or(Seviye::Info),
         mesaj: metin,
         devamli: true,
         ..GenelKayit::yeni(an)
@@ -689,7 +770,7 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
 }
 
 /// PHP-FPM'in bir yığın izinin satırını taşıyan satırı kayıt değildir.
-fn fpm_devami(satir: &str) -> bool {
+pub fn fpm_devami(satir: &str) -> bool {
     satir.as_bytes().get(3) == Some(&b'-')
         && satir
             .split_once("] ")
@@ -729,20 +810,25 @@ fn php_sunucusu(satir: &str) -> Option<GenelKayit<'_>> {
 
 /// `PHP Warning:  ...`, `WARNING: ...` (FPM) ya da uygulamanın `error_log()` ile yazdığı.
 pub fn php_mesaji(metin: &str) -> Option<(Seviye, Cow<'_, str>)> {
+    let (seviye, metin) = php_seviyesi(metin)?;
+    Some((seviye.unwrap_or(Seviye::Info), metin))
+}
+
+/// `php_mesaji`, yazmıyorsa seviyesiz.
+fn php_seviyesi(metin: &str) -> Option<(Option<Seviye>, Cow<'_, str>)> {
     if let Some(geri) = metin.strip_prefix("PHP ") {
         // `PHP Stack trace:` ve `PHP   1. {main}()` bir önceki hatanın devamıdır
         let (tur, geri) = geri.split_once(": ")?;
         let seviye = php_hatasi(tur)?;
-        return Some((seviye, Cow::Owned([tur, ": ", geri.trim()].concat())));
+        return Some((Some(seviye), Cow::Owned([tur, ": ", geri.trim()].concat())));
     }
     if let Some((ad, geri)) = metin.split_once(": ")
         && ad.bytes().all(|bayt| bayt.is_ascii_uppercase())
         && let Some(seviye) = seviye_adi(ad)
     {
-        return Some((seviye, Cow::Borrowed(geri.trim())));
+        return Some((Some(seviye), Cow::Borrowed(geri.trim())));
     }
-    let seviye = bastaki_seviye(metin).unwrap_or(Seviye::Info);
-    Some((seviye, Cow::Borrowed(metin.trim())))
+    Some((bastaki_seviye(metin), Cow::Borrowed(metin.trim())))
 }
 
 /// PHP'nin hata türü. İşi durduranlar CRITICAL'dır.
@@ -984,7 +1070,22 @@ mod testler {
                 "InnoDB: Completed",
             ),
         ]);
+        denetle(&[
+            (
+                "[ERROR] 2026-12-29 10:00:01 baglanti koptu",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "baglanti koptu",
+            ),
+            (
+                "F, [2026-12-29T10:00:01.123456 #1] FATAL -- magaza:",
+                "2026-12-29T10:00:01",
+                Seviye::Critical,
+                "magaza",
+            ),
+        ]);
         let altta = |satir| ayristir(satir).unwrap().metin_altta;
+        assert!(altta("F, [2026-12-29T10:00:01.123456 #1] FATAL -- :"));
         assert!(altta("2026-12-29 10:00:01 fail: Magaza.Odeme[0]"));
         assert!(!altta("2026-12-29 10:00:01 fail: Magaza.Odeme[0] a"));
         for satir in [
@@ -1042,6 +1143,19 @@ mod testler {
                 "2026-12-29T10:00:01Z",
                 Seviye::Warning,
                 "[MY-010068] [Server] CA kendi imzali",
+            ),
+            // MariaDB gece yarısından sonra da
+            (
+                "2026-12-29  0:00:01 31 [Warning] Access denied for user 'a'@'b'",
+                "2026-12-29 00:00:01",
+                Seviye::Warning,
+                "Access denied for user 'a'@'b'",
+            ),
+            (
+                "2026-12-29  9:00:01 0 [ERROR] InnoDB: disk dolu",
+                "2026-12-29 09:00:01",
+                Seviye::Error,
+                "InnoDB: disk dolu",
             ),
             (
                 "2026-12-29 10:00:01,123 INFO spawned: 'kuyruk' with pid 12",
@@ -1192,6 +1306,72 @@ mod testler {
         }
     }
 
+    /// `log_line_prefix`in yaygın ayarlarının hepsinde aynı kayıt okunur.
+    #[test]
+    fn postgresql_onekleri() {
+        for onek in [
+            // Varsayılan, Debian ve Ubuntu (yenisi ve eskisi), belgedeki örnek
+            " [812] ",
+            " [812] magaza@magaza ",
+            " [812-3] magaza@magaza ",
+            " [672c8a1f.4b1] magaza@magaza ",
+            " [812] [unknown]@[unknown] ",
+            " [812] magaza@magaza/PostgreSQL JDBC Driver ",
+            // pgBadger, Google Cloud, Zalando'nun Kubernetes imajı
+            " [812]: user=magaza,db=magaza,app=[unknown],client=10.0.0.5 ",
+            " [812]: [3-1] db=,user= ",
+            " [812]: [3-1] 672c8a1f.4b1 0 magaza magaza psql 10.0.0.5 ",
+            " [812]: [3-1] 672c8a1f.32c 0     ",
+            // Amazon RDS
+            ":10.0.0.5(51234):magaza@magaza:[812]:",
+            ":[local]:rdsadmin@rdsadmin:[812]: ",
+            "::@:[812]:",
+        ] {
+            let satir = |ad| {
+                format!("2026-12-29 10:00:01.123 UTC{onek}{ad}:  relation \"a: b\" does not exist")
+            };
+            for (ad, seviye) in [
+                ("DEBUG", Seviye::Debug),
+                ("LOG", Seviye::Info),
+                ("INFO", Seviye::Info),
+                ("NOTICE", Seviye::Notice),
+                ("WARNING", Seviye::Warning),
+                ("ERROR", Seviye::Error),
+                ("FATAL", Seviye::Critical),
+                ("PANIC", Seviye::Critical),
+            ] {
+                denetle(&[(
+                    &satir(ad),
+                    "2026-12-29 10:00:01Z",
+                    seviye,
+                    "relation \"a: b\" does not exist",
+                )]);
+            }
+            // Kaydın devamı
+            for ad in [
+                "DETAIL",
+                "HINT",
+                "QUERY",
+                "CONTEXT",
+                "STATEMENT",
+                "LOCATION",
+            ] {
+                assert_eq!(oku(&satir(ad)), None, "{}", satir(ad));
+            }
+        }
+        for satir in [
+            "2026-12-29 10:00:01 [812] magaza@magaza ERROR: a",
+            "2026-12-29 10:00:01 [812] magaza@magaza Error:  a",
+            "2026-12-29 10:00:01 [main] magaza@magaza ERROR:  a",
+            "2026-12-29 10:00:01 [] magaza@magaza ERROR:  a",
+            "2026-12-29 10:00:01:10.0.0.5:magaza@magaza:[main]:ERROR:  a",
+            "2026-12-29 10:00:01 Yedek alindi, ERROR:  yok",
+            "2026-12-29 10:00:01 [812] SQLSTATE[42P01]: Undefined table: 7 ERROR:  a",
+        ] {
+            assert_eq!(oku(satir), None, "{satir}");
+        }
+    }
+
     #[test]
     fn php_hata_logu() {
         denetle(&[
@@ -1226,6 +1406,9 @@ mod testler {
                 "odeme basladi: 5",
             ),
         ]);
+        // Seviyesi yazmayan da kendi dosyasında bir kayıttır
+        let seviyesiz = "[29-Dec-2026 10:00:01 UTC] odeme basladi: 5";
+        assert!(ayristir(seviyesiz).is_some() && seviyeli(seviyesiz).is_none());
         for satir in [
             "[29-Dec-2026 10:00:01 UTC] PHP Stack trace:",
             "[29-Dec-2026 10:00:01 UTC] PHP   1. {main}() /srv/a.php:0",
@@ -1294,6 +1477,9 @@ mod testler {
             "2026-12-29 10:00:01. ERROR a",
             "2026-12-29 10:00:01+99:00 ERROR a",
             "2026-12-29 10:00:0ş ERROR a",
+            "2026-12-29  :00:01 ERROR a",
+            "2026-12-29   9:00:01 ERROR a",
+            "2026-12-29T 9:00:01 ERROR a",
             "10:00:01.123 [main] ERROR com.magaza.Odeme - a",
             "\tat com.magaza.Odeme.al(Odeme.java:42)",
             "Traceback (most recent call last):",
@@ -1359,6 +1545,8 @@ mod testler {
             "[29-Dec-2026 10:00:01 UTC] PHP Fatal error:  Uncaught a",
             "[Tue Dec 29 10:00:01.123456 2026] [core:error] [pid 12] [client 1] a, referer: b",
             "ERROR [2026-12-29 10:00:01 +0300] a.b: c",
+            "2026-12-29  9:00:01.123 UTC [812]: [3-1] a@b ERROR:  c",
+            "2026-12-29 10:00:01 UTC:10.0.0.5(5):a@b:[812]:ERROR:  c",
         ] {
             for yer in 0..=satir.len() {
                 oku(&satir[..yer]);

@@ -132,6 +132,14 @@ fn may_name(text: &str) -> bool {
 /// The `://` of an address as PHP writes it in JSON.
 const JSON_SLASHES: &str = ":\\/\\/";
 
+/// The length of the `://` at the start of the text.
+fn slashes(bytes: &[u8]) -> Option<usize> {
+    let mut forms = ["://", JSON_SLASHES].iter();
+    forms
+        .find(|slashes| bytes.starts_with(slashes.as_bytes()))
+        .map(|slashes| slashes.len())
+}
+
 #[inline(never)]
 fn look_for_named(text: &str) -> Vec<(&str, Setting)> {
     let bytes = text.as_bytes();
@@ -142,15 +150,13 @@ fn look_for_named(text: &str) -> Vec<(&str, Setting)> {
             part.and_then(|part| Some((part, remembered(text, name_end)?)))
         };
         let part = match bytes[i] {
-            b':' if matches!(bytes.get(i + 1), Some(b'/' | b'\\')) => ["://", JSON_SLASHES]
-                .iter()
-                .find(|slashes| bytes[i..].starts_with(slashes.as_bytes()))
-                .and_then(|slashes| user_info(bytes, i + slashes.len()))
-                .map(|user| {
+            b':' | b'=' => match slashes(&bytes[i..]) {
+                Some(slashes) => user_info(bytes, i + slashes).map(|user| {
                     let password = text[user.clone()].find(':').map_or(0, |colon| colon + 1);
                     (user.start + password..user.end, Setting::Chosen)
                 }),
-            b':' | b'=' => named(value(text, i, &mut words, Target::Sample), i),
+                None => named(value(text, i, &mut words, Target::Sample), i),
+            },
             b'%' if encoded_equals(bytes, i) => {
                 named(value(text, i, &mut words, Target::Sample), i)
             }

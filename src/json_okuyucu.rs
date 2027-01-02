@@ -220,6 +220,7 @@ const GENEL_ALANLAR: &[(&str, Secim)] = &[
         Secim::Alanlar(&[("message", Secim::Hepsi), ("msg", Secim::Hepsi)]),
     ),
     ("SeverityText", Secim::Hepsi),
+    ("error_severity", Secim::Hepsi),
     ("PRIORITY", Secim::Hepsi),
     ("SYSLOG_IDENTIFIER", Secim::Hepsi),
     ("t", Secim::Alanlar(&[("$date", Secim::Hepsi)])),

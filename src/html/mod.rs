@@ -23,6 +23,7 @@ use std::io::{self, Write};
 use crate::ani_artis::AniArtislar;
 use crate::datetime::{DateTime, format_duration};
 use crate::duzenli::Duzenliler;
+use crate::gorunmeyen::Oneri;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
 use crate::kalite::Kalite;
@@ -32,11 +33,11 @@ use crate::lang::{self, Lang, pick};
 use crate::parmak_izi::ParmakIzi;
 use crate::rapor::{
     DosyaAdlari, KalipSatiri, Ozet, Siralama, ZamanGosterimi, ani_artis_aciklamasi,
-    ani_artis_basligi, arada_metni, bellek_aciklamasi, degerler_metni, degisim_sayisi, dosya_adi,
-    genel_degisim_cumlesi, gorunur, guven_metni, guvenli_aciklamasi, istisna_etiketi, kanit_metni,
-    karisik_aciklamasi, karisik_etiketi, karisik_notu, karsilastirma_basligi,
-    karsilastirma_bolumleri, kullanici_etiketi, kullanici_metni, ondalik, ondalik_kisa,
-    suren_cumlesi, tanik_etiketi, tanik_notu, zaman_goster,
+    ani_artis_basligi, arada_metni, bellek_aciklamasi, degerler_metni, degisim_metni,
+    degisim_sayisi, dosya_adi, genel_degisim_cumlesi, gorunur, guven_metni, guvenli_aciklamasi,
+    istisna_etiketi, kanit_metni, karisik_aciklamasi, karisik_etiketi, karisik_notu,
+    karsilastirma_basligi, karsilastirma_bolumleri, kullanici_etiketi, kullanici_metni, ondalik,
+    ondalik_kisa, suren_cumlesi, tanik_etiketi, tanik_notu, zaman_goster,
 };
 use chart::Scale;
 use escape::{pattern, text, untrusted};
@@ -46,8 +47,8 @@ const SCRIPT: &str = include_str!("report.js");
 /// SHA-256 of the two files, in base64: the only style and the only script the page may use, so
 /// that a piece of log that somehow became markup still could not run. `tests/html.rs` compares
 /// them with the files and prints the new ones when a file has changed.
-const STYLE_HASH: &str = "nfDlziCQB0FbInThEQFDCv0Groi8Z6WlwK2QVF9LUds=";
-const SCRIPT_HASH: &str = "6tGPRVuZJr5bBS6gBfQBlYAiwPW6DNTP6JgT3XDe4HE=";
+const STYLE_HASH: &str = "puDA0xRumMOSthM71au1RgKRGwtH4m/+LIFRJJkk4tU=";
+const SCRIPT_HASH: &str = "D0zuHQwVJ6cAHF7M0N1SqunpeaMuFU5ScVYXs0oL/j4=";
 
 /// Groups named at the top of the page.
 const FIRST: usize = 3;
@@ -176,6 +177,24 @@ fn write_facts(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
     }
     if let Some(mixed) = ozet.analiz.karisiklar() {
         write_fact(cikti, pick("Karışık", "Mixed"), karisik_aciklamasi(mixed))?;
+    }
+    if let Some(unseen) = &ozet.analiz.gorunmeyenler {
+        write!(
+            cikti,
+            "<div><dt>{}</dt><dd>{}",
+            text(pick("Uyarı", "Warning")),
+            text(unseen.cumlesi())
+        )?;
+        // This format never shows a folder (`dosya_adi`), so neither does the command
+        let call = ozet.ayarlar.cagri.as_deref();
+        for Oneri { once, kod, sonra } in unseen.oneriler(call.filter(|call| !call.klasorlu())) {
+            write!(cikti, "<br>{}", text(once))?;
+            if let Some(command) = &kod {
+                write!(cikti, "<code>{}</code>", untrusted(command))?;
+            }
+            write!(cikti, "{}", text(sonra))?;
+        }
+        writeln!(cikti, "</dd></div>")?;
     }
     Ok(())
 }
@@ -439,6 +458,79 @@ fn changes_of(comparison: &Karsilastirma) -> [(usize, &'static str, &[Degisim]);
     ]
 }
 
+/// What a part of the report says about a group: its name and the sentence.
+type Finding = (&'static str, String);
+
+/// What the rest of the report says about the group of a row in the main table. A row of another
+/// table is about one of these already.
+#[derive(Default)]
+struct Known<'a> {
+    marks: &'a str,
+    findings: &'a [Finding],
+}
+
+/// This many spikes of one group are in its details; the others are counted.
+const SPIKES: usize = 3;
+
+/// The findings about each group, by its place in the report, which its details gather under "What
+/// is known". They are the sentences of their own parts, in the order of the parts: nothing is
+/// concluded from them and none is called more important. A part that was not asked for is not
+/// there, and a part that found nothing about a group does not say so.
+fn findings_of(ozet: &Ozet, times: ZamanGosterimi) -> HashMap<usize, Vec<Finding>> {
+    let rows = ozet.gosterilecek_satirlar();
+    let mut findings: HashMap<usize, Vec<Finding>> = HashMap::new();
+    let mut add = |at: usize, name, text| {
+        if at < rows.len() {
+            findings.entry(at).or_default().push((name, text));
+        }
+    };
+    if let Some(comparison) = &ozet.karsilastirma {
+        let name = pick("Karşılaştırma", "Comparison");
+        for (_, mark, list) in changes_of(comparison) {
+            for change in list {
+                let text = degisim_metni(change, comparison);
+                add(change.satir, name, format!("{mark}: {text}"));
+            }
+        }
+    }
+    if let Some(spikes) = &ozet.ani_artislar {
+        let name = pick("Ani artış", "Spike");
+        let mut counts: HashMap<usize, usize> = HashMap::new();
+        for spike in &spikes.artislar {
+            let count = counts.entry(spike.satir).or_default();
+            *count += 1;
+            if *count <= SPIKES {
+                let text = ani_artis_aciklamasi(spike, times);
+                add(spike.satir, name, format!("{text}; {}", guven_metni(spike)));
+            }
+        }
+        for (at, count) in counts.into_iter().filter(|&(_, count)| count > SPIKES) {
+            let more = format!("+{} {}", count - SPIKES, pick("başka", "more"));
+            add(at, name, more);
+        }
+    }
+    if let Some(periodic) = &ozet.duzenliler {
+        for one in &periodic.hatalar {
+            add(one.satir, pick("Düzen", "Schedule"), one.aciklamasi());
+        }
+    }
+    if let Some(memory) = &ozet.hafiza {
+        for &at in &memory.ilk_kez {
+            let text = pick("ilk kez görüldü", "seen for the first time");
+            add(at, pick("Hafıza", "Memory"), text.to_owned());
+        }
+    }
+    for (at, row) in rows.iter().enumerate() {
+        if let Some(mark) = row.isaret {
+            add(at, pick("Durum", "Status"), mark.metni());
+        }
+        if let Some(users) = kullanici_metni(row) {
+            add(at, pick("Kullanıcı", "Users"), users);
+        }
+    }
+    findings
+}
+
 /// The place of a group in the report → its marks: their number in the page and their names.
 type Changes = HashMap<usize, Vec<(usize, &'static str)>>;
 
@@ -549,6 +641,7 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Resul
         write!(cikti, ">{}</th>", text(name))?;
     }
     writeln!(cikti, "</tr></thead>\n<tbody>")?;
+    let findings = findings_of(ozet, scale.times);
     for (at, row) in rows.iter().enumerate() {
         let marks = changes.get(&at).map_or(&[][..], Vec::as_slice);
         let list = |of: fn(&(usize, &str)) -> String, between| {
@@ -579,7 +672,10 @@ fn write_groups(cikti: &mut impl Write, ozet: &Ozet, scale: &Scale) -> io::Resul
             row.seviye,
             row.adet,
             (row.ilk, row.son),
-            &list(|mark| mark.1.to_owned(), " · "),
+            Known {
+                marks: &list(|mark| mark.1.to_owned(), " · "),
+                findings: findings.get(&at).map_or(&[], Vec::as_slice),
+            },
             scale,
         )?;
     }
@@ -785,7 +881,7 @@ fn write_comparison(
                 row.seviye,
                 row.adet,
                 (row.ilk, row.son),
-                "",
+                Known::default(),
                 scale,
             )?;
         }
@@ -834,7 +930,7 @@ fn write_spikes(
                 spike.seviye,
                 spike.kayit_sayisi,
                 span,
-                "",
+                Known::default(),
                 scale,
             )?;
         }
@@ -872,7 +968,15 @@ fn write_periodic(
             )?;
             let row = &ozet.analiz.satirlar[one.satir];
             let span = (row.ilk, row.son);
-            write_cells(cikti, row, row.seviye, row.adet, span, "", scale)?;
+            write_cells(
+                cikti,
+                row,
+                row.seviye,
+                row.adet,
+                span,
+                Known::default(),
+                scale,
+            )?;
         }
         writeln!(cikti, "</tbody></table></div>")?;
     }
@@ -911,7 +1015,15 @@ fn write_memory(
             let row = &groups[at];
             writeln!(cikti, "<tr><td class=\"n\">{}</td>", row.adet)?;
             let span = (row.ilk, row.son);
-            write_cells(cikti, row, row.seviye, row.adet, span, "", scale)?;
+            write_cells(
+                cikti,
+                row,
+                row.seviye,
+                row.adet,
+                span,
+                Known::default(),
+                scale,
+            )?;
         }
         writeln!(cikti, "</tbody></table></div>")?;
     }
@@ -1012,7 +1124,7 @@ fn write_cells(
     level: Seviye,
     count: usize,
     (first, last): (DateTime, DateTime),
-    change: &str,
+    known: Known<'_>,
     scale: &Scale,
 ) -> io::Result<()> {
     write!(
@@ -1063,15 +1175,48 @@ fn write_cells(
             breakable(function)
         )?;
     }
-    writeln!(
+    // Names only, no directories: what the page promises at its end
+    let chains = row.onceki_istisnalar.parcalar(row.adet, str::to_owned);
+    let previous = match &chains[..] {
+        [] => String::new(),
+        _ => format!(
+            "<dt>{}</dt><dd class=\"find\">{}</dd>",
+            text(pick("Önceki istisna", "Previous exception")),
+            untrusted(&chains.join(", "))
+        ),
+    };
+    // One finding alone is not gathered: it is where it has always been
+    let kinds = known.findings.chunk_by(|one, other| one.0 == other.0);
+    let gathered = kinds.count() + usize::from(!chains.is_empty()) > 1;
+    if !gathered {
+        write!(cikti, "{previous}")?;
+    }
+    write!(
         cikti,
-        "<dt>{}</dt><dd>{first}</dd><dt>{}</dt><dd>{last}</dd></dl></details>",
+        "<dt>{}</dt><dd>{first}</dd><dt>{}</dt><dd>{last}</dd></dl>",
         text(pick("İlk", "First")),
         text(pick("Son", "Last")),
     )?;
+    if gathered {
+        write!(
+            cikti,
+            "\n<p class=\"known\">{}</p>\n<dl class=\"detail\">{previous}",
+            text(pick("Ne biliniyor", "What is known"))
+        )?;
+        for (name, said) in known.findings {
+            write!(
+                cikti,
+                "<dt>{}</dt><dd>{}</dd>",
+                text(*name),
+                untrusted(said)
+            )?;
+        }
+        write!(cikti, "</dl>")?;
+    }
+    writeln!(cikti, "</details>")?;
     write!(cikti, "<div class=\"about\">")?;
-    if !change.is_empty() {
-        write!(cikti, "<p class=\"change\">{}</p>", text(change))?;
+    if !known.marks.is_empty() {
+        write!(cikti, "<p class=\"change\">{}</p>", text(known.marks))?;
     }
     if let Some(mark) = row.isaret {
         let label = SatirIsareti::etiketi();
