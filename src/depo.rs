@@ -4422,6 +4422,63 @@ mod testler {
             );
         }
     }
+
+    /// Bütçeye zincirin bütün kopyaları yazılır: saklanan, köke göre yazılan, satırındaki ikisi.
+    #[test]
+    fn zincirlerin_boyu_butceye_yazilir() {
+        let harcanan = |uzunluk: usize| {
+            let klasor = "k".repeat(uzunluk);
+            let metin: String = (0..100)
+                .map(|sira| {
+                    let onceki = format!("X{}(code: 0): x at /srv/app/{klasor}/X.php:1", ad(sira));
+                    zincirli(sira, "Olmadi", &onceki)
+                })
+                .collect();
+            metinden(&metin).butce.harcanan()
+        };
+        assert_eq!(harcanan(501) - harcanan(1), 4 * 500 * 100);
+    }
+
+    /// Sınıra gelindikten sonra, bilinen metinlerin ve zincirlerin yeni birleşimleri alt grup açmaz:
+    /// kalan yer, henüz görülmemiş bir hataya kalır.
+    #[test]
+    fn sinirdan_sonra_eklerin_birlesimleri_yeni_hatalarin_yerini_almaz() {
+        let kayit = |sira: usize, mesaj: &str, metin: usize, zincir: usize| {
+            format!(
+                "[2026-10-24 {:02}:{:02}:{:02}] production.ERROR: {mesaj} {{\"exception\":\"[object] (App\\\\Hata(code: 0): Metin {} at /srv/app/A.php:12)\n[previous exception] [object] (X{}(code: 0): x at /srv/app/X.php:1)\"}} \n",
+                sira / 3600,
+                sira / 60 % 60,
+                sira % 60,
+                ad(metin),
+                ad(zincir)
+            )
+        };
+        let mut metin: String = (0..20).map(|no| kayit(no, "Olmadi", no, no)).collect();
+        for no in 0..2_000 {
+            let (dakika, saniye) = (no / 60, no % 60);
+            metin += &format!(
+                "[2026-10-24 01:{dakika:02}:{saniye:02}] production.INFO: {}\n",
+                ad(no)
+            );
+        }
+        for no in 0..400 {
+            metin += &kayit(7_200 + no, "Olmadi", no / 20, no % 20);
+        }
+        metin += &kayit(8_000, "Yepyeni", 0, 0);
+
+        let depo = sinirli(&metin, 200_000, false);
+        assert!(depo.butce.dolu());
+        let gruplari = |ornek: &str| {
+            let gruplar = depo.alt_gruplar().iter();
+            let adetler = gruplar.filter(|alt| alt.ornek() == ornek);
+            adetler.map(AltGrup::adet).collect::<Vec<_>>()
+        };
+        // Bilinen yirmi çift ve ötekilerin hepsi bir arada
+        let mut beklenen = vec![2; 20];
+        beklenen.push(380);
+        assert_eq!(gruplari("Olmadi"), beklenen);
+        assert_eq!(gruplari("Yepyeni"), [1]);
+    }
 }
 
 /// Kani ile denetlenen sınırlı kanıtlar (`docs/KANI-DOGRULAMA.md`); başka derlemelere girmez.
