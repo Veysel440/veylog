@@ -104,7 +104,7 @@ pub fn option_name(name: &'static str) -> &'static str {
 
 /// The Turkish and English names of the long options. Both work in every language; the help text
 /// and the messages show the one in the selected language.
-pub const OPTION_NAMES: [(&str, &str); 32] = [
+pub const OPTION_NAMES: [(&str, &str); 33] = [
     ("--esik", "--threshold"),
     ("--konum", "--location"),
     ("--ilk", "--top"),
@@ -128,6 +128,7 @@ pub const OPTION_NAMES: [(&str, &str); 32] = [
     ("--maskele", "--mask"),
     ("--gizli-dosya", "--secrets-file"),
     ("--guvenli", "--safe"),
+    ("--ayri-yaz", "--write-unshown"),
     ("--hafiza", "--memory"),
     ("--hafiza-salt-okunur", "--memory-read-only"),
     ("--biliniyor", "--known"),
@@ -206,6 +207,20 @@ pub fn placeholders(pattern: &str) -> Cow<'_, str> {
     for (en, tr) in PLACEHOLDERS {
         if result.contains(en) {
             result = Cow::Owned(result.replace(en, tr));
+        }
+    }
+    result
+}
+
+/// The pattern that `placeholders` shows as `shown`.
+pub fn stored_placeholders(shown: &str) -> Cow<'_, str> {
+    if current() == Lang::En || !shown.contains('<') {
+        return Cow::Borrowed(shown);
+    }
+    let mut result = Cow::Borrowed(shown);
+    for (en, tr) in PLACEHOLDERS {
+        if result.contains(tr) {
+            result = Cow::Owned(result.replace(tr, en));
         }
     }
     result

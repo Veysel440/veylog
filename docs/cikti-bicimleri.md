@@ -15,7 +15,7 @@ arayüzledir; varsayılan arayüz İngilizce olduğu için Türkçe çıktı `--
 Metin, Markdown ve HTML seçili dilde yazılır (varsayılan İngilizce; `--dil tr` ile başlıklar,
 etiketler, ondalık ayracı, süre birimleri ve yer tutucular Türkçe: `<NUM>` yerine `<SAYI>`).
 JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer tutucular
-([arayüz dili](nasil-calisir.md#arayüz-dili)).
+([arayüz dili](nasil-calisir.md#arayüz-dili)). `--ayri-yaz` her biçimin yanında [ayrı bir liste](#ayrı-liste) yazar.
 
 | Yer tutucu (İngilizce, JSON) | Türkçe arayüzde | Ne yerine |
 |---|---|---|
@@ -24,7 +24,7 @@ JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer 
 | `<EMAIL>` | `<EPOSTA>` | e-posta adresi |
 | `<TIME>` | `<ZAMAN>` | tarih ve saat |
 | `<URL>`, `<UUID>`, `<IP>` | aynı | adres, UUID, IP adresi (IPv4, IPv6) |
-| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)); `--gizli-dosya`'nın değerleri |
+| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)); `--gizli-dosya`'nın ve [logdan öğrenilen](nasil-calisir.md#aynı-logdan-öğrenilen-değerler) değerler |
 | `<*>` | aynı | Drain'in değişken konumu; güvenli raporda listede olmayan kelimeler |
 | `<OTHER>` | `<DIGER>` | bellek sınırından sonra hiçbir yere sığmayan kayıtların satırı ([bellek sınırı](nasil-calisir.md#bellek-sınırı)) |
 | `<FILE-1>`, `<CLASS-1>`, `<RELEASE-1>` | aynı | güvenli raporda dosya, sınıf ve sürüm adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |
@@ -772,3 +772,37 @@ Logdan gelen her metin HTML için kaçırılır, kontrol ve yön değiştiren ka
 sembollere çevrilir. Belgenin içerik güvenlik politikası (`Content-Security-Policy`) yalnızca
 özetiyle (SHA-256) tanıttığı tek stile ve tek betiğe izin verir: kaçırmada bir hata olsa bile
 logdaki bir betik çalışmaz ve sayfa dışarıya istek gönderemez.
+
+## Ayrı liste
+
+`--ayri-yaz DOSYA`, [kendi satırı olmayan](nasil-calisir.md#kendi-satırı-olmayan-hatalar) ERROR ve üstündeki kayıtların
+maskeli mesajlarını yazar. Rapor standart çıktıya her zamanki gibi gider. Her kaydı farklı 2 994 ERROR'luk bir logda:
+
+```text
+# TAMAM: raporda kendi satırı olmayan, ERROR ve üstündeki 1960 kayıt; 1960 satır.
+# seviye	adet	ilk kayıt	son kayıt	maskeli mesaj
+ERROR	1	2026-10-24 10:16:47	2026-10-24 10:16:47	İstek <SAYI> işlenemedi: görsel depo kullanıcı anahtar değer kütüphane
+ERROR	1	2026-10-24 10:16:48	2026-10-24 10:16:48	İstek <SAYI> işlenemedi: paket yazıcı kayıt geçit anahtar önbellek
+…
+```
+
+- UTF-8 metindir. `#` ile başlayan satırlar açıklamadır, ötekiler sekmeyle ayrılmış beş sütundur. Mesajdaki sekme, satır
+  sonu ve kontrol karakterleri görünür sembol olur: bir mesaj satırından ve sütunundan taşamaz. Mesaj ilk sütunda
+  olmadığı için `#` ile başlaması karışıklık yaratmaz.
+- Açıklamalar ve yer tutucular seçili dildedir, sütunların sırası her dilde aynıdır.
+- İlk satırın ilk kelimesi listenin durumudur: `TAMAM` (`COMPLETE`), `EKSİK` (`INCOMPLETE`) ya da yazarken durdurulan
+  programda `BİTMEDİ` (`NOT FINISHED`). Başlık 768 bayttır, sonu boşlukla dolar: yazarken sonucu bilinmez, yerine
+  sonradan konur.
+- Aynı seviyedeki aynı mesajlar bir satırdır; `adet` toplamları ilk satırdaki kayıt sayısını verir. Başlıkta
+  `# 38 kayıt fazladır` gibi bir satır varsa toplam o kadar çoktur: [neden](nasil-calisir.md#ayrı-liste). Sıra: önemliden
+  önemsize, çok görülenden aza, sonra ilk kaydın zamanı. 8 MB'tan çok mesaj bellek sınırından sonra geldiyse bir
+  bölümü logdaki sırasıyla başta durur, aynı mesaj da birkaç satırda olabilir.
+- `≈` ile başlayan mesaj o kayıtların kendi mesajı değil, onlara benzeyen bir mesajdır; başlık bunu açıklar.
+- `=`, `+`, `-` ya da `@` ile başlayan mesajın önüne `'` konur: dosyayı açan bir tablo programı onu formül sayıp
+  çalıştırmasın.
+- Dosya 1 GB'a gelirse sonunda `# BURADA DURDU (ERROR): …` (`# STOPPED HERE`) satırı kaç kaydın, hangi aralıktakilerin
+  yazılmadığını söyler.
+- Kendi satırı olmayan kayıt yoksa dosya yine yazılır, başlığı listenin boş olduğunu söyler.
+
+Listenin durumu standart hataya da yazılır. Nasıl yazıldığı ve neden ikinci bir okuma gerekmediği:
+[ayrı liste](nasil-calisir.md#ayrı-liste).

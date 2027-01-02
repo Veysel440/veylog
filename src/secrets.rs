@@ -37,6 +37,9 @@ enum Name {
     Chosen,
     /// A program made it. A word that says how it is (`token=expired`) is therefore not one.
     Made,
+    /// As `Made`, and the same value can be used for a long time: a key or a token. Those and passwords
+    /// are remembered (`named_values`); a session or a code of a login is new every time.
+    Key,
     /// As `Made`, and the name of a scheme can stand before it: `Authorization: Token ...`.
     Authorization,
     /// A password or the result of a test: `pass=3 fail=0`. `alone`: not the end of a longer name
@@ -61,8 +64,164 @@ pub enum Setting {
 pub fn setting(name: &str) -> Option<Setting> {
     name_before(name, name.len()).map(|kind| match kind {
         Name::Chosen | Name::Pass { .. } => Setting::Chosen,
-        Name::Made | Name::Authorization | Name::Csrf | Name::Code => Setting::Made,
+        Name::Made | Name::Key | Name::Authorization | Name::Csrf | Name::Code => Setting::Made,
     })
+}
+
+/// The passwords, keys and tokens in a message or in its context that are found by their name or that
+/// stand in an address, as they are written there: encoded or escaped.
+///
+/// Hardly any text has one: `may_name` says so without looking closely, and of a message that is masked
+/// `mask_noting` has said it before.
+pub fn named_values(text: &str) -> Vec<(&str, Setting)> {
+    match may_name(text) {
+        true => look_for_named(text),
+        false => Vec::new(),
+    }
+}
+
+/// Is this the name of a field whose value `named_values` returns? Asked for every field of a JSON
+/// line, so its last two letters are looked at first.
+#[inline]
+pub fn is_remembered(name: &str) -> bool {
+    let [.., before, last] = name.as_bytes() else {
+        return false;
+    };
+    matches!(
+        (before | 0x20, last | 0x20),
+        (b'r' | b'w', b'd')
+            | (b'e', b't' | b'y')
+            | (b'e' | b'o', b'n')
+            | (b's', b'e' | b'h' | b's')
+            | (b'd' | b'r', b'e')
+            | (b'l', b'a')
+    ) && remembered(name, name.len()).is_some()
+}
+
+/// What `named_values` returns the value for that stands after the separator.
+fn remembered(text: &str, separator: usize) -> Option<Setting> {
+    match name_before(text, separator)? {
+        Name::Chosen | Name::Pass { .. } => Some(Setting::Chosen),
+        Name::Key => Some(Setting::Made),
+        Name::Made | Name::Authorization | Name::Csrf | Name::Code => None,
+    }
+}
+
+/// Could the name of a password, a key or a token be in the text, or an address with a password? All
+/// of them have one of these three letters in them: `pas`, `par`, `pwd`, `key`, `ken`, `cre`, `fre`.
+fn may_name(text: &str) -> bool {
+    let (mut name, mut at) = (NOWHERE, NOWHERE);
+    in_windows(text.as_bytes(), |window: &[u8; LANES + 2]| {
+        let (first, second, third) = (lanes(window, 0), lanes(window, 1), lanes(window, 2));
+        for i in 0..LANES {
+            at[i] |= is(first[i], b'@');
+            let (first, second, third) = (first[i] | 0x20, second[i] | 0x20, third[i] | 0x20);
+            name[i] |= is(first, b'p')
+                & (is(second, b'a') & (is(third, b's') | is(third, b'r'))
+                    | is(second, b'w') & is(third, b'd'));
+            name[i] |= is(first, b'k') & is(second, b'e') & (is(third, b'y') | is(third, b'n'));
+            name[i] |= (is(first, b'c') | is(first, b'f')) & is(second, b'r') & is(third, b'e');
+        }
+    });
+    name != NOWHERE || at != NOWHERE && (text.contains("://") || text.contains(JSON_SLASHES))
+}
+
+/// How many neighbouring positions are looked at at once (`in_windows`).
+const LANES: usize = 16;
+type Lanes = [u8; LANES];
+const NOWHERE: Lanes = [0; LANES];
+
+/// Gives the whole text in parts of `N` bytes that begin `LANES` after each other; the last one ends with
+/// the text. What looks for `N - LANES + 1` bytes that stand together sees each such place, some of them
+/// twice.
+///
+/// For the quick looks (`possible`, `may_name`): one of them is made at every message. They have no early
+/// exit and read parts of one length, so that the compiler makes vector instructions of them. Of a loop
+/// over the whole text it makes two more for what is left at the end, by four bytes and by one, and a
+/// message is so short that most of the work was there.
+#[inline(always)]
+fn in_windows<const N: usize>(bytes: &[u8], mut look: impl FnMut(&[u8; N])) {
+    let mut rest = bytes;
+    while let Some(window) = rest.first_chunk() {
+        look(window);
+        rest = &rest[LANES..];
+    }
+    match bytes.last_chunk() {
+        Some(last) => look(last),
+        None => {
+            // Zeros before the text: after it they would be a byte that follows the last one
+            let mut short = [0; N];
+            short[N - bytes.len()..].copy_from_slice(bytes);
+            look(&short);
+        }
+    }
+}
+
+/// The bytes of the window from `start` on.
+#[inline(always)]
+fn lanes(window: &[u8], start: usize) -> Lanes {
+    *window[start..].first_chunk().expect("a window is longer")
+}
+
+#[inline(always)]
+fn is(byte: u8, letter: u8) -> u8 {
+    u8::from(byte == letter)
+}
+
+/// The `://` of an address as PHP writes it in JSON.
+const JSON_SLASHES: &str = ":\\/\\/";
+
+/// The length of the `://` at the start of the text.
+fn slashes(bytes: &[u8]) -> Option<usize> {
+    let mut forms = ["://", JSON_SLASHES].iter();
+    forms
+        .find(|slashes| bytes.starts_with(slashes.as_bytes()))
+        .map(|slashes| slashes.len())
+}
+
+#[inline(never)]
+fn look_for_named(text: &str) -> Vec<(&str, Setting)> {
+    let bytes = text.as_bytes();
+    let (mut i, mut words) = (0, Words::default());
+    let mut found: Vec<(&str, Setting)> = Vec::new();
+    while i < bytes.len() {
+        let named = |part: Option<Range<usize>>, name_end: usize| {
+            part.and_then(|part| Some((part, remembered(text, name_end)?)))
+        };
+        let part = match bytes[i] {
+            b':' | b'=' => match slashes(&bytes[i..]) {
+                Some(slashes) => user_info(bytes, i + slashes).map(|user| {
+                    let password = text[user.clone()].find(':').map_or(0, |colon| colon + 1);
+                    (user.start + password..user.end, Setting::Chosen)
+                }),
+                None => named(value(text, i, &mut words, Target::Sample), i),
+            },
+            b'%' if encoded_equals(bytes, i) => {
+                named(value(text, i, &mut words, Target::Sample), i)
+            }
+            b'<' => tag_name(text, i).and_then(|(_, name_end)| {
+                named(tag(text, i, &mut words, Target::Sample), name_end)
+            }),
+            b'-' if bytes[i..].starts_with(b"--") => {
+                let end = run_end(bytes, i, is_run_byte);
+                let part = named(option(text, i..end, &mut words, Target::Sample), end);
+                if part.is_none() {
+                    i = end;
+                    continue;
+                }
+                part
+            }
+            _ => None,
+        };
+        match part {
+            Some((part, kind)) if part.end > i => {
+                found.push((&text[part.clone()], kind));
+                i = part.end;
+            }
+            _ => i += 1,
+        }
+    }
+    found
 }
 
 /// The secrets inside the value of a setting, whatever its name is: the password of an address and a
@@ -112,15 +271,15 @@ const NAMES: [(&str, Name); 50] = [
     ("dbpass", Name::Chosen),
     ("userpass", Name::Chosen),
     ("secret", Name::Chosen),
-    ("token", Name::Made),
-    ("apikey", Name::Made),
-    ("appkey", Name::Made),
-    ("accesskey", Name::Made),
+    ("token", Name::Key),
+    ("apikey", Name::Key),
+    ("appkey", Name::Key),
+    ("accesskey", Name::Key),
     ("accesskeyid", Name::Made),
-    ("secretkey", Name::Made),
-    ("privatekey", Name::Made),
-    ("encryptionkey", Name::Made),
-    ("authkey", Name::Made),
+    ("secretkey", Name::Key),
+    ("privatekey", Name::Key),
+    ("encryptionkey", Name::Key),
+    ("authkey", Name::Key),
     ("signature", Name::Made),
     ("authorization", Name::Authorization),
     ("cookie", Name::Made),
@@ -133,7 +292,7 @@ const NAMES: [(&str, Name); 50] = [
     ("authorizationcode", Name::Code),
     ("credentials", Name::Made),
     ("credential", Name::Made),
-    ("signingkey", Name::Made),
+    ("signingkey", Name::Key),
     ("cvv", Name::Made),
     ("cvv2", Name::Made),
     ("cvc", Name::Made),
@@ -258,6 +417,27 @@ const JUDGED_LENGTH: usize = 256;
 
 /// The text with its secrets replaced; None if it has none.
 pub fn mask(text: &str, target: Target) -> Option<String> {
+    replace(text, target).0
+}
+
+/// `mask` for a pattern, if the text could have a secret at all. Also whether `named_values` could find
+/// something in it: then it is asked, which costs the other messages nothing.
+///
+/// The pass meets every name `named_values` finds a value by, also if it leaves the value as it is
+/// (`password=48213377`), or has replaced the part it is in. Only an option in the middle of a word is
+/// none for the pass: `artisan--password kiraz-2024!`. So a text with any option is asked.
+pub fn mask_noting(text: &str) -> (Option<String>, bool) {
+    let signs = signs(text);
+    if !signs.allow_secret(text) {
+        return (None, false);
+    }
+    let (masked, named) = replace(text, Target::Pattern);
+    let named = named || masked.is_some() || signs.option;
+    (masked, named)
+}
+
+/// `mask`; also `Words::named`.
+fn replace(text: &str, target: Target) -> (Option<String>, bool) {
     let bytes = text.as_bytes();
     let mut replaced = String::new();
     // `last`: up to where the text was copied; `i`: where the pass is
@@ -270,13 +450,17 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
             _ if element.as_ref().is_some_and(|text| text.start == i) => element.take(),
             Kind::Other => None,
             Kind::Tag => {
-                element = tag(text, i, target).or(element);
+                element = tag(text, i, &mut words, target).or(element);
                 None
             }
             Kind::Separator if bytes[i..].starts_with(b"://") => {
                 user_info(bytes, i + 3).or_else(|| webhook(bytes, i + 3))
             }
-            Kind::Separator => value(text, i, &mut words, target).or_else(|| app_key(text, i)),
+            Kind::Separator => {
+                // `named_values` also reads the address in a JSON: `mysql:\/\/app:hunter2@db`
+                words.named |= bytes[i..].starts_with(JSON_SLASHES.as_bytes());
+                value(text, i, &mut words, target).or_else(|| app_key(text, i))
+            }
             Kind::Percent if encoded_equals(bytes, i) => value(text, i, &mut words, target),
             Kind::Percent => None,
             Kind::Run => {
@@ -311,7 +495,7 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
             _ => i += 1,
         }
     }
-    (last > 0).then(|| replaced + &text[last..])
+    ((last > 0).then(|| replaced + &text[last..]), words.named)
 }
 
 /// Could the text have a secret at all? Nearly every message has none, and this is much cheaper
@@ -319,26 +503,54 @@ pub fn mask(text: &str, target: Target) -> Option<String> {
 /// of at least `CARD_LENGTH` letters and digits, follows the word `Bearer` or `Basic`, or is the text of an
 /// XML element with the name of a secret.
 pub fn possible(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let Some((_, before_last)) = bytes.split_last() else {
-        return false;
-    };
-    // Without an early exit and over two slices of the same length, so that the compiler turns the
-    // loop into vector instructions. A separator at the very end has no value after it.
-    // `separator`: also `%3` and `--`; `scheme`: the first two letters of `Bearer` or `Basic`
-    let (mut separator, mut scheme, mut tag) = (0, 0, 0);
-    for (&byte, &next) in before_last.iter().zip(&bytes[1..]) {
-        separator |= u8::from(byte == b'=') | u8::from(byte == b':');
-        separator |= u8::from(byte == b'%') & u8::from(next == b'3');
-        separator |= u8::from(byte == b'-') & u8::from(next == b'-');
-        scheme |= u8::from(byte | 0x20 == b'b')
-            & (u8::from(next | 0x20 == b'e') | u8::from(next | 0x20 == b'a'));
-        tag |= u8::from(byte == b'<');
+    signs(text).allow_secret(text)
+}
+
+/// What of the signs of a secret is anywhere in a text, with at least one byte after it: a separator at
+/// the very end has no value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Signs {
+    /// `=`, `:` or `%3`.
+    separator: bool,
+    /// `--`
+    option: bool,
+    /// The first two letters of `Bearer` or `Basic`.
+    scheme: bool,
+    /// `<`
+    tag: bool,
+}
+
+fn signs(text: &str) -> Signs {
+    let (mut separator, mut option, mut scheme, mut tag) = (NOWHERE, NOWHERE, NOWHERE, NOWHERE);
+    in_windows(text.as_bytes(), |window: &[u8; LANES + 1]| {
+        let (byte, next) = (lanes(window, 0), lanes(window, 1));
+        for i in 0..LANES {
+            let (byte, next) = (byte[i], next[i]);
+            separator[i] |= is(byte, b'=') | is(byte, b':') | is(byte, b'%') & is(next, b'3');
+            option[i] |= is(byte, b'-') & is(next, b'-');
+            scheme[i] |= is(byte | 0x20, b'b') & (is(next | 0x20, b'e') | is(next | 0x20, b'a'));
+            tag[i] |= is(byte, b'<');
+        }
+    });
+    Signs {
+        separator: separator != NOWHERE,
+        option: option != NOWHERE,
+        scheme: scheme != NOWHERE,
+        tag: tag != NOWHERE,
     }
-    separator != 0
-        || has_long_run(bytes)
-        || scheme != 0 && has_scheme(bytes)
-        || tag != 0 && (0..bytes.len()).any(|i| bytes[i] == b'<' && tag_name(text, i).is_some())
+}
+
+impl Signs {
+    /// `possible` of the text these are the signs of.
+    fn allow_secret(self, text: &str) -> bool {
+        let bytes = text.as_bytes();
+        let named_tag = |i: usize| bytes[i] == b'<' && tag_name(text, i).is_some();
+        self.separator
+            || self.option
+            || has_long_run(bytes)
+            || self.scheme && has_scheme(bytes)
+            || self.tag && (0..bytes.len()).any(named_tag)
+    }
 }
 
 /// Is there a run of at least `CARD_LENGTH` of the characters keys are written with? A window of that
@@ -638,7 +850,11 @@ struct Writing {
 /// sign. So one that begins inside another (`cvv:cvv:cvv:`) needs no second look at the text, and every
 /// text is read once however many names are in it. Values are asked for from left to right.
 #[derive(Debug, Default)]
-struct Words([(usize, Option<usize>); 6]);
+struct Words {
+    last: [(usize, Option<usize>); 6],
+    /// The name of a secret was met before a separator or in an element, whatever the value is.
+    named: bool,
+}
 
 impl Words {
     /// The end of the value that begins at `start`, and whether it is opaque.
@@ -648,7 +864,7 @@ impl Words {
             b'=' => 1,
             _ => 2,
         };
-        let known = &mut self.0[2 * kind + usize::from(writing.commas)];
+        let known = &mut self.last[2 * kind + usize::from(writing.commas)];
         if start >= known.0 {
             let mut end = start;
             while end < bytes.len() && !ends_word(bytes, end, writing) {
@@ -720,6 +936,7 @@ fn value(text: &str, separator: usize, words: &mut Words, target: Target) -> Opt
         }
     }
     let name = name_before(text, separator)?;
+    words.named = true;
     if sign == b'=' && bytes.get(start) == Some(&b'>') {
         start = dumped(bytes, start + 1);
     }
@@ -803,10 +1020,11 @@ fn tag_name(text: &str, start: usize) -> Option<(Name, usize)> {
 /// The text of the XML element that begins at `start`, if its name is that of a secret:
 /// `<password>...</password>`, `<wsse:Password Type="...">...</wsse:Password>`. `List<Token> is empty`
 /// is not an element: nothing closes it. One that was cut has no end; then the word after it is hidden.
-fn tag(text: &str, start: usize, target: Target) -> Option<Range<usize>> {
+fn tag(text: &str, start: usize, words: &mut Words, target: Target) -> Option<Range<usize>> {
     const CDATA: &[u8] = b"<![CDATA[";
     let bytes = text.as_bytes();
     let (name, name_end) = tag_name(text, start)?;
+    words.named = true;
     let mut quote = None;
     let close = bytes[name_end..].iter().take(TAG_LIMIT).position(|&byte| {
         match quote {
@@ -1016,7 +1234,7 @@ fn hides(name: Name, value: &str, target: Target) -> bool {
     is_value(value, target)
         && match name {
             Name::Chosen => true,
-            Name::Made | Name::Authorization => !is_state(value),
+            Name::Made | Name::Key | Name::Authorization => !is_state(value),
             Name::Pass { alone } => !is_state(value) && !is_count(value, alone),
             Name::Csrf => {
                 let start = &value.as_bytes()[..value.len().min(JUDGED_LENGTH)];
@@ -1372,6 +1590,67 @@ mod tests {
         list.lines().filter_map(move |line| line.strip_prefix(sign))
     }
 
+    /// The quick looks at a name and at a text let every name through whose value is remembered.
+    #[test]
+    fn no_remembered_name_is_missed() {
+        let names = NAMES
+            .iter()
+            .map(|(name, _)| *name)
+            .chain(["pass", "mail_pass", "DB_PASSWORD"]);
+        let mut remembered = 0;
+        for name in names {
+            let text = format!("{name}=kiraz-2024!x");
+            let found = !look_for_named(&text).is_empty();
+            assert_eq!(is_remembered(name), found, "{name}");
+            assert_eq!(is_remembered(&name.to_uppercase()), found, "{name}");
+            assert!(
+                !found || may_name(&text) && may_name(&text.to_uppercase()),
+                "{name}"
+            );
+            remembered += usize::from(found);
+        }
+        assert!(remembered > 20, "{remembered}");
+        for address in [
+            "mysql://app:kiraz-2024!x@db",
+            r"mysql:\/\/app:kiraz-2024!x@db",
+        ] {
+            assert_eq!(named_values(address), [("kiraz-2024!x", Setting::Chosen)]);
+        }
+    }
+
+    /// They read a text in parts: a sign at any place of a text of any length is seen, and nothing else.
+    #[test]
+    fn the_quick_looks_see_every_place() {
+        let pairs = |text: &str, sign: fn(u8, u8) -> bool| {
+            text.as_bytes()
+                .windows(2)
+                .any(|pair| sign(pair[0], pair[1]))
+        };
+        for length in 0..70 {
+            for place in 0..=length {
+                for sign in [
+                    "", "=", ":", "%3", "%", "--", "-", "be", "BA", "<", "@", "pwd", "Key", "fr",
+                ] {
+                    let text = "x".repeat(place) + sign + &"x".repeat(length - place);
+                    let seen = Signs {
+                        separator: pairs(&text, |a, b| {
+                            b"=:".contains(&a) || a == b'%' && b == b'3'
+                        }),
+                        option: pairs(&text, |a, b| a == b'-' && b == b'-'),
+                        scheme: pairs(&text, |a, b| a | 0x20 == b'b' && b"eaEA".contains(&b)),
+                        tag: pairs(&text, |a, _| a == b'<'),
+                    };
+                    assert_eq!(signs(&text), seen, "{text}");
+                    assert_eq!(may_name(&text), ["pwd", "Key"].contains(&sign), "{text}");
+                    assert_eq!(
+                        may_name(&format!("{text}://")),
+                        ["pwd", "Key", "@"].contains(&sign)
+                    );
+                }
+            }
+        }
+    }
+
     /// Both lists of examples: each secret is hidden, each ordinary message stays. `held-out.txt` was
     /// written without knowing the rules, so it says how they do with messages nobody thought of.
     #[test]
@@ -1465,6 +1744,9 @@ mod tests {
                 .flat_map(|text| letters.iter().map(move |letter| format!("{text}{letter}")))
                 .collect();
             for text in &longer {
+                let (masked, named) = mask_noting(text);
+                assert_eq!(masked, mask(text, Target::Pattern), "{text}");
+                assert!(named || named_values(text).is_empty(), "{text}");
                 for target in [Target::Pattern, Target::Sample] {
                     if let Some(once) = mask(text, target) {
                         assert!(possible(text), "{text}");
@@ -1651,7 +1933,7 @@ mod tests {
                         "{text:?} at {separator}"
                     );
                     values += usize::from(alone.is_some());
-                    remembered += usize::from(words.0.iter().any(|word| separator + 1 < word.0));
+                    remembered += usize::from(words.last.iter().any(|word| separator + 1 < word.0));
                 }
             }
         }

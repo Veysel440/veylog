@@ -163,7 +163,8 @@ impl Gorunmeyenler {
     }
 
     /// Yolların anlatımı, seçili dilde. `cagri`: programın çağrılışı; aynen yinelenemiyorsa None.
-    pub fn oneriler(&self, cagri: Option<&Cagri>) -> Vec<Oneri> {
+    /// `listelendi`: mesajları bu çalıştırmada bir dosyaya da yazılıyor mu (`--ayri-yaz`)?
+    pub fn oneriler(&self, cagri: Option<&Cagri>, listelendi: bool) -> Vec<Oneri> {
         let oneri = |yol: &Yol| match *yol {
             Yol::Filtrele { seviye, yeter } => {
                 let dil = lang::current();
@@ -189,17 +190,24 @@ impl Gorunmeyenler {
                 }
             }
             Yol::Daralt { seviye } => {
-                let (ad, ilk, son) = (
+                let (ad, ilk, son, yaz) = (
                     seviye.ad(),
                     lang::option_name("--baslangic"),
                     lang::option_name("--bitis"),
+                    lang::option_name("--ayri-yaz"),
                 );
-                let once = match lang::current() {
-                    Lang::Tr => format!(
-                        "Seviye filtresi {ad} kayıtlarını ayırmaz: raporda daha düşük seviyeli kayıt yok. {ilk} ve {son} ile daha kısa bir aralık ayırabilir."
+                let once = match (lang::current(), listelendi) {
+                    (Lang::Tr, false) => format!(
+                        "Seviye filtresi {ad} kayıtlarını ayırmaz: raporda daha düşük seviyeli kayıt yok. Maskeli mesajlarını {yaz} DOSYA bir dosyaya yazar; {ilk} ve {son} ile daha kısa bir aralık da ayırabilir."
                     ),
-                    Lang::En => format!(
-                        "A level filter does not separate the {ad} records: the report has no record below that level. A shorter time range ({ilk}, {son}) may."
+                    (Lang::Tr, true) => format!(
+                        "Seviye filtresi {ad} kayıtlarını ayırmaz: raporda daha düşük seviyeli kayıt yok. Maskeli mesajları {yaz} ile verilen dosyada; {ilk} ve {son} ile daha kısa bir aralık da ayırabilir."
+                    ),
+                    (Lang::En, false) => format!(
+                        "A level filter does not separate the {ad} records: the report has no record below that level. {yaz} FILE writes their masked messages to a file; a shorter time range ({ilk}, {son}) may separate them too."
+                    ),
+                    (Lang::En, true) => format!(
+                        "A level filter does not separate the {ad} records: the report has no record below that level. Their masked messages are in the file given with {yaz}; a shorter time range ({ilk}, {son}) may separate them too."
                     ),
                 };
                 Oneri {
@@ -305,14 +313,16 @@ impl Cagri {
     /// müşterinin adı olabilir, maskesiz bir komut da onun gizlediğini gösterirdi. İçinde
     /// `--gizli-dosya`nın bir değeri geçen bir ad da yazılmaz.
     pub fn yazilabilir(self, ayarlar: &RaporAyarlari) -> Option<Arc<Cagri>> {
-        let gizlenen = |arguman: &OsString| {
-            let metin = arguman.to_string_lossy();
-            ayarlar.satir_bicimi.gizle(&metin) != metin
-        };
         let yazilir = !ayarlar.guvenli
             && ayarlar.maskeler.is_empty()
-            && !(self.secenekler.iter().chain(&self.dosyalar)).any(gizlenen);
+            && !self.geciyor(|metin| ayarlar.satir_bicimi.gizle(metin) != metin);
         yazilir.then(|| Arc::new(self))
+    }
+
+    /// Argümanlardan birinde gizlenecek bir değer var mı?
+    pub fn geciyor(&self, gizli: impl Fn(&str) -> bool) -> bool {
+        (self.secenekler.iter().chain(&self.dosyalar))
+            .any(|arguman| gizli(&arguman.to_string_lossy()))
     }
 
     /// Yazılan yollardan birinde bir klasör var mı?
@@ -383,7 +393,7 @@ fn tirnakla(arguman: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod testler {
+pub(crate) mod testler {
     use super::*;
     use crate::ani_artis::{ilgisiz_kelime, ilgisiz_sel};
     use crate::depo::{DIGER, DepoAyarlari};
@@ -393,13 +403,13 @@ mod testler {
     const ORNEK_LOG: &str = include_str!("../ornekler/laravel.log");
 
     /// Saniyede bir kayıt; `mesaj` saatten sonrasını yazar: `local.ERROR: …`.
-    fn satirla(saniye: usize, mesaj: &str) -> String {
+    pub(crate) fn satirla(saniye: usize, mesaj: &str) -> String {
         let an = DateTime::from_record("2026-10-24 10:00:00").epoch_seconds() + saniye as i64;
         format!("[{}] local.{mesaj}\n", DateTime::from_epoch_seconds(an))
     }
 
     /// Hiçbir mesajda başka kelimeyle geçmeyen, `boy` kelimelik bir mesaj.
-    fn ilgisiz(no: usize, boy: usize) -> String {
+    pub(crate) fn ilgisiz(no: usize, boy: usize) -> String {
         let kelimeler: Vec<String> = (0..boy)
             .map(|i| ilgisiz_kelime(3_000_000 + no * boy + i))
             .collect();
@@ -489,7 +499,7 @@ mod testler {
 
     /// Rastgele bir log: bir seviyede ilgisiz mesajların seli, içinde tekrar eden kalıplar, istisnalı
     /// hatalar ve bir ya da iki kez görülen önemli mesajlar.
-    fn rastgele_log(tohum: u64) -> String {
+    pub(crate) fn rastgele_log(tohum: u64) -> String {
         let mut durum = tohum.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut sayi = |ust: usize| {
             durum ^= durum >> 12;
@@ -577,7 +587,7 @@ mod testler {
     }
 
     /// Belleği dolduran bir INFO seli ve sonra gelen `adet` farklı hata, her biri iki kez.
-    fn dolu_bellek(adet: usize, seviye: &str) -> String {
+    pub(crate) fn dolu_bellek(adet: usize, seviye: &str) -> String {
         let mut metin = String::new();
         for no in 0..700 {
             metin += &satirla(no, &format!("INFO: {}", ilgisiz(no, 40)));
@@ -590,7 +600,7 @@ mod testler {
     }
 
     /// 1 MB: seli alır, `dolu_bellek`teki hataların yarısından çoğunu almaz. Hatalar tek başına sığar.
-    const DOLU: Option<usize> = Some(1_000_000);
+    pub(crate) const DOLU: Option<usize> = Some(1_000_000);
 
     #[test]
     fn diger_satirindaki_kritikleri_filtre_ayirir() {
@@ -899,18 +909,21 @@ mod testler {
             ikisi.cumlesi(),
             "1 CRITICAL ve üstü kayıt (2026-10-24 10:00:00) ve 42 ERROR kaydı (2026-10-24 10:00:00 → 2026-10-24 11:30:00) tabloda ayrı görünmüyor: kendi satırı yok, karışık satırlarda ve <DIGER> satırında sayıldı"
         );
-        let satirlari = |uyari: &Gorunmeyenler| -> Vec<String> {
-            (uyari.oneriler(None).into_iter())
+        let satirlari = |listelendi: bool| -> Vec<String> {
+            (ikisi.oneriler(None, listelendi).into_iter())
                 .map(|Oneri { once, kod, sonra }| once + &kod.unwrap_or_default() + sonra)
                 .collect()
         };
         assert_eq!(
-            satirlari(&ikisi),
+            satirlari(false),
             [
                 "Ayrı görmek için aynı komutu, sonuna şunu ekleyerek yeniden çalıştırın: --seviye critical --hepsi (bu seviyede de çok sayıda farklı mesaj var, hepsi ayrılmayabilir)",
-                "Seviye filtresi ERROR kayıtlarını ayırmaz: raporda daha düşük seviyeli kayıt yok. --baslangic ve --bitis ile daha kısa bir aralık ayırabilir."
+                "Seviye filtresi ERROR kayıtlarını ayırmaz: raporda daha düşük seviyeli kayıt yok. Maskeli mesajlarını --ayri-yaz DOSYA bir dosyaya yazar; --baslangic ve --bitis ile daha kısa bir aralık da ayırabilir."
             ]
         );
+        assert!(satirlari(true)[1].ends_with(
+            "yok. Maskeli mesajları --ayri-yaz ile verilen dosyada; --baslangic ve --bitis ile daha kısa bir aralık da ayırabilir."
+        ));
         let _dil = lang::scoped(Lang::En);
         assert_eq!(
             tek.cumlesi(),
@@ -921,12 +934,15 @@ mod testler {
             "1 record of CRITICAL or above (2026-10-24 10:00:00) and 42 ERROR records (2026-10-24 10:00:00 → 2026-10-24 11:30:00) have no row of their own in the table; they are counted in mixed rows and in the <OTHER> row"
         );
         assert_eq!(
-            satirlari(&ikisi),
+            satirlari(false),
             [
                 "To see them apart, run the same command again with this added at its end: --level critical --all (there are many different messages at this level too, some may stay together)",
-                "A level filter does not separate the ERROR records: the report has no record below that level. A shorter time range (--since, --until) may."
+                "A level filter does not separate the ERROR records: the report has no record below that level. --write-unshown FILE writes their masked messages to a file; a shorter time range (--since, --until) may separate them too."
             ]
         );
+        assert!(satirlari(true)[1].ends_with(
+            "level. Their masked messages are in the file given with --write-unshown; a shorter time range (--since, --until) may separate them too."
+        ));
     }
 
     #[test]
@@ -1078,6 +1094,18 @@ mod testler {
             let mut cagri = Cagri::default();
             cagri.dosya(&ad.into());
             assert_eq!(cagri.yazilabilir(&ayarlar).is_some(), yazilir, "{ad}");
+        }
+        // Adındaki değeri log adıyla yazıyor
+        for (ad, yazilir) in [("kiraz-2024.log", false), ("app.log", true)] {
+            let mut cagri = Cagri::default();
+            cagri.dosya(&ad.into());
+            let ayarlar = RaporAyarlari {
+                cagri: Some(Arc::new(cagri)),
+                ..RaporAyarlari::default()
+            };
+            let log = satirla(0, "INFO: password=kiraz-2024 yazıldı");
+            let ozet = Ozet::metinden("log", &log, &ayarlar).unwrap();
+            assert_eq!(ozet.ayarlar.cagri.is_some(), yazilir, "{ad}");
         }
         let tirnakli = komutu(&["a\"b.log"], Lang::En);
         assert_eq!(tirnakli.is_none(), cfg!(windows), "{tirnakli:?}");

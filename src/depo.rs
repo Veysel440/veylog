@@ -58,6 +58,7 @@ use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::ayri_liste::AyriListe;
 use crate::butce::{self, BELLEK_SINIRI, Butce};
 use crate::columns::{Detail, RecordColumns, Summary};
 use crate::datetime::{self, DateTime, RecordZone, TimeZone, ZoneConverter};
@@ -68,6 +69,7 @@ use crate::filtre::{CozulmusFiltre, LogunSonu};
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::kullanici::Kullanicilar;
 use crate::mask::{CustomMask, Masker};
+use crate::ogrenme::{self, Gizleyici, Ogrenilen};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::paralel::{self, Islenmis};
 use crate::parmak_izi::{
@@ -262,6 +264,9 @@ pub struct AltGrup {
     /// En geç kaydının sıra numarası: zamanı `son` olanlardan logda en sonra geleni. Bir
     /// tablo satırının alt gruplarından en yeni kaydı olanı bununla seçilir.
     son_kayit: usize,
+    /// Kayıtları hiçbir kalıba benzemeyen, mesajları da saklanmayan bir alt grup: ayrı liste
+    /// istendiyse önemli olanlar geldikleri anda oraya geçer (`Depo::aktar`).
+    aktarildi: bool,
 }
 
 impl AltGrup {
@@ -315,6 +320,11 @@ impl AltGrup {
     /// En geç kaydının sıra numarası: zamanı `son` olanlardan logda en sonra geleni.
     pub fn son_kayit(&self) -> usize {
         self.son_kayit
+    }
+
+    /// Önemli kayıtları geldikleri anda ayrı listeye geçen bir alt grup mu (`Depo::listeye_yaz`)?
+    pub fn aktarildi(&self) -> bool {
+        self.aktarildi
     }
 
     /// Alt grubun ilk kaydından sonraki kayıtları katar.
@@ -463,16 +473,25 @@ pub struct Depo {
     maskeli_sayaci: Option<DistinctCounter>,
     /// Sınırdan sonra: Drain kümesi → saklanan bir mesajı. İkinci turdan sonra yeniden kurulur.
     kume_uyesi: Option<HashMap<u32, u32>>,
+    /// `--ayri-yaz` verildiyse yazılmakta olan liste.
+    liste: Option<AyriListe>,
+    /// Filtreye uymayan kayıtlardan da öğrenilir: bir parola yalnızca onlarda adıyla geçebilir.
+    ogrenilen: Ogrenilen,
 }
 
 impl KayitAlici for Depo {
     fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
         let seviye = kayit.seviye();
         let (yazilan, dilim) = datetime::record_parts(kayit.zaman());
+        self.ogrenilen.baglamdan(kayit);
         let Some((sira, zaman)) = self.kaydi_al(yazilan, dilim, seviye) else {
+            self.ogrenilen.metinden(kayit.mesaj());
             return;
         };
-        let maskeli = self.maskeleyici.mask(kayit.mesaj());
+        let (maskeli, adli) = self.maskeleyici.mask_noting(kayit.mesaj());
+        if adli {
+            self.ogrenilen.metinden(kayit.mesaj());
+        }
         // Güvenli raporda hiçbir sayı listede olmayan kelimelere bağlı değildir: ham mesaj yerine
         // rapora girebilecek hali sayılır
         if self.maskeleyici.safe {
@@ -634,6 +653,7 @@ impl Depo {
         if let Some(zaman) = parca.elenen_en_yeni {
             self.logun_sonu.ekle(zaman, self.son_siniri);
         }
+        self.ogrenilen.kat(&parca.ogrenilen);
         let mut yazilanlar: Vec<Option<Yazilan>> = vec![None; parca.cesitler.len()];
         let istisnalar: Vec<Istisna<'_>> =
             (parca.istisnalar.iter().map(IstisnaTaslagi::istisna)).collect();
@@ -1043,19 +1063,38 @@ impl Depo {
             butce: Butce::new(ayarlar.bellek_siniri.unwrap_or(BELLEK_SINIRI)),
             eksikler: EksikKayitlar::default(),
             taniklar: Taniklar::default(),
+            ogrenilen: Ogrenilen::default(),
             maskeli_sayaci: None,
             kume_uyesi: None,
+            liste: None,
         }
     }
 
-    /// Girdiyi baştan sona okuyup depoyu doldurur.
+    /// Testler için: girdiyi baştan sona okuyup yeni bir depoyu doldurur.
+    #[cfg(test)]
     pub fn doldur(ayarlar: DepoAyarlari, girdi: impl BufRead + Send) -> io::Result<Depo> {
         let mut depo = Depo::new(ayarlar);
-        // Biçim depodan ödünç alınamaz: depo okuma boyunca alıcı olarak değişir
-        let bicim = depo.satir_bicimi.clone();
-        let sonuc = paralel::oku(girdi, &bicim, &mut depo)?;
-        depo.okuma_bitti(sonuc);
+        depo.oku(girdi)?;
         Ok(depo)
+    }
+
+    /// Girdiyi baştan sona okuyup boş depoyu doldurur.
+    pub fn oku(&mut self, girdi: impl BufRead + Send) -> io::Result<()> {
+        // Biçim depodan ödünç alınamaz: depo okuma boyunca alıcı olarak değişir
+        let bicim = self.satir_bicimi.clone();
+        let sonuc = paralel::oku(girdi, &bicim, self)?;
+        self.okuma_bitti(sonuc);
+        Ok(())
+    }
+
+    /// Mesajları saklanmayan önemli kayıtlar bundan sonra bu listeye de yazılır; okumadan önce verilir.
+    pub fn listeye_yaz(&mut self, liste: Option<AyriListe>) {
+        self.liste = liste;
+    }
+
+    /// Okuma bitince listeyi geri verir.
+    pub fn listeyi_al(&mut self) -> Option<AyriListe> {
+        self.liste.take()
     }
 
     /// Kayıtları süzen filtre; yoksa None.
@@ -1128,6 +1167,8 @@ impl Depo {
     /// seyrek dizini yoktur. Örneği kesin olmayan bir alt grup (pencereye ilk kaydıyla
     /// girmeyen) görünümde de kesin değildir: örneği `ornekleri_tamamla` ile yeniden okunur.
     pub fn pencere(&self, filtre: CozulmusFiltre) -> (Depo, Vec<usize>) {
+        // İfade burada kurulur: her çizimde yeni bir pencere için yeniden kurulmasın
+        self.gizleyici();
         let mut columns = RecordColumns::default();
         let mut tam_sira = Vec::new();
         let mut alt_gruplar: Vec<AltGrup> = Vec::new();
@@ -1173,6 +1214,7 @@ impl Depo {
                         ilk: zaman,
                         son: zaman,
                         son_kayit: yeni_sira,
+                        aktarildi: eski.aktarildi,
                     });
                     yeni_no[eski_no as usize] = Some(no);
                     no
@@ -1224,6 +1266,8 @@ impl Depo {
             taniklar,
             maskeli_sayaci: self.maskeli_sayaci.clone(),
             kume_uyesi: None,
+            liste: None,
+            ogrenilen: self.ogrenilen.clone(),
         };
         (depo, tam_sira)
     }
@@ -1342,7 +1386,10 @@ impl Depo {
             };
             let no = match sirasi.get(&anahtar) {
                 Some(&no) => {
-                    alt_gruplar[no as usize].kat(kayitlar);
+                    let alt = &mut alt_gruplar[no as usize];
+                    alt.kat(kayitlar);
+                    // Kayıtlarından biri listeye geçmediyse hepsi sonda yazılır: eksik kalmasın
+                    alt.aktarildi &= eski.aktarildi;
                     no
                 }
                 None => {
@@ -1356,6 +1403,7 @@ impl Depo {
                         ilk: DateTime::from_epoch_seconds(kayitlar.min_time),
                         son: DateTime::from_epoch_seconds(kayitlar.max_time),
                         son_kayit: kayitlar.latest,
+                        aktarildi: eski.aktarildi,
                     });
                     sirasi.insert(anahtar, no);
                     no
@@ -1617,6 +1665,16 @@ impl Depo {
     /// `DIGER` satırındaki mesaj türlerinden izlenenler; satır yoksa boş.
     pub fn taniklar(&self) -> &Taniklar {
         &self.taniklar
+    }
+
+    /// Logda adıyla geçen gizli değerleri raporda da gizleyen; öyle bir değer geçmediyse None.
+    pub fn gizleyici(&self) -> Option<Arc<Gizleyici>> {
+        self.ogrenilen.gizleyici(&self.maskeleyici)
+    }
+
+    #[cfg(test)]
+    pub fn ogrenilenler(&self) -> Vec<&str> {
+        self.ogrenilen.degerleri()
     }
 
     /// Alt grup `DIGER` satırında mı sayıldı (`digerine_yaz`)?
@@ -1938,15 +1996,31 @@ impl Depo {
                     return None;
                 }
                 self.butce.harca(pay);
-                self.alt_grup_ac(anahtar, ornek, sira, zaman)
+                let no = self.alt_grup_ac(anahtar, ornek, sira, zaman);
+                self.alt_gruplar[no as usize].aktarildi =
+                    eksik && self.kumeleyici.is_overflow(kume as usize);
+                no
             }
         };
         if eksik {
             self.kumeleyici.join(kume as usize, kayit.maskeli);
             self.eksikler.degersiz += 1;
+            if self.alt_gruplar[no as usize].aktarildi {
+                self.aktar(kayit, zaman);
+            }
         }
         self.say(no, sira, zaman);
         Some(no)
+    }
+
+    /// Mesajı saklanmayan, kendi satırı da olmayacak önemli bir kaydı listeye yazar.
+    fn aktar(&mut self, kayit: &HazirKayit<'_>, zaman: DateTime) {
+        if let Some(liste) = &mut self.liste
+            && kayit.seviye >= Seviye::Error
+        {
+            let kesik = ogrenme::kesik_mi(&(kayit.mesaj)());
+            liste.kayit(kayit.seviye, kayit.maskeli, zaman, kesik);
+        }
     }
 
     /// Bütçeye sığmayan kaydı `DIGER` satırında, kendi seviyesinde sayar. En fazla seviye sayısı
@@ -1980,9 +2054,12 @@ impl Depo {
                     true => Rc::from(DIGER),
                     false => Rc::from(self.maskeleyici.sample(&(kayit.mesaj)())),
                 };
-                self.alt_grup_ac(anahtar, ornek, sira, zaman)
+                let no = self.alt_grup_ac(anahtar, ornek, sira, zaman);
+                self.alt_gruplar[no as usize].aktarildi = true;
+                no
             }
         };
+        self.aktar(kayit, zaman);
         self.say(no, sira, zaman);
         no
     }
@@ -2059,6 +2136,7 @@ impl Depo {
             ilk: zaman,
             son: zaman,
             son_kayit: sira,
+            aktarildi: false,
         });
         self.alt_grup_sirasi.insert(anahtar, no);
         no

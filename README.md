@@ -145,6 +145,9 @@ in Turkish; the report around them is in English.
 
 - **Secrets are masked by default.** Passwords, tokens and keys of known shapes become `<SECRET>`
   in every format, samples included. `--mask 'ORDER=SP-[0-9]+'` adds your own rules.
+- **A secret named once is hidden everywhere.** If the log says `password=` before a value in one record,
+  the same value is hidden in its other records too, where nothing tells that it is a secret
+  ([example](#a-secret-that-the-log-names-only-once)).
 - **Your own secrets.** `--secrets-file .env` hides the passwords and keys of that file wherever they
   are in the log, also a password that looks like an ordinary word
   ([example](#the-secrets-of-your-env-file)). The file is only read if you name it.
@@ -292,6 +295,7 @@ veylog [OPTIONS] <log-file>...
 | `--pattern <pattern>` | Format of a line that starts a record: a Monolog format string (`"%datetime% [%level_name%] %message% %context%"`) or a regular expression with named groups. | Laravel's format |
 | `--mask <NAME=REGEX>` | Also replace what this regular expression matches with `<NAME>`, so that messages differing only there form one pattern. With a group only the group is replaced. Can be repeated. | |
 | `--secrets-file <file>` | Hide the passwords, keys and tokens of this `.env` file wherever they are in the log, also encoded as in a URL or in JSON. Values shorter than 8 characters and ordinary words are not taken; the names of their settings are written to standard error, never a value. Can be repeated. | |
+| `--write-unshown <file>` | Also write the masked messages of the records of `ERROR` or above that have no row of their own to this file, tab-separated, one message per line. The file must not exist yet. Cannot be combined with `--watch` or `--tui`. | |
 | `--safe` | A report to share: only the words on the program's own list are written from the log, everything else becomes `<*>`; files and the application's classes are numbered. Cannot be combined with `--memory`, `--watch` or `--tui`. | |
 | `--time-format <format>` | Format of the timestamp, as a PHP `date()` string: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` or ISO 8601 |
 | `--watch` | Watch the log live: read it to the end, print the report, redraw as new records arrive. Text format only; cannot be combined with `--compare`. | |
@@ -347,6 +351,9 @@ veylog --mask 'ORDER=SP-[0-9]+' storage/logs/laravel.log
 
 # The passwords and keys in this file are hidden wherever they are in the log
 veylog --secrets-file .env storage/logs/laravel.log
+
+# The masked messages of the severe errors that the table could not show on their own
+veylog --write-unshown unshown.txt storage/logs/laravel.log
 
 # A report for somebody outside: no names, values, files or classes of the application
 veylog --safe --format html storage/logs/laravel.log > report.html
@@ -430,6 +437,7 @@ these names:
 | `--unmark` | `--isareti-kaldir` | `--periodic` | `--duzenli` |
 | `--mask` | `--maskele` | `--safe` | `--guvenli` |
 | `--quality` | `--kalite` | `--secrets-file` | `--gizli-dosya` |
+| `--write-unshown` | `--ayri-yaz` | | |
 
 ### Filters
 
@@ -901,6 +909,31 @@ before the fix as well: with today's log alone nobody knows how often the error 
 office hours or on working days are not called fixed every evening and weekend
 ([details](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
 
+### A secret that the log names only once
+
+`password=` tells that the value after it is a secret. Elsewhere the same value can stand alone, as in the first two
+records of this log:
+
+```text
+[2026-10-24 10:00:00] production.ERROR: giris reddedildi: kiraz-2024!
+[2026-10-24 10:05:00] production.ERROR: duplicate entry (SQL: insert into users values (42, ali, kiraz-2024!))
+[2026-10-24 10:06:00] production.INFO: kullanici olusturuldu {"id":42,"password":"kiraz-2024!"}
+```
+
+The third one names it, so it is hidden in all of them, without an option:
+
+```text
+  count  level      first     last      pattern
+      1  ERROR      10:00:00  10:00:00  giris reddedildi: <SECRET>
+      1  ERROR      10:05:00  10:05:00  duplicate entry (SQL: insert into users values (<NUM>, ali, <SECRET>))
+                                        sample: duplicate entry (SQL: insert into users values (42, ali, <SECRET>))
+      1  INFO       10:06:00  10:06:00  kullanici olusturuldu
+```
+
+Groups, counts and order stay as they are. A value that could be an ordinary word is not learned: one made only of
+letters (`kirazbahcesi`), of known words and a number (`admin-2024`), or with a space in it. For those there are the two
+options below ([the rules and what is not covered](docs/nasil-calisir.md#aynı-logdan-öğrenilen-değerler), in Turkish).
+
 ### The secrets of your .env file
 
 A password that looks like a word is in no list and has no shape. `.env` knows it. In this example the
@@ -1154,7 +1187,8 @@ cargo test
   comes after the memory limit is reached, is counted but may have no row of its own. The report marks
   such rows as mixed. If records of ERROR or above have no row of their own, a warning at the top of the
   report says how many, from when to when, and gives the command that shows them. If the flood itself is at
-  that level, no level filter can separate them, and the warning says that instead.
+  that level, no level filter can separate them, and the warning says that instead. `--write-unshown FILE`
+  writes their masked messages to a file in both cases, but not their exception or location.
 - Records without a time zone (Laravel's default format) are taken to be in the report's time
   zone; `--timezone` cannot change their times.
 - Spike detection ignores daily cycles, which is why only WARNING and above are considered. In
@@ -1166,8 +1200,8 @@ cargo test
 - `--quality` counts only what leaves a trace in the log: an exception swallowed by an empty `catch` does not. Its estimate
   of errors not seen yet assumes that the next log is like this one, and that errors do not all come from one outage.
 - veylog shows what happened together, not what caused it: it does not name root causes.
-- Passwords and tokens are recognized by their shape or the name before them; one that looks like an
-  ordinary word stays. `--secrets-file .env` hides the ones your application uses, `--safe` writes only
+- Passwords and tokens are recognized by their shape or the name before them, somewhere in the log; one that
+  looks like an ordinary word stays. `--secrets-file .env` hides the ones your application uses, `--safe` writes only
   known words instead.
 - `--watch` follows one file; other reports can read several (`veylog "laravel-*.log"`).
 
@@ -1200,6 +1234,7 @@ src/
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── girdiler.rs      several files: * and ? in names, the order of the files
 ├── gorunmeyen.rs    errors with no row of their own: the warning and the command that shows them
+├── ayri_liste.rs    --write-unshown: the masked messages of those errors, in a file
 ├── acici.rs         reads gzip and zip files: DEFLATE without a library, checked with CRC-32
 ├── acici/           the other compressions and tar, without a library either
 │   ├── ortak.rs     what they share: the input, the window of past output, seeking
@@ -1248,6 +1283,7 @@ src/
 ├── mask.rs          replaces variables with placeholders: <NUM>, <IP>, <PATH>...
 ├── secrets.rs       passwords, tokens and keys of known shapes: <SECRET>
 ├── gizli.rs         --secrets-file: reads a .env file and hides its secret values in every line
+├── ogrenme.rs       secrets that the log itself names somewhere, hidden in the whole report
 ├── safe.rs          --safe: the list of words that may stay, and proofs of what that guarantees
 ├── drain/           Drain: extracts patterns from masked messages
 │   ├── mod.rs       the tree, the clusterer with its cache and the second pass; settings
@@ -1288,6 +1324,7 @@ src/
 tests/cli.rs         end-to-end tests that run the compiled binary
 tests/safe.rs        what must not leave the log: secrets, and everything unknown with --safe
 tests/secrets_file.rs  --secrets-file: no value of the file is in any output, on generated logs
+tests/learned_secrets.rs  a secret named once is hidden everywhere, and nothing else changes
 tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
 tests/tui.rs         the interface in a real (pseudo) terminal, on Unix; tui_windows.rs on Windows
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt

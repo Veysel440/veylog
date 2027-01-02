@@ -36,6 +36,7 @@ use std::path::Path;
 
 use regex::{Regex, RegexBuilder};
 
+use crate::drain::WILDCARD_DISPLAY;
 use crate::lang::{self, Lang};
 use crate::mask::safe;
 use crate::mask::secrets::{self, Setting};
@@ -282,24 +283,9 @@ impl Secilen {
         }
     }
 
-    fn bitir(mut self) -> Result<Okunan, GizliHatasi> {
-        // Uzunlar önce: biri ötekini içeriyorsa uzunu bütün olarak gizlenir
-        self.degerler
-            .sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        self.degerler.dedup();
-        let degerler = if self.degerler.is_empty() {
-            None
-        } else {
-            let desenler: Vec<String> = self.degerler.iter().map(|deger| deseni(deger)).collect();
-            // Kütüphanenin hatası ifadeyi, yani değerleri yazar: atılır
-            let ifade = RegexBuilder::new(&desenler.join("|"))
-                .size_limit(IFADE_SINIRI)
-                .build()
-                .map_err(|_| GizliHatasi::CokDeger)?;
-            Some(GizliDegerler(ifade))
-        };
+    fn bitir(self) -> Result<Okunan, GizliHatasi> {
         Ok(Okunan {
-            degerler,
+            degerler: GizliDegerler::kur(self.degerler)?,
             alinan: self.alinan,
             alinmayan: self.alinmayan,
         })
@@ -361,7 +347,7 @@ fn alinanlar(deger: &str, tur: Setting) -> Vec<String> {
 }
 
 /// Değer aranacak kadar uzun ve ayırt edici mi?
-fn alinir_mi(deger: &str, tur: Setting) -> bool {
+pub fn alinir_mi(deger: &str, tur: Setting) -> bool {
     let mut farkli: Vec<char> = deger.chars().collect();
     let uzunluk = farkli.len();
     farkli.sort_unstable();
@@ -380,7 +366,7 @@ fn alinir_mi(deger: &str, tur: Setting) -> bool {
     }
 }
 
-fn parcalari(deger: &str) -> impl Iterator<Item = &str> {
+pub fn parcalari(deger: &str) -> impl Iterator<Item = &str> {
     deger
         .split(|harf: char| !harf.is_alphanumeric())
         .filter(|parca| !parca.is_empty())
@@ -394,8 +380,7 @@ fn siradan(deger: &str) -> bool {
         if parca.len() < 5 && parca.bytes().all(|bayt| bayt.is_ascii_digit()) {
             continue;
         }
-        let kucuk = parca.to_lowercase();
-        if !safe::is_listed(&kucuk) && !SIRADAN.split_whitespace().any(|bilinen| bilinen == kucuk) {
+        if !bilinen_kelime(parca) {
             return false;
         }
         kelime += 1;
@@ -403,14 +388,19 @@ fn siradan(deger: &str) -> bool {
     kelime < CUMLE
 }
 
-fn dosya_yolu(deger: &str) -> bool {
+pub fn bilinen_kelime(kelime: &str) -> bool {
+    let kucuk = kelime.to_lowercase();
+    safe::is_listed(&kucuk) || SIRADAN.split_whitespace().any(|bilinen| bilinen == kucuk)
+}
+
+pub fn dosya_yolu(deger: &str) -> bool {
     deger
         .rsplit_once(['/', '\\'])
         .is_some_and(|(_, ad)| ad.contains('.'))
 }
 
 /// `p%40ss` → `p@ss`; kodlanmış bir parça yoksa ya da çözülünce UTF-8 değilse None.
-fn yuzde_coz(metin: &str) -> Option<String> {
+pub fn yuzde_coz(metin: &str) -> Option<String> {
     let baytlar = metin.as_bytes();
     let mut cozulen = Vec::with_capacity(baytlar.len());
     let mut i = 0;
@@ -484,7 +474,38 @@ fn harf_deseni(harf: char, desen: &mut String) {
     desen.push(')');
 }
 
+/// Bir kalıbın jokerlerinin arasındaki metinleri tek tek gizler; yerleri kayan jokerleri düzeltir.
+pub fn kalibi_gizle(kalip: &mut String, jokerler: &mut [usize], gizle: impl Fn(&str) -> String) {
+    let mut yeni = String::with_capacity(kalip.len());
+    let mut son = 0;
+    for joker in jokerler {
+        yeni.push_str(&gizle(&kalip[son..*joker]));
+        son = *joker + WILDCARD_DISPLAY.len();
+        *joker = yeni.len();
+        yeni.push_str(WILDCARD_DISPLAY);
+    }
+    yeni.push_str(&gizle(&kalip[son..]));
+    *kalip = yeni;
+}
+
 impl GizliDegerler {
+    /// Değerleri arayan ifade; değer yoksa None.
+    pub fn kur(mut degerler: Vec<String>) -> Result<Option<GizliDegerler>, GizliHatasi> {
+        if degerler.is_empty() {
+            return Ok(None);
+        }
+        // Uzunlar önce: biri ötekini içeriyorsa uzunu bütün olarak gizlenir
+        degerler.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        degerler.dedup();
+        let desenler: Vec<String> = degerler.iter().map(|deger| deseni(deger)).collect();
+        // Kütüphanenin hatası ifadeyi, yani değerleri yazar: atılır
+        RegexBuilder::new(&desenler.join("|"))
+            .size_limit(IFADE_SINIRI)
+            .build()
+            .map(|ifade| Some(GizliDegerler(ifade)))
+            .map_err(|_| GizliHatasi::CokDeger)
+    }
+
     /// Metin, değerlerin yerine `<SECRET>` ile. Hiçbiri yoksa kopyalanmaz.
     pub fn gizle<'m>(&self, metin: &'m str) -> Cow<'m, str> {
         let mut yeni = String::new();

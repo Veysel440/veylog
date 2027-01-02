@@ -573,21 +573,27 @@ pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
 /// them. With nothing asked for, the result is `mask`'s.
 #[allow(dead_code)]
 pub fn mask_semantic(message: &str, detect: semantic::Detect) -> Cow<'_, str> {
-    mask_all(message, detect, &[])
+    mask_all(message, detect, &[]).0
 }
 
 /// `mask_semantic` with the user's rules. They run between the built-in structures and the
 /// single numbers: after the structures, so that a URL or a path with an order code in it is
 /// still one `<URL>` or `<PATH>`; before the numbers, so that they see the digits.
-fn mask_all<'t>(message: &'t str, detect: semantic::Detect, custom: &[CustomMask]) -> Cow<'t, str> {
+///
+/// Also whether `secrets::named_values` could find something in the message (`apply`).
+fn mask_all<'t>(
+    message: &'t str,
+    detect: semantic::Detect,
+    custom: &[CustomMask],
+) -> (Cow<'t, str>, bool) {
     let signs = signs(message);
-    let masked = mask_values(message, signs, detect, custom);
+    let (masked, named) = mask_values(message, signs, detect, custom);
     if signs & IN_LIST != 0
         && let Some(shorter) = shorten_lists(&masked)
     {
-        return Cow::Owned(shorter);
+        return (Cow::Owned(shorter), named);
     }
-    masked
+    (masked, named)
 }
 
 /// `mask_all` without the lists of a query (`shorten_lists`).
@@ -596,8 +602,8 @@ fn mask_values<'t>(
     signs: u16,
     detect: semantic::Detect,
     custom: &[CustomMask],
-) -> Cow<'t, str> {
-    let mut result = apply(Cow::Borrowed(message), signs);
+) -> (Cow<'t, str>, bool) {
+    let (mut result, named) = apply(message, signs);
     for rule in custom {
         if let Cow::Owned(replaced) = rule.apply(&result) {
             result = Cow::Owned(replaced);
@@ -605,7 +611,7 @@ fn mask_values<'t>(
     }
     // Without a digit there is neither a number nor a semantic code to keep
     if signs & NUMBER == 0 {
-        return result;
+        return (result, named);
     }
     let codes = if detect.any() {
         semantic::find_with(&result, detect)
@@ -617,7 +623,7 @@ fn mask_values<'t>(
     let text: &str = &result;
     let mut numbers = Numbers::new(text).peekable();
     if numbers.peek().is_none() {
-        return result;
+        return (result, named);
     }
     let mut replaced = String::with_capacity(text.len() + 2 * NUMBER_PLACEHOLDER.len());
     let mut codes = codes.iter().peekable();
@@ -636,7 +642,7 @@ fn mask_values<'t>(
         last = number.end;
     }
     replaced.push_str(&text[last..]);
-    Cow::Owned(replaced)
+    (Cow::Owned(replaced), named)
 }
 
 /// A rule of the user (`--mask ORDER=SP-[0-9]+`): what the pattern matches becomes `<ORDER>`.
@@ -803,9 +809,18 @@ const STAND_IN: &str = "\u{fdd0}";
 
 impl Masker {
     pub fn mask<'t>(&self, message: &'t str) -> Cow<'t, str> {
+        self.mask_noting(message).0
+    }
+
+    /// `mask`; also whether `secrets::named_values` could find something in the message. Masking
+    /// reads every message anyway, so nearly all of them need no second look for that.
+    pub fn mask_noting<'t>(&self, message: &'t str) -> (Cow<'t, str>, bool) {
         if self.safe {
-            let masked = self.mask_around_hidden(whole_words(message));
-            return Cow::Owned(safe::redact(&masked, |name| self.has_custom(name)));
+            let words = whole_words(message);
+            let (masked, named) = self.mask_around_hidden(words);
+            let safe = safe::redact(&masked, |name| self.has_custom(name));
+            // The last word of a message that was cut was not read
+            return (Cow::Owned(safe), named || words.len() < message.len());
         }
         if self.hidden_values {
             return self.mask_around_hidden(message);
@@ -813,12 +828,16 @@ impl Masker {
         mask_all(message, self.detect, &self.custom)
     }
 
-    /// The masked message, with `STAND_IN` in place of the values that are hidden already.
-    fn mask_around_hidden<'t>(&self, message: &'t str) -> Cow<'t, str> {
+    /// `mask_noting` without the safe report, with `STAND_IN` in place of the values that are hidden
+    /// already.
+    fn mask_around_hidden<'t>(&self, message: &'t str) -> (Cow<'t, str>, bool) {
         if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
             let message = message.replace(secrets::PLACEHOLDER, STAND_IN);
-            let masked = mask_all(&message, self.detect, &self.custom);
-            return Cow::Owned(masked.replace(STAND_IN, secrets::PLACEHOLDER));
+            let (masked, _) = mask_all(&message, self.detect, &self.custom);
+            // What stands next to the stand-in is not always read as next to the placeholder:
+            // `<SECRET>pass=...`
+            let masked = masked.replace(STAND_IN, secrets::PLACEHOLDER);
+            return (Cow::Owned(masked), true);
         }
         mask_all(message, self.detect, &self.custom)
     }
@@ -868,15 +887,19 @@ fn whole_words(message: &str) -> &str {
 /// Secrets are looked for between the paths and the email addresses: a URL with a token in it is
 /// still one `<URL>`, but the `hunter2@db.example.com` of a connection address must not become an
 /// `<EMAIL>` first, which would leave the start of a password with an `@` in it.
-fn apply(mut result: Cow<'_, str>, signs: u16) -> Cow<'_, str> {
+///
+/// Also whether `secrets::named_values` could find something in the message: the search for secrets
+/// has met the name of one, or there was a URL or a path, with which a `?token=...` is gone before it.
+fn apply(message: &str, signs: u16) -> (Cow<'_, str>, bool) {
+    let mut result = Cow::Borrowed(message);
     let (paths, rest) = RULES.split_at(PATH_RULES);
     for rule in paths.iter().filter(|rule| signs & rule.sign != 0) {
         result = apply_rule(result, rule);
     }
-    if secrets::possible(&result)
-        && let Some(replaced) = secrets::mask(&result, secrets::Target::Pattern)
-    {
-        result = Cow::Owned(replaced);
+    let replaced = matches!(result, Cow::Owned(_));
+    let (hidden, named) = secrets::mask_noting(&result);
+    if let Some(hidden) = hidden {
+        result = Cow::Owned(hidden);
     }
     for rule in rest.iter().filter(|rule| signs & rule.sign != 0) {
         result = apply_rule(result, rule);
@@ -892,7 +915,7 @@ fn apply(mut result: Cow<'_, str>, signs: u16) -> Cow<'_, str> {
     if signs & IP_LIST.sign != 0 {
         result = apply_rule(result, &IP_LIST);
     }
-    result
+    (result, replaced || named)
 }
 
 fn apply_rule<'a>(mut result: Cow<'a, str>, rule: &Rule) -> Cow<'a, str> {
@@ -1055,7 +1078,7 @@ mod tests {
                     | \b (?: 0[xX][0-9a-fA-F]+ | [0-9]+ (?:\.[0-9]+)* ) \b"#,
             )
         });
-        let result = apply(Cow::Borrowed(message), u16::MAX);
+        let (result, _) = apply(message, u16::MAX);
         NUMBERS
             .replace_all(&result, "${before}${id}<NUM>")
             .into_owned()
@@ -1150,6 +1173,11 @@ mod tests {
         for _ in 0..40_000 {
             let message: String = (0..1 + next(14)).map(|_| PIECES[next(72)]).collect();
             assert_eq!(mask(&message), mask_slowly(&message), "{message:?}");
+            let (_, named) = Masker::default().mask_noting(&message);
+            assert!(
+                named || secrets::named_values(&message).is_empty(),
+                "{message:?}"
+            );
         }
     }
 

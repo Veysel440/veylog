@@ -669,6 +669,68 @@ ad geliyorsa değer orada biter (`password=abc,user=x`).
 Örnek mesaj ve değerler de bu taramadan geçer. Biçime bakan her tarama gibi eksik kalabilir:
 sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
 
+### Aynı logdan öğrenilen değerler
+
+Log o parolayı başka bir kayıtta adıyla yazmış olabilir: `giriş başarısız: kiraz-2024!` satırında bir şey belli etmez,
+ama `{"password":"kiraz-2024!"}` satırı onun parola olduğunu söyler. Böyle bir değer bütün raporda `<GIZLI>` olur
+(`src/ogrenme.rs`); bunun için seçenek yoktur.
+
+**Ne zaman.** Adlar log okunurken toplanır, değerler rapor çıkarılınca gizlenir: log değeri önce adsız, sonra adıyla
+yazmış olabilir. Filtreye uymayan kayıtlardan da öğrenilir. Gruplar, sayılar ve satırların sırası hesaplandıktan sonra
+olduğu için değişmez; yalnızca gizli değerde ayrılan iki satır ayrı kalır, kalıpları aynı görünür.
+
+Mesajlar bunun için bir kez daha okunmaz: bir mesajda adlı bir değer olabileceğini maskeleme söyler. Yalnızca bir ad
+gördüğü ya da içindeki bir adı yutmuş olabilecek bir URL'yi, yolu değiştirdiği mesaja yeniden bakılır. Filtreye uymayan
+bir kayıt maskelenmez, onun mesajı ayrıca okunur.
+
+**Hafıza dosyası.** Değer dosyaya yazılmaz, daha önce yazılmış olan silinir. Log değeri bir gün adıyla yazıp ertesi
+gün yazmasa da hata aynı hatadır, ilk kez görülmüş sayılmaz; işareti de geçerlidir. Bugünkü log değeri biliyorsa
+dosyadaki eski hali de gizlenir. Bilmiyorsa kalıpta değerin kendisi yazar: dosyadaki `<SECRET>` o zaman yerindeki
+metni de anlatır, ama yalnızca öğrenilebilecek bir değerse. `giriş başarısız: <SECRET>` biliniyorken
+`giriş başarısız: timeout`, `ApiZamanAsimi` ya da `SQLSTATE[42S02]` yazan kayıtlar yeni bir hatadır. Değerin kendisi
+saklanmadığı için aynı yerdeki başka bir parola ya da parolaya benzeyen bir numara (`siparis-4821`) ayırt edilmez,
+bilinen sayılır. Üretilmiş altı tür 900 değer iki günde iki sırayla denendi: hiçbirinde bilinen hata yeni görünmedi.
+Ayırt edilemeyip yeni sayılanlar [sınırlamalarda](sinirlamalar.md) yazar.
+
+**Ayrı liste.** [`--ayri-yaz`](#ayrı-liste) dosyasında da gizlenir. Bellek sınırından sonra gelen mesajlar oraya okunurken
+yazılır, değer ise daha sonra öğrenilebilir: okuma bitince yazılmış satırlar aynı dosyanın içinde yeniden gizlenir, ikinci
+bir dosya oluşturulmaz. O ana kadar, ya da program yarıda durdurulursa, değer `BİTMEDİ` diye başlayan dosyada durur.
+O satırların özgün mesajı saklanmaz: kalıbında yalnızca `admin-<SAYI>!` kadarı kalan bir değer onlarda böyle görünür,
+sayısı yine gizlidir.
+
+**Nereden.** Mesajlardan, bağlamdan (`{"password":"…"}`) ve JSON satırlarının bütün alanlarından. Yalnızca parolalar
+(`password`, `sifre`, `secret`…), anahtar ve jetonlar (`api_key`, `token`…) ve adreslerdeki parolalar
+(`mysql://app:…@db`). Oturum, çerez, tek kullanımlık kod ve `Bearer` ardındaki metin alınmaz: her seferinde
+yenidirler ve çoğu biçiminden zaten tanınır.
+
+**Hangi değerler alınmaz.** Yanlış öğrenilen bir kelime bütün rapordan silinirdi:
+
+- 8 karakterden kısa, 256 bayttan uzun ya da boşluklu değerler.
+- Yalnızca harflerden ve tirelerden oluşanlar (`kirazbahcesi`): sıradan bir kelime olabilir. Anahtarlarda rakam aranır.
+- Bilinen kelimeler ve kısa sayılar çıkınca geriye dört karakter kalmayanlar: `admin-2024`, `password123`.
+- Bir programın parçası olanlar: `$yeniParola`, `Hash::make(...)`, `App\Models\User`, `/run/secrets/db`.
+
+**Yazılışlar.** `.env` değerlerindeki gibi (aşağıda): kodlanmış ve kaçışlı halleri de bulunur. Kalıpta bir parçası
+yer tutucuya dönüşen değer de (`kiraz-<SAYI>!`) bütün olarak gizlenir. Uzunluk sınırında kesilmiş bir mesajın sonunda
+yalnızca başı kalmışsa o da, en az dört karakterse.
+
+**Sınır.** En çok 300 parola ve 300 anahtar hatırlanır; işaretlerden oluşan uzun değerlerde daha az. Dolunca sonrakiler
+öğrenilmez, standart hataya bir uyarı yazılır. Listeler doluyken belleğe 3–4 MB eklenir; yalnızca işaretlerden oluşan
+"parolalar" yazılmış bir logda 24 MB (geliştirme derlemesinde ölçüldü).
+
+**Ölçüm.** Üretilmiş loglarda, kurallar yazılırken bakılmamış 300 tohumda: içinde rakam ya da işaret olan beş türden
+1.500 değerin 1.500'ü adsız geçtiği yerde görünüyordu, öğrenmeyle hiçbiri görünmedi. Yalnızca harflerden oluşan iki
+türün 600 değerinin hepsi görünmeye devam etti. Yanlış gizleme: içinde böyle bir değer geçmeyen örnek loglarla
+etiketli veride 175 raporun hiçbiri bir bayt değişmedi; örnek listelerindeki bütün değerler öğrenilmişken üç
+binden çok sıradan satırın hiçbirinde bir şey gizlenmedi. Bunlar üretilmiş ve seçilmiş verilerdir, gerçek bir logdaki oranı
+söylemez.
+
+**Kapsamadıkları.** Değerin adı yalnızca devam satırlarındaysa (bir dizinin dökümü, PostgreSQL'in `STATEMENT` satırı)
+ya da başka bir logdaysa öğrenilmez. `--izle` adı okumadan çizdiği bir raporu geri alamaz; sonraki çizimde
+gizler. Başka bir programın ortasından böldüğü bir değerin parçası kalabilir. Standart hataya yazılan uyarılarda dosyanın
+adı, komuta yazdığınız gibi kalır. Kesin güvence isteyen
+[`--guvenli`](#güvenli-rapor) kullanır.
+
 ### .env dosyasındaki değerler
 
 `--gizli-dosya .env` o parolayı da bulur, çünkü biçimine değil değerin kendisine bakar: dosyadaki gizli
@@ -1040,14 +1102,48 @@ yaprak ne bellek harcar. O seviye ve üstünde bir yaprağın aldığından (1 0
 dolamaz, hepsi ayrılır; mesajı saklanmamış her kayıt burada ayrı bir mesaj sayılır. Bellek sınırına ulaşıldıysa bir
 koşul daha vardır: en çok 10 000 alt grup. Bu kesin değildir, her birine ortalama 50 KB yeteceğini varsayar. Bu
 koşullar tutmuyorsa komutun yanına hepsinin ayrılmayabileceği yazılır; çoğu zaman yine ayrılırlar. Raporda daha düşük
-seviyeli kayıt yoksa sel o seviyededir ve filtre bir şey değiştirmez: komut yazılmaz, zaman aralığını daraltmak
-önerilir.
+seviyeli kayıt yoksa sel o seviyededir ve filtre bir şey değiştirmez: komut yazılmaz, `--ayri-yaz` ve daha kısa
+bir zaman aralığı önerilir.
 
 Komut, logu aynı biçimde okuyan seçenekleri (`--baslangic`, `--desen`, `--gizli-dosya`…) ve dosyaları yazıldıkları
 gibi yineler; çıktı biçimini, karşılaştırmayı, `--hafiza`yı yinelemez, hiçbir dosyayı değiştirmez. Boşluklu adlar
 tırnaklanır. Şu durumlarda komut yerine yalnızca eklenecek seçenekler yazılır: log standart girdiden ya da bir borudan
 okunduysa, `--guvenli` ya da `--maskele` verildiyse (yol ve desen gizli olabilir), ad `--gizli-dosya`nın bir değerini
 taşıyorsa ya da bir kabuğa güvenle yazılamıyorsa. HTML raporu klasörleri hiç göstermediği için, klasörlü bir yolda da böyledir.
+
+##### Ayrı liste
+
+`--ayri-yaz DOSYA` bu kayıtların maskeli mesajlarını bir dosyaya yazar (`src/ayri_liste.rs`;
+[dosyanın biçimi](cikti-bicimleri.md#ayrı-liste)). Selin kendisi ERROR olduğunda seviye filtresi işe yaramaz, mesajları
+görmenin yolu budur. `--ilk` ve sıralama listeyi değiştirmez: tabloya yazılmayan satırların da satırı vardır.
+
+**Tek okuma.** Log liste için ikinci kez okunmaz:
+
+- Karışık satırlardaki mesajlar zaten depodadır; okuma bitince sayıları, ilk ve son zamanlarıyla yazılırlar.
+- [Bellek sınırından](#bellek-sınırı) sonra gelip mesajı saklanmayan ve hiçbir kalıba benzemeyen kayıtlar geldikleri
+  anda listeye geçer. Hangilerinin olduğu ikinci bir okumada bulunamazdı: bir mesajın sığıp sığmadığı o anki belleğe
+  bağlıdır.
+
+Bu yüzden boru, birkaç dosya ve sıkıştırılmış dosya da düz bir dosya gibi çalışır. Logun kopyası diske yazılmaz,
+geçici dosya açılmaz; okunurken büyüyen ya da döndürülen bir log listeyi rapordan farklı kılmaz. Sınırdan sonra gelenler
+8 MB'a kadar bellekte bekler ve aynı mesajlar tek satırda toplanır; daha çoğu geldiği sırayla yazılır, o zaman bir mesaj
+birkaç satırda olabilir. Seçenek verilmediyse okurken fazladan bir iş yapılmaz.
+
+**Sağlama.** Sonda listedekilerin sayısı uyarının saydıklarıyla karşılaştırılır; tutmuyorsa dosya `EKSİK` diye başlar.
+Kendi satırında sayılanlar ve listedekiler o seviyedeki bütün kayıtlardır. Dosya sınırına gelmedikçe eksik olmaz, fazla olabilir:
+bir yaprak dolduktan sonra bellek de dolduysa, Drain'in [ikinci turu](#değişken-konumlar) yazılmış bir kaydı sonradan
+karışık sayılmayan bir satıra koyabilir. Başlık ve standart hatadaki not fazlaların sayısını söyler.
+
+**Dosya.** Yalnızca seçenek verilince ve okumadan önce oluşturulur; o adda bir dosya, klasör ya da bağlantı varsa
+program 1 koduyla biter ve hiçbir şeyin üzerine yazmaz. Unix'te yalnızca sahibi okuyabilir. Yazarken `BİTMEDİ` diye
+başlar, bitince `TAMAM` ya da `EKSİK` olur: Ctrl+C ile durdurulan bir çalıştırmanın dosyası tam görünmez. Disk dolarsa
+dosya silinir, rapor yine çıkar ve kod 1 olur. Log okunamazsa liste de kalmaz.
+
+**Boyu.** En çok 1 GB. Önce CRITICAL ve üstü yazılır; ERROR'lar sekizde birini onlara bırakır, okunurken yazılanlar
+yarısında durur. Sığmayanların sayısı ve zamanları dosyanın sonunda `BURADA DURDU` diye yazar, başında ve standart
+hatada da söylenir. Çıkış kodu değişmez.
+
+`--izle` ve `--arayuz` ile birlikte kullanılamaz: ikisinin de raporu bitmez. `--hafiza` ile aynı dosya verilemez.
 
 #### Gevşek kalıptaki önemli hatalar
 

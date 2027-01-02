@@ -30,7 +30,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{self, PathBuf};
 use std::time::Duration;
 
 use crate::ani_artis::{EN_DUSUK_SEVIYE, EN_UZUN_DILIM};
@@ -206,6 +206,8 @@ pub enum SecenekHatasi {
     BosDosyaAdi,
     /// Birlikte kullanılamayan iki seçenek (Türkçe adlarıyla): `--son` ile `--baslangic`.
     Celisen(&'static str, &'static str),
+    /// İki seçeneğe (Türkçe adlarıyla) yazılacak aynı dosya verilmiş.
+    AyniDosya(&'static str, &'static str),
     /// Yalnızca başka bir seçenekle anlamlı bir seçenek tek başına verilmiş (Türkçe
     /// adlarıyla): `--izle`siz `--aralik`.
     Gerektirir(&'static str, &'static str),
@@ -282,6 +284,14 @@ impl fmt::Display for SecenekHatasi {
                     write!(f, "{birinci} and {ikinci} cannot be used together")
                 } else {
                     write!(f, "{birinci} ile {ikinci} birlikte kullanılamaz")
+                }
+            }
+            SecenekHatasi::AyniDosya(birinci, ikinci) => {
+                let (birinci, ikinci) = (lang::option_name(birinci), lang::option_name(ikinci));
+                if ingilizce {
+                    write!(f, "{birinci} and {ikinci} need two different files")
+                } else {
+                    write!(f, "{birinci} ve {ikinci} için ayrı dosyalar verin")
                 }
             }
             SecenekHatasi::Gerektirir(secenek, gereken) => {
@@ -552,6 +562,7 @@ where
             ("--duzenli", rapor.duzenli),
             ("--kalite", rapor.kalite),
             ("--hafiza", hafiza.is_some()),
+            ("--ayri-yaz", rapor.ayri_yaz.is_some()),
         ]
         .into_iter()
         .find(|&(_, verildi)| verildi)
@@ -603,6 +614,15 @@ where
                 ],
             });
         }
+        if rapor.ayri_yaz.is_some() {
+            return Err(SecenekHatasi::IzlemeyleKullanilamaz {
+                secenek: lang::option_name("--ayri-yaz").to_owned(),
+                neden: [
+                    "liste rapor bitince tamamlanır, izleme ise bitmez; --izle olmadan çalıştırın",
+                    "the list is complete when the report is done, and watching does not end; run without --watch",
+                ],
+            });
+        }
         if hafiza.is_some() {
             return Err(SecenekHatasi::IzlemeyleKullanilamaz {
                 secenek: lang::option_name("--hafiza").to_owned(),
@@ -626,6 +646,13 @@ where
             "--hafiza-salt-okunur",
             "--hafiza",
         ));
+    }
+    // Hafıza dosyası bütünüyle değiştirilir: aynı addaki liste kaybolurdu
+    if let (Some(hafiza), Some(liste)) = (&hafiza, &rapor.ayri_yaz)
+        && let (Ok(hafiza), Ok(liste)) = (path::absolute(hafiza), path::absolute(liste))
+        && hafiza == liste
+    {
+        return Err(SecenekHatasi::AyniDosya("--ayri-yaz", "--hafiza"));
     }
     if let Some(&(secenek, _)) = islemler.first() {
         if hafiza.is_none() {
@@ -747,6 +774,10 @@ fn secenek_isle(
         "--guvenli" | "--safe" => {
             deger_almaz(ad, bitisik)?;
             durum.rapor.guvenli = true;
+        }
+        "--ayri-yaz" | "--write-unshown" => {
+            let ornek = ["ayri-gorunmeyen.txt", "unshown.txt"];
+            durum.rapor.ayri_yaz = Some(yol_al(ad, bitisik, argumanlar, ornek)?);
         }
         "-n" | "--ilk" | "--top" => {
             let deger = deger_al(ad, bitisik, argumanlar)?;
@@ -1001,6 +1032,11 @@ Options:
                           written from the log, everything else becomes <*>; files and
                           the application's classes are numbered. Cannot be used with
                           --memory, --watch or --tui.
+      --write-unshown <file>
+                          Also write the masked messages of the ERROR and above records that
+                          have no row of their own in the report to this file: one message a
+                          line, with its level, count, first and last time. The file must
+                          not exist yet. Cannot be used with --watch or --tui.
 
 Log format (default: Laravel's; without a Laravel record, nginx's, Apache's, PHP's, syslog,
 JSON and key=value lines with a time and a message, and text lines with a time and a level,
@@ -1168,6 +1204,10 @@ Seçenekler:
                           kelimeler yazılır, öteki her şey <*> olur; dosyalar ve
                           uygulamanın sınıfları numarayla yazılır. --hafiza, --izle ve
                           --arayuz ile kullanılamaz.
+      --ayri-yaz <dosya>  Raporda kendi satırı olmayan, ERROR ve üstündeki kayıtların
+                          maskeli mesajlarını bu dosyaya da yaz: her satırda bir mesaj,
+                          seviyesi, sayısı, ilk ve son zamanıyla. Dosya daha var olmamalı.
+                          --izle ve --arayuz ile kullanılamaz.
 
 Log biçimi (verilmezse Laravel'inki; Laravel kaydı yoksa nginx, Apache, PHP, syslog,
 zamanı ve mesajı olan JSON ve anahtar=değer satırları, zamanı ve seviyesi olan metin
@@ -1850,6 +1890,24 @@ mod testler {
             hata(&["--izle", "--hafiza", "h.json", "a.log"]),
             SecenekHatasi::IzlemeyleKullanilamaz { .. }
         ));
+        for (dil, diger, beklenen) in [
+            (
+                Lang::Tr,
+                "--izle",
+                "--ayri-yaz ile --izle birlikte kullanılamaz: liste rapor bitince tamamlanır, izleme ise bitmez; --izle olmadan çalıştırın",
+            ),
+            (
+                Lang::En,
+                "--watch",
+                "--write-unshown cannot be used with --watch: the list is complete when the report is done, and watching does not end; run without --watch",
+            ),
+        ] {
+            let _dil = lang::scoped(dil);
+            assert_eq!(
+                hata(&[diger, "--ayri-yaz", "liste.txt", "a.log"]).to_string(),
+                beklenen
+            );
+        }
         // `ilk-kez` hafıza ister; hafıza sonra da yazılabilir
         assert_eq!(
             hata(&["--hata-ver", "ilk-kez", "a.log"]).to_string(),

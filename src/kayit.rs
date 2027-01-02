@@ -144,6 +144,9 @@ pub struct Kayit<'a> {
     json_istisna: Option<Deger<'a>>,
     /// Kayıt bir JSON satırıysa kullanıcısının özeti (`Kayit::kullanici`).
     json_kullanici: Option<u64>,
+    /// Kayıt bir JSON satırıysa ve bir alanının adı bir parolanın ya da anahtarın adıysa satırın
+    /// kendisi; değilse boş (`gizli_aranacak`).
+    gizli_metin: &'a str,
     /// Mesaj PHP'nin istisna metni mi (`Log::error($e)`)?
     istisna_metni: bool,
     /// Kayıt bozuk bir JSON satırı mı? Zamanı kendisinden önceki kaydınkidir.
@@ -177,6 +180,7 @@ impl<'a> Kayit<'a> {
             json: false,
             json_istisna: None,
             json_kullanici: None,
+            gizli_metin: "",
             istisna_metni: false,
             bozuk: false,
             hata_durumu: None,
@@ -197,6 +201,7 @@ impl<'a> Kayit<'a> {
             json: true,
             json_istisna: genel.json_istisna,
             json_kullanici: genel.json_kullanici,
+            gizli_metin: genel.gizli_metin,
             istisna_metni: false,
             bozuk: false,
             hata_durumu: genel.hata_durumu,
@@ -235,6 +240,24 @@ impl<'a> Kayit<'a> {
     /// Bağlam yoksa boş metin.
     pub fn baglam(&self) -> &'a str {
         self.baglam
+    }
+
+    /// Kaydın, mesajından başka, adıyla yazılmış gizli değerlerin aranacağı metni (`ogrenme`): bağlamı
+    /// ya da JSON satırının kendisi. Çoğu kayıtta boştur.
+    #[inline]
+    pub fn gizli_aranacak(&self) -> &str {
+        // Yalnızca istisna olan, satırın sonunda da bitmeyen bir bağlam: metni kaydın mesajındadır
+        let yalniz_istisna = || {
+            self.baglam.starts_with("{\"exception\":")
+                && !self.baglam.trim_ascii_end().ends_with(['}', ']'])
+        };
+        if self.json {
+            self.gizli_metin
+        } else if yalniz_istisna() {
+            ""
+        } else {
+            self.baglam
+        }
     }
 
     /// Başlıktan sonra gelen satırlar.
@@ -519,6 +542,8 @@ pub struct KayitToplayici {
     /// Son JSON kaydının zamanı ve toplanmakta olanın çözülmüş mesajının tamamı.
     json_zaman: String,
     json_govde: String,
+    /// Toplanmakta olanın `Kayit::gizli_metin`i.
+    json_gizli: String,
     /// Toplanmakta olan genel kaydın (`Bekleyen::Genel`) zamanı ve mesajı.
     genel_zaman: String,
     genel_govde: String,
@@ -829,6 +854,8 @@ impl KayitToplayici {
         } else {
             self.json_govde.clear();
             self.json_govde.push_str(&kayit.govde);
+            self.json_gizli.clear();
+            self.json_gizli.push_str(kayit.gizli_metin);
             self.bekleyen = Bekleyen::Json(bilgi, kayit.seviye, kayit.json_kullanici);
         }
     }
@@ -920,6 +947,7 @@ impl KayitToplayici {
                     json: true,
                     json_istisna: None,
                     json_kullanici,
+                    gizli_metin: &self.json_gizli,
                     istisna_metni: false,
                     bozuk: false,
                     hata_durumu: None,
@@ -954,6 +982,7 @@ impl KayitToplayici {
                     json: false,
                     json_istisna: None,
                     json_kullanici: None,
+                    gizli_metin: "",
                     istisna_metni: false,
                     bozuk: false,
                     hata_durumu: None,
@@ -1081,6 +1110,8 @@ struct BlokYeri {
     sayildi: bool,
 }
 
+// Saklanmaz, yalnızca `al`a verilir: kutulamak her kayıtta bir ayırma olurdu
+#[allow(clippy::large_enum_variant)]
 enum GenelOlay<'k> {
     /// Bir kayıt ve başladığı satırdan sonra gelen satırlarının sayısı.
     Kayit(GenelKayit<'k>, BlokYeri, usize),
@@ -1468,7 +1499,7 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
     if !satir.starts_with('{') || !kayit_alanlari_var(satir) {
         return None;
     }
-    let deger = json_okuyucu::kayit_oku(satir).ok()?;
+    let (deger, gizli) = json_okuyucu::kayit_oku(satir).ok()?;
     // Zaman kaçış içeremez (rakamlar, `-`, `:`, `T`, `+`); ham hali doğrudan denetlenir
     let zaman = deger.alan("datetime")?.ham_metin()?;
     if !datetime::is_record_time(zaman) {
@@ -1495,6 +1526,7 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
         json: true,
         json_istisna,
         json_kullanici,
+        gizli_metin: if gizli { satir } else { "" },
         istisna_metni: false,
         bozuk: false,
         hata_durumu: None,
@@ -1504,14 +1536,25 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
     Some(kayit)
 }
 
-/// Seviye, mesaj, istisna ve kullanıcının özeti.
-type MonologKaydi<'a> = (Seviye, Cow<'a, str>, Option<Deger<'a>>, Option<u64>);
+/// Seviye, mesaj, istisna, kullanıcının özeti ve `Kayit::gizli_metin`.
+type MonologKaydi<'a> = (
+    Seviye,
+    Cow<'a, str>,
+    Option<Deger<'a>>,
+    Option<u64>,
+    &'a str,
+);
 
 /// Metnin tamamı Laravel'in JSON kaydıysa alanları (`syslog`).
 pub fn monolog_jsonu(metin: &str) -> Option<MonologKaydi<'_>> {
     let kayit = json_satiri_ayristir(metin)?;
-    let kullanici = kayit.json_kullanici;
-    Some((kayit.seviye, kayit.govde, kayit.json_istisna, kullanici))
+    Some((
+        kayit.seviye,
+        kayit.govde,
+        kayit.json_istisna,
+        kayit.json_kullanici,
+        kayit.gizli_metin,
+    ))
 }
 
 /// Metin Laravel'in yarım kalmış bir JSON kaydıysa seviyesi ve mesajı: syslog uzun satırları
@@ -1592,6 +1635,7 @@ fn bozuk_kayit<'a>(satir: &'a str, zaman: &'a str, seviye: Seviye) -> Kayit<'a> 
         json: true,
         json_istisna: None,
         json_kullanici: None,
+        gizli_metin: "",
         istisna_metni: false,
         bozuk: true,
         hata_durumu: None,
@@ -1701,6 +1745,7 @@ mod testler {
                 json: false,
                 json_istisna: None,
                 json_kullanici: None,
+                gizli_metin: "",
                 istisna_metni: false,
                 bozuk: false,
                 hata_durumu: None,

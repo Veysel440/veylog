@@ -144,6 +144,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Gizli veriler kendiliğinden maskelenir.** Bilinen biçimlerdeki parola, jeton ve anahtarlar,
   örnekler dahil her biçimde `<GIZLI>` olur. `--maskele 'SIPARIS=SP-[0-9]+'` kendi kurallarınızı
   ekler.
+- **Bir kez adıyla geçen değer her yerde gizlenir.** Log bir kayıtta değerin önüne `password=` yazdıysa aynı
+  değer, gizli olduğunu söyleyen bir şeyin olmadığı öteki kayıtlarda da gizlenir
+  ([örnek](#logun-yalnızca-bir-kez-adıyla-yazdığı-değer)).
 - **Kendi gizli değerleriniz.** `--gizli-dosya .env` o dosyadaki parolaları ve anahtarları logda
   geçtikleri her yerde gizler; sıradan bir kelimeye benzeyen parolayı da
   ([örnek](#env-dosyanızdaki-gizli-değerler)). Dosya ancak siz adını verirseniz okunur.
@@ -288,6 +291,7 @@ veylog [SEÇENEKLER] <log-dosyası>...
 | `--desen <desen>` | Bir kaydı başlatan satırın biçimi: Monolog'un biçim dizgesi (`"%datetime% [%level_name%] %message% %context%"`) ya da adlandırılmış gruplu bir düzenli ifade. | Laravel'in biçimi |
 | `--maskele <AD=DESEN>` | Bu düzenli ifadeye uyan parçalar da `<AD>` olsun: yalnızca orada ayrılan mesajlar tek kalıp olur. Desende grup varsa yalnızca grup değişir. Yinelenebilir. | |
 | `--gizli-dosya <dosya>` | Bu `.env` dosyasındaki parolaları, anahtarları ve jetonları logda geçtikleri her yerde gizle; URL'deki ya da JSON'daki gibi kodlanmış olsalar da. 8 karakterden kısa değerler ve sıradan kelimeler alınmaz; standart hataya ayarlarının adı yazılır, hiçbir değer yazılmaz. Yinelenebilir. | |
+| `--ayri-yaz <dosya>` | `ERROR` ve üstünde kendi satırı olmayan kayıtların maskeli mesajlarını bu dosyaya da yaz; sütunları sekmeyle ayrılır, her mesaj bir satırdır. Dosya daha olmamalı. `--izle` ve `--arayuz` ile birlikte kullanılamaz. | |
 | `--guvenli` | Paylaşılabilir rapor: logdan yalnızca programın listesindeki kelimeler yazılır, öteki her şey `<*>` olur; dosyalar ve uygulamanın sınıfları numaralanır. `--hafiza`, `--izle` ve `--arayuz` ile kullanılamaz. | |
 | `--zaman-bicimi <biçim>` | Zamanın biçimi, PHP'nin `date()` dizgesiyle: `"d.m.Y H:i:s"`, `"d/M/Y:H:i:s O"`, `"U"`. | `2026-10-24 14:03:11` ya da ISO 8601 |
 | `--izle` | Logu canlı izle: sonuna kadar oku, raporu yaz, eklenen kayıtlar geldikçe yeniden çiz. Yalnızca metin biçiminde; `--karsilastir` ile kullanılamaz. | |
@@ -343,6 +347,9 @@ veylog --maskele 'SIPARIS=SP-[0-9]+' storage/logs/laravel.log
 
 # Bu dosyadaki parolalar ve anahtarlar logda geçtikleri her yerde gizlensin
 veylog --gizli-dosya .env storage/logs/laravel.log
+
+# Tablonun tek tek gösteremediği önemli hataların maskeli mesajları
+veylog --ayri-yaz ayri-gorunmeyen.txt storage/logs/laravel.log
 
 # Dışarıdan birine verilecek rapor: uygulamanın adı, değeri, dosyası, sınıfı yazılmaz
 veylog --dil tr --guvenli --bicim html storage/logs/laravel.log > rapor.html
@@ -423,6 +430,7 @@ seçili dildeki adları gösterir:
 | `--isareti-kaldir` | `--unmark` | `--duzenli` | `--periodic` |
 | `--maskele` | `--mask` | `--guvenli` | `--safe` |
 | `--kalite` | `--quality` | `--gizli-dosya` | `--secrets-file` |
+| `--ayri-yaz` | `--write-unshown` | | |
 
 ### Filtreler
 
@@ -885,6 +893,31 @@ yaklaşık sekiz saat, günde iki kez gelen için dört gün gerekir. Rapor düz
 logundan hatanın eskiden ne sıklıkta geldiği anlaşılmaz. Yalnızca mesaide ya da hafta içi gelen hatalar her akşam ve her
 hafta sonu düzelmiş sayılmaz ([ayrıntılar](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
 
+### Logun yalnızca bir kez adıyla yazdığı değer
+
+`password=` ardından gelenin gizli olduğunu söyler. Aynı değer başka yerde tek başına da durabilir; bu logun ilk iki
+kaydında olduğu gibi:
+
+```text
+[2026-10-24 10:00:00] production.ERROR: giris reddedildi: kiraz-2024!
+[2026-10-24 10:05:00] production.ERROR: duplicate entry (SQL: insert into users values (42, ali, kiraz-2024!))
+[2026-10-24 10:06:00] production.INFO: kullanici olusturuldu {"id":42,"password":"kiraz-2024!"}
+```
+
+Üçüncü kayıt adını yazdığı için değer hepsinde gizlenir, seçenek gerekmez:
+
+```text
+  adet  seviye     ilk       son       kalıp
+     1  ERROR      10:00:00  10:00:00  giris reddedildi: <GIZLI>
+     1  ERROR      10:05:00  10:05:00  duplicate entry (SQL: insert into users values (<SAYI>, ali, <GIZLI>))
+                                       örnek: duplicate entry (SQL: insert into users values (42, ali, <SECRET>))
+     1  INFO       10:06:00  10:06:00  kullanici olusturuldu
+```
+
+Gruplar, sayılar ve sıra değişmez. Sıradan bir kelime olabilecek değer öğrenilmez: yalnızca harflerden oluşan
+(`kirazbahcesi`), bilinen kelimelerle bir sayıdan oluşan (`admin-2024`) ya da içinde boşluk olan. Onlar için aşağıdaki
+iki seçenek vardır ([kurallar ve kapsamadıkları](docs/nasil-calisir.md#aynı-logdan-öğrenilen-değerler)).
+
 ### .env dosyanızdaki gizli değerler
 
 Kelimeye benzeyen bir parolanın ne listesi vardır ne biçimi; onu `.env` bilir. Bu örnekte dosyada
@@ -1124,14 +1157,15 @@ cargo test
   sınırından sonra gelen bir hata sayılır, ama kendi satırı olmayabilir. Rapor böyle satırları karışık
   diye işaretler. ERROR ve üstünde kendi satırı olmayan kayıt varsa raporun başındaki bir uyarı kaç
   tane olduklarını ve hangi aralıkta geldiklerini söyler, onları gösteren komutu yazar. Selin kendisi o
-  seviyedeyse seviye filtresi onları ayıramaz; uyarı o zaman bunu söyler.
+  seviyedeyse seviye filtresi onları ayıramaz; uyarı o zaman bunu söyler. `--ayri-yaz DOSYA` iki durumda da
+  maskeli mesajlarını bir dosyaya yazar, ama istisnalarını ve yerlerini yazmaz.
 - Saat dilimi yazılmamış kayıtlar (Laravel'in varsayılan biçimi) raporun diliminde yazılmış
   sayılır; `--saat-dilimi` onların zamanını değiştiremez.
 - Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır. Yapay
   günlerde güçlü denen artışların %2–4'ü gerçek bir olay değildi; kayıtları düzensiz kümeler hâlinde gelen
   kalıplarda %23–30'u.
-- Parolalar ve jetonlar biçimlerinden ya da önlerindeki addan tanınır; sıradan bir kelimeye benzeyen
-  kalır. `--gizli-dosya .env` uygulamanızın kullandıklarını gizler, `--guvenli` yalnızca bilinen
+- Parolalar ve jetonlar biçimlerinden ya da logun bir yerinde önlerindeki addan tanınır; sıradan bir kelimeye
+  benzeyen kalır. `--gizli-dosya .env` uygulamanızın kullandıklarını gizler, `--guvenli` yalnızca bilinen
   kelimeleri yazar.
 - `--duzenli` üç tur ister: her gece çalışan bir iş için üç günlük, haftada bir çalışan için üç haftalık log. Aylık
   düzenleri bilmez, her çalışmasında saatlerce aralıksız hata yazan bir gece işini de bulmaz; yerel saate kurulmuş bir
@@ -1169,6 +1203,7 @@ src/
 ├── lang.rs          arayüzün dili (--dil): seçili dildeki metin, sayıların ve listelerin yazılışı
 ├── girdiler.rs      birden çok dosya: adlardaki * ve ?, dosyaların sırası
 ├── gorunmeyen.rs    kendi satırı olmayan hatalar: uyarı ve onları gösteren komut
+├── ayri_liste.rs    --ayri-yaz: o hataların maskeli mesajları, bir dosyada
 ├── acici.rs         gzip ve zip dosyalarını okur: kütüphanesiz DEFLATE, CRC-32 ile denetlenir
 ├── acici/           öteki sıkıştırmalar ve tar, onlar da kütüphanesiz
 │   ├── ortak.rs     ortak yanları: girdi, açılan verinin penceresi, bir yere gitmek
@@ -1217,6 +1252,7 @@ src/
 ├── mask.rs          değişkenleri yer tutucularla değiştirir: <SAYI>, <IP>, <YOL>...
 ├── secrets.rs       bilinen biçimlerdeki parola, jeton ve anahtarlar: <GIZLI>
 ├── gizli.rs         --gizli-dosya: .env dosyasını okur, gizli değerlerini her satırda gizler
+├── ogrenme.rs       logun bir yerde adıyla yazdığı gizli değerler, bütün raporda gizlenir
 ├── safe.rs          --guvenli: kalabilecek kelimelerin listesi, neyi güvenceye aldığı ve ispatları
 ├── drain/           Drain: maskelenmiş mesajlardan kalıp çıkarır
 │   ├── mod.rs       ağaç, önbellekli kümeleyici ve ikinci geçiş; ayarlar
@@ -1257,6 +1293,7 @@ src/
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
 tests/safe.rs        logdan çıkmaması gerekenler: gizli veriler, --guvenli ile bilinmeyen her şey
 tests/secrets_file.rs  --gizli-dosya: dosyanın hiçbir değeri hiçbir çıktıda yok, üretilmiş loglarda
+tests/learned_secrets.rs  bir kez adıyla geçen değer her yerde gizli, başka hiçbir şey değişmiyor
 tests/html.rs        HTML rapor: sayıları, yapısı ve içinde olmaması gerekenler
 tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te; Windows'ta tui_windows.rs
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu

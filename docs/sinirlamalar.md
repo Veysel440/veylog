@@ -90,6 +90,19 @@ bir iştir.
   - Gevşek bir kalıpta (`Islem <*> <*>`) toplanan farklı hatalar. Bu satır karışık sayılmaz. `--guvenli` raporda
     bilinmeyen kelimeler `<*>` olduğu için birleşen hatalar da böyledir.
   - WARNING ve altındaki kayıtlar.
+- [`--ayri-yaz`](nasil-calisir.md#ayrı-liste) yalnızca uyarının saydığı kayıtları yazar; yukarıda sayılmayanlar listede de
+  yoktur. Ayrıca:
+  - Maskeli mesajı yazar. İstisnanın sınıfı, yeri, önceki istisnaları, kullanıcısı ve bağlamı yoktur; aynı mesajlı farklı istisnalar tek
+    satırdır.
+  - Maskelenmeyen bir ad ya da kelime raporda nasıl görünüyorsa listede de öyle görünür, üstelik hepsi bir aradadır.
+    Paylaşılacak bir liste için `--guvenli` verilmelidir.
+  - Listenin hangi satırının nadir bir hata, hangisinin selin parçası olduğunu söylemez.
+  - Bellek sınırından sonra listeye geçen bir kaydı ikinci kümeleme turu karışık sayılmayan bir satıra koyabilir. Liste
+    o zaman fazla içerir, kaç tane olduğunu söyler. O satırın kalıbı `<*> <*> <*>` kadar belirsiz olabilir; uyarı onu
+    saymaz, mesajları listededir.
+  - Tersine, mesajı saklanmayan bir kayıt ikinci turda karışık bir satıra düşerse kendi mesajı bilinmez; satırında ona
+    benzeyen bir mesaj `≈` işaretiyle yazar. Denenen loglarda hiç görülmedi.
+  - 1 GB'ta durur. `--izle` ve `--arayuz` ile çalışmaz.
 - Uyarıdaki komut sh ve PowerShell için yazılır. Windows'un eski komut satırında (cmd) bir dosya adında ya da
   desende `$`, `!` ya da ters tırnak varsa komut çalışmaz; `%PATH%` gibi bir değişken adı da değişir. Log bu
   arada uzadıysa ya da döndürüldüyse komut yeni halini okur.
@@ -329,6 +342,11 @@ bir iştir.
   virgülden sonrası `ad=değer`e benzeyen bir parola (`password=ab,cd=ef`), rakamsız ya da 16 karakterden kısa bir
   `code=`, durum bildiren bir kelimeyle aynı olan bir jeton ya da `pass=` değeri (`pass=valid`) ve iki kez
   kodlanmış bir URL (`password%253D`).
+- Logun bir yerde adıyla yazdığı bir gizli değer adsız geçtiği yerlerde de gizlenir, ama sıradan bir kelime
+  olabilecek değer öğrenilmez: yalnızca harflerden oluşan (`kirazbahcesi`), bilinen kelimelerle bir sayıdan oluşan
+  (`admin-2024`) ya da boşluklu bir parola adsız geçtiği yerde kalır. Adı yalnızca devam satırlarında ya da başka bir
+  logda geçen bir değer de bilinmez; en çok 300 parola ve 300 anahtar hatırlanır
+  ([kurallar ve kapsamadıkları](nasil-calisir.md#aynı-logdan-öğrenilen-değerler)).
 - `--gizli-dosya` yalnızca dosyadan aldığı değerleri, yalnızca bütün olarak bulur. Başka bir programın kestiği,
   satırlara böldüğü ya da base64'e çevirdiği bir değer kalır; 8 karakterden kısa ve sıradan değerler de. Değer
   rakamlardan oluşuyorsa onu içeren her sayı gizlenir
@@ -442,6 +460,11 @@ bir iştir.
   (`<*> dosyası <*> için silinemedi`), bir gün yalnızca biri, ertesi gün yalnızca öteki değişirse, bir kez daha bildirilir.
   INFO bilinen bir kalıbın WARNING olması ise
   bildirilmez; yalnızca ERROR'a ve CRITICAL'a yükselmesi bildirilir.
+- Logun bir gün adıyla yazdığı için `<SECRET>` olarak hatırlanan bir parola, adı geçmediği gün de tanınır
+  ([nasıl](nasil-calisir.md#aynı-logdan-öğrenilen-değerler)). Bir hatanın adına ya da koduna benzeyen parola tanınmaz,
+  hata bir kez daha ilk kez görülmüş sayılabilir: rakamsız `kirazBahcesi`, işaretsiz `root-20245`. Mesajı yalnızca o
+  değerden oluşan ve istisnası olmayan bir kayıt da. Tersine, aynı cümlede parolanın yerine yazılmış
+  `siparis-4821` gibi bir numara yeni bir hata sayılmaz.
 - Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
   tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
 - Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.

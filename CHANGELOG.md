@@ -12,6 +12,15 @@ grows with the number of records.
 
 ### Added
 
+- A secret that the log names in one place is hidden where it stands without a name too: if one record has
+  `"password":"kiraz-2024!"`, then `login failed with kiraz-2024!` is written with `<SECRET>`, also when it came
+  first. It works without an option, in every format, in the interface, with `--watch`, in the `--write-unshown` list and in the `--memory` file,
+  where the error stays known and marked on days when the log does not name the secret. Passwords, keys and tokens
+  are learned from messages, contexts, the fields of JSON lines and addresses (`mysql://app:...@db`). Groups, counts
+  and order do not change, and neither does the report of a log in which nothing is learned. What could be an
+  ordinary word is not learned: values made only of letters, of known words with a number, or with a space. At most
+  300 passwords and 300 keys are remembered; if a log has more, a warning says so. `--safe` is still the report to
+  share.
 - Severe errors that have no row of their own are announced: in a flood of different messages, or past the memory
   limit, some records are counted in a mixed row or in `<OTHER>`. If records of ERROR or above are among them, the top
   of the report now says how many are CRITICAL or above and how many ERROR, from when to when, and gives the command
@@ -20,6 +29,13 @@ grows with the number of records.
   the options that decide how the log is read, and quotes file names for sh and PowerShell; for standard input,
   `--safe` and `--mask` only the options to add are written. Text, Markdown, HTML and `--watch` have the warning, the
   interface the number, JSON `patterns.without_own_row`. Other reports do not change.
+- The messages of those errors: `--write-unshown FILE` (`--ayri-yaz`) writes the masked message of every record of
+  ERROR or above without its own row to a new file, tab-separated: level, count, first and last time, message. It is
+  the way out if the flood itself consists of errors and no filter separates them; the warning names it there. The log
+  is read once, also from a pipe, and no copy of it is made. The file has the same masking as the report, never
+  replaces an existing one, is readable only by its owner on Unix, and is removed if it cannot be written to the end.
+  It stops at 1 GB, with room kept for CRITICAL and above; its first line and standard error say how many are missing
+  then. Cannot be combined with `--watch` or `--tui`. Without the option only that sentence of the warning changes.
 - The secrets of your application: `--secrets-file .env` (`--gizli-dosya`) hides the passwords, keys and tokens of that
   file wherever they are in the log, also a password that looks like an ordinary word. A value that was taken is in no
   output as it is, encoded as in a URL or escaped as in JSON; an older `--memory` file is cleaned as well. Passwords
