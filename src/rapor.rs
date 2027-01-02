@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::hash::Hash;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::ani_artis::{AniArtis, AniArtislar, EN_AZ_DILIM, EN_DUSUK_SEVIYE, ESIK};
@@ -211,6 +212,8 @@ pub struct RaporAyarlari {
     /// Programın çağrılışı: rapor aynı logu yeniden okuyan bir komut önerebilsin. Aynen
     /// yinelenemiyorsa (boru) ya da komut raporda gizlenen bir şeyi yazardıysa None.
     pub cagri: Option<Arc<Cagri>>,
+    /// Kendi satırı olmayan önemli kayıtların yazılacağı dosya (`--ayri-yaz`); verilmediyse None.
+    pub ayri_yaz: Option<PathBuf>,
 }
 
 impl Default for RaporAyarlari {
@@ -232,6 +235,7 @@ impl Default for RaporAyarlari {
             guvenli: false,
             bellek_siniri: None,
             cagri: None,
+            ayri_yaz: None,
         }
     }
 }
@@ -1385,7 +1389,10 @@ pub fn metin_yaz(cikti: &mut impl Write, ozet: &Ozet) -> io::Result<()> {
             etiket("Uyarı", "Warning"),
             gorunmeyenler.cumlesi()
         )?;
-        for Oneri { once, kod, sonra } in gorunmeyenler.oneriler(ozet.ayarlar.cagri.as_deref()) {
+        for Oneri { once, kod, sonra } in gorunmeyenler.oneriler(
+            ozet.ayarlar.cagri.as_deref(),
+            ozet.ayarlar.ayri_yaz.is_some(),
+        ) {
             // Değerlerin sütununda; komut tek satırdadır, olduğu gibi kopyalanabilsin
             let kod = kod.unwrap_or_default();
             writeln!(cikti, "{:18}{once}{kod}{sonra}", "")?;
