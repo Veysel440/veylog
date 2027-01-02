@@ -196,7 +196,8 @@ export function dogrula(gorev, dosyalar, plan, gorevler = {}) {
   for (const t of sonuc.testler) sema(t, TEST, "testler");
 
   const ozet = createHash("sha256").update(dosyalar["results.json"].replaceAll(gorev.run_id, "")).digest("hex");
-  for (const [id, eski] of Object.entries(gorevler))
+  // Laboratuvarın sonucunda süre yoktur: aynı davranan iki sürüm birebir aynı sonucu verir
+  for (const [id, eski] of Object.entries(gorev.profil === "laravel" ? {} : gorevler))
     iste(id === gorev.run_id || eski.sonuc_ozeti !== ozet, "başka bir görevin sonucunun kopyası");
   return { durum, sonuc, ortam, ozet };
 }

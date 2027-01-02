@@ -163,6 +163,8 @@ test("Laravel ölçümü istenir ve yazılır; yanlış birleşme ve sızıntı 
   assert.equal(satirlar.length, 4);
   assert.ok(satirlar.every((s) => !s.startsWith("KUSUR")));
   assert.ok(karsilastir(dogrula(g, laravel(hepsi({ sizan: 1 })), p)).some((s) => s.startsWith("KUSUR Laravel")));
+  const ilk = dogrula(g, laravel(hepsi({})), p);
+  assert.equal(dogrula(g, laravel(hepsi({})), p, { eski: { sonuc_ozeti: ilk.ozet } }).ozet, ilk.ozet);
   assert.throws(() => dogrula(g, laravel(hepsi({}).slice(1)), p), /eksik ya da fazla/);
   assert.throws(() => dogrula(g, laravel(hepsi({})), { ...p, laravel_setleri: ["ayar", "son", "kapali"] }), /eksik ya da fazla/);
   assert.throws(() => dogrula(g, laravel(hepsi({ ga: 1.2 })), p), /0 ile 1/);

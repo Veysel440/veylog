@@ -83,7 +83,8 @@ Sonuç dosyaları güvenilmeyen veri sayılır; içlerindeki hiçbir şey çalı
 - Depo, RUN_ID, profil, ölçülen iki commit ve betiklerin commit'i görev kaydındakiyle aynıdır.
 - Dosyaların özetleri tutar, alanlar şemadakilerden ibarettir, birimler birbiriyle tutarlıdır.
 - Profildeki her ölçüm tam bir kez vardır; eksik, fazla ya da yinelenen ölçüm yoktur.
-- Sonuç görevden eski değildir ve başka bir görevin kopyası değildir.
+- Sonuç görevden eski değildir ve başka bir görevin kopyası değildir. Laravel laboratuvarında kopya aranmaz: sonucunda süre
+  olmadığından aynı davranan iki sürüm birebir aynı sonucu verir.
 - GitHub'ın iş kaydı aynı işi, aynı istek commit'ini ve başarıyı gösterir.
 
 Kabul edilen sonuç bir kez işlenir; ikinci `degerlendir` çıkış kodu 3 ile reddedilir. Süren bir görev
