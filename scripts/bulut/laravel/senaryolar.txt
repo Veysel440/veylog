@@ -84,3 +84,39 @@ kapali | log çağrısı | kl-bakiye | NOTICE | düşük | 45 | dagilmis 45
 kapali | olağan akış | kb-sepet | INFO | düşük | 1700 | dagilmis 1700
 kapali | olağan akış | kb-toplu-sorgu | DEBUG | düşük | 1200 | dagilmis 1200
 kapali | olağan akış | kb-fatura | INFO | düşük | 900 | dagilmis 900
+duzen | zamanlayıcı | zaman-stok-sorgu | ERROR | orta | 120 | her 60dk 17dk
+duzen | zamanlayıcı | zaman-stok-komut | ERROR | orta | 120 | ile zaman-stok-sorgu
+duzen | zamanlayıcı | zaman-nabiz | ERROR | yüksek | 400 | her 15dk 5dk
+duzen | zamanlayıcı | kz-sepet-is | ERROR | orta | 30 | ile kz-sepet
+duzen | zamanlayıcı | kz-sepet | ERROR | orta | 30 | her 240dk 40dk
+duzen | zamanlayıcı | zaman-aktarim | ERROR | orta | 70 | her 1440dk 131dk
+duzen | dosya sistemi | dosya-gece-raporu | ERROR | orta | 7 | her 1440dk 272dk
+duzen | api | api-kur-zaman | ERROR | orta | 200 | arayla 200 47dk 20sn
+duzen | php | php-sifir | ERROR | orta | 400 | dagilmis 400
+duzen | php | php-anahtar | ERROR | orta | 120 | dagilmis 120
+duzen | http | http-url | ERROR | orta | 7 | dagilmis 7
+duzen | dosya sistemi | dosya-makbuz-yok | ERROR | orta | 7 | artis 1 0g02:47 1dk, artis 1 1g11:05 1dk, artis 1 2g19:38 1dk, artis 1 3g06:21 1dk, artis 1 4g14:50 1dk, artis 1 5g22:16 1dk, artis 1 6g09:33 1dk
+duzen | redis | redis-oturum | ERROR | yüksek | 70 | artis 10 0g16:20 5dk, artis 10 1g03:45 5dk, artis 10 2g12:10 5dk, artis 10 3g21:55 5dk, artis 10 4g08:30 5dk, artis 10 5g18:05 5dk, artis 10 6g00:40 5dk
+duzen | api | api-kargo-500 | ERROR | yüksek | 120 | artis 20 0g10:12 5dk, artis 20 1g23:31 5dk, artis 20 3g04:54 5dk, artis 20 3g15:08 5dk, artis 20 5g07:26 5dk, artis 20 6g20:49 5dk
+duzen | veritabanı | vt-telefon-bos | ERROR | orta | 200 | mesai 200
+duzen | mail | posta-baglanti | ERROR | yüksek | 30 | mesai 30
+duzen | olağan akış | bilgi-giris | INFO | düşük | 1500 | mesai 1500
+duzen | olağan akış | bilgi-odeme | INFO | düşük | 900 | dagilmis 900
+surum | dağıtım | dagitim-sinif | ERROR | kritik | 40 | sonra 40
+surum | dağıtım | dagitim-baglama | ERROR | kritik | 30 | sonra 30
+surum | log çağrısı | kl-kota | CRITICAL | kritik | 30 | sonra 30
+surum | dağıtım | kd-palet-sifir | ERROR | orta | 1 | sonra 1
+surum | http | http-tip | ERROR | yüksek | 60 | once 60
+surum | http | http-null | ERROR | yüksek | 45 | once 45
+surum | dağıtım | kd-koli-sifir | ERROR | orta | 1 | once 1
+surum | api | api-kargo-500 | ERROR | yüksek | 110 | once 30, sonra 80
+surum | veritabanı | vt-musteri-yok | ERROR | yüksek | 124 | once 40, sonra 84
+surum | mail | posta-baglanti | ERROR | yüksek | 120 | once 110, sonra 10
+surum | redis | redis-oturum | ERROR | yüksek | 150 | dagilmis 150
+surum | php | php-anahtar | ERROR | orta | 120 | dagilmis 120
+surum | log çağrısı | log-odeme-ret | ERROR | düşük | 90 | dagilmis 90
+surum | veritabanı | vt-eposta-tekil | ERROR | düşük | 70 | dagilmis 70
+surum | veritabanı | vt-telefon-bos | ERROR | orta | 3 | once 2, sonra 1
+surum | olağan akış | bilgi-giris | INFO | düşük | 1500 | dagilmis 1500
+surum | olağan akış | bilgi-odeme | INFO | düşük | 800 | dagilmis 800
+surum | olağan akış | bilgi-siparis | INFO | düşük | 400 | dagilmis 400

@@ -66,6 +66,7 @@ mod tui;
 mod yigin_izi;
 mod yilsiz;
 mod zarf;
+mod zincir;
 
 use std::borrow::Cow;
 use std::collections::HashMap;

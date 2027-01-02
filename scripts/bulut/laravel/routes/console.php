@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\StokDus;
+use App\Services\TedarikServisi;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -31,18 +32,30 @@ Artisan::command('sepet:temizle', function () {
     DB::delete('delete from eski_sepetler where gun < ?', [30]);
 });
 
-// Zamanlanmış işler: saatlik komut, gece raporu, beş dakikalık yoklama, sepet temizliği
+// Zamanlanmış işler: stok eşitleme, gece raporu, yoklama, sepet temizliği, tedarikçi aktarımı
+$rapor = fn () => Schedule::call(function () {
+    Storage::disk('arsiv')->writeStream('gunluk/'.now()->toDateString().'.csv', fopen('php://temp', 'r'));
+})->name('gunluk-rapor');
+$nabiz = fn () => Schedule::call(function () {
+    Http::get('http://127.0.0.1:6393/nabiz')->throw();
+})->name('nabiz');
 if (env('LAB_SET') === 'ayar') {
     Schedule::command('stok:esitle')->hourlyAt(7);
 }
 if (env('LAB_SET') === 'son') {
-    Schedule::call(function () {
-        Storage::disk('arsiv')->writeStream('gunluk/'.now()->toDateString().'.csv', fopen('php://temp', 'r'));
-    })->name('gunluk-rapor')->dailyAt('03:02');
-    Schedule::call(function () {
-        Http::get('http://127.0.0.1:6393/nabiz')->throw();
-    })->name('nabiz')->everyFiveMinutes();
+    $rapor()->dailyAt('03:02');
+    $nabiz()->everyFiveMinutes();
 }
 if (env('LAB_SET') === 'kapali') {
     Schedule::command('sepet:temizle')->everySixHours(20);
+}
+if (env('LAB_SET') === 'duzen') {
+    // Hiçbir dakikada iki iş birden çalışmaz: her çalışma yalnızca kendi hatasını yazar
+    Schedule::command('stok:esitle')->hourlyAt(17);
+    $nabiz()->cron('5-59/15 * * * *');
+    Schedule::command('sepet:temizle')->cron('40 */4 * * *');
+    $rapor()->dailyAt('04:32');
+    Schedule::call(function () {
+        app(TedarikServisi::class)->aktar(config('magaza.tedarik'));
+    })->name('tedarik')->dailyAt('02:11');
 }

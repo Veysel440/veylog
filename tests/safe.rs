@@ -107,13 +107,19 @@ fn log(
                 f = name(200 + i % 7),
                 line = 10 + i % 7,
             )),
+            // With the exceptions it had caught: one of a class of its own, one that every PHP has
             2 => log.push_str(&format!(
-                "[{time}] local.CRITICAL: SQLSTATE[HY000] connection refused {{\"exception\":\"[object] (PDOException(code: 0): {a} at {app}.php:7)\"}} \n"
+                "[{time}] local.CRITICAL: SQLSTATE[HY000] connection refused {{\"exception\":\"[object] (PDOException(code: 0): {a} at {app}.php:7)\n[previous exception] [object] ({}(code: 0): {b} at {root}/app/{}.php:{i})\n[previous exception] [object] (RuntimeException(code: 0): {a} at {root}/vendor/{}.php:3)\"}} \n",
+                name(400 + i % 4),
+                name(i % 5),
+                name(500),
             )),
             3 => log.push_str(&format!(
-                "{{\"message\":\"Kuyruk {a} dolu\",\"context\":{{\"x\":\"{b}\",\"exception\":{{\"class\":\"{}\",\"message\":\"Queue is full: {a}\",\"code\":{},\"file\":\"{app}.php:9\"}}}},\"level\":300,\"level_name\":\"WARNING\",\"channel\":\"{b}\",\"datetime\":\"{}+00:00\",\"extra\":{{}}}}\n",
+                "{{\"message\":\"Kuyruk {a} dolu\",\"context\":{{\"x\":\"{b}\",\"exception\":{{\"class\":\"{}\",\"message\":\"Queue is full: {a}\",\"code\":{},\"file\":\"{app}.php:9\",\"previous\":{{\"class\":\"{}\",\"message\":\"{b}\",\"code\":0,\"file\":\"{root}/app/{}.php:{i}\"}}}}}},\"level\":300,\"level_name\":\"WARNING\",\"channel\":\"{b}\",\"datetime\":\"{}+00:00\",\"extra\":{{}}}}\n",
                 name(300 + i % 3),
                 code(i),
+                name(100 + i % 5),
+                name(i % 3),
                 time.replace(' ', "T"),
             )),
             // Neighbouring tokens that are not known are one, however many there are
@@ -169,6 +175,8 @@ fn safe_report_does_not_depend_on_the_rest() {
             "User",
             "logged in from",
             "PDOException",
+            // Only as a previous exception
+            "RuntimeException",
             // From the texts of exceptions
             "Payment rejected for ",
         ] {
@@ -196,7 +204,7 @@ fn safe_report_names_no_release() {
             }];
             let root = format!("{place}/releases/{release}");
             log.push_str(&format!(
-                "[2026-10-24 10:{minute:02}:00] local.ERROR: Payment {} {{\"exception\":\"[object] (RuntimeException(code: 0): x at {root}/app/Payment.php:{})\"}} \n",
+                "[2026-10-24 10:{minute:02}:00] local.ERROR: Payment {} {{\"exception\":\"[object] (RuntimeException(code: 0): x at {root}/app/Payment.php:{})\n[previous exception] [object] (PDOException(code: 0): y at {root}/vendor/Db.php:9)\"}} \n",
                 if minute < 30 { "rejected" } else { "cancelled" },
                 minute % 3 + 1
             ));
@@ -243,6 +251,16 @@ fn safe_report_names_no_release() {
     let json = text(&veylog(&json, &paths[0]).stdout);
     let report: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert!(report["comparison"]["release"]["directory"].is_null());
+    // The same file in both releases is one place
+    let previous = &report["patterns"]["rows"][0]["exception"]["previous"];
+    assert_eq!(
+        previous["values"],
+        serde_json::json!([{
+            "exceptions": [{"class": "PDOException", "file": "<FILE-4>", "line": null}],
+            "skipped": 0,
+            "count": report["patterns"]["rows"][0]["count"],
+        }])
+    );
 }
 
 /// The names in a safe report are numbers, and records with the same class and place still are one
@@ -311,14 +329,14 @@ fn safe_report_of_escaped_class_names() {
     let mut log = String::new();
     for (minute, class) in (0..).step_by(4).zip(&classes) {
         log.push_str(&format!(
-            "[2026-10-24 10:{minute:02}:00] local.ERROR: failed {{\"exception\":\"[object] ({class}(code: 0): x at /srv/a.php:3)\"}}\n"
+            "[2026-10-24 10:{minute:02}:00] local.ERROR: failed {{\"exception\":\"[object] ({class}(code: 0): x at /srv/a.php:3)\n[previous exception] [object] ({class}(code: 0): x at /srv/b.php:3)\"}}\n"
         ));
     }
     let text_log = folder.write("laravel.log", &log);
     log.clear();
     for (minute, class) in (0..).step_by(4).zip(&classes) {
         log.push_str(&format!(
-            "{{\"message\":\"failed\",\"context\":{{\"exception\":{{\"class\":\"{class}\",\"message\":\"x\",\"code\":0,\"file\":\"/srv/a.php:3\"}}}},\"level\":400,\"level_name\":\"ERROR\",\"channel\":\"local\",\"datetime\":\"2026-10-24T10:{minute:02}:00+00:00\",\"extra\":{{}}}}\n"
+            "{{\"message\":\"failed\",\"context\":{{\"exception\":{{\"class\":\"{class}\",\"message\":\"x\",\"code\":0,\"file\":\"/srv/a.php:3\",\"previous\":{{\"class\":\"{class}\",\"file\":\"/srv/b.php:3\"}}}}}},\"level\":400,\"level_name\":\"ERROR\",\"channel\":\"local\",\"datetime\":\"2026-10-24T10:{minute:02}:00+00:00\",\"extra\":{{}}}}\n"
         ));
     }
     let json_log = folder.write("json.log", &log);

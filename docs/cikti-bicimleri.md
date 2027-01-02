@@ -138,6 +138,38 @@ karakterinden oluşan bir ayırıcı satırla art arda yazılır; son çizim son
 
   Adetlerin toplamı satırın kayıt sayısından az olabilir: metni kaydın mesajında geçen kayıtlar, güvenli raporda
   da hiçbir kelimesi bilinmeyen metinler burada sayılmaz.
+- `exception` içinde `previous` yalnızca kayıtlarda [önceki istisna](nasil-calisir.md#önceki-istisnalar) varsa
+  vardır. `values` en sık üç zincirdir, adetleriyle (`count`). `exceptions` zincirin halkalarıdır, en yakınından
+  en derindekine; yalnızca ilk ikisi ve sonuncusu yazılır, aradan yazılmayanların sayısı `skipped`dır. `file` ve
+  `line`, istisnanın fırlatıldığı yerdir: çoğunlukla vendor içinde, `exception.file` gibi uygulama kodunda değil.
+  Kayıt yerden önce kesildiyse `null`'dırlar; güvenli raporda `line` hep `null`'dır. `others` ve `unlisted_records`
+  `messages`daki gibidir. Adetlerin toplamı satırın kayıt sayısından azsa kalan kayıtlarda önceki istisna yoktur. Örnek
+  (`values`ın yalnızca ilki):
+
+  ```json
+  "previous": {
+    "values": [
+      {
+        "exceptions": [
+          {
+            "class": "Illuminate\\Database\\QueryException",
+            "file": "vendor/laravel/framework/src/Illuminate/Database/Connection.php",
+            "line": 825
+          },
+          {
+            "class": "PDOException",
+            "file": "vendor/laravel/framework/src/Illuminate/Database/Connectors/Connector.php",
+            "line": 66
+          }
+        ],
+        "skipped": 0,
+        "count": 4
+      }
+    ],
+    "others": 0,
+    "unlisted_records": 0
+  }
+  ```
 - `response` yalnızca bir erişim logundaki hatalarda vardır: sunucunun yanıtı, `HTTP 500` (güvenli
   raporda `HTTP 5xx`). O satırlarda `exception` `null`'dır.
 - `location`: konumun neyle belirlendiği (`--konum`): `method` ya da `line`. `sort`:
@@ -626,7 +658,7 @@ $ veylog --bicim markdown --ilk 2 ornekler/laravel.log
 | Adet | Seviye | İlk | Son | Kalıp | Örnek | Değerler | Konum |
 |---:|---|---|---|---|---|---|---|
 | 2 | CRITICAL | 17:05:13 | 17:06:45 | `Redis bağlantısı kurulamadı: Connection refused [tcp://<IP>:<SAYI>]` | `Redis bağlantısı kurulamadı: Connection refused [tcp://10.0.3.12:6379]` |  | `app/Http/Middleware/HizSiniri.php:22, handle()` `RedisException` |
-| 6 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` *kullanıcı:* 5 |
+| 6 | ERROR | 16:10:02 | 16:16:02 | `cURL error <SAYI>: Operation timed out after <SAYI> milliseconds with <SAYI> by…` | `cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes receiv…` |  | `app/Services/OdemeServisi.php:64, tahsilEt()` `ConnectionException` — *önceki istisna:* `ConnectException (CurlFactory.php:275)` *kullanıcı:* 5 |
 
 … 22 satır daha; tümünü görmek için `--hepsi`
 ```
@@ -699,6 +731,13 @@ Belge parça parça yazılır, bellekte biriktirilmez. Uyarılar ve hatalar stan
 - 1200 piksel ve üstünde seçili grubun ayrıntısı listenin sağında sabit durur. Daha dar ekranda,
   baskıda ve JavaScript kapalıyken ayrıntı grubun kendi satırında açılır. Panel yalnızca listede
   görünen bir grubu gösterir; kuralların tamamı [tasarım kataloğundadır](tasarim-katalogu.md).
+- **Ne biliniyor.** Ayrıntının sonunda, raporun öteki bölümlerinin o grup için söyledikleri bir arada durur: önceki
+  istisna, karşılaştırma (`Yeni: sürüm 41 → 42, önce 0, sonra 12 kayıt; …`), ani artışları (en çok üçü), düzeni,
+  hafızada ilk kez görülüp görülmediği, işareti ve kullanıcı sayısı. Cümleler bölümlerdekilerin aynısıdır; yeni bir
+  sonuç çıkarılmaz, biri ötekinden önemli sayılmaz. Yalnızca istenen bölümler vardır: `--ani-artis` verilmediyse
+  ani artıştan söz edilmez, bu "artış yok" demek değildir. Söylenecek tek şey varsa bölüm açılmaz. Öteki biçimlerde bu
+  bölüm yoktur: metin ve Markdown her bölümde satırın altına bildiklerini zaten yazar, `--arayuz` bu seçeneklerle
+  birlikte kullanılamaz.
 - Grup tablosu yazıldığı sırayla gelir; `Adet`, `Seviye`, `İlk` ve `Son` başlıkları sıralar,
   ikinci basış yönü çevirir. Eşit satırlar raporun sırasını korur; zamanlar ekranda kısa
   yazılsa da tam tarihle sıralanır.

@@ -48,6 +48,7 @@ Patterns: 45 distinct messages → 27 after masking → 23 Drain patterns (thres
                                         sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                         users: 5
                                         location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                        previous exception: ConnectException (CurlFactory.php:275)
       4  ERROR      15:02:11  16:58:12  Undefined array key "kargo_ucreti"
                                         users: 4
                                         location: app/Services/SepetHesaplayici.php:88, toplam() (ErrorException)
@@ -101,6 +102,9 @@ in Turkish; the report around them is in English.
   text of the exception is listed below the row, masked like messages, with a count when there are
   several: `exception: Card limit exceeded ×3`. A text that the message already contains is not
   repeated.
+- **What it wraps.** Laravel writes the exceptions that an exception was made from into the same record. They
+  are shown from the nearest to the deepest: `previous exception: QueryException (Connection.php:825) ←
+  PDOException (Connector.php:66)`. The link is the log's own, nothing is guessed, and the grouping stays the same.
 - **Who it happens to.** `users: 90` below a row is the number of different users in its records: 300 errors can
   be one user in a loop or 300 users. Laravel writes `userId` with every exception, so there is nothing to set
   up; `--sort users` puts the errors that reach the most users first. The numbers of the users are not shown.
@@ -578,13 +582,13 @@ The logs around the application need no option either
 | Other servers and proxies: IIS (W3C), Caddy, Traefik and nginx as JSON, HAProxy (`httplog`), Squid, AWS load balancers, and the development servers of PHP (`php -S`, `artisan serve`), Django, Flask and `http.server` | The same: `GET /orders/<NUM>` and the level of the status. The fields of IIS may be chosen; the path and the status with its two sub-codes (`500 0 0`) must be among them. |
 | nginx error log | The time, the level and the message up to `, client: ` |
 | PHP and PHP-FPM error logs, Apache error log | The kind of the error and its message: `Warning: Undefined variable $a in <PATH> on line <NUM>`. Fatal and parse errors are CRITICAL, deprecations NOTICE. What the application writes with `error_log()` is INFO unless it starts with a level. Clients and referrers are not read. |
-| Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, the console logger), Go (zap, slog, `log`), Ruby (`Logger`, Rails), Rust (`tracing`, `env_logger`), PostgreSQL, MySQL, MariaDB, Redis, ClickHouse, SQL Server, Kafka, RabbitMQ, Elasticsearch, Supervisor, PM2 (`--time`), AWS Lambda, cloud-init... | The level, the name of the module and the message: `shop.payment: connection lost`. Java's `java.util.logging`, which writes a record on two lines, is read too. The class of the exception and its place in the application come from the stack trace (Java, Python, .NET, Node.js, Ruby, Go). Only fields like `[main]`, a number or ` - name - ` may stand between the time and the level. Lines without a level, such as stack traces, belong to the record before them. |
+| Text logs with a time and a level: Java (Logback, Log4j, Spring Boot, Tomcat), Python (`logging`, Gunicorn, Celery, loguru), .NET (Serilog, the console logger), Go (zap, slog, `log`), Ruby (`Logger`, Rails), Rust (`tracing`, `env_logger`), PostgreSQL, MySQL, MariaDB, Redis, ClickHouse, SQL Server, Kafka, RabbitMQ, Elasticsearch, Supervisor, PM2 (`--time`), AWS Lambda, cloud-init... | The level, the name of the module and the message: `shop.payment: connection lost`. Java's `java.util.logging`, which writes a record on two lines, is read too. The class of the exception and its place in the application come from the stack trace (Java, Python, .NET, Node.js, Ruby, Go). Only fields like `[main]`, a number or ` - name - ` may stand between the time and the level, and the session that PostgreSQL writes there (`[812] shop@shop ERROR:`). Lines without a level, such as stack traces, belong to the record before them. |
 | The same logs with a time of day only: Logback's default (`10:00:01.123 [main] ERROR ...`), Serilog's console (`[10:00:01 ERR] ...`) | The dates are counted back from when the file was last changed; a note on standard error says so. A silence longer than 23 hours cannot be seen in such a log. |
 | `key=value` lines, logfmt (logrus, slog, go-kit, Prometheus, Grafana, Loki, Traefik) | A time (`time`, `ts`, `t`...), the message (`msg`, `message`, otherwise `err`; without them the other pairs) and the level (`level`, `lvl`...). |
 | The output of Laravel's `queue:work`, `schedule:run` and `serve` (`worker.log` of supervisor) | The status and the job or command: `FAIL:App\Jobs\ChargeCard` (ERROR), `DONE:reports:send`. |
-| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424), `journalctl`, `heroku logs` | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`<34>`, `error:`), otherwise INFO. The records of Laravel (`syslog` driver), Monolog and PHP are read as in their own files, with their exceptions. |
+| syslog (`/var/log/syslog`, `messages`, `auth.log`; RFC 3164 and 5424), `journalctl`, `heroku logs` | The program and its message: `sshd: Failed password for root`. The traditional format has no year: it is found from the date of the file, and is right for the last year of the log. The level is read when the line has one (`error:`, `<34>`), otherwise INFO. What a service writes with a time and a level of its own (`mariadbd[812]: 2026-12-29 10:00:01 0 [ERROR] disk full`) has that level: MariaDB, PostgreSQL, Docker, nginx, Kubernetes, Java, Python... The records of Laravel (`syslog` driver), Monolog and PHP are read as in their own files, with their exceptions. |
 | klog and glog (Kubernetes, Google's libraries: `E1229 10:00:01.123456 1 file.go:138] ...`), Android's `logcat` | The file or the tag and the message. The year is found as for syslog. |
-| JSON objects, one per line, indented over several lines or in an array (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash, `journalctl -o json`, MongoDB, GELF, OpenTelemetry, Google Cloud...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
+| JSON objects, one per line, indented over several lines or in an array (zap, logrus, slog, pino, bunyan, structlog, winston, Serilog, Logstash, `journalctl -o json`, MongoDB, PostgreSQL's `jsonlog`, GELF, OpenTelemetry, Google Cloud...) | A time (`time`, `timestamp`, `@timestamp`, `ts`...), a message (`message`, `msg`, `event`...) and, if there is one, a level (`level`, `severity`, `levelname`...). A record without a level is INFO. |
 
 They are only looked for until the first record of Laravel: after it, such a line is part of a
 record.
@@ -651,6 +655,7 @@ Increased (after ≥ 2× as frequent, chance < 1%): 1 (0 strong)
                                                 sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                 users: 5
                                                 location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                previous exception: ConnectException (CurlFactory.php:275)
 
 Decreased (before ≥ 2× as frequent, chance < 1%): none
 ```
@@ -710,6 +715,7 @@ Spikes (WARNING and above, 59 slices of 10 min, score > 3.5): 1 (1 strong)
                                                      spike: 6 records in 16:10–16:20; strong
                                                      sample: cURL error 28: Operation timed out after 10001 milliseconds with 0 byte…
                                                      location: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                     previous exception: ConnectException (CurlFactory.php:275)
 ```
 
 The payment timeout does not appear during the rest of the day, but occurs 6 times in the
@@ -936,6 +942,7 @@ $ veylog --safe --top 2 ornekler/laravel.log
                                         location: <FILE-6> (RedisException)
       6  ERROR      16:10:02  16:16:02  <*> error <NUM>: Operation timed out after <NUM> milliseconds with <NUM> bytes …
                                         location: <FILE-5> (ConnectionException)
+                                        previous exception: ConnectException (<FILE-7>)
   … 22 more rows; use --all to see them all
 ```
 
