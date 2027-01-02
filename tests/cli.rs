@@ -5684,3 +5684,327 @@ fn yinelenemeyen_cagrida_eklenecek_secenekler_yazilir() {
     assert!(!sonra.contains("Uyarı"), "{sonra}");
     fs::remove_file(dosya).ok();
 }
+
+/// `--ayri-yaz` ile yazılacak, daha olmayan bir dosya.
+fn liste_yolu(ad: &str) -> PathBuf {
+    let yol = std::env::temp_dir().join(format!("veylog-{}-{ad}", process::id()));
+    assert!(!yol.exists());
+    yol
+}
+
+/// Listenin satırları: başlıktan sonrakiler, sütunlarına ayrılmış.
+fn liste_satirlari(liste: &str) -> Vec<Vec<&str>> {
+    let satirlar = liste.lines().filter(|satir| !satir.starts_with('#'));
+    satirlar.map(|satir| satir.split('\t').collect()).collect()
+}
+
+/// Listedeki kayıtların sayısı.
+fn listedekiler(liste: &str) -> u64 {
+    let satirlar = liste_satirlari(liste);
+    satirlar.iter().map(|s| s[1].parse::<u64>().unwrap()).sum()
+}
+
+fn standart_girdiden(argumanlar: &[&str], girdi: &[u8]) -> Output {
+    let mut surec = komut()
+        .args(argumanlar)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("veylog çalıştırılamadı");
+    let mut yazilan = surec.stdin.take().unwrap();
+    yazilan.write_all(girdi).unwrap();
+    drop(yazilan);
+    surec.wait_with_output().unwrap()
+}
+
+#[test]
+fn kendi_satiri_olmayan_hatalar_dosyaya_yazilir() {
+    let log = karisan_hatalar();
+    let dosya = gecici_dosya("ayri.log", log.as_bytes());
+    let dosya = dosya.to_str().unwrap();
+    let json = veylog(&["-b", "json", dosya]);
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let beklenen = json["patterns"]["without_own_row"]["error"]["records"]
+        .as_u64()
+        .unwrap();
+    assert!(beklenen > 300, "{beklenen}");
+
+    let liste = liste_yolu("ayri-liste.txt");
+    let liste = liste.to_str().unwrap();
+    // Liste raporu değiştirmez; tablonun sınırı, sırası ve karşılaştırma da listeyi
+    for argumanlar in [
+        &["--ayri-yaz", liste, dosya][..],
+        &["--write-unshown", liste, "--top", "1", "-s", "count", dosya],
+        &["-k", "2026-10-24 10:25", dosya, "--ayri-yaz", liste],
+        &["-", "--ayri-yaz", liste],
+    ] {
+        let listesiz: Vec<&str> = (argumanlar.iter().copied())
+            .filter(|arguman| !["--ayri-yaz", "--write-unshown", liste].contains(arguman))
+            .collect();
+        let girdi = match argumanlar[0] {
+            "-" => log.as_bytes(),
+            _ => b"",
+        };
+        let cikti = standart_girdiden(argumanlar, girdi);
+        assert!(cikti.status.success(), "{argumanlar:?}");
+        assert_eq!(
+            metin(&cikti.stdout),
+            metin(&standart_girdiden(&listesiz, girdi).stdout),
+            "{argumanlar:?}"
+        );
+        let hatalar = metin(&cikti.stderr);
+        let not =
+            format!("Not: kendi satırı olmayan {beklenen} önemli kaydın maskeli listesi: {liste}");
+        assert!(hatalar.contains(&not), "{hatalar}");
+
+        let yazilan = fs::read_to_string(liste).unwrap();
+        assert!(
+            yazilan.starts_with(&format!(
+                "# TAMAM: raporda kendi satırı olmayan, ERROR ve üstündeki {beklenen} kayıt; "
+            )),
+            "{yazilan}"
+        );
+        assert_eq!(listedekiler(&yazilan), beklenen, "{argumanlar:?}");
+        for satir in liste_satirlari(&yazilan) {
+            // Mesaj logda o saniyede gerçekten vardır
+            let [seviye, _, ilk, _, mesaj] = satir[..] else {
+                panic!("beş sütun: {satir:?}");
+            };
+            assert!(log.contains(&format!("[{ilk}] local.{seviye}: {mesaj} {{")));
+        }
+        fs::remove_file(liste).unwrap();
+    }
+
+    // Seviye filtresi seli eler: her hatanın satırı vardır, liste boştur ama yazılır
+    let cikti = veylog(&["--seviye", "error", "--ayri-yaz", liste, dosya]);
+    let hatalar = metin(&cikti.stderr);
+    assert!(hatalar.contains("liste boş: "), "{hatalar}");
+    let yazilan = fs::read_to_string(liste).unwrap();
+    assert!(yazilan.starts_with("# TAMAM: ERROR ve üstündeki her kaydın"));
+    assert_eq!(listedekiler(&yazilan), 0);
+    fs::remove_file(liste).unwrap();
+    fs::remove_file(dosya).unwrap();
+}
+
+#[test]
+fn liste_var_olan_bir_dosyaya_yazilmaz() {
+    let log = gecici_dosya("ayri-var.log", karisan_hatalar().as_bytes());
+    let var = gecici_dosya("ayri-var.txt", b"eski liste");
+    let klasor = std::env::temp_dir();
+    for hedef in [&var, &log, &klasor] {
+        let cikti = veylog(&["--ayri-yaz", hedef.to_str().unwrap(), log.to_str().unwrap()]);
+        assert_eq!(cikti.status.code(), Some(1), "{hedef:?}");
+        assert!(cikti.stdout.is_empty());
+        let hatalar = metin(&cikti.stderr);
+        assert!(hatalar.contains("zaten var; --ayri-yaz"), "{hatalar}");
+    }
+    assert_eq!(fs::read(&var).unwrap(), b"eski liste");
+    assert_eq!(fs::read(&log).unwrap(), karisan_hatalar().as_bytes());
+
+    let olmayan = klasor.join("olmayan-klasor").join("liste.txt");
+    let cikti = veylog(&[
+        "--ayri-yaz",
+        olmayan.to_str().unwrap(),
+        log.to_str().unwrap(),
+    ]);
+    assert_eq!(cikti.status.code(), Some(1));
+    assert!(metin(&cikti.stderr).contains("yazılamadı, kendi satırı olmayan"));
+
+    // Gösterdiği dosya olmayan bir bağlantı: dosya orada da oluşmaz
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let baglanti = liste_yolu("ayri-baglanti.txt");
+        let hedef = liste_yolu("ayri-baglanti-hedefi.txt");
+        symlink(&hedef, &baglanti).unwrap();
+        let cikti = veylog(&[
+            "--ayri-yaz",
+            baglanti.to_str().unwrap(),
+            log.to_str().unwrap(),
+        ]);
+        assert_eq!(cikti.status.code(), Some(1));
+        assert!(!hedef.exists());
+        fs::remove_file(&baglanti).unwrap();
+
+        veylog(&[
+            "--ayri-yaz",
+            baglanti.to_str().unwrap(),
+            log.to_str().unwrap(),
+        ]);
+        let izin = fs::metadata(&baglanti).unwrap().permissions().mode();
+        assert_eq!(izin & 0o777, 0o600);
+        fs::remove_file(&baglanti).unwrap();
+    }
+    fs::remove_file(&log).unwrap();
+    fs::remove_file(&var).unwrap();
+}
+
+/// Rapor hesaplanamadıysa liste de kalmaz: aynı komut yeniden çalıştırılabilir.
+#[test]
+fn raporsuz_biten_calistirmadan_liste_kalmaz() {
+    let log = gecici_dosya("ayri-raporsuz.log", karisan_hatalar().as_bytes());
+    let bozuk = gecici_dosya(
+        "ayri-bozuk.log.gz",
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03abc",
+    );
+    let hafiza = liste_yolu("ayri-hafiza.json");
+    let liste = liste_yolu("ayri-raporsuz.txt");
+    let [log, bozuk, hafiza, liste_adi] =
+        [&log, &bozuk, &hafiza, &liste].map(|yol| yol.to_str().unwrap());
+    for (argumanlar, kod) in [
+        (&["olmayan.log"][..], 1),
+        (&[log, "olmayan.log"], 1),
+        (&[bozuk], 1),
+        (&[log, bozuk], 1),
+        (&["--son", "1g", log, bozuk], 1),
+        (&["-k", "2030-01-01", log], 2),
+        (&["-k", "2030-01-01", log, log], 2),
+        (
+            &["--hafiza", hafiza, "--biliniyor", "olmayan kalıp", log],
+            1,
+        ),
+    ] {
+        let cikti = veylog(&[&["--ayri-yaz", liste_adi][..], argumanlar].concat());
+        assert_eq!(cikti.status.code(), Some(kod), "{argumanlar:?}");
+        assert!(cikti.stdout.is_empty(), "{argumanlar:?}");
+        assert!(!liste.exists(), "{argumanlar:?}");
+    }
+    fs::remove_file(log).unwrap();
+    fs::remove_file(bozuk).unwrap();
+}
+
+#[test]
+fn liste_ile_kullanilamayan_secenekler() {
+    for (argumanlar, beklenen) in [
+        (
+            &["--izle"][..],
+            "--ayri-yaz ile --izle birlikte kullanılamaz: liste rapor bitince",
+        ),
+        (
+            &["--arayuz"],
+            "--ayri-yaz ile --arayuz birlikte kullanılamaz: ",
+        ),
+        (
+            &["--hafiza", "./liste.txt"],
+            "--ayri-yaz ve --hafiza için ayrı dosyalar verin",
+        ),
+    ] {
+        let cikti = veylog(
+            &[
+                &["--ayri-yaz", "liste.txt", "ornekler/laravel.log"][..],
+                argumanlar,
+            ]
+            .concat(),
+        );
+        assert_eq!(cikti.status.code(), Some(2), "{argumanlar:?}");
+        let hatalar = metin(&cikti.stderr);
+        assert!(hatalar.contains(beklenen), "{hatalar}");
+    }
+    for deger in ["", "-"] {
+        let cikti = veylog(&["--ayri-yaz", deger, "ornekler/laravel.log"]);
+        assert_eq!(cikti.status.code(), Some(2));
+        assert!(metin(&cikti.stderr).contains("bir dosya yolu olmalı"));
+    }
+}
+
+/// Raporu okuyan program erken kapanınca da (`| head`) liste tamdır ve söylenir.
+#[test]
+fn rapor_yarida_kesilse_de_liste_tamdir() {
+    let log = gecici_dosya("ayri-kesik.log", karisan_hatalar().as_bytes());
+    let liste = liste_yolu("ayri-kesik.txt");
+    let mut surec = komut()
+        .args(["--hepsi", "--ayri-yaz"])
+        .args([&liste, &log])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("veylog çalıştırılamadı");
+    drop(surec.stdout.take());
+    let cikti = surec.wait_with_output().unwrap();
+    assert_eq!(cikti.status.code(), Some(0));
+    let hatalar = metin(&cikti.stderr);
+    assert!(
+        hatalar.starts_with("Not: kendi satırı olmayan "),
+        "{hatalar}"
+    );
+    let yazilan = fs::read_to_string(&liste).unwrap();
+    assert!(yazilan.starts_with("# TAMAM: "));
+    fs::remove_file(liste).unwrap();
+    fs::remove_file(log).unwrap();
+}
+
+/// Liste raporun gizlediğini gösteremez.
+#[test]
+fn listede_gizli_deger_yoktur() {
+    // Kelimelerin sayısı ve yeri değişmez: aynı hatalar karışık satırda kalır
+    let log = karisan_hatalar()
+        .replace(" account", " kiraz-bahcesi")
+        .replace(" backup", " MUSTERI-Zeynep")
+        .replace(" driver", " ali@ornek.com");
+    let dosya = gecici_dosya("ayri-gizli.log", log.as_bytes());
+    let env = gecici_dosya("ayri-gizli.env", b"DB_PASSWORD=kiraz-bahcesi\n");
+    let liste = liste_yolu("ayri-gizli.txt");
+    let [dosya, env, liste_adi] = [&dosya, &env, &liste].map(|yol| yol.to_str().unwrap());
+    for (argumanlar, yok, var) in [
+        (
+            &[][..],
+            &["ali@"][..],
+            &["kiraz-bahcesi", "MUSTERI-Zeynep", "<EPOSTA>"][..],
+        ),
+        (
+            &["--gizli-dosya", env],
+            &["ali@", "kiraz"],
+            &["<GIZLI>", "MUSTERI-Zeynep"],
+        ),
+        (
+            &["--maskele", "MUSTERI=MUSTERI-\\w+"],
+            &["ali@", "Zeynep"],
+            &["kiraz-bahcesi", "<MUSTERI>"],
+        ),
+        (
+            &["--guvenli"],
+            &["ali@", "kiraz", "Zeynep", "ayri-gizli"],
+            &["request failed ", "<*>"],
+        ),
+    ] {
+        let cikti = veylog(&[&["--ayri-yaz", liste_adi, dosya][..], argumanlar].concat());
+        assert!(cikti.status.success(), "{argumanlar:?}");
+        let yazilan = fs::read_to_string(&liste).unwrap();
+        fs::remove_file(&liste).unwrap();
+        assert!(listedekiler(&yazilan) > 0, "{argumanlar:?}: {yazilan}");
+        for metin in yok {
+            assert!(!yazilan.contains(metin), "{argumanlar:?}: {metin}");
+        }
+        for metin in var {
+            assert!(yazilan.contains(metin), "{argumanlar:?}: {metin}");
+        }
+    }
+    fs::remove_file(dosya).unwrap();
+    fs::remove_file(env).unwrap();
+}
+
+/// Birkaç dosya ve sıkıştırılmış bir dosya tek bir log gibidir.
+#[test]
+fn liste_birkac_dosyadan() {
+    let log = karisan_hatalar();
+    let (sel, hatalar) = log.split_at(log.find("local.ERROR").unwrap() - 22);
+    let sel = gecici_dosya("ayri-sel.log", sel.as_bytes());
+    let hatalar = gecici_dosya("ayri-hatalar.log.gz", &gzip(hatalar.as_bytes()));
+    let bir = gecici_dosya("ayri-bir.log", log.as_bytes());
+    let liste = liste_yolu("ayri-birkac.txt");
+    let [sel, hatalar, bir, liste_adi] =
+        [&sel, &hatalar, &bir, &liste].map(|yol| yol.to_str().unwrap());
+    let mut yazilanlar = Vec::new();
+    for dosyalar in [&[bir][..], &[hatalar, sel]] {
+        let cikti = veylog(&[&["--ayri-yaz", liste_adi][..], dosyalar].concat());
+        assert!(cikti.status.success(), "{dosyalar:?}");
+        yazilanlar.push(fs::read_to_string(&liste).unwrap());
+        fs::remove_file(&liste).unwrap();
+    }
+    assert!(listedekiler(&yazilanlar[0]) > 300);
+    assert_eq!(yazilanlar[0], yazilanlar[1]);
+    for yol in [sel, hatalar, bir] {
+        fs::remove_file(yol).unwrap();
+    }
+}
