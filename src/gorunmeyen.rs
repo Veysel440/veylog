@@ -279,27 +279,45 @@ pub fn filtre_secenekleri(seviye: Seviye, dil: Lang) -> String {
 pub struct Cagri {
     secenekler: Vec<OsString>,
     dosyalar: Vec<OsString>,
+    /// Yazılan yollardan birinde bir klasör var mı?
+    klasorlu: bool,
+}
+
+/// Yolda klasör de yazılmış mı?
+fn klasoru_var(yol: &OsString) -> bool {
+    let ayrac = |bayt: &u8| matches!(bayt, b'/' | b'\\' | b':');
+    yol.as_encoded_bytes().iter().any(ayrac)
 }
 
 impl Cagri {
-    pub fn secenek(&mut self, argumanlar: &[OsString]) {
+    /// Seçenek ve ayrı yazıldıysa değeri. `yol`: değeri bir dosyanın yolu mu?
+    pub fn secenek(&mut self, argumanlar: &[OsString], yol: bool) {
+        self.klasorlu |= yol && argumanlar.iter().any(klasoru_var);
         self.secenekler.extend_from_slice(argumanlar);
     }
 
     pub fn dosya(&mut self, ad: &OsString) {
+        self.klasorlu |= klasoru_var(ad);
         self.dosyalar.push(ad.clone());
     }
 
     /// Rapor bu çağrıyı yazabilir mi? Güvenli rapor yolu gizler; bir maskenin deseni ise bir
-    /// müşterinin adı olabilir, maskesiz bir komut da onun gizlediğini gösterirdi.
+    /// müşterinin adı olabilir, maskesiz bir komut da onun gizlediğini gösterirdi. İçinde
+    /// `--gizli-dosya`nın bir değeri geçen bir ad da yazılmaz.
     pub fn yazilabilir(self, ayarlar: &RaporAyarlari) -> Option<Arc<Cagri>> {
-        (!ayarlar.guvenli && ayarlar.maskeler.is_empty()).then(|| Arc::new(self))
+        let gizlenen = |arguman: &OsString| {
+            let metin = arguman.to_string_lossy();
+            ayarlar.satir_bicimi.gizle(&metin) != metin
+        };
+        let yazilir = !ayarlar.guvenli
+            && ayarlar.maskeler.is_empty()
+            && !(self.secenekler.iter().chain(&self.dosyalar)).any(gizlenen);
+        yazilir.then(|| Arc::new(self))
     }
 
-    /// Bir dosyanın klasörü de yazılmış mı?
+    /// Yazılan yollardan birinde bir klasör var mı?
     pub fn klasorlu(&self) -> bool {
-        let ayrac = |bayt: &u8| matches!(bayt, b'/' | b'\\' | b':');
-        (self.dosyalar.iter()).any(|ad| ad.as_encoded_bytes().iter().any(ayrac))
+        self.klasorlu
     }
 
     /// Aynı log, yalnızca bu seviye ve üstü. Bir argüman kabuğa güvenle yazılamıyorsa (geçersiz
@@ -988,6 +1006,16 @@ mod testler {
                 "veylog -e 0.5 \"--threshold=0.6\" -s count --location line --lang en --level critical --all app.log",
             ),
             (&["--pattern", desen, "app.log"], &desenli),
+            // Komut ilk raporun gizlediği değerleri göstermesin
+            (
+                &[
+                    "--secrets-file",
+                    "../.env",
+                    "app.log",
+                    "--gizli-dosya=b.env",
+                ],
+                "veylog --secrets-file ../.env \"--gizli-dosya=b.env\" --level critical --all app.log",
+            ),
             // Dosyalar yazıldıkları gibi: joker karakterleri kabuk değil veylog açar
             (
                 &["web/a b.log", "-n", "5", "logs/*.log"],
@@ -1042,6 +1070,15 @@ mod testler {
         ] {
             assert_eq!(komutu(argumanlar, Lang::En), None, "{argumanlar:?}");
         }
+        // Adında gizli bir değer geçen bir dosya
+        for (ad, yazilir) in [("kiraz-bahcesi.log", false), ("app.log", true)] {
+            let mut ayarlar = RaporAyarlari::default();
+            let degerler = crate::gizli::metinden("DB_PASSWORD=kiraz-bahcesi");
+            ayarlar.satir_bicimi = ayarlar.satir_bicimi.gizleyen(degerler);
+            let mut cagri = Cagri::default();
+            cagri.dosya(&ad.into());
+            assert_eq!(cagri.yazilabilir(&ayarlar).is_some(), yazilir, "{ad}");
+        }
         let tirnakli = komutu(&["a\"b.log"], Lang::En);
         assert_eq!(tirnakli.is_none(), cfg!(windows), "{tirnakli:?}");
         #[cfg(unix)]
@@ -1083,6 +1120,8 @@ mod testler {
                 "{yol}"
             );
         }
+        let env = html(&["--gizli-dosya", "/home/zeynepk/.env", "app.log"]);
+        assert!(!env.contains("zeynepk"));
         assert!(
             html(&["app.log"]).contains("<code>veylog --seviye critical --hepsi app.log</code>")
         );

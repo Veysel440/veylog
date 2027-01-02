@@ -906,6 +906,7 @@ impl Depo {
                 detect: ayarlar.drain.detect(),
                 custom: ayarlar.maskeler,
                 safe: ayarlar.guvenli,
+                hidden_values: ayarlar.satir_bicimi.gizli().is_some(),
             },
             kumeleyici: Clusterer::new(ayarlar.drain),
             filtre: ayarlar.filtre,

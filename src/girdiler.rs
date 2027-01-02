@@ -245,6 +245,7 @@ pub fn hazirla(
             Some(uye) => format!("{}/{}", dosya.display(), uye.ad()),
             None => dosya.display().to_string(),
         };
+        let ad = bicim.gizle(&ad).into_owned();
         let sonuc = (|| {
             let mut tarih = simdi();
             let kaynak = if standart {

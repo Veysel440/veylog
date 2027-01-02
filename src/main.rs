@@ -20,6 +20,7 @@ mod filtre;
 mod gate;
 mod genel_log;
 mod girdiler;
+mod gizli;
 mod gorunmeyen;
 mod guven;
 mod hafiza;
@@ -90,6 +91,7 @@ use komut_satiri::{Bicim, DIL_DEGISKENLERI, Komut, SecenekHatasi, Secenekler};
 use lang::Lang;
 use okuyucu::{Kopyalayan, OkumaSonucu, OrnekIstegi, OrnekKaynagi, YenidenOkuyucu};
 use rapor::{DosyaOzeti, Ozet, OzetHatasi, RaporAyarlari, gorunur};
+use satir_bicimi::SatirBicimi;
 
 /// Dosya adı yerine `-` verilince raporda gösterilen ad.
 fn standart_girdi_adi() -> &'static str {
@@ -131,6 +133,8 @@ fn main() {
     if secenekler.arayuz && !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
         kullanim_hatasi(&SecenekHatasi::ArayuzTerminalIster);
     }
+    gizli_dosyalari_oku(&mut secenekler);
+    let bicim = secenekler.rapor.satir_bicimi.clone();
     // Dosya adları: desenler genişletilir. Sonunda tek dosya kaldıysa her şey tek bir ad
     // yazılmış gibidir
     let adlar: Vec<PathBuf> = std::iter::once(&secenekler.dosya)
@@ -138,7 +142,7 @@ fn main() {
         .cloned()
         .collect();
     let dosyalar = girdiler::coz(&adlar).unwrap_or_else(|hata| {
-        eprintln!("veylog: {hata}");
+        eprintln!("veylog: {}", bicim.gizle(&hata.to_string()));
         process::exit(1);
     });
     if dosyalar.len() > 1 && secenekler.izleme.is_some() {
@@ -165,6 +169,7 @@ fn main() {
     } else {
         yol.display().to_string()
     };
+    let yol_metni = bicim.gizle(&yol_metni);
     let gosterilen_yol = gorunur(&yol_metni);
 
     if let Some(izleme) = secenekler.izleme {
@@ -187,8 +192,11 @@ fn main() {
 
     // Hafıza logdan önce okunur: bozuksa büyük bir log boşuna özetlenmesin
     let mut hafiza = secenekler.hafiza.as_ref().map(|secenek| {
-        Hafiza::ac(secenek).unwrap_or_else(|hata| hafiza_hatasi(&secenek.dosya, &hata))
+        Hafiza::ac(secenek).unwrap_or_else(|hata| hafiza_hatasi(&secenek.dosya, &bicim, &hata))
     });
+    if let (Some(hafiza), Some(degerler)) = (&mut hafiza, bicim.gizli()) {
+        hafiza.gizle(degerler);
+    }
     if let Some(uyari) = hafiza
         .as_ref()
         .and_then(|hafiza| hafiza.ayar_uyarisi(&secenekler.rapor))
@@ -224,6 +232,7 @@ fn main() {
         } else {
             yalin_ad(yol)
         };
+        ozet.dosya = bicim.gizle(&ozet.dosya).into_owned();
         adlar
     } else {
         adlar
@@ -254,6 +263,7 @@ fn main() {
     }
     if cok_dosya && secenekler.bicim == Bicim::Json {
         ozet.dosya = girdiler::basligi(&adlar, dosyalar.len(), Lang::En);
+        ozet.dosya = bicim.gizle(&ozet.dosya).into_owned();
         for dosya in &mut ozet.dosyalar {
             if dosya.ad == standart_girdi_adi() {
                 dosya.ad = STANDART_GIRDI_JSON.to_owned();
@@ -272,6 +282,9 @@ fn main() {
     // Tamponda kalan son satırlar `flush` ile yazılır; varsa hatası da burada ortaya çıkar.
     // `and_then`: yazma başarılıysa flush'ı da dene, ilk hatayı döndür.
     yazma_sonucunu_denetle(yazildi.and_then(|()| cikti.flush()));
+    if matches!(secenekler.bicim, Bicim::Markdown | Bicim::Html) && !secenekler.rapor.guvenli {
+        eprintln!("{}", paylasma_notu());
+    }
 
     let hafizali = (secenekler.hata_ver.iter()).find(|kosul| kosul.needs() == Some("--hafiza"));
     if ozet.hafiza.as_ref().is_some_and(|hafiza| hafiza.yeni_dosya)
@@ -286,7 +299,7 @@ fn main() {
         match hafiza.guncelle(&ozet.analiz, &ozet.ayarlar) {
             Ok(0) => {}
             Ok(atilan) => eprintln!("{}", hafiza_siniri_uyarisi(&yolu, atilan)),
-            Err(hata) => hafiza_hatasi(&secenek.dosya, &hata),
+            Err(hata) => hafiza_hatasi(&secenek.dosya, &bicim, &hata),
         }
         // Dosya yazıldıktan sonra: yazılamadıysa hiçbiri işaretlenmemiştir
         for isaretlenen in isaretlenenler {
@@ -318,6 +331,35 @@ fn kullanim_hatasi(hata: &SecenekHatasi) -> ! {
     process::exit(2);
 }
 
+/// `--gizli-dosya`: değerleri okur, satırların biçimine ekler. Logdan önce: okunamayan bir dosyayla log
+/// gizlenmeden özetlenmesin, hata 1 koduyla çıkar.
+fn gizli_dosyalari_oku(secenekler: &mut Secenekler) {
+    if secenekler.gizli_dosyalar.is_empty() {
+        return;
+    }
+    let gosterilen = |yol: &Path| gorunur(&yol.display().to_string()).into_owned();
+    let okunan = gizli::oku(&secenekler.gizli_dosyalar).unwrap_or_else(|(dosya, hata)| {
+        eprintln!("veylog: {}: {hata}", gosterilen(dosya));
+        process::exit(1);
+    });
+    let yollar: Vec<String> = (secenekler.gizli_dosyalar.iter())
+        .map(|dosya| gosterilen(dosya))
+        .collect();
+    eprintln!("{}", okunan.notu(&lang::list(&yollar)));
+    if let Some(degerler) = okunan.degerler {
+        let bicim = &mut secenekler.rapor.satir_bicimi;
+        *bicim = bicim.gizleyen(degerler);
+    }
+}
+
+/// HTML ve Markdown raporlar çoğu kez başkasına verilir; `--guvenli` verilmediyse yazılır.
+fn paylasma_notu() -> &'static str {
+    lang::pick(
+        "Not: bu rapor logdan alıntılar içerir; başkasına verilecek rapor için --guvenli kullanın.",
+        "Note: this report quotes the log; for one to share, use --safe.",
+    )
+}
+
 /// Yolun son parçası: `/home/ali/magaza/laravel.log` → `laravel.log`.
 fn yalin_ad(yol: &Path) -> String {
     let ad = yol.file_name().unwrap_or(yol.as_os_str());
@@ -325,9 +367,9 @@ fn yalin_ad(yol: &Path) -> String {
 }
 
 /// Hafıza dosyası kullanılamadı: hatayı yazar ve 1 koduyla çıkar.
-fn hafiza_hatasi(yol: &Path, hata: &HafizaHatasi) -> ! {
+fn hafiza_hatasi(yol: &Path, bicim: &SatirBicimi, hata: &HafizaHatasi) -> ! {
     let yol = yol.display().to_string();
-    eprintln!("veylog: {}: {hata}", gorunur(&yol));
+    eprintln!("veylog: {}: {hata}", gorunur(&bicim.gizle(&yol)));
     process::exit(1);
 }
 
@@ -733,7 +775,7 @@ fn okuma_uyarilari(
     sonuc: OkumaSonucu,
     mut girdi: Option<&mut (impl Read + Seek)>,
     gosterilen_yol: &str,
-    bicim: &satir_bicimi::SatirBicimi,
+    bicim: &SatirBicimi,
     onerilen: &mut Option<Secenekleri>,
 ) {
     // Satır var ama hiçbiri bir kayıt başlatmıyor: dosya düz metin değildir (sıkıştırılmış,
@@ -846,7 +888,7 @@ fn filtreyi_coz(
 /// Filtreyi logun sonuna göre çözer, girdiyi okuyup depoyu doldurur.
 fn depoyu_doldur(
     rapor: &RaporAyarlari,
-    bicim: &satir_bicimi::SatirBicimi,
+    bicim: &SatirBicimi,
     en_yeni: Option<datetime::DateTime>,
     girdi: impl io::BufRead + Send,
 ) -> Result<Depo, Hata> {
@@ -903,10 +945,10 @@ fn depo_ayarlari(
 /// Log yalnızca saat yazıyorsa biçimine satırlarının günlerini ekler (`saatli`) ve nasıl
 /// bulunduklarını yazar.
 fn gunlerini_bul(
-    bicim: satir_bicimi::SatirBicimi,
+    bicim: SatirBicimi,
     girdi: &mut dyn io::BufRead,
     gosterilen_yol: &str,
-) -> Result<satir_bicimi::SatirBicimi, Hata> {
+) -> Result<SatirBicimi, Hata> {
     let Some(gunler) = saatli::gunleri_bul(girdi, &bicim).map_err(Hata::Okuma)? else {
         return Ok(bicim);
     };
@@ -1003,7 +1045,7 @@ fn erken_biten_log_notu(baslangic: datetime::DateTime, en_yeni: datetime::DateTi
 }
 
 /// Satır var ama hiçbiri bir kayıt başlatmıyor: büyük olasılıkla biçim uymuyor.
-pub(crate) fn kayit_yok_uyarisi(gosterilen_yol: &str, bicim: &satir_bicimi::SatirBicimi) -> String {
+pub(crate) fn kayit_yok_uyarisi(gosterilen_yol: &str, bicim: &SatirBicimi) -> String {
     match (lang::current(), bicim.desenli(), bicim.zaman_bicimli()) {
         (Lang::Tr, true, _) => format!(
             "Uyarı: {gosterilen_yol} içinde --desen'e uyan satır yok; hiçbir kayıt okunmadı."

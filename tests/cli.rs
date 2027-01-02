@@ -3097,6 +3097,57 @@ fn izleme_kisalan_dosyayi_bastan_okur_depoyu_korur() {
     );
 }
 
+/// Sonradan eklenen satırlar ve döndürülen dosya da gizlenerek okunur; not bir kez yazılır.
+#[test]
+fn izleme_gizli_dosyadaki_degerleri_gizler() {
+    let env = gecici_dosya("izlenen.env", b"DB_PASSWORD=kiraz-bahcesi\n");
+    let ilk = "[2026-10-24 10:00:00] production.ERROR: Parola kiraz-bahcesi reddedildi\n";
+    let yol = gecici_dosya("gizli-izlenen.log", ilk.repeat(2).as_bytes());
+    let (env_metni, yol_metni) = (env.to_str().unwrap(), yol.to_str().unwrap());
+    let izlenen = Izlenen::baslat(&[
+        "--izle",
+        "--aralik",
+        "200ms",
+        "--gizli-dosya",
+        env_metni,
+        yol_metni,
+    ]);
+    izlenen.bekle("ilk dosyanın raporu", |cikti| {
+        son_cizim(cikti).contains(" · 2 kayıt · ")
+    });
+    let eklenen = "[2026-10-24 10:01:00] production.ERROR: Anahtar kiraz%2Dbahcesi süresi doldu\n";
+    (fs::OpenOptions::new().append(true).open(&yol).unwrap())
+        .write_all(eklenen.as_bytes())
+        .unwrap();
+    izlenen.bekle("eklenen kayıt", |cikti| {
+        son_cizim(cikti).contains(" · 3 kayıt · ")
+    });
+    fs::write(
+        &yol,
+        "[2026-10-24 10:02:00] production.ERROR: Yeni kiraz-bahcesi\n",
+    )
+    .unwrap();
+    izlenen.bekle("döndürme", |cikti| {
+        son_cizim(cikti).contains(" · 4 kayıt · ")
+    });
+    let (stdout, stderr) = izlenen.bitir();
+    fs::remove_file(&yol).ok();
+    fs::remove_file(&env).ok();
+    for kalip in [
+        "Parola <GIZLI> reddedildi",
+        "Anahtar <GIZLI> süresi doldu",
+        "Yeni <GIZLI>",
+    ] {
+        assert!(son_cizim(&stdout).contains(kalip), "{stdout}");
+    }
+    assert!(!(stdout + &stderr).contains("kiraz"));
+    assert_eq!(
+        stderr.matches("1 ayarın gizli değeri").count(),
+        1,
+        "{stderr}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn izleme_yeniden_adlandirilan_dosyanin_yerine_aciliani_okur() {
@@ -4734,7 +4785,11 @@ fn erisim_logu_kendiliginden_okunur() {
             let cikti =
                 veylog(&[&["--hepsi", "--bicim", bicim][..], guvenli, &[yol_metni]].concat());
             assert!(cikti.status.success(), "{bicim}: {}", metin(&cikti.stderr));
-            assert_eq!(metin(&cikti.stderr), "", "{bicim}");
+            // Uyarı yoktur; başkasına verilen biçimlerde yalnızca `--guvenli`yi hatırlatan satır
+            let hatirlatma = guvenli.is_empty() && ["markdown", "html"].contains(&bicim);
+            let notlar = metin(&cikti.stderr);
+            assert_eq!(notlar.lines().count(), usize::from(hatirlatma), "{notlar}");
+            assert_eq!(notlar.contains("--guvenli"), hatirlatma, "{notlar}");
             let rapor = metin(&cikti.stdout);
             for gizli in ["203.0.113", "anahtar", "deger", "geldi", "Mozilla", " ali "] {
                 assert!(!rapor.contains(gizli), "{bicim} {guvenli:?}: {gizli}");
@@ -5549,14 +5604,19 @@ fn onerilen_komut(rapor: &str) -> Option<Vec<String>> {
 fn onerilen_komut_hatalari_kendi_satirinda_gosterir() {
     let log = karisan_hatalar();
     let dosya = gecici_dosya("karisan hatalar.log", log.as_bytes());
-    let ek = gecici_dosya("ek.log", b"[2026-10-24 09:00:00] local.ERROR: Disk dolu\n");
-    let (dosya, ek) = (dosya.to_str().unwrap(), ek.to_str().unwrap());
+    let ek = gecici_dosya(
+        "ek.log",
+        b"[2026-10-24 09:00:00] local.ERROR: Disk dolu kiraz-bahcesi\n",
+    );
+    let env = gecici_dosya("onerilen.env", b"DB_PASSWORD=kiraz-bahcesi\n");
+    let [dosya, ek, env] = [&dosya, &ek, &env].map(|yol| yol.to_str().unwrap());
 
     for (argumanlar, hatalar) in [
         (&["--ilk", "5", dosya][..], 900),
         (&[dosya, "-b", "markdown", ek], 901),
         // Aralık da yinelenir: ikinci dosyadaki hata dışarıda kalır
         (&["--baslangic", "2026-10-24 10:15", ek, dosya], 900),
+        (&["--gizli-dosya", env, dosya, ek], 901),
     ] {
         let rapor = metin(&veylog(argumanlar).stdout);
         assert!(rapor.contains("Uyarı"), "{argumanlar:?}: {rapor}");
@@ -5571,6 +5631,10 @@ fn onerilen_komut_hatalari_kendi_satirinda_gosterir() {
             !yeni.contains("Uyarı") && !yeni.contains("Karışık"),
             "{yeni}"
         );
+        // İlk raporun gizlediğini önerilen komut da gizler
+        let gizli = argumanlar.contains(&"--gizli-dosya");
+        let gorunen = hatalar == 901 && !gizli;
+        assert_eq!(yeni.contains("kiraz-bahcesi"), gorunen, "{yeni}");
         let json = veylog(&[&onerilen[..], &["-b", "json"]].concat());
         let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
         let seviyeler = serde_json::json!({ "ERROR": hatalar });
@@ -5579,8 +5643,9 @@ fn onerilen_komut_hatalari_kendi_satirinda_gosterir() {
         let satirlar = json["patterns"]["groups"].as_u64().unwrap();
         assert!(satirlar > 880, "{argumanlar:?}: {satirlar}");
     }
-    fs::remove_file(dosya).ok();
-    fs::remove_file(ek).ok();
+    for yol in [dosya, ek, env] {
+        fs::remove_file(yol).ok();
+    }
 }
 
 /// Aynı ad verilerek yeniden okunamayan ya da yolu gizlenen bir log: komut yerine eklenecek

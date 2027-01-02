@@ -20,6 +20,15 @@ grows with the number of records.
   the options that decide how the log is read, and quotes file names for sh and PowerShell; for standard input,
   `--safe` and `--mask` only the options to add are written. Text, Markdown, HTML and `--watch` have the warning, the
   interface the number, JSON `patterns.without_own_row`. Other reports do not change.
+- The secrets of your application: `--secrets-file .env` (`--gizli-dosya`) hides the passwords, keys and tokens of that
+  file wherever they are in the log, also a password that looks like an ordinary word. A value that was taken is in no
+  output as it is, encoded as in a URL or escaped as in JSON; an older `--memory` file is cleaned as well. Passwords
+  inside addresses (`DATABASE_URL`) count, values shorter than 8 characters and ordinary words (`local`, `password`) are
+  not taken: standard error says how many and names their settings, never a value. The file is read as Laravel reads it
+  and only if it is named; one that cannot be used is an error with exit code 1. Values that another program cut or
+  encoded in another way are not found.
+- A report in Markdown or HTML without `--safe` ends with one line on standard error that says there is a report to
+  share. Standard output and the exit codes do not change.
 - A log in an unknown format gets a proposal: if no line of a file is recognized, the warning now contains options that
   veylog has tried on the lines at its beginning and its end, such as
   `--pattern "%datetime% | %level_name%%extra%| %message%" --time-format "j.n.Y H:i:s,v"`, and how many records they

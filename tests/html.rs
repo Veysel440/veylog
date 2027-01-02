@@ -32,11 +32,20 @@ fn veylog(args: &[&str]) -> Output {
     command(args).output().expect("veylog runs")
 }
 
-/// The HTML report; the program must succeed without a warning.
+/// The HTML report; the program must succeed without a warning. Only the line about `--safe` is written.
 fn html(args: &[&str]) -> String {
     let output = veylog(&[&["--format", "html"], args].concat());
     assert_eq!(output.status.code(), Some(0), "{args:?}");
-    assert!(output.stderr.is_empty(), "{args:?}");
+    let notes = String::from_utf8(output.stderr).expect("UTF-8");
+    let notes: Vec<&str> = notes.lines().collect();
+    let safe = args.iter().any(|arg| ["--safe", "--guvenli"].contains(arg));
+    assert_eq!(notes.len(), usize::from(!safe), "{args:?}: {notes:?}");
+    assert!(
+        notes
+            .iter()
+            .all(|note| note.contains("--safe") || note.contains("--guvenli")),
+        "{notes:?}"
+    );
     String::from_utf8(output.stdout).expect("UTF-8")
 }
 

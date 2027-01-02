@@ -160,6 +160,8 @@ pub struct Secenekler {
     pub hata_ver: Vec<Condition>,
     /// `--hafiza`: önceki raporların görülen hataları; verilmediyse None.
     pub hafiza: Option<HafizaSecenegi>,
+    /// `--gizli-dosya`: gizli değerleri logda aranacak `.env` dosyaları.
+    pub gizli_dosyalar: Vec<PathBuf>,
 }
 
 /// Canlı izlemenin ayarları (`--izle`).
@@ -363,7 +365,9 @@ pub fn dil_bul(argumanlar: &[OsString]) -> Option<Lang> {
 /// Logun nasıl okunduğunu ve satırların nasıl kurulduğunu belirleyen seçenekler: raporun önerdiği
 /// komut bunları yineler (`Cagri`). Seviye ve satır sınırı orada yeniden verilir; ötekiler çıktıyı,
 /// karşılaştırmayı ya da hafızayı ilgilendirir. Maskeler burada değildir: onlarla komut yazılmaz.
-const OKUMA_SECENEKLERI: [&str; 22] = [
+const OKUMA_SECENEKLERI: [&str; 24] = [
+    "--gizli-dosya",
+    "--secrets-file",
     "-e",
     "--esik",
     "--threshold",
@@ -419,6 +423,7 @@ where
     let mut maskeler: Vec<CustomMask> = Vec::new();
     let mut hafiza: Option<PathBuf> = None;
     let mut hafiza_salt_okunur = false;
+    let mut gizli_dosyalar: Vec<PathBuf> = Vec::new();
     let mut islemler: Vec<(&'static str, Islem)> = Vec::new();
     let mut secenekler_bitti = false;
     let tumu: Vec<OsString> = argumanlar.into_iter().collect();
@@ -467,6 +472,7 @@ where
                 maskeler: &mut maskeler,
                 hafiza: &mut hafiza,
                 hafiza_salt_okunur: &mut hafiza_salt_okunur,
+                gizli_dosyalar: &mut gizli_dosyalar,
                 islemler: &mut islemler,
             },
         );
@@ -474,7 +480,8 @@ where
             Ok(Some(komut)) => return Ok(komut),
             // Seçenek ve ayrı yazıldıysa değeri
             Ok(None) if OKUMA_SECENEKLERI.contains(&sadelestir(ad).as_str()) => {
-                cagri.secenek(&tumu[bas..tumu.len() - argumanlar.len()]);
+                let yol = ["--gizli-dosya", "--secrets-file"].contains(&sadelestir(ad).as_str());
+                cagri.secenek(&tumu[bas..tumu.len() - argumanlar.len()], yol);
             }
             Ok(None) => {}
             // Tek tireyle yazılmış bir uzun seçenek (`-hepsi`) kısa seçenek ve değeri sayılıp
@@ -674,6 +681,7 @@ where
             salt_okunur: hafiza_salt_okunur,
             islemler: islemler.into_iter().map(|(_, islem)| islem).collect(),
         }),
+        gizli_dosyalar,
     })))
 }
 
@@ -703,6 +711,7 @@ struct Durum<'a> {
     maskeler: &'a mut Vec<CustomMask>,
     hafiza: &'a mut Option<PathBuf>,
     hafiza_salt_okunur: &'a mut bool,
+    gizli_dosyalar: &'a mut Vec<PathBuf>,
     /// İşaretlemeler, Türkçe seçenek adlarıyla.
     islemler: &'a mut Vec<(&'static str, Islem)>,
 }
@@ -730,6 +739,10 @@ fn secenek_isle(
             let kural = CustomMask::parse(&deger)
                 .map_err(|hata| gecersiz(ad, &deger, maske_hatasi(&hata)))?;
             durum.maskeler.push(kural);
+        }
+        "--gizli-dosya" | "--secrets-file" => {
+            let dosya = yol_al(ad, bitisik, argumanlar, [".env", ".env"])?;
+            durum.gizli_dosyalar.push(dosya);
         }
         "--guvenli" | "--safe" => {
             deger_almaz(ad, bitisik)?;
@@ -817,7 +830,8 @@ fn secenek_isle(
             *durum.hata_ver = Some((ad.to_owned(), hata_ver_ayristir(ad, &deger)?));
         }
         "--hafiza" | "--memory" => {
-            *durum.hafiza = Some(yol_al(ad, bitisik, argumanlar)?);
+            let ornek = ["veylog-hafiza.json", "veylog-memory.json"];
+            *durum.hafiza = Some(yol_al(ad, bitisik, argumanlar, ornek)?);
         }
         "--hafiza-salt-okunur" | "--memory-read-only" => {
             deger_almaz(ad, bitisik)?;
@@ -976,6 +990,13 @@ Options:
                           ORDER=SP-[0-9]+. With a group only the group is replaced:
                           REF=ref=(\\w+). Can be repeated. Runs after URLs, paths, emails,
                           IPs, UUIDs and times are masked, and before numbers are.
+      --secrets-file <file>
+                          Hide the passwords, keys and tokens of this .env file wherever
+                          they are in the log, also if they are encoded as in a URL or in
+                          JSON. Values shorter than 8 characters and ordinary words are
+                          not taken; the names of their settings are written to standard
+                          error, never a value. Can be repeated. veylog does not look for
+                          a .env by itself.
       --safe              A report to share: only the words on the program's own list are
                           written from the log, everything else becomes <*>; files and
                           the application's classes are numbered. Cannot be used with
@@ -1136,6 +1157,13 @@ Seçenekler:
                           grup varsa yalnızca grup değişir: REF=ref=(\\w+). Yinelenebilir.
                           URL, yol, e-posta, IP, UUID ve zamanlar maskelendikten sonra,
                           sayılardan önce uygulanır.
+      --gizli-dosya <dosya>
+                          Bu .env dosyasındaki parolaları, anahtarları ve jetonları logda
+                          geçtikleri her yerde gizle; URL'deki ya da JSON'daki gibi
+                          kodlanmış olsalar da. 8 karakterden kısa değerler ve sıradan
+                          kelimeler alınmaz; standart hataya ayarlarının adı yazılır,
+                          hiçbir değer yazılmaz. Yinelenebilir. veylog kendiliğinden bir
+                          .env aramaz.
       --guvenli           Paylaşılabilir rapor: logdan yalnızca programın listesindeki
                           kelimeler yazılır, öteki her şey <*> olur; dosyalar ve
                           uygulamanın sınıfları numarayla yazılır. --hafiza, --izle ve
@@ -1350,6 +1378,7 @@ fn yol_al(
     ad: &str,
     bitisik: Option<&str>,
     argumanlar: &mut impl Iterator<Item = OsString>,
+    [ornek_tr, ornek_en]: [&str; 2],
 ) -> Result<PathBuf, SecenekHatasi> {
     let deger = match bitisik {
         Some(deger) => OsString::from(deger),
@@ -1358,14 +1387,11 @@ fn yol_al(
             .ok_or_else(|| SecenekHatasi::DegerEksik(ad.to_owned()))?,
     };
     if deger.is_empty() || deger == "-" {
-        return Err(gecersiz(
-            ad,
-            &deger.to_string_lossy(),
-            lang::pick(
-                "bir dosya yolu olmalı (ör. veylog-hafiza.json)",
-                "must be a file path (e.g. veylog-memory.json)",
-            ),
-        ));
+        let beklenen = match lang::current() {
+            Lang::Tr => format!("bir dosya yolu olmalı (ör. {ornek_tr})"),
+            Lang::En => format!("must be a file path (e.g. {ornek_en})"),
+        };
+        return Err(gecersiz(ad, &deger.to_string_lossy(), beklenen));
     }
     Ok(deger.into())
 }
@@ -1757,6 +1783,30 @@ mod testler {
             let mesaj = ayir(&["--mask", kural, "a.log"]).unwrap_err().to_string();
             assert!(mesaj.contains(en), "{mesaj}");
         }
+    }
+
+    #[test]
+    fn gizli_dosya_yinelenebilir() {
+        assert!(ozet(&["a.log"]).gizli_dosyalar.is_empty());
+        let secenekler = ozet(&["--gizli-dosya", "a/.env", "a.log", "--secrets-file=-b"]);
+        assert_eq!(
+            secenekler.gizli_dosyalar,
+            ["a/.env", "-b"].map(PathBuf::from)
+        );
+        for argumanlar in [
+            ["a.log", "--gizli-dosya", ""],
+            ["a.log", "--gizli-dosya", "-"],
+        ] {
+            let mesaj = hata(&argumanlar).to_string();
+            assert!(
+                mesaj.contains("bir dosya yolu olmalı (ör. .env)"),
+                "{mesaj}"
+            );
+        }
+        assert!(matches!(
+            hata(&["a.log", "--gizli-dosya"]),
+            SecenekHatasi::DegerEksik(_)
+        ));
     }
 
     #[test]

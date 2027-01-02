@@ -644,6 +644,60 @@ ad geliyorsa değer orada biter (`password=abc,user=x`).
 Örnek mesaj ve değerler de bu taramadan geçer. Biçime bakan her tarama gibi eksik kalabilir:
 sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
 
+### .env dosyasındaki değerler
+
+`--gizli-dosya .env` o parolayı da bulur, çünkü biçimine değil değerin kendisine bakar: dosyadaki gizli
+değerler logda nerede geçerse geçsin `<GIZLI>` olur (`src/gizli.rs`). Program kendiliğinden bir `.env`
+aramaz; dosya ancak adı verilirse okunur. Seçenek yinelenebilir.
+
+**Hangi değerler alınır.** Adı gizli olan ayarlarınki; adlara yukarıdaki kurallar karar verir, `.env`'de
+`_KEY` ile biten her ad da sayılır. Ayarın adı ne olursa olsun, değerinin içindeki parola da: `DATABASE_URL`
+ve `REDIS_URL`'deki parola, Sentry adresindeki anahtar, Slack webhook'unun yolu. Adresin geri kalanı (sunucu,
+kullanıcı, veritabanı) gizlenmez.
+
+**Hangileri alınmaz.** Raporu bozacak olanlar:
+
+- 8 karakterden kısa ya da dörtten az farklı karakteri olan değerler. Kısa bir değer başka metinlerin içinde şans
+  eseri de geçer: 6 onaltılık basamak bir milyon özetin içinde ortalama iki kez, 8 basamak yüzde bir
+  olasılıkla.
+- Sıradan değerler: en çok üç bilinen kelimeden ve kısa sayılardan oluşanlar (`password`, `changeme`,
+  `connection-refused`, `127.0.0.1`, `2026-10-24`).
+- Programın ürettiği bir anahtarın adını taşıyıp anahtara benzemeyenler: `SESSION_COOKIE=magaza_session`,
+  `PASSPORT_PRIVATE_KEY=storage/oauth-private.key`.
+- `null`, `true`, `false`, `empty` ve boş değerler; bunlar sayılmaz da.
+
+Standart hataya kaç ayarın alındığı, alınmayanların sayısı ve en çok beşinin adı yazılır. Değer yazılmaz. Hiçbir
+değer alınmadıysa bu bir uyarıdır.
+
+**Dosya nasıl okunur.** Laravel'in okuduğu gibi (`vlucas/phpdotenv`): `export`, tek ve çift tırnak, kaçışlar,
+`#` ile başlayan açıklamalar, tırnak içinde birkaç satır süren değerler (bir PEM anahtarının her satırı ve bütünü
+aranır), CRLF, BOM. `${AD}` yerine dosyada daha önce geçen ayarın değeri konur; ortam değişkenlerine bakılmaz.
+Tırnaksız `a#b` Laravel için `a`dır; yanlış yazılmış bir parola da logda kalmasın diye `a#b` da aranır.
+Okunamayan, klasör olan, 64 KB'tan büyük, UTF-8 olmayan ya da tırnağı kapanmayan bir dosya hatadır: log okunmadan 1
+koduyla çıkılır, mesajda dosyanın içeriği yoktur.
+
+**Nerede ve hangi yazılışları aranır.** Her satırda, kaydı toplayan koda girer girmez: satır bundan sonra bölünür,
+kesilir, maskelenir ve saklanır. Örnekler, bağlam, yığın izi, hafıza, `--izle` ve arayüz satırı oradan alır.
+Değer dosyada yazdığı gibi, URL'de kodlanmış (`%21`, iki kez kodlanmışsa `%2521`) ve JSON'daki gibi kaçışlı
+(`\/`, `\"`, `\u00e7`, iç içe JSON'daki `\\\"`) yazılışıyla bulunur. Bütün değerler tek bir düzenli ifadedir, uzunlar
+önce; satır bir kez taranır. Dosya adları ve önceden doldurulmuş bir hafıza dosyasının kalıpları da taranır.
+Seçenek verilmediyse satırlar taranmaz.
+
+**Gruplar.** Değer geçmeyen bir logun raporu seçenekle ve seçeneksiz bayt bayt aynıdır. Değer bir URL'nin ya da
+yolun içindeyse kalıp yine `<URL>` ya da `<YOL>` olur. `--guvenli` ile birlikte verilebilir: orada da
+listedeki kelimelerden oluşan dört kelimelik bir parolayı gizler.
+
+**Ne ölçüldü.** `tests/secrets_file.rs` rastgele değerlerle `.env` dosyaları ve bu değerleri mesajda, bağlamda,
+istisnada, yığın izinde, adreste, JSON'da ve programın mesajı kestiği yerde taşıyan loglar üretir. Kural
+yazılırken kullanılmayan 40 tohumla 320 değerin hiçbiri 440 çıktıda (metin, JSON, Markdown, HTML, `--guvenli`,
+`--izle`, boru, birkaç dosya) ve 80 hafıza dosyasında bulunmadı; altı harf ve rakamlık parçaları da arandı.
+
+**Kapsamadıkları:** başka bir programın yalnızca bir parçasını yazdığı değer (PHP yığın izindeki argümanları 15
+karakterde keser) ya da iki satıra böldüğü; base64'e, özete ya da HTML'e çevrilmiş değer; UTF-8 olmayan bir
+logdaki Türkçe harfli parola; alınmayan değerler; ortam değişkenlerinden gelen `${AD}`. Çok satırlı bir
+anahtarın 8 karakterden kısa son satırı, tek başına bir satırda duruyorsa kalır. `--izle` bir satırın sonunu beklemeden
+okuyacak olursa değerin ilk yarısı görülebilir. Borudan gelen girdinin geçici kopyası diskte ham haliyle durur.
+
 ### Güvenli rapor
 
 `--guvenli` ters yoldan gider: gizli olanı tanımaya çalışmaz, zararsız olduğu bilinen kalır. Programda
@@ -964,11 +1018,11 @@ koşullar tutmuyorsa komutun yanına hepsinin ayrılmayabileceği yazılır; ço
 seviyeli kayıt yoksa sel o seviyededir ve filtre bir şey değiştirmez: komut yazılmaz, zaman aralığını daraltmak
 önerilir.
 
-Komut, logu aynı biçimde okuyan seçenekleri (`--baslangic`, `--desen`, `--esik`…) ve dosyaları yazıldıkları gibi
-yineler; çıktı biçimini, karşılaştırmayı, `--hafiza`yı yinelemez, hiçbir dosyayı değiştirmez. Boşluklu adlar
+Komut, logu aynı biçimde okuyan seçenekleri (`--baslangic`, `--desen`, `--gizli-dosya`…) ve dosyaları yazıldıkları
+gibi yineler; çıktı biçimini, karşılaştırmayı, `--hafiza`yı yinelemez, hiçbir dosyayı değiştirmez. Boşluklu adlar
 tırnaklanır. Şu durumlarda komut yerine yalnızca eklenecek seçenekler yazılır: log standart girdiden ya da bir borudan
-okunduysa, `--guvenli` ya da `--maskele` verildiyse (yol ve desen gizli olabilir), ad bir kabuğa güvenle
-yazılamıyorsa. HTML raporu klasörleri hiç göstermediği için, klasörlü bir yolda da böyledir.
+okunduysa, `--guvenli` ya da `--maskele` verildiyse (yol ve desen gizli olabilir), ad `--gizli-dosya`nın bir değerini
+taşıyorsa ya da bir kabuğa güvenle yazılamıyorsa. HTML raporu klasörleri hiç göstermediği için, klasörlü bir yolda da böyledir.
 
 #### Gevşek kalıptaki önemli hatalar
 
