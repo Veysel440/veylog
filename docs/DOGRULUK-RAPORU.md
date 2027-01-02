@@ -198,8 +198,9 @@ yığın izi yazılmayan JSON'da yeni sürümle kayan satır numaraları.
 
 2 Ocak 2027, yerel bilgisayar. Altı açık veri kümesi: Loghub'ın [Apache, Linux, Mac, ZooKeeper ve Hadoop
 logları](https://zenodo.org/records/8196385) ile bir e-ticaret sitesinin [anonimleştirilmiş erişim
-logu](https://zenodo.org/records/18895701) (ikisi de CC BY 4.0). Dosyalar bu ölçümden sonra silindi, hiçbir yere gönderilmedi;
-burada yalnızca sayılar vardır. Kayıtlar, seviyeler ve satır toplamları programdan bağımsız yazılmış bir okuyucuyla sayıldı.
+logu](https://zenodo.org/records/18895701). İki kayıt da CC BY 4.0'dır; [Loghub](https://github.com/logpai/loghub) verisini
+araştırma ve akademik çalışma için sunar. Dosyalar bu ölçümden sonra silindi, hiçbir yere gönderilmedi; burada yalnızca
+sayılar vardır. Kayıtlar, seviyeler ve satır toplamları programdan bağımsız yazılmış bir okuyucuyla sayıldı.
 
 | Log | Dosya | Boyut | Fiziksel satır | Kayıt (ikisi de) | Okunamayan | Rapordaki satır |
 |---|---:|---:|---:|---:|---:|---:|
