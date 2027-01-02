@@ -114,6 +114,10 @@ bir iştir.
   da böyledir. 400–599 arasındaki bir kodu başka bir anlamda kullanan uygulamanın hataları koda göre ayrılır.
 - `--guvenli` raporda HTTP durumu, kuyruk işinin sınıfı ve veritabanının söylediği ad gizlidir; yalnızca onlarla ayrılan hatalar orada tek
   satırdadır.
+- Zamanlayıcının tam yoluyla çalıştırdığı betikler (`Schedule::exec('/home/forge/yedekle.sh')`) tek satırdadır: yol
+  maskelenir (`Scheduled command [<PATH>] failed …`). Artisan komutları ve yolsuz yazılan programlar adlarıyla ayrılır.
+  Komutların tek satırda olduğu eski bir sürümün `--hafiza` dosyası o satırı `<*>` ile tutar: yeni bozulan bir komut, dosya
+  yeniden başlatılana kadar ilk kez görülmüş sayılmaz.
 - `--hafiza` HTTP durumunu ve konuyu hatırlamaz: 404'ü bilinen bir hatanın 500'ü ilk kez görülmüş sayılmaz.
   `--biliniyor` ve `--duzeltildi` de yalnızca bunlarla ayrılan satırların hepsini birden işaretler.
 - Geri gelen hata zamanla anlaşılır, uygulamanın sürümüyle değil: düzeltildi

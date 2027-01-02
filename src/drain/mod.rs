@@ -77,6 +77,10 @@
 //! (`shape::http_method`): in an access log eight of ten tokens are equal, and `GET` and `DELETE`
 //! are still not the same event.
 //!
+//! **Commands.** Nor do two messages with different commands after `artisan`, or with different
+//! programs in the scheduler's sentence (`shape::command_name`): `Scheduled command ['php' 'artisan'
+//! stock:sync] failed` names the task that has to be looked at, in the same words for every task.
+//!
 //! The thresholds of the clusters can thus differ. A message joins the most similar of the
 //! clusters that pass their threshold: even if the most similar cluster does not pass, another one
 //! can. In classic Drain the threshold is the same for every cluster; if the most similar cluster

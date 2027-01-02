@@ -772,7 +772,8 @@ eşitler e + x, değişken farklar v + y, x + y ≤ r. Kabul koşulu e + x ≥ t
 **[İspat] İzle eleme de kaybetmez.** Eşit kelimelerin 16 bitlik izi eşittir; izlerden sayılan eşitlik gerçeğin üst sınırıdır. Çakışma yalnızca fazladan
 karşılaştırma yaptırır. Adaylar üst sınıra göre sıralanır; kalanların üst sınırı bulunanı geçemiyorsa durulur.
 
-HTTP yöntemi farklı olanların ayrılması bir eleme değil, anlam kuralıdır; ispatın dışındadır. En kötü O(K·w).
+HTTP yöntemi ya da `artisan` komutu farklı olanların ayrılması bir eleme değil, anlam kuralıdır; ispatın dışındadır. Komut
+kuralı yalnızca farklı çıkan konumda, önceki bir iki kelimeye bakar. En kötü O(K·w).
 
 ### Farklı mesaj sayacı (`distinct.rs`)
 

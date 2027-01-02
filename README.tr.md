@@ -1026,7 +1026,7 @@ laravel.log
    `<*>` olur. Eşik üç durumda gevşer: iki tarafında da rakam olan farklılıklarda (`120ms`,
    `95ms`), aynı biçimdeki iki kodsal değerde (`ORDER_CREATED`, `ORDER_FAILED`) ve bir
    konumun 100'den fazla farklı sıradan kelime aldığı yaprakta (kullanıcı adları gibi). Tek
-   ortak yanı maskelenmiş bir değer olan ya da HTTP yöntemi farklı mesajlar birleşmez. Bütün
+   ortak yanı maskelenmiş bir değer olan, HTTP yöntemi ya da `artisan` komutu farklı mesajlar birleşmez. Bütün
    değerlerde aynı olan anahtar ve noktalama kalıpta kalır (`kullanıcı=<*>,`); her `<*>`
    konumunun en sık değerleri raporda sayılır. Farklı mesajlardan oluşan bir selde her seviyenin
    ağaçta kendi payı vardır; okuma bitince boş kalan yer, satır alamamış önemli hatalara verilir.
