@@ -4943,34 +4943,43 @@ fn cok_adresli_erisim_logu_adreslere_gore_ayrilir() {
     fs::remove_file(&yol).ok();
 }
 
-/// Ürünler her gün başkadır; hafıza yine de yalnızca gerçekten yeni olan adresi bildirir.
+/// Ürünler her gün başkadır; hafıza yine de yalnızca gerçekten yeni olan adresi bildirir. Dün
+/// `/uye/<*>/siparis/<*>` olan satır, bugün tek bir istekse de bilinir.
 #[test]
 fn hafiza_cok_adresli_logda_yeni_adresi_bulur() {
     let hafiza = gecici_dosya("magaza-hafiza.json", b"");
     fs::remove_file(&hafiza).unwrap();
-    let hafiza_metni = hafiza.to_str().unwrap();
-    let ilk = magaza_logu(8, 300, &[("/odeme", 500)]);
-    let sonra = magaza_logu(9, 250, &[("/odeme", 500), ("/uye/iade/form", 500)]);
-    let mut yeniler = Vec::new();
-    for (ad, log) in [("magaza-1.log", ilk), ("magaza-2.log", sonra)] {
-        let yol = gecici_dosya(ad, log.as_bytes());
+    let gunler = [
+        magaza_logu(8, 300, &[("/odeme", 500)]),
+        magaza_logu(9, 250, &[("/odeme", 500), ("/uye/iade/form", 500)]),
+        magaza_logu(
+            10,
+            0,
+            &[("/uye/a1b/siparis/c2d", 200), ("/uye/a1b/adres/c2d", 200)],
+        ),
+    ];
+    let yeniler = gunler.map(|log| {
+        let yol = gecici_dosya("magaza-gun.log", log.as_bytes());
         let cikti = veylog(&[
             "--bicim",
             "json",
             "--hafiza",
-            hafiza_metni,
+            hafiza.to_str().unwrap(),
             yol.to_str().unwrap(),
         ]);
-        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
-        yeniler = (json["memory"]["first_seen"]["rows"]
-            .as_array()
-            .unwrap()
-            .iter())
-        .map(|satir| satir["pattern"].as_str().unwrap().to_owned())
-        .collect();
         fs::remove_file(&yol).ok();
-    }
-    assert_eq!(yeniler, ["GET /uye/iade/form"]);
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        let satirlar = json["memory"]["first_seen"]["rows"].as_array().unwrap();
+        let kaliplar = satirlar
+            .iter()
+            .map(|satir| satir["pattern"].as_str().unwrap());
+        kaliplar.collect::<Vec<_>>().join(", ")
+    });
+    // İlk günün karşılaştırılacağı bir şey yoktur
+    assert_eq!(
+        yeniler,
+        ["", "GET /uye/iade/form", "GET /uye/a1b/adres/c2d"]
+    );
     fs::remove_file(&hafiza).ok();
 }
 
