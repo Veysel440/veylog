@@ -195,6 +195,8 @@ bir iştir.
   `#012` ile yazdığı kayıtlarda bunların hiçbiri olmaz.
 - Redis'in en ağır seviyesi `#` (uyarı) WARNING'dir: Redis hataları ayrı bir seviyeyle yazmaz. SQL Server hatanın
   numarasını ve metnini ayrı kayıtlara yazar: ERROR ya da CRITICAL olan ilkidir, metni INFO görünür.
+- PostgreSQL'in `log_line_prefix`inde kullanıcı ya da veritabanı adı varsa süreç numarası (`[%p]`) da olmalıdır:
+  yoksa hatalar kayıt değil, önceki kaydın devamı sayılır. CSV logu kendiliğinden okunmaz, `--desen` ister.
 - Oracle'ın `alert` logu (zaman ayrı bir satırdadır) okunmaz.
 - Satırlara yayılmış bir JSON nesnesi 1 MB'ı geçerse okunmaz, satırları yetim ya da devam sayılır. Bir
   nesnenin kapandığı satırda başlayan sonraki nesne (`}, {`) okunur; önünde önceki nesnenin alanları da
