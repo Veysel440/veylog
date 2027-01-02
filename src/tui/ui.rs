@@ -274,6 +274,11 @@ fn counts(frame: &mut Frame, area: Rect, app: &App) {
         let label = lang::pick("Karışık satır:", "Mixed rows:");
         parts.push((2, format!("{label} {}", mixed.satir)));
     }
+    // An important record that no row shows: only what is always there is more important
+    if let Some(unseen) = &summary.analiz.gorunmeyenler {
+        let label = lang::pick("Satırı olmayan ERROR+:", "ERROR+ without a row:");
+        parts.push((1, format!("{label} {}", unseen.adet())));
+    }
     let total = summary.analiz.satirlar.len();
     parts.push((
         0,

@@ -20,6 +20,7 @@ mod filtre;
 mod gate;
 mod genel_log;
 mod girdiler;
+mod gorunmeyen;
 mod guven;
 mod hafiza;
 mod html;
@@ -140,6 +141,9 @@ fn main() {
     });
     if dosyalar.len() > 1 && secenekler.izleme.is_some() {
         kullanim_hatasi(&SecenekHatasi::IzlemeTekDosyaIzler);
+    }
+    if !dosyalar.iter().all(|yol| gorunmeyen::yeniden_okunur(yol)) {
+        secenekler.rapor.cagri = None;
     }
     secenekler.dosya.clone_from(&dosyalar[0]);
     let dosyalar = girdiler::arsivleri_ac(dosyalar);

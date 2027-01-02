@@ -162,6 +162,12 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// How many clusters a leaf takes before it is full (`LEAF_FACTOR`): with at most this many
+    /// different messages, nothing collects in an overflow cluster.
+    pub fn leaf_limit(&self) -> usize {
+        LEAF_FACTOR * self.max_children
+    }
+
     /// What masking and the semantic guard look for (`semantic::find_with`).
     pub fn detect(&self) -> crate::semantic::Detect {
         crate::semantic::Detect {
@@ -786,7 +792,7 @@ impl Drain {
         match found {
             Some(id) => Search::Found(id),
             None if tokens.len() >= 2
-                && node.cluster_ids.len() >= LEAF_FACTOR * self.settings.max_children
+                && node.cluster_ids.len() >= self.settings.leaf_limit()
                 && node.opened[share as usize] >= share.guaranteed(self.settings.max_children) =>
             {
                 Search::Full
