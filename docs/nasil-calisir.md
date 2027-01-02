@@ -1053,7 +1053,7 @@ taşıyorsa ya da bir kabuğa güvenle yazılamıyorsa. HTML raporu klasörleri 
 
 `--ayri-yaz DOSYA` bu kayıtların maskeli mesajlarını bir dosyaya yazar (`src/ayri_liste.rs`;
 [dosyanın biçimi](cikti-bicimleri.md#ayrı-liste)). Selin kendisi ERROR olduğunda seviye filtresi işe yaramaz, mesajları
-görmenin yolu budur. Liste raporu, `--ilk` ve sıralama da listeyi değiştirmez: yazılmayan satırların da satırı vardır.
+görmenin yolu budur. `--ilk` ve sıralama listeyi değiştirmez: tabloya yazılmayan satırların da satırı vardır.
 
 **Tek okuma.** Log liste için ikinci kez okunmaz:
 
@@ -1067,8 +1067,8 @@ geçici dosya açılmaz; okunurken büyüyen ya da döndürülen bir log listeyi
 8 MB'a kadar bellekte bekler ve aynı mesajlar tek satırda toplanır; daha çoğu geldiği sırayla yazılır, o zaman bir mesaj
 birkaç satırda olabilir. Seçenek verilmediyse okurken fazladan bir iş yapılmaz.
 
-**Sağlama.** Uyarının saydığı kayıtlarla listedekiler bittikten sonra karşılaştırılır. Kendi satırında sayılanlar ve
-listedekiler o seviyedeki bütün kayıtlardır. Drain'in [ikinci turu](#değişken-konumlar) yazılmış bir kaydı sonradan bir
+**Sağlama.** Sonda listedekilerin sayısı uyarının saydıklarıyla karşılaştırılır; tutmuyorsa dosya `EKSİK` diye başlar.
+Kendi satırında sayılanlar ve listedekiler o seviyedeki bütün kayıtlardır. Drain'in [ikinci turu](#değişken-konumlar) yazılmış bir kaydı sonradan bir
 kalıba katabilir: liste o zaman fazla içerir ve kaç tane olduğunu söyler.
 
 **Dosya.** Yalnızca seçenek verilince ve okumadan önce oluşturulur; o adda bir dosya, klasör ya da bağlantı varsa
