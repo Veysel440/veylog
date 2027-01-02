@@ -1068,7 +1068,7 @@ geçici dosya açılmaz; okunurken büyüyen ya da döndürülen bir log listeyi
 birkaç satırda olabilir. Seçenek verilmediyse okurken fazladan bir iş yapılmaz.
 
 **Sağlama.** Sonda listedekilerin sayısı uyarının saydıklarıyla karşılaştırılır; tutmuyorsa dosya `EKSİK` diye başlar.
-Kendi satırında sayılanlar ve listedekiler o seviyedeki bütün kayıtlardır. Liste fazla içerebilir ama eksik içeremez:
+Kendi satırında sayılanlar ve listedekiler o seviyedeki bütün kayıtlardır. Dosya sınırına gelmedikçe eksik olmaz, fazla olabilir:
 bir yaprak dolduktan sonra bellek de dolduysa, Drain'in [ikinci turu](#değişken-konumlar) yazılmış bir kaydı sonradan
 karışık sayılmayan bir satıra koyabilir. Başlık ve standart hatadaki not fazlaların sayısını söyler.
 
