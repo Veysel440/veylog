@@ -324,9 +324,7 @@ fn main() {
     // Rapor yazılamadıysa da listenin sonucu söylenir
     let mut liste_yazildi = true;
     if let (Some(liste), Some(dosya)) = (liste, &secenekler.rapor.ayri_yaz) {
-        let ad = gosterilen_dosya(dosya, &bicim);
-        let ad = (ozet.gizleyici.as_ref()).map_or(ad.clone(), |gizleyici| gizleyici.gizle(&ad));
-        let sonuc = liste.notu(&ad);
+        let sonuc = liste.notu(&gosterilen_dosya(dosya, &bicim));
         liste_yazildi = sonuc.is_ok();
         let notu = sonuc.unwrap_or_else(|hata| liste_hatasi(dosya, &bicim, &hata));
         eprintln!("{notu}");

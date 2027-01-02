@@ -14,7 +14,7 @@ grows with the number of records.
 
 - A secret that the log names in one place is hidden where it stands without a name too: if one record has
   `"password":"kiraz-2024!"`, then `login failed with kiraz-2024!` is written with `<SECRET>`, also when it came
-  first. It works without an option, in every format, in the interface, with `--watch` and in the `--memory` file,
+  first. It works without an option, in every format, in the interface, with `--watch`, in the `--write-unshown` list and in the `--memory` file,
   where the error stays known and marked on days when the log does not name the secret. Passwords, keys and tokens
   are learned from messages, contexts, the fields of JSON lines and addresses (`mysql://app:...@db`). Groups, counts
   and order do not change, and neither does the report of a log in which nothing is learned. What could be an

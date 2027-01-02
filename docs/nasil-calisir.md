@@ -688,6 +688,12 @@ saklanmadığı için aynı yerdeki başka bir parola ya da parolaya benzeyen bi
 bilinen sayılır. Üretilmiş altı tür 900 değer iki günde iki sırayla denendi: hiçbirinde bilinen hata yeni görünmedi.
 Ayırt edilemeyip yeni sayılanlar [sınırlamalarda](sinirlamalar.md) yazar.
 
+**Ayrı liste.** [`--ayri-yaz`](#ayrı-liste) dosyasında da gizlenir. Bellek sınırından sonra gelen mesajlar oraya okunurken
+yazılır, değer ise daha sonra öğrenilebilir: okuma bitince yazılmış satırlar aynı dosyanın içinde yeniden gizlenir, ikinci
+bir dosya oluşturulmaz. O ana kadar, ya da program yarıda durdurulursa, değer `BİTMEDİ` diye başlayan dosyada durur.
+O satırların özgün mesajı saklanmaz: kalıbında yalnızca `admin-<SAYI>!` kadarı kalan bir değer onlarda böyle görünür,
+sayısı yine gizlidir.
+
 **Nereden.** Mesajlardan, bağlamdan (`{"password":"…"}`) ve JSON satırlarının bütün alanlarından. Yalnızca parolalar
 (`password`, `sifre`, `secret`…), anahtar ve jetonlar (`api_key`, `token`…) ve adreslerdeki parolalar
 (`mysql://app:…@db`). Oturum, çerez, tek kullanımlık kod ve `Bearer` ardındaki metin alınmaz: her seferinde
