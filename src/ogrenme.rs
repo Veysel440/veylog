@@ -37,9 +37,14 @@ use crate::lang;
 use crate::mask::secrets::{self, Setting, Target};
 use crate::mask::{DAMAGED_LIMIT, MESSAGE_LIMIT, Masker};
 
-/// Bir türden saklanan en çok değer ve toplam boyları, bayt olarak.
+/// Bir türden saklanan en çok değer ve toplam ağırlıkları.
 const EN_COK_DEGER: usize = 300;
-const EN_COK_BAYT: usize = 8 << 10;
+const EN_COK_AGIRLIK: usize = 16 << 10;
+
+/// Değerleri arayan ifadenin belleği harf ve rakam dışındakilerle büyür: her birinin bütün
+/// yazılışları aranır (`gizli::deseni`). Ağırlık olmasa loga yalnızca işaretlerden oluşan
+/// "parolalar" yazan biri raporun belleğini 130 MB büyütebilirdi.
+const ISARET_AGIRLIGI: usize = 16;
 
 /// Bundan uzun bir değer bir anahtar ya da bir belgedir; adsız geçtiğinde de biçiminden tanınır.
 const EN_UZUN: usize = 256;
@@ -47,6 +52,9 @@ const EN_UZUN: usize = 256;
 /// Bir değerin bilinen kelimelerinden ve kısa sayılarından geri kalan en az harf ve rakam:
 /// `production-v2` bir parola değildir.
 const EN_AZ_BILINMEYEN: usize = 4;
+
+/// İç içe JSON'lardan en çok kaçının kaçışları çözülür.
+const EN_DERIN_JSON: usize = 3;
 
 /// Kesilen bir mesajın sonunda kalan, gizlenen en kısa baş.
 const EN_KISA_BAS: usize = 4;
@@ -63,7 +71,7 @@ pub struct Ogrenilen {
 #[derive(Clone, Default)]
 struct Liste {
     degerler: Vec<Box<str>>,
-    bayt: usize,
+    agirlik: usize,
     /// Sığmayan bir değer geldi; ondan sonra hiçbiri alınmaz. Boşluklara sonradan gelen kısa bir
     /// değer alınsa hangilerinin saklandığı logun nasıl bölündüğüne bağlı olurdu.
     doldu: bool,
@@ -88,14 +96,20 @@ impl Liste {
         if self.doldu || self.degerler.iter().any(|bilinen| **bilinen == *deger) {
             return false;
         }
-        if self.degerler.len() == EN_COK_DEGER || self.bayt + deger.len() > EN_COK_BAYT {
+        let agirlik = self.agirlik + agirligi(deger);
+        if self.degerler.len() == EN_COK_DEGER || agirlik > EN_COK_AGIRLIK {
             self.doldu = true;
             return false;
         }
-        self.bayt += deger.len();
+        self.agirlik = agirlik;
         self.degerler.push(deger.into());
         true
     }
+}
+
+fn agirligi(deger: &str) -> usize {
+    let isaretler = deger.bytes().filter(|bayt| !bayt.is_ascii_alphanumeric());
+    deger.len() + (ISARET_AGIRLIGI - 1) * isaretler.count()
 }
 
 impl Ogrenilen {
@@ -140,6 +154,13 @@ impl Ogrenilen {
         }
     }
 
+    #[cfg(test)]
+    pub fn degerleri(&self) -> Vec<&str> {
+        let degerler = self.parolalar.degerler.iter();
+        let hepsi = degerler.chain(&self.anahtarlar.degerler);
+        hepsi.map(|deger| &**deger).collect()
+    }
+
     /// Öğrenilmeyen bir değer kaldı mı?
     fn doldu(&self) -> bool {
         self.parolalar.doldu || self.anahtarlar.doldu
@@ -166,7 +187,9 @@ fn ogrenilir_mi(deger: &str, tur: Setting) -> bool {
         (gizli::parcalari(deger).flat_map(deve_parcalari))
             .filter(|parca| {
                 let kisa_sayi = parca.len() < 5 && parca.bytes().all(|b| b.is_ascii_digit());
-                !kisa_sayi && !gizli::bilinen_kelime(parca)
+                // `password1`, `Field2`
+                let kelime = parca.trim_end_matches(|harf: char| harf.is_ascii_digit());
+                !kisa_sayi && (kelime.is_empty() || !gizli::bilinen_kelime(kelime))
             })
             .map(|parca| parca.chars().count())
             .sum()
@@ -235,12 +258,17 @@ fn kod_mu(deger: &str) -> bool {
         || deger.strip_prefix('$').is_some_and(ad)
 }
 
-/// Aranacak yazılışlar: değerin kendisi, JSON'un ve URL'nin kodlaması çözülmüş halleri ve
-/// cümlenin noktalamasından ayrılmış halleri (`password=kiraz-2024.`). Kodlanmış geçtiği yerleri de
+/// Aranacak yazılışlar: değerin kendisi, JSON'un (iç içe olabilir: `{\"parola\":\"a\\\/b\"}`) ve
+/// URL'nin kodlaması çözülmüş halleri ve cümlenin noktalamasından ayrılmış halleri (`password=kiraz-2024.`). Kodlanmış geçtiği yerleri de
 /// bulmak ifadenin işidir (`gizli::deseni`).
 fn yazilislari(deger: &str) -> Vec<String> {
     let mut hepsi = vec![deger.to_owned()];
-    hepsi.extend(deger.contains('\\').then(|| metni_coz(deger).into_owned()));
+    for kat in 0..EN_DERIN_JSON {
+        if !hepsi[kat].contains('\\') {
+            break;
+        }
+        hepsi.push(metni_coz(&hepsi[kat]).into_owned());
+    }
     hepsi.extend(gizli::yuzde_coz(deger));
     // Anahtarın kendisi, Laravel'in yazdığı türü olmadan
     hepsi.extend(deger.strip_prefix("base64:").map(str::to_owned));
@@ -400,74 +428,298 @@ fn yer_tutucusuz(metin: &str) -> String {
 }
 
 #[cfg(test)]
-mod gecici {
+mod testler {
     use super::*;
+
+    const LISTELER: [&str; 2] = [
+        include_str!("../tests/data/secrets/tuning.txt"),
+        include_str!("../tests/data/secrets/held-out.txt"),
+    ];
+
+    fn ogrenilen(metinler: &[&str]) -> Ogrenilen {
+        let mut ogrenilen = Ogrenilen::default();
+        metinler.iter().for_each(|metin| ogrenilen.metinden(metin));
+        ogrenilen
+    }
+
     fn ogren(metin: &str) -> Vec<String> {
-        secrets::named_values(metin)
+        let ogrenilen = ogrenilen(&[metin]);
+        ogrenilen
+            .degerleri()
             .into_iter()
-            .filter(|(d, t)| ogrenilir_mi(d, *t))
-            .map(|(d, _)| d.to_owned())
+            .map(str::to_owned)
             .collect()
     }
+
+    fn gizleyici(metinler: &[&str]) -> Arc<Gizleyici> {
+        (ogrenilen(metinler).gizleyici(&Masker::default())).expect("bir değer öğrenilmeli")
+    }
+
     #[test]
-    #[ignore]
-    fn prob() {
-        let liste = std::env::var("PROB").unwrap();
-        let (mut art, mut gorulen, mut ogrenilen) = (0, 0, 0);
-        for satir in std::fs::read_to_string(&liste).unwrap().lines() {
-            if std::env::var("HAM").is_ok() {
-                println!(
-                    "HAM {:?} {:?}",
-                    secrets::named_values(satir),
-                    secrets::named_values(satir)
-                        .iter()
-                        .map(|(d, t)| (
-                            secrets::opaque(d),
-                            gizli::alinir_mi(d, *t),
-                            kod_mu(d),
-                            secrets::mask(d, Target::Pattern)
-                        ))
-                        .collect::<Vec<_>>()
-                );
+    fn adiyla_gecen_deger_ogrenilir() {
+        for (metin, beklenen) in [
+            ("password=kiraz-2024 reddedildi", "kiraz-2024"),
+            ("sifre: kiraz-2024", "kiraz-2024"),
+            (r#"{"id":4,"password":"kiraz-2024"}"#, "kiraz-2024"),
+            (r#"{"db":{"DB_PASSWORD":"kiraz\/2024"}}"#, r"kiraz\/2024"),
+            (r#"gelen {\"password\":\"(kiraz7}\"}"#, "(kiraz7}"),
+            ("['password' => 'kiraz-2024', 'x' => 1]", "kiraz-2024"),
+            ("mysql://app:kiraz-2024@db:3306/magaza", "kiraz-2024"),
+            (
+                r#""url":"mysql:\/\/app:kiraz-2024@db\/magaza""#,
+                "kiraz-2024",
+            ),
+            ("GET /a?password=kiraz%402024&b=1", "kiraz%402024"),
+            ("artisan kullanici:ekle --password kiraz-2024", "kiraz-2024"),
+            ("<password>kiraz-2024</password>", "kiraz-2024"),
+            ("api_token=Zq8xVv0c3G", "Zq8xVv0c3G"),
+            ("client_secret=Zq8xVv0c3G", "Zq8xVv0c3G"),
+            // Parolalardaki `::`, `/` ve `(` bir programın parçası değildir
+            ("password='*w6q2s9zy7::yKLatx'", "*w6q2s9zy7::yKLatx"),
+            ("password='.bpQY4Fey/}QSvb'", ".bpQY4Fey/}QSvb"),
+            ("password='ab!7(xKq2'", "ab!7(xKq2"),
+        ] {
+            assert_eq!(ogren(metin), [beklenen], "{metin}");
+        }
+    }
+
+    #[test]
+    fn kelimeler_ve_program_parcalari_ogrenilmez() {
+        for metin in [
+            "",
+            "password=secret",
+            "password=kirazbahcesi",
+            "password=kiraz",
+            "password=********",
+            "password=12345",
+            "password=production-v2",
+            "password=newPasswordField1",
+            "password=password123",
+            "password=ADMIN_2024",
+            r#"{"password":"The password is too short 8"}"#,
+            r#"{"password":["The password must be 8 characters."]}"#,
+            r#"{"password":null,"token":true}"#,
+            "password=$yeniParola2",
+            "password=Hash::make($parola2)",
+            "password=bcrypt($kiraz2)",
+            "password=$this->kirazParola2",
+            r"password=App\Kurallar\Kiraz2",
+            "password=/run/secrets/kiraz_2",
+            "password=./kiraz/bahce-7.txt",
+            "password=https://kiraz.ornek.com/a7",
+            // Anahtarda rakam aranır
+            "api_token=kiraz-bahcesi",
+            // Her seferinde yeni ve rastgeledir
+            "session_id=Zq8xVv0c3G",
+            "otp=48151623",
+            // Biçiminden her yerde tanınır
+            "api_token=ghp_Zq8xVv0c3Gk8bT7yR1nL5sW4hJ6dQeXuYfAo",
+            "kiraz-2024 reddedildi",
+            "Hash::make(kiraz7)",
+        ] {
+            assert_eq!(ogren(metin), [""; 0], "{metin}");
+        }
+        let uzun = format!("password={}", "kiraz-7".repeat(40));
+        assert_eq!(ogren(&uzun), [""; 0]);
+    }
+
+    /// Örnek listelerindeki sıradan satırlardan bir şey öğrenilmez, gizlilerinden de yalnızca
+    /// işaretli değerler.
+    #[test]
+    fn listelerden_yalnizca_gizli_degerler_ogrenilir() {
+        for liste in LISTELER {
+            let (mut siradan, mut ogrenilenler) = (0, 0);
+            for satir in liste.lines() {
+                if let Some(satir) = satir.strip_prefix("+ ") {
+                    let gizliler = satir.split('⟦').skip(1);
+                    let gizliler: Vec<&str> = gizliler
+                        .map(|parca| parca.split('⟧').next().unwrap())
+                        .collect();
+                    for deger in ogren(&satir.replace(['⟦', '⟧'], "")) {
+                        assert!(gizliler.contains(&&*deger), "{deger}: {satir}");
+                        ogrenilenler += 1;
+                    }
+                } else if let Some(satir) = satir.strip_prefix("- ") {
+                    assert_eq!(ogren(satir), [""; 0], "{satir}");
+                    siradan += 1;
+                }
             }
-            if let Some(m) = satir.strip_prefix("+ ") {
-                let temiz = m.replace(['⟦', '⟧'], "");
-                let gizliler: Vec<&str> = m
-                    .split('⟦')
-                    .skip(1)
-                    .map(|p| p.split('⟧').next().unwrap())
-                    .collect();
-                let o = ogren(&temiz);
-                let adli = secrets::named_values(&temiz);
-                for g in &gizliler {
-                    gorulen += 1;
-                    if o.iter().any(|d| d == g) {
-                        ogrenilen += 1
-                    } else if adli.iter().any(|(d, _)| d == g) {
-                        println!("secilmedi  {g}")
-                    } else if !adli.is_empty() {
-                        println!("farkli     {g} <> {adli:?}")
-                    }
-                }
-                for d in &o {
-                    if !gizliler.contains(&d.as_str()) {
-                        println!("FAZLA      {d}   | {temiz}")
-                    }
-                }
-            } else if let Some(m) = satir.strip_prefix("- ").or(satir.strip_prefix("? ")) {
-                art += 1;
-                for d in ogren(m) {
-                    println!("YANLIS     {d}   | {m}")
-                }
-            } else if !satir.starts_with('#') {
-                for d in ogren(satir) {
-                    println!(
-                        "LOG        {d}   | {}",
-                        satir.chars().take(150).collect::<String>()
-                    )
-                }
+            assert!(
+                siradan > 60 && ogrenilenler > 20,
+                "{siradan} {ogrenilenler}"
+            );
+        }
+    }
+
+    /// Listelerdeki bütün değerler öğrenilmişken sıradan metinlerin hiçbirinde bir şey gizlenmez.
+    #[test]
+    fn siradan_metinler_degismez() {
+        let gizli = |satir: &&str| satir.starts_with("+ ");
+        let temiz = |liste: &str| liste.replace(['⟦', '⟧'], "");
+        let listeler = LISTELER.map(temiz);
+        let gizliler: Vec<&str> = listeler
+            .iter()
+            .flat_map(|m| m.lines())
+            .filter(gizli)
+            .collect();
+        let ogrenilen = ogrenilen(&gizliler);
+        let gizleyici = ogrenilen.gizleyici(&Masker::default()).unwrap();
+        assert!(ogrenilen.degerleri().len() > 30);
+        let mut sayi = 0;
+        for metin in [
+            include_str!("../ornekler/laravel.log"),
+            include_str!("../ornekler/karisik.log"),
+            include_str!("../README.md"),
+            include_str!("../README.tr.md"),
+            include_str!("../CHANGELOG.md"),
+            include_str!("../docs/nasil-calisir.md"),
+            include_str!("../docs/sinirlamalar.md"),
+            include_str!("../tests/data/accuracy.txt"),
+            LISTELER[0],
+            LISTELER[1],
+        ] {
+            for satir in metin.lines().filter(|satir| !gizli(satir)) {
+                assert_eq!(gizleyici.maskeliyi_gizle(satir, Ornekte::default()), satir);
+                assert_eq!(gizleyici.gizle(satir), satir);
+                sayi += 1;
             }
         }
-        println!("siradan satir {art}; gizli {gorulen}, ogrenilen {ogrenilen}");
+        assert!(sayi > 3000, "{sayi}");
+    }
+
+    #[test]
+    fn deger_her_yazilisiyla_gizlenir() {
+        let gizleyici = gizleyici(&[
+            "password=kiraz-2024.",
+            "GET /a?password=ka%40raz%2F7",
+            r#"{\"password\":\"b\\\/7zambak\"}"#,
+            "APP_KEY=base64:mZ2+q/9xVv0c3Gk=",
+        ]);
+        for (metin, beklenen) in [
+            ("giden kiraz-2024, sonra", "giden <SECRET>, sonra"),
+            ("a=ka@raz/7&b=ka%40raz%2F7", "a=<SECRET>&b=<SECRET>"),
+            (r#"{"a":"ka@raz\/7"}"#, r#"{"a":"<SECRET>"}"#),
+            ("giden b/7zambak", "giden <SECRET>"),
+            ("mZ2+q/9xVv0c3Gk=", "<SECRET>"),
+            ("kiraz-2025 ve kiraz", "kiraz-2025 ve kiraz"),
+        ] {
+            assert_eq!(gizleyici.gizle(metin), beklenen);
+        }
+    }
+
+    /// Kalıpta değerin bir parçası yer tutucudur. Geriye ayırt edici bir şey kalmadıysa yalnızca örneğinde
+    /// değer geçen satırda gizlenir: `admin-<NUM>!` başka bir şey de olabilir.
+    #[test]
+    fn maskelenmis_deger_gizlenir() {
+        let gizleyici = gizleyici(&["password=kiraz-2024", "password=x7Kq-admin-55!"]);
+        let yok = Ornekte::default();
+        let (ornek, var) = gizleyici.ornegi_gizle("giden x7Kq-admin-55!");
+        assert_eq!(ornek, "giden <SECRET>");
+        for (metin, ornekte, beklenen) in [
+            ("giden kiraz-<NUM> ile", yok, "giden <SECRET> ile"),
+            ("giden kirazlar-<NUM>", yok, "giden kirazlar-<NUM>"),
+            ("giden x7Kq-admin-<NUM>!", var, "giden <SECRET>"),
+        ] {
+            assert_eq!(gizleyici.maskeliyi_gizle(metin, ornekte), beklenen);
+        }
+        let gizleyici = self::gizleyici(&["password=!kvz-20241024"]);
+        let var = gizleyici.ornegi_gizle("giden !kvz-20241024").1;
+        assert_eq!(
+            gizleyici.maskeliyi_gizle("no !kvz-<NUM>", yok),
+            "no !kvz-<NUM>"
+        );
+        assert_eq!(
+            gizleyici.maskeliyi_gizle("no !kvz-<NUM>", var),
+            "no <SECRET>"
+        );
+    }
+
+    /// Mesaj sınırda kesildiyse sonunda değerin yalnızca başı kalmış olabilir.
+    #[test]
+    fn kesik_mesajin_sonundaki_bas_gizlenir() {
+        let gizleyici = gizleyici(&["password=kiraz-Bahcesi.48"]);
+        for (sinir, son, beklenen) in [
+            (MESSAGE_LIMIT, "giden kiraz-Bah", "giden <SECRET>"),
+            (MESSAGE_LIMIT - 2, "giden kiraz-Bahç", "giden kiraz-Bahç"),
+            (DAMAGED_LIMIT, "giden kira", "giden <SECRET>"),
+            (DAMAGED_LIMIT, "giden kir", "giden kir"),
+            (DAMAGED_LIMIT - 4, "giden kiraz-Bah", "giden kiraz-Bah"),
+        ] {
+            let dolgu = "a ".repeat(MESSAGE_LIMIT);
+            let metin = dolgu[..sinir - son.len()].to_owned() + son;
+            let (ornek, ornekte) = gizleyici.ornegi_gizle(&metin);
+            assert!(ornek.ends_with(beklenen), "{sinir} {son}");
+            let kalip = gizleyici.maskeliyi_gizle(son, ornekte);
+            assert_eq!(kalip, beklenen, "{sinir}");
+        }
+    }
+
+    /// Sınır dolunca yeni değer alınmaz; log nasıl bölünürse bölünsün aynıları saklanır.
+    #[test]
+    fn sinir_dolunca_durur_ve_bolme_sonucu_degistirmez() {
+        let boy = |no: usize| 10 + 37 * no % 90;
+        let satirlar: Vec<String> = (0..900)
+            .map(|no| {
+                let ad = ["password", "api_token"][no % 2];
+                format!("{ad}=kvz{:0>1$}", no * 31, boy(no))
+            })
+            .collect();
+        let satirlar: Vec<&str> = satirlar.iter().map(String::as_str).collect();
+        for sayi in [20, 900] {
+            let satirlar = &satirlar[..sayi];
+            let hepsi = ogrenilen(satirlar);
+            assert_eq!(hepsi.doldu(), sayi == 900);
+            for liste in [&hepsi.parolalar, &hepsi.anahtarlar] {
+                let agirlik: usize = liste.degerler.iter().map(|deger| agirligi(deger)).sum();
+                assert_eq!(agirlik, liste.agirlik);
+                assert!(liste.degerler.len() <= EN_COK_DEGER && agirlik <= EN_COK_AGIRLIK);
+            }
+            for parca in [1, 7, 90, 333] {
+                let mut birlesen = Ogrenilen::default();
+                for parca in satirlar.chunks(parca) {
+                    birlesen.kat(&ogrenilen(parca));
+                }
+                assert_eq!(birlesen.degerleri(), hepsi.degerleri(), "{sayi} {parca}");
+                assert_eq!(birlesen.doldu(), hepsi.doldu());
+            }
+            let uyari = hepsi.gizleyici(&Masker::default()).unwrap().uyari();
+            assert_eq!(uyari.is_some(), sayi == 900);
+            assert!(uyari.is_none_or(|uyari| !uyari.contains("kvz")));
+        }
+    }
+
+    /// Listeler, ifadeyi en çok büyüten değerlerle dolu: hepsi işaretten, kaçışlı yazılmış.
+    #[test]
+    fn dolu_listelerin_ifadesi_kurulur() {
+        let isaretler: Vec<char> = "!#$%&*+-/:;=?@^_|~ç".chars().collect();
+        let deger = |no: usize| -> String {
+            let isaret = |sira: usize| isaretler[(no / 19_usize.pow(sira as u32 % 3) + sira) % 19];
+            let isaretler: String = (0..11).map(isaret).collect();
+            format!("{isaretler}\\/kv{no}zq7")
+        };
+        let mut ogrenilen = Ogrenilen::default();
+        for no in 0..EN_COK_DEGER + 1 {
+            ogrenilen.metinden(&format!(r#"{{"password":"{}"}}"#, deger(no)));
+            ogrenilen.metinden(&format!(r#"{{"api_token":"{}"}}"#, deger(no + 1000)));
+        }
+        assert!(ogrenilen.doldu());
+        let degerler = ogrenilen.degerleri();
+        assert!(degerler.len() > 100, "{}", degerler.len());
+        let gizleyici = ogrenilen.gizleyici(&Masker::default()).unwrap();
+        for deger in degerler {
+            let metin = format!("giden {} bitti", deger.replace("\\/", "/"));
+            assert_eq!(gizleyici.gizle(&metin), "giden <SECRET> bitti", "{deger}");
+        }
+    }
+
+    #[test]
+    fn degerler_debug_ciktisinda_yazmaz() {
+        let ogrenilen = ogrenilen(&["password=kiraz-2024 api_token=Zq8xVv0c3G"]);
+        let gizleyici = ogrenilen.gizleyici(&Masker::default());
+        let metin = format!("{ogrenilen:?} {gizleyici:?}");
+        assert!(
+            !metin.contains("kiraz") && !metin.contains("Zq8"),
+            "{metin}"
+        );
     }
 }

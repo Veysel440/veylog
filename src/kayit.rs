@@ -1101,6 +1101,8 @@ struct BlokYeri {
     sayildi: bool,
 }
 
+// Saklanmaz, yalnızca `al`a verilir: kutulamak her kayıtta bir ayırma olurdu
+#[allow(clippy::large_enum_variant)]
 enum GenelOlay<'k> {
     /// Bir kayıt ve başladığı satırdan sonra gelen satırlarının sayısı.
     Kayit(GenelKayit<'k>, BlokYeri, usize),

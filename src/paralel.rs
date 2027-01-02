@@ -991,7 +991,8 @@ mod testler {
     fn icerik(depo: &Depo, sonuc: OkumaSonucu) -> String {
         let istisnalar = depo.istisnalar();
         format!(
-            "{sonuc:?}\n{:#?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+            "{sonuc:?}\n{:?}\n{:#?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+            depo.ogrenilenler(),
             depo.alt_gruplar(),
             depo.kumeler(),
             depo.kayitlar().collect::<Vec<_>>(),
@@ -1202,6 +1203,70 @@ mod testler {
                 ..DepoAyarlari::default()
             };
             ayni_mi(metin.as_bytes(), &ayarlar, &format!("sınır {tur}"));
+        }
+    }
+
+    /// Gizli değerler mesajda, bağlamda, JSON alanında, bir adreste ve filtreye uymayan kayıtlarda
+    /// adıyla geçer; sınır logun ortasında dolar.
+    #[test]
+    fn ogrenilen_degerler() {
+        let filtre = Filtre {
+            seviye: Some(Seviye::Error),
+            ..Filtre::default()
+        };
+        let filtreli = DepoAyarlari {
+            filtre: Some(filtre.coz(None).unwrap()),
+            ..DepoAyarlari::default()
+        };
+        for tohum in 0..3 {
+            let mut rastgele = Rastgele(tohum);
+            let mut metin = String::new();
+            for no in 0..900 {
+                let an = format!("2026-10-24 10:{:02}:{:02}", no / 60, no % 60);
+                let seviye = ["INFO", "ERROR"][rastgele.altinda(2)];
+                let deger = format!(
+                    "kvz-{}x{}",
+                    rastgele.altinda(700),
+                    "y9".repeat(rastgele.altinda(20))
+                );
+                metin += &match rastgele.altinda(6) {
+                    0 => format!("[{an}] a.{seviye}: giriş password={deger} olmadı\n"),
+                    1 => format!(
+                        "[{an}] a.{seviye}: giriş {{\"id\":4,\"api_token\":\"{deger}\"}} \n"
+                    ),
+                    2 => format!("[{an}] a.{seviye}: mysql://app:{deger}@db/x açılmadı\n"),
+                    3 => format!(
+                        "{{\"message\":\"kayıt\",\"context\":{{\"db\":{{\"password\":\"{deger}\"}}}},\"level_name\":\"{seviye}\",\"level\":200,\"channel\":\"a\",\"datetime\":\"{an}\",\"extra\":{{}}}}\n"
+                    ),
+                    4 => format!(
+                        "2026-10-24T10:{:02}:{:02}Z web1 api[4]: {{\"level\":\"{}\",\"msg\":\"a\",\"secret_key\":\"{deger}\"}}\n",
+                        no / 60,
+                        no % 60,
+                        seviye.to_lowercase()
+                    ),
+                    _ => format!("[{an}] a.{seviye}: giden {deger}\n"),
+                };
+            }
+            let mut depo = Depo::new(DepoAyarlari::default());
+            oku_ile(
+                metin.as_bytes(),
+                &depo.satir_bicimi().clone(),
+                &mut depo,
+                1,
+                0,
+                0,
+            )
+            .unwrap();
+            assert!(
+                depo.ogrenilenler().len() > 300,
+                "{}",
+                depo.ogrenilenler().len()
+            );
+            let uyari = depo.gizleyici().unwrap().uyari();
+            assert!(uyari.is_some(), "sınır dolmalı");
+            for ayarlar in [&DepoAyarlari::default(), &filtreli] {
+                ayni_mi(metin.as_bytes(), ayarlar, "öğrenilen");
+            }
         }
     }
 

@@ -1081,6 +1081,18 @@ mod testler {
             cagri.dosya(&ad.into());
             assert_eq!(cagri.yazilabilir(&ayarlar).is_some(), yazilir, "{ad}");
         }
+        // Adındaki değeri log adıyla yazıyor
+        for (ad, yazilir) in [("kiraz-2024.log", false), ("app.log", true)] {
+            let mut cagri = Cagri::default();
+            cagri.dosya(&ad.into());
+            let ayarlar = RaporAyarlari {
+                cagri: Some(Arc::new(cagri)),
+                ..RaporAyarlari::default()
+            };
+            let log = satirla(0, "INFO: password=kiraz-2024 yazıldı");
+            let ozet = Ozet::metinden("log", &log, &ayarlar).unwrap();
+            assert_eq!(ozet.ayarlar.cagri.is_some(), yazilir, "{ad}");
+        }
         let tirnakli = komutu(&["a\"b.log"], Lang::En);
         assert_eq!(tirnakli.is_none(), cfg!(windows), "{tirnakli:?}");
         #[cfg(unix)]

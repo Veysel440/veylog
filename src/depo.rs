@@ -1644,6 +1644,11 @@ impl Depo {
         self.ogrenilen.gizleyici(&self.maskeleyici)
     }
 
+    #[cfg(test)]
+    pub fn ogrenilenler(&self) -> Vec<&str> {
+        self.ogrenilen.degerleri()
+    }
+
     /// Alt grup `DIGER` satırında mı sayıldı (`digerine_yaz`)?
     pub fn digerinde(&self, alt: &AltGrup) -> bool {
         alt.eksik() && self.maskeli_mesaj(alt.maskeli()) == DIGER

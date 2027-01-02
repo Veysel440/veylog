@@ -824,24 +824,26 @@ impl Masker {
 
     /// `mask`; also whether `secrets::named_values` could find something in the message.
     pub fn mask_noting<'t>(&self, message: &'t str) -> (Cow<'t, str>, bool) {
-        let signs = signs(message);
-        // Also in a safe report, whose message can be shorter: a sign too many only costs time
         let message = if self.safe {
             whole_words(message)
         } else {
             message
         };
-        let masked = if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
+        let (masked, signs) = if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
             let message = message.replace(secrets::PLACEHOLDER, STAND_IN);
+            let signs = signs(&message);
             let masked = mask_all(&message, signs, self.detect, &self.custom);
-            Cow::Owned(masked.replace(STAND_IN, secrets::PLACEHOLDER))
+            let masked = masked.replace(STAND_IN, secrets::PLACEHOLDER);
+            (Cow::Owned(masked), signs)
         } else {
-            mask_all(message, signs, self.detect, &self.custom)
+            let signs = signs(message);
+            (mask_all(message, signs, self.detect, &self.custom), signs)
         };
-        let masked = match self.safe {
-            true => Cow::Owned(safe::redact(&masked, |name| self.has_custom(name))),
-            false => masked,
-        };
+        if self.safe {
+            let safe = safe::redact(&masked, |name| self.has_custom(name));
+            // The end of a long message was not looked at
+            return (Cow::Owned(safe), true);
+        }
         (masked, signs & NAMED != 0)
     }
 
@@ -1665,6 +1667,7 @@ mod tests {
                 (PATH, bytes[i] == b'/' && start),
                 (EMAIL, bytes[i] == b'@'),
                 (UUID, bytes[i] == b'-' && bytes.get(i + 5) == Some(&b'-')),
+                (NAMED, colon || b"=%<".contains(&bytes[i]) || after(i, "--")),
                 (
                     IP,
                     bytes[i] == b'.' && before.is_some_and(|b| b.is_ascii_digit()) && digit(i + 1),
@@ -1736,9 +1739,9 @@ mod tests {
 
     #[test]
     fn no_sign_is_skipped() {
-        const PIECES: [&str; 16] = [
+        const PIECES: [&str; 18] = [
             ":", "/", "\\", "(View: ", "(", "@", "-", ".", "1", "23", "a", " ", "ş", "=", "::",
-            "abcd",
+            "abcd", "%", "<",
         ];
         // All texts of up to four pieces, then longer ones
         let mut texts = vec![String::new()];
@@ -1757,7 +1760,7 @@ mod tests {
             let mut text = String::new();
             for _ in 0..12 {
                 seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                text.push_str(PIECES[(seed >> 60) as usize]);
+                text.push_str(PIECES[(seed >> 33) as usize % PIECES.len()]);
             }
             texts.push(text);
         }

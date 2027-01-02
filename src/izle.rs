@@ -741,6 +741,7 @@ struct Uyarilar {
     taninmayan_seviye: bool,
     baska_bicim: bool,
     kopya: bool,
+    ogrenme_siniri: bool,
 }
 
 impl<'a> Izleyici<'a> {
@@ -1050,7 +1051,10 @@ impl<'a> Izleyici<'a> {
     /// İngilizcede "Watching: laravel.log · every 2 s · 1234 records · last record ..."
     fn durum_satiri(&self) -> String {
         let (yol, aralik, sayi) = (
-            self.gosterilen_yol,
+            (self.depo.gizleyici()).map_or_else(
+                || self.gosterilen_yol.to_owned(),
+                |gizleyici| gizleyici.gizle(self.gosterilen_yol),
+            ),
             aralik_yaz(self.aralik),
             self.depo.kayit_sayisi(),
         );
@@ -1090,6 +1094,12 @@ impl<'a> Izleyici<'a> {
                 sayilar.taninmayan_seviye,
                 self.depo.satir_bicimi().desenli(),
             ));
+        }
+        if !self.uyarildi.ogrenme_siniri
+            && let Some(uyari) = self.depo.gizleyici().and_then(|g| g.uyari())
+        {
+            self.uyarildi.ogrenme_siniri = true;
+            self.uyari(uyari.to_owned());
         }
         if sayilar.baska_bicim > 0 && !self.uyarildi.baska_bicim {
             self.uyarildi.baska_bicim = true;
