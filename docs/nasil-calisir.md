@@ -677,8 +677,16 @@ ama `{"password":"kiraz-2024!"}` satırı onun parola olduğunu söyler. Böyle 
 
 **Ne zaman.** Adlar log okunurken toplanır, değerler rapor çıkarılınca gizlenir: log değeri önce adsız, sonra adıyla
 yazmış olabilir. Filtreye uymayan kayıtlardan da öğrenilir. Gruplar, sayılar ve satırların sırası hesaplandıktan sonra
-olduğu için değişmez; yalnızca gizli değerde ayrılan iki satır ayrı kalır, kalıpları aynı görünür. Hafıza dosyasına
-değer yazılmaz, daha önce yazılmış olan silinir ve hata yine bilinir.
+olduğu için değişmez; yalnızca gizli değerde ayrılan iki satır ayrı kalır, kalıpları aynı görünür.
+
+**Hafıza dosyası.** Değer dosyaya yazılmaz, daha önce yazılmış olan silinir. Log değeri bir gün adıyla yazıp ertesi
+gün yazmasa da hata aynı hatadır, ilk kez görülmüş sayılmaz; işareti de geçerlidir. Bugünkü log değeri biliyorsa
+dosyadaki eski hali de gizlenir. Bilmiyorsa kalıpta değerin kendisi yazar: dosyadaki `<SECRET>` o zaman yerindeki
+metni de anlatır, ama yalnızca öğrenilebilecek bir değerse. `giriş başarısız: <SECRET>` biliniyorken
+`giriş başarısız: timeout`, `ApiZamanAsimi` ya da `SQLSTATE[42S02]` yazan kayıtlar yeni bir hatadır. Değerin kendisi
+saklanmadığı için aynı yerdeki başka bir parola ya da parolaya benzeyen bir numara (`siparis-4821`) ayırt edilmez,
+bilinen sayılır. Üretilmiş altı tür 900 değer iki günde iki sırayla denendi: hiçbirinde bilinen hata yeni görünmedi.
+Ayırt edilemeyip yeni sayılanlar [sınırlamalarda](sinirlamalar.md) yazar.
 
 **Nereden.** Mesajlardan, bağlamdan (`{"password":"…"}`) ve JSON satırlarının bütün alanlarından. Yalnızca parolalar
 (`password`, `sifre`, `secret`…), anahtar ve jetonlar (`api_key`, `token`…) ve adreslerdeki parolalar

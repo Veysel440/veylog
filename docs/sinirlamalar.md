@@ -447,6 +447,11 @@ bir iştir.
   (`<*> dosyası <*> için silinemedi`), bir gün yalnızca biri, ertesi gün yalnızca öteki değişirse, bir kez daha bildirilir.
   INFO bilinen bir kalıbın WARNING olması ise
   bildirilmez; yalnızca ERROR'a ve CRITICAL'a yükselmesi bildirilir.
+- Logun bir gün adıyla yazdığı için `<SECRET>` olarak hatırlanan bir parola, adı geçmediği gün de tanınır
+  ([nasıl](nasil-calisir.md#aynı-logdan-öğrenilen-değerler)). Bir hatanın adına ya da koduna benzeyen parola tanınmaz,
+  hata bir kez daha ilk kez görülmüş sayılabilir: rakamsız `kirazBahcesi`, işaretsiz `root-20245`. Mesajı yalnızca o
+  değerden oluşan ve istisnası olmayan bir kayıt da. Tersine, aynı cümlede parolanın yerine yazılmış
+  `siparis-4821` gibi bir numara yeni bir hata sayılmaz.
 - Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
   tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
 - Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.

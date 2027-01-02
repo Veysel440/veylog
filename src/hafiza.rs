@@ -1151,13 +1151,11 @@ fn kapsar(genis: &Grup, dar: &Grup) -> bool {
     genis.istisna == dar.istisna && kalibi_kapsar(genis, dar)
 }
 
-/// `genis`in kalıbı `dar`ınkinin anlattığı her mesajı anlatıyor mu? Belirteç sayıları aynıdır.
+/// `genis`in kalıbı `dar`ınkinin anlattığı her mesajı anlatıyor mu? İkisi aynı hatanın kalıplarıdır
+/// (`ayni_hata`): belirteç sayıları aynıdır, `<SECRET>`ların yerinde yazanlara bakılmıştır.
 fn kalibi_kapsar(genis: &Grup, dar: &Grup) -> bool {
-    (genis.belirtecler().zip(dar.belirtecler())).all(|(genis, dar)| {
-        belirteci_kapsar(&genis, &dar)
-            || gizli_yerleri(&genis, &dar)
-                .is_some_and(|yazanlar| yazanlar.into_iter().all(gizli_olabilir))
-    })
+    (genis.belirtecler().zip(dar.belirtecler()))
+        .all(|(genis, dar)| belirteci_kapsar(&genis, &dar) || gizli_yerleri(&genis, &dar).is_some())
 }
 
 /// Hafıza dosyasının metni.
