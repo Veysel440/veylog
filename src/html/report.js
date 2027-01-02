@@ -79,7 +79,7 @@
       const code = cells[2].querySelector("code").cloneNode(true);
       code.removeAttribute("class");
       panelBody.append(code);
-      const list = document.createElement("dl");
+      let list = document.createElement("dl");
       const fact = (name, value) => {
         const pair = document.createElement("div");
         add(pair, "dt", name);
@@ -87,8 +87,15 @@
         list.append(pair);
       };
       fact(table.tHead.rows[0].cells[0].textContent, cells[0].textContent);
-      for (const name of cells[2].querySelectorAll("dt"))
-        fact(name.textContent, name.nextElementSibling.textContent);
+      for (const name of cells[2].querySelectorAll("dt, .known")) {
+        if (name.matches("dt")) {
+          fact(name.textContent, name.nextElementSibling.textContent);
+          continue;
+        }
+        panelBody.append(list);
+        add(panelBody, "h3", name.textContent, "known");
+        list = document.createElement("dl");
+      }
       panelBody.append(list);
     };
     // The numbers of the timeline by their rows

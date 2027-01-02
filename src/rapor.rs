@@ -1604,17 +1604,45 @@ fn karsilastirma_yaz(
 /// Karşılaştırma bölümünün başlığı: "Karşılaştırma: 2026-10-24 15:00:00 öncesi ve sonrası", bir geçişte
 /// "Karşılaştırma: sürüm 41 → 42". Metin, Markdown ve HTML aynı başlığı kullanır.
 pub fn karsilastirma_basligi(karsilastirma: &Karsilastirma) -> String {
+    format!(
+        "{}: {}",
+        lang::pick("Karşılaştırma", "Comparison"),
+        karsilastirilan(karsilastirma)
+    )
+}
+
+/// Neyin iki yanı karşılaştırıldı: "2026-10-24 15:00:00 öncesi ve sonrası", "sürüm 41 → 42".
+fn karsilastirilan(karsilastirma: &Karsilastirma) -> String {
     let nokta = karsilastirma.nokta;
     match (&karsilastirma.gecis, lang::current()) {
-        (None, Lang::Tr) => format!("Karşılaştırma: {nokta} öncesi ve sonrası"),
-        (None, Lang::En) => format!("Comparison: before and after {nokta}"),
-        (Some(gecis), Lang::Tr) => {
-            format!("Karşılaştırma: sürüm {} → {}", gecis.eski, gecis.yeni)
-        }
-        (Some(gecis), Lang::En) => {
-            format!("Comparison: release {} → {}", gecis.eski, gecis.yeni)
-        }
+        (None, Lang::Tr) => format!("{nokta} öncesi ve sonrası"),
+        (None, Lang::En) => format!("before and after {nokta}"),
+        (Some(gecis), Lang::Tr) => format!("sürüm {} → {}", gecis.eski, gecis.yeni),
+        (Some(gecis), Lang::En) => format!("release {} → {}", gecis.eski, gecis.yeni),
     }
+}
+
+/// Bir değişim, bölümünden ayrı yazıldığında: "sürüm 41 → 42, önce 0, sonra 12 kayıt; kanıt: güçlü (40
+/// zaman diliminin 11 tanesinde görüldü)".
+pub fn degisim_metni(degisim: &Degisim, karsilastirma: &Karsilastirma) -> String {
+    let (once, sonra) = (degisim.once, degisim.sonra);
+    let adetler = match lang::current() {
+        Lang::Tr => format!("önce {once}, sonra {sonra} kayıt"),
+        Lang::En => format!(
+            "{} before, {sonra} after",
+            lang::counted(once, "", "record", "records")
+        ),
+    };
+    // İki yarıda da görülenlerinki kanıttan söz eden bir cümledir
+    let etiket = match degisim.dolu {
+        Some(_) => lang::pick("kanıt: ", "evidence: "),
+        None => "",
+    };
+    format!(
+        "{}, {adetler}; {etiket}{}",
+        karsilastirilan(karsilastirma),
+        kanit_metni(degisim, karsilastirma)
+    )
 }
 
 /// Bir geçişin iki yanı arasında kalan kayıtlar: "2 kayıt sayılmadı; hangi sürümün yazdığı
