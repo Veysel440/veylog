@@ -47,15 +47,21 @@ const ALAN_SINIRI: usize = 6;
 
 /// Satır bu loglardan birinin kaydıysa kayıt.
 pub fn ayristir(satir: &str) -> Option<GenelKayit<'_>> {
-    seviyeli(satir).or_else(|| go_kaydi(satir))
+    oku(satir, true).or_else(|| go_kaydi(satir))
 }
 
-/// `ayristir` gibi, ama seviyesini yazmayan Go kayıtları olmadan.
+/// `ayristir` gibi, ama seviyesini yazmayan Go ve PHP kayıtları olmadan.
 pub fn seviyeli(satir: &str) -> Option<GenelKayit<'_>> {
+    oku(satir, false)
+}
+
+fn oku(satir: &str, seviyesiz_de: bool) -> Option<GenelKayit<'_>> {
     match satir.as_bytes() {
         [b'[', ..] if fpm_devami(satir) => None,
         // Apache'nin ve PHP'nin sunucusunun zamanı günün adıyla başlar
-        [b'[', b'0'..=b'9', ..] => php(satir).or_else(|| zamanla_baslayan(satir, zaman_oku)),
+        [b'[', b'0'..=b'9', ..] => {
+            php(satir, seviyesiz_de).or_else(|| zamanla_baslayan(satir, zaman_oku))
+        }
         [b'[', ..] => apache(satir)
             .or_else(|| php_sunucusu(satir))
             .or_else(|| seviyeyle_baslayan(satir, zaman_oku)),
@@ -223,7 +229,11 @@ fn ruby(satir: &str) -> Option<GenelKayit<'_>> {
         "ANY" => Seviye::Info,
         ad => seviye_adi(ad)?,
     };
-    let (modul, metin) = kalan.split_once(": ")?;
+    // syslog satırın sonundaki boşluğu atar
+    let (modul, metin) = match kalan.strip_suffix(':') {
+        Some(modul) => (modul, ""),
+        None => kalan.split_once(": ")?,
+    };
     let modul = Some(modul).filter(|modul| !modul.is_empty());
     Some(GenelKayit {
         // Rails istisnaya boş bir satırla başlar
@@ -704,14 +714,9 @@ fn dilim_oku(metin: &str) -> (&str, &str) {
     }
 }
 
-/// PHP'nin hata logu ve PHP-FPM'inki. Saat dilimi adla yazılır (`Europe/Istanbul`): `UTC` dışında
-/// farkı bilinmez, zaman dilimi yazılmamış sayılır.
-fn php(satir: &str) -> Option<GenelKayit<'_>> {
-    // `[29-Dec-2026 ...`; çekirdeğin syslog'daki satırları da köşeli parantezle başlar
-    if satir.as_bytes().get(3) != Some(&b'-') {
-        return None;
-    }
-    let (zaman, metin) = satir.strip_prefix('[')?.split_once("] ")?;
+/// PHP'nin hata logundaki zaman, `29-Dec-2026 10:00:01 UTC`. Saat dilimi adla yazılır
+/// (`Europe/Istanbul`): `UTC` dışında farkı bilinmez, zaman dilimi yazılmamış sayılır.
+fn php_zamani(zaman: &str) -> Option<Cow<'_, str>> {
     let (an, dilim) = match zaman.get(20..)?.split_once(' ') {
         Some((_, ad)) if ad != "UTC" => {
             let ad_mi = |bayt: u8| bayt.is_ascii_alphanumeric() || b"/_+-:".contains(&bayt);
@@ -722,9 +727,29 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
         }
         _ => zaman_oku(zaman)?,
     };
-    if !dilim.is_empty() {
+    dilim.is_empty().then_some(an)
+}
+
+/// PHP'nin bir hatasının, önünde kendi zamanı da varsa, zamanından sonrası: `PHP Fatal error: ...`.
+pub fn php_zamansiz(metin: &str) -> &str {
+    let zamansiz = || {
+        let (zaman, kalan) = metin.strip_prefix('[')?.split_once("] ")?;
+        let zamanli = kalan.starts_with("PHP ")
+            && (php_zamani(zaman).is_some() || apache_zamani(zaman).is_some());
+        zamanli.then_some(kalan)
+    };
+    zamansiz().unwrap_or(metin)
+}
+
+/// PHP'nin hata logu ve PHP-FPM'inki. `seviyesiz_de`: uygulamanın `error_log()` ile yazdığı,
+/// seviyesi olmayan bir metin de mi?
+fn php(satir: &str, seviyesiz_de: bool) -> Option<GenelKayit<'_>> {
+    // `[29-Dec-2026 ...`; çekirdeğin syslog'daki satırları da köşeli parantezle başlar
+    if satir.as_bytes().get(3) != Some(&b'-') {
         return None;
     }
+    let (zaman, metin) = satir.strip_prefix('[')?.split_once("] ")?;
+    let an = php_zamani(zaman)?;
     if let Some(FpmSatiri::Kayit(seviye, mesaj, ek)) = fpm_satiri(metin) {
         return Some(GenelKayit {
             seviye,
@@ -734,10 +759,10 @@ fn php(satir: &str) -> Option<GenelKayit<'_>> {
             ..GenelKayit::yeni(an)
         });
     }
-    let (seviye, metin) = php_mesaji(metin)?;
+    let (seviye, metin) = php_seviyesi(metin)?;
     let bos = matches!(&metin, Cow::Borrowed(metin) if metin.is_empty());
-    (!bos).then_some(GenelKayit {
-        seviye,
+    (!bos && (seviyesiz_de || seviye.is_some())).then_some(GenelKayit {
+        seviye: seviye.unwrap_or(Seviye::Info),
         mesaj: metin,
         devamli: true,
         ..GenelKayit::yeni(an)
@@ -785,20 +810,25 @@ fn php_sunucusu(satir: &str) -> Option<GenelKayit<'_>> {
 
 /// `PHP Warning:  ...`, `WARNING: ...` (FPM) ya da uygulamanın `error_log()` ile yazdığı.
 pub fn php_mesaji(metin: &str) -> Option<(Seviye, Cow<'_, str>)> {
+    let (seviye, metin) = php_seviyesi(metin)?;
+    Some((seviye.unwrap_or(Seviye::Info), metin))
+}
+
+/// `php_mesaji`, yazmıyorsa seviyesiz.
+fn php_seviyesi(metin: &str) -> Option<(Option<Seviye>, Cow<'_, str>)> {
     if let Some(geri) = metin.strip_prefix("PHP ") {
         // `PHP Stack trace:` ve `PHP   1. {main}()` bir önceki hatanın devamıdır
         let (tur, geri) = geri.split_once(": ")?;
         let seviye = php_hatasi(tur)?;
-        return Some((seviye, Cow::Owned([tur, ": ", geri.trim()].concat())));
+        return Some((Some(seviye), Cow::Owned([tur, ": ", geri.trim()].concat())));
     }
     if let Some((ad, geri)) = metin.split_once(": ")
         && ad.bytes().all(|bayt| bayt.is_ascii_uppercase())
         && let Some(seviye) = seviye_adi(ad)
     {
-        return Some((seviye, Cow::Borrowed(geri.trim())));
+        return Some((Some(seviye), Cow::Borrowed(geri.trim())));
     }
-    let seviye = bastaki_seviye(metin).unwrap_or(Seviye::Info);
-    Some((seviye, Cow::Borrowed(metin.trim())))
+    Some((bastaki_seviye(metin), Cow::Borrowed(metin.trim())))
 }
 
 /// PHP'nin hata türü. İşi durduranlar CRITICAL'dır.
@@ -1040,7 +1070,22 @@ mod testler {
                 "InnoDB: Completed",
             ),
         ]);
+        denetle(&[
+            (
+                "[ERROR] 2026-12-29 10:00:01 baglanti koptu",
+                "2026-12-29 10:00:01",
+                Seviye::Error,
+                "baglanti koptu",
+            ),
+            (
+                "F, [2026-12-29T10:00:01.123456 #1] FATAL -- magaza:",
+                "2026-12-29T10:00:01",
+                Seviye::Critical,
+                "magaza",
+            ),
+        ]);
         let altta = |satir| ayristir(satir).unwrap().metin_altta;
+        assert!(altta("F, [2026-12-29T10:00:01.123456 #1] FATAL -- :"));
         assert!(altta("2026-12-29 10:00:01 fail: Magaza.Odeme[0]"));
         assert!(!altta("2026-12-29 10:00:01 fail: Magaza.Odeme[0] a"));
         for satir in [

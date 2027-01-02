@@ -32,7 +32,8 @@
 //! girer, INFO önceliğiyle: `mariadbd[812]: 2026-12-29 10:00:01 0 [ERROR] disk dolu`. Metnin tamamı,
 //! kendi dosyasında bir kayıt olacak ve seviyesi yazan bir satırsa (`genel_log::servis_satiri`) seviyesi
 //! ve mesajı ondan okunur, zamanı syslog'unkidir: `mariadbd: disk dolu`, ERROR. Kendi seviyesi
-//! önceliğinden kesindir: Docker ekrana yazılanların hepsini aynı öncelikle gönderir.
+//! önceliğinden kesindir: Docker ekrana yazılanların hepsini aynı öncelikle gönderir. Çekirdek
+//! ayrıdır: takılan bir işi hata önceliğiyle, ama `INFO: task ...` diye yazar.
 //!
 //! **Laravel ve PHP.** Laravel'in `syslog` sürücüsü kendi satırını syslog'a verir: `laravel[3]:
 //! [2026-12-29 10:00:01] production.ERROR: ...`; Monolog'un ve Symfony'nin varsayılanında zaman
@@ -174,7 +175,8 @@ fn kayit<'a>(
     {
         return Some(kayit);
     }
-    if yigin_satiri_mi(metin)
+    let zamansiz = metin_logu::php_zamansiz(metin);
+    if yigin_satiri_mi(zamansiz)
         || istisna_sonu_mu(metin)
         || metin_logu::fpm_devami(metin)
         || postgresql_devami(program, metin)
@@ -185,7 +187,7 @@ fn kayit<'a>(
     if let Some(kayit) = artisan::iki_uclu(metin) {
         return Some(GenelKayit { zaman, ..kayit });
     }
-    if let Some((seviye, mesaj, kalan)) = php_metni(metin) {
+    if let Some((seviye, mesaj, kalan)) = php_metni(zamansiz) {
         // Kaydın kendi seviyesi syslog'un önceliğinden kesindir
         return Some(GenelKayit {
             seviye,
@@ -223,7 +225,8 @@ fn kayit<'a>(
         return None;
     }
     Some(GenelKayit {
-        seviye: bastaki_seviye(metin)
+        seviye: (oncelik.filter(|_| program == "kernel"))
+            .or_else(|| bastaki_seviye(metin))
             .or(oncelik)
             .or_else(|| seviye_adi(program))
             .unwrap_or(Seviye::Info),
@@ -979,6 +982,44 @@ mod testler {
                 "nginx: GET /a",
             ),
             (
+                "apache2",
+                r#"magaza.test:80 203.0.113.7 - - [29/Dec/2026:09:16:03 +0300] "GET /a HTTP/1.1" 502 157 "-" "b""#,
+                Seviye::Error,
+                "apache2: GET /a",
+            ),
+            // Bir erişim satırını alıntılayan mesaj
+            (
+                "filebeat",
+                r#"error: okunamadi: 203.0.113.5 - - [29/Dec/2026:10:00:01 +0300] "GET /a HTTP/1.1" 404 12"#,
+                Seviye::Error,
+                r#"filebeat: error: okunamadi: 203.0.113.5 - - [29/Dec/2026:10:00:01 +0300] "GET /a HTTP/1.1" 404 12"#,
+            ),
+            (
+                "puma",
+                "F, [2026-12-29T10:00:01.123456 #12] FATAL -- : ",
+                Seviye::Critical,
+                "puma",
+            ),
+            (
+                "mongod",
+                r#"{"t":{"$date":"2026-12-29T07:00:01.123+00:00"},"s":"E","c":"NETWORK","id":5,"ctx":"c1","msg":"kopuk"}"#,
+                Seviye::Error,
+                "NETWORK: kopuk",
+            ),
+            // Docker'daki PHP kendi zamanını da yazar
+            (
+                "php",
+                "[29-Dec-2026 10:00:01 UTC] PHP Fatal error:  Uncaught A: kopuk in /app/Odeme.php:12",
+                Seviye::Critical,
+                "Fatal error: Uncaught A: kopuk in /app/Odeme.php:12",
+            ),
+            (
+                "php",
+                "[Tue Dec 29 10:00:01 2026] PHP Warning:  kopuk in /app/Odeme.php on line 12",
+                Seviye::Warning,
+                "Warning: kopuk in /app/Odeme.php on line 12",
+            ),
+            (
                 "etcd",
                 "2026-12-29T09:16:02.123+0300#011error#011odeme/al.go:42#011kopuk",
                 Seviye::Error,
@@ -1059,6 +1100,9 @@ mod testler {
         assert!(!oku("Dec 29 10:00:01 web1 a[8]: 2026-12-29 10:00:01 ERROR a").devamli);
         // Seviyesi yazmayan satırın önceliği kalır, metni kısaltılmaz
         for metin in [
+            r#"okunamadi: 203.0.113.5 - - [29/Dec/2026:10:00:01 +0300] "GET /a HTTP/1.1" 404 12"#,
+            r#"su okunamadi: 203.0.113.5 - - [29/Dec/2026:10:00:01 +0300] "GET /a HTTP/1.1" 404 12"#,
+            "[29-Dec-2026 10:00:01 UTC] Odeme alinamadi: banka kapali",
             "2026/12/29 09:16:11 kopuk",
             "2026-12-29 09:16:11 kopuk",
             "time=2026-12-29T09:15:46Z msg=kopuk",
@@ -1082,6 +1126,36 @@ mod testler {
             .into();
             assert_eq!(her_yerde("app", metin), beklenen, "{metin}");
         }
+        // Çekirdeğin önceliği kendi yazdığından kesindir; yazmıyorsa metne bakılır
+        let takilan = "INFO: task jbd2/sda1-8:312 blocked for more than 120 seconds.";
+        let seviyeler = |metin| her_yerde("kernel", metin).into_iter().map(|k| k.unwrap().0);
+        assert_eq!(seviyeler(takilan).nth(3), Some(Seviye::Error));
+        assert_eq!(seviyeler(takilan).next_back(), Some(Seviye::Error));
+        assert_eq!(
+            seviyeler("WARNING: CPU: 0 PID: 1").next(),
+            Some(Seviye::Warning)
+        );
+    }
+
+    /// PHP'nin kendi zamanını da yazdığı bir hata, yazmadığı gibi okunur: istisnası da bulunur.
+    #[test]
+    fn phpnin_kendi_zamani_atilir() {
+        let satir = |zaman: &str| {
+            format!(
+                "Dec 29 10:00:01 web1 php[8]: {zaman}PHP Fatal error:  Uncaught A: b in /a.php:3#012Stack trace:#012#0 {{main}}"
+            )
+        };
+        let ek = |zaman| {
+            let satir = satir(zaman);
+            let kayit = ayristir(&satir, Some(an("2026-12-29 12:00:00"))).unwrap();
+            let ek = kayit.syslog.unwrap();
+            (kayit.devamli, ek.etiket.to_owned(), ek.kalan.to_string())
+        };
+        let zamansiz = ek("");
+        assert_eq!(zamansiz.1, "php[8]: ");
+        for zaman in ["[29-Dec-2026 10:00:01 UTC] ", "[Tue Dec 29 10:00:01 2026] "] {
+            assert_eq!(ek(zaman), zamansiz, "{zaman}");
+        }
     }
 
     #[test]
@@ -1095,6 +1169,10 @@ mod testler {
             (
                 "php-fpm8.4",
                 r##"[29-Dec-2026 09:16:04] WARNING: [pool www] child 12 said into stderr: "#1 {main}""##,
+            ),
+            (
+                "php",
+                "[29-Dec-2026 09:16:04 UTC] PHP   1. {main}() /app/a.php:0",
             ),
         ] {
             assert!(
@@ -1251,6 +1329,7 @@ mod testler {
             "Stack",
             "durdu (at /a.php:3)",
             "b at /a.php:)",
+            "b /a.php:3)",
         ] {
             let satir = ["Dec 29 10:00:01 web1 app[3]: ", metin].concat();
             assert_eq!(oku(&satir).expect(&satir).2, format!("app: {metin}"));

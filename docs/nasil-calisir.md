@@ -439,7 +439,8 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
   Yazılı olup da tanınmayan da INFO sayılır, ama kaç tane olduğu bir uyarıyla söylenir.
 
   systemd'nin `PRIORITY`si ve GELF'in `level`ı syslog'un derecesidir (3 ERROR'dur). systemd'nin `MESSAGE`ı bir syslog
-  satırının metni gibi okunur: içinde yazan seviye `PRIORITY`den önce gelir. MongoDB'nin kayıtları
+  satırının metni gibi okunur: içinde yazan seviye `PRIORITY`den önce gelir. `PRIORITY`, `SYSLOG_IDENTIFIER` gibi bir
+  alanı da yoksa `MESSAGE` sıradan bir mesajdır. MongoDB'nin kayıtları
   `t`, `s`, `c` ve `msg` alanlarından okunur. Mesajı olmayan, ya da mesajı her istekte aynı olan
   (`handled request`) bir kayıtta yöntem, yol ve durum varsa kayıt bir istektir: Caddy, Traefik ve
   nginx'in JSON `log_format`ı.
@@ -479,8 +480,10 @@ Dec 29 10:00:01 web1 sshd[812]: Failed password for root
 
   Metnin tamamı, servisin kendi dosyasında seviyesi yazan bir kayıt olacaksa öyle okunur: `mariadbd: InnoDB: disk
   dolu`, ERROR. Zaman syslog'unkidir. Seviyesi syslog'un önceliğinden kesindir: Docker, kapsayıcının standart
-  hataya yazdığı her satırı hata önceliğiyle gönderir. Bu sayfadaki biçimlerin yalnızca seviyesi yazanlarına bakılır,
-  sunucuların `combined` erişim loguna da; Go'nun `log`u gibi seviyesiz bir metnin önceliği geçerli kalır.
+  hataya yazdığı her satırı hata önceliğiyle gönderir. Çekirdek ayrıdır: takılan bir işi `INFO: task ...` diye, ama hata
+  önceliğiyle bildirir; onun önceliği geçerlidir. Bu sayfadaki biçimlerin yalnızca seviyesi yazanlarına bakılır,
+  sunucuların `combined` erişim loguna da; Go'nun `log`u ve PHP'nin `error_log()`u gibi seviyesiz bir metnin önceliği
+  geçerli kalır. Bir erişim satırını kendi mesajının içinde alıntılayan kayıt bir istek sayılmaz.
   PostgreSQL bir kaydı syslog'a parça parça gönderir: kayıt ilk parçadır (`[3-1] ERROR:  ...`), ötekiler
   (`[3-2] STATEMENT:  ...`) onun devamıdır.
 

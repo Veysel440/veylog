@@ -120,7 +120,12 @@ pub fn ayristir(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> 
 /// kullanan olmaz: kaydınki syslog'unkidir.
 pub fn servis_satiri(metin: &str) -> Option<GenelKayit<'_>> {
     // Çoğu mesaj bunların hiçbiri değildir: `contains`, satırı ayırmayı denemekten çabuktur
-    let istek = || metin.contains("] \"").then(|| erisim(metin)).flatten();
+    let istek = || {
+        metin
+            .contains("] \"")
+            .then(|| servisin_istegi(metin))
+            .flatten()
+    };
     match metin.as_bytes().first()? {
         b'0'..=b'9' => nginx_hatasi(metin)
             .or_else(|| metin_logu::seviyeli(metin))
@@ -144,6 +149,17 @@ fn digerleri(satir: &str, tarih: Option<DateTime>) -> Option<GenelKayit<'_>> {
         .or_else(|| metin_logu::ayristir(satir))
         .or_else(|| istek_logu::ayristir(satir))
         .or_else(|| yilsiz::ayristir(satir, tarih))
+}
+
+/// Bir sunucunun syslog'a yazdığı erişim kaydı. Mesajında bir erişim satırını alıntılayanın
+/// (`okunamadı: 203.0.113.5 - - [...`) kendi mesajı kalır.
+fn servisin_istegi(metin: &str) -> Option<GenelKayit<'_>> {
+    let (kim, _) = metin.split_once(" [")?;
+    match kim.split(' ').collect::<Vec<_>>()[..] {
+        [_, "-", _] => erisim(metin),
+        [site, _, "-", _] if !site.ends_with(':') => erisim(metin),
+        _ => None,
+    }
 }
 
 /// Mesajı olmayan bir isteğin (boş ya da HTTP olmayan bir satır; ör. 80. kapıya gelen TLS) mesajı.
@@ -349,6 +365,14 @@ const ISTISNA: [&str; 3] = ["err", "error", "exception"];
 const ISTISNA_SINIFI: [&str; 4] = ["type", "class", "name", "kind"];
 const ISTISNA_YIGINI: [&str; 4] = ["stack", "stack_trace", "stacktrace", "backtrace"];
 
+/// systemd'nin günlüğündeki bir kaydın alanları: `MESSAGE`ı başkaları da yazar.
+const GUNLUK: [&str; 4] = [
+    "PRIORITY",
+    "SYSLOG_IDENTIFIER",
+    "__REALTIME_TIMESTAMP",
+    "_PID",
+];
+
 /// Bir zamanı ve bir mesajı olan JSON nesnesi.
 pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
     let deger = json_okuyucu::genel_oku(satir).ok()?;
@@ -362,7 +386,12 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
 pub fn syslogdaki_json<'a>(metin: &'a str, zaman: &Cow<'a, str>) -> Option<GenelKayit<'a>> {
     let deger = json_okuyucu::genel_oku(metin).ok()?;
     let (kayit, seviyeli) = json_kaydi(&deger, zaman.clone())?;
-    seviyeli.then_some(kayit)
+    seviyeli.then_some(kayit).or_else(|| {
+        Some(GenelKayit {
+            zaman: zaman.clone(),
+            ..mongodb(&deger)?
+        })
+    })
 }
 
 /// Zamanı bilinen bir JSON nesnesinin kaydı; seviyesi yazıyor muydu?
@@ -396,7 +425,7 @@ fn json_kaydi<'a>(deger: &Deger<'a>, zaman: Cow<'a, str>) -> Option<(GenelKayit<
     };
     let okunan = onem.map(Some).or_else(|| seviye.map(json_seviyesi));
     // systemd'nin günlüğü: programın adı ayrı bir alandadır
-    if mesajin_adi == "MESSAGE" {
+    if mesajin_adi == "MESSAGE" && GUNLUK.iter().any(|ad| deger.alan(ad).is_some()) {
         let program = deger.alan("SYSLOG_IDENTIFIER").and_then(Deger::metin);
         let oncelik = okunan.flatten();
         let kayit = syslog::gunluk_kaydi(zaman, oncelik, &program.unwrap_or_default(), &mesaj)?;
@@ -719,6 +748,14 @@ mod testler {
                 Z,
                 Seviye::Error,
                 "sshd: a",
+                None,
+            ),
+            // systemd'nin olmayan bir `MESSAGE`
+            (
+                r#"{"timestamp":"2026-12-29T07:00:01Z","level":"error","MESSAGE":"INFO servisi kapali"}"#,
+                "2026-12-29T07:00:01Z",
+                Seviye::Error,
+                "INFO servisi kapali",
                 None,
             ),
             (

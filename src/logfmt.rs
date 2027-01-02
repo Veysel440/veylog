@@ -320,9 +320,15 @@ mod testler {
             "Baglanti koptu time=2026-12-29T07:00:01Z msg=a",
             "SELECT * FROM a WHERE time=2026-12-29T07:00:01Z",
             "https://x.test/?time=2026-12-29T07:00:01Z&msg=a",
+            "= time=2026-12-29T07:00:01Z msg=a",
         ] {
             assert_eq!(oku(satir), None, "{satir}");
         }
+        // Anahtarda geçebilen her işaret
+        assert!(oku("aZ0_.-@/=1 time=2026-12-29T07:00:01Z msg=a").is_some());
+        let uzun = |boy| format!("{}=1 time=2026-12-29T07:00:01Z msg=a", "a".repeat(boy));
+        assert!(oku(&uzun(128)).is_some());
+        assert_eq!(oku(&uzun(129)), None);
     }
 
     #[test]
