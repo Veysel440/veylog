@@ -6061,27 +6061,25 @@ fn raporsuz_biten_calistirmadan_liste_kalmaz() {
 
 #[test]
 fn liste_ile_kullanilamayan_secenekler() {
+    let liste = liste_yolu("ayri-kullanim.txt");
+    let adi = liste.to_str().unwrap();
+    // Aynı dosya, başka yazılışla
+    let baska_adi = (liste.parent().unwrap().join("."))
+        .join(liste.file_name().unwrap())
+        .into_os_string();
     for (argumanlar, beklenen) in [
         (
-            &["--izle"][..],
-            "--ayri-yaz ile --izle birlikte kullanılamaz: liste rapor bitince",
-        ),
-        (
-            &["--arayuz"],
+            &["--arayuz"][..],
             "--ayri-yaz ile --arayuz birlikte kullanılamaz: ",
         ),
         (
-            &["--hafiza", "./liste.txt"],
+            &["--hafiza", baska_adi.to_str().unwrap()],
             "--ayri-yaz ve --hafiza için ayrı dosyalar verin",
         ),
     ] {
-        let cikti = veylog(
-            &[
-                &["--ayri-yaz", "liste.txt", "ornekler/laravel.log"][..],
-                argumanlar,
-            ]
-            .concat(),
-        );
+        let cikti =
+            veylog(&[&["--ayri-yaz", adi, "ornekler/laravel.log"][..], argumanlar].concat());
+        assert!(!liste.exists(), "{argumanlar:?}");
         assert_eq!(cikti.status.code(), Some(2), "{argumanlar:?}");
         let hatalar = metin(&cikti.stderr);
         assert!(hatalar.contains(beklenen), "{hatalar}");

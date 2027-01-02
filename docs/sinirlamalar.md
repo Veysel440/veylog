@@ -97,8 +97,11 @@ bir iştir.
   - Maskelenmeyen bir ad ya da kelime raporda nasıl görünüyorsa listede de öyle görünür, üstelik hepsi bir aradadır.
     Paylaşılacak bir liste için `--guvenli` verilmelidir.
   - Listenin hangi satırının nadir bir hata, hangisinin selin parçası olduğunu söylemez.
-  - Bellek sınırından sonra, mesajı saklanmayan bir kayıt ikinci kümeleme turunda karışık bir satıra düşebilir. Kendi
-    mesajı bilinmediği için satırında ona benzeyen bir mesaj `≈` işaretiyle yazar.
+  - Bellek sınırından sonra listeye geçen bir kaydı ikinci kümeleme turu karışık sayılmayan bir satıra koyabilir. Liste
+    o zaman fazla içerir, kaç tane olduğunu söyler. O satırın kalıbı `<*> <*> <*>` kadar belirsiz olabilir; uyarı onu
+    saymaz, mesajları listededir.
+  - Tersine, mesajı saklanmayan bir kayıt ikinci turda karışık bir satıra düşerse kendi mesajı bilinmez; satırında ona
+    benzeyen bir mesaj `≈` işaretiyle yazar. Denenen loglarda hiç görülmedi.
   - 1 GB'ta durur. `--izle` ve `--arayuz` ile çalışmaz.
 - Uyarıdaki komut sh ve PowerShell için yazılır. Windows'un eski komut satırında (cmd) bir dosya adında ya da
   desende `$`, `!` ya da ters tırnak varsa komut çalışmaz; `%PATH%` gibi bir değişken adı da değişir. Log bu

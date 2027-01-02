@@ -1890,6 +1890,24 @@ mod testler {
             hata(&["--izle", "--hafiza", "h.json", "a.log"]),
             SecenekHatasi::IzlemeyleKullanilamaz { .. }
         ));
+        for (dil, diger, beklenen) in [
+            (
+                Lang::Tr,
+                "--izle",
+                "--ayri-yaz ile --izle birlikte kullanılamaz: liste rapor bitince tamamlanır, izleme ise bitmez; --izle olmadan çalıştırın",
+            ),
+            (
+                Lang::En,
+                "--watch",
+                "--write-unshown cannot be used with --watch: the list is complete when the report is done, and watching does not end; run without --watch",
+            ),
+        ] {
+            let _dil = lang::scoped(dil);
+            assert_eq!(
+                hata(&[diger, "--ayri-yaz", "liste.txt", "a.log"]).to_string(),
+                beklenen
+            );
+        }
         // `ilk-kez` hafıza ister; hafıza sonra da yazılabilir
         assert_eq!(
             hata(&["--hata-ver", "ilk-kez", "a.log"]).to_string(),

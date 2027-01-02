@@ -159,22 +159,7 @@ impl AyriListe {
         if analiz.gorunmeyenler.is_some() {
             satirlar.extend(saklananlar(depo, analiz));
         }
-        // Aynı mesajın istisnası farklı alt grupları ve hâlâ bekleyen kayıtları tek satırdır
-        satirlar.sort_unstable_by_key(|satir| (satir.seviye, satir.mesaj, satir.benzer));
-        satirlar.dedup_by(|sonraki, satir| {
-            let ayni = (satir.seviye, satir.mesaj, satir.benzer)
-                == (sonraki.seviye, sonraki.mesaj, sonraki.benzer);
-            if ayni {
-                satir.adet += sonraki.adet;
-                satir.ilk = satir.ilk.min(sonraki.ilk);
-                satir.son = satir.son.max(sonraki.son);
-            }
-            ayni
-        });
-        // Önemliden önemsize, sonra çok görülenden aza; eşitler geldikleri sırada
-        satirlar.sort_by(|a, b| {
-            (b.seviye, b.adet, a.ilk, a.mesaj).cmp(&(a.seviye, a.adet, b.ilk, b.mesaj))
-        });
+        birlestir(&mut satirlar);
         self.siniflar[sinif(Seviye::Error)].durdu = false;
         let benzer = satirlar.iter().any(|satir| satir.benzer);
         for satir in &satirlar {
@@ -325,6 +310,26 @@ impl Drop for AyriListe {
     }
 }
 
+/// Aynı mesajın istisnası farklı alt gruplarını ve hâlâ bekleyen kayıtlarını tek satır yapar; satırları
+/// yazılacakları sıraya koyar.
+fn birlestir(satirlar: &mut Vec<Satir<'_>>) {
+    satirlar.sort_unstable_by_key(|satir| (satir.mesaj, satir.seviye, satir.benzer));
+    satirlar.dedup_by(|sonraki, satir| {
+        let ayni = (satir.mesaj, satir.seviye, satir.benzer)
+            == (sonraki.mesaj, sonraki.seviye, sonraki.benzer);
+        if ayni {
+            satir.adet += sonraki.adet;
+            satir.ilk = satir.ilk.min(sonraki.ilk);
+            satir.son = satir.son.max(sonraki.son);
+        }
+        ayni
+    });
+    // Önemliden önemsize, sonra çok görülenden aza; eşitler geldikleri sırada
+    satirlar.sort_by(|a, b| {
+        (b.seviye, b.adet, a.ilk, a.mesaj).cmp(&(a.seviye, a.adet, b.ilk, b.mesaj))
+    });
+}
+
 /// Mesajları depoda olan, kendi satırı olmayan önemli kayıtlar. Okunurken aktarılanlar dışında hepsi.
 fn saklananlar<'a>(depo: &'a Depo, analiz: &'a KalipAnalizi) -> impl Iterator<Item = Satir<'a>> {
     let gruplar = depo.alt_gruplar().iter().zip(&analiz.alt_grup_satiri);
@@ -448,10 +453,10 @@ fn basligi(sonuc: Option<(&Sonuc, bool)>) -> String {
             let fazla = sonuc.fazla;
             metin += &match lang::current() {
                 Lang::Tr => format!(
-                    "\n# {fazla} kayıt fazladır: yazıldıktan sonra raporda kendi kalıplarının satırına girdi."
+                    "\n# {fazla} kayıt fazladır: yazıldıktan sonra raporda karışık sayılmayan bir satıra girdi."
                 ),
                 Lang::En => format!(
-                    "\n# {} too many: after being written here, they got the row of their pattern in the report.",
+                    "\n# {} too many: after being written here, they got a row in the report that is not a mixed one.",
                     lang::counted(fazla, "", "record is", "records are")
                 ),
             };
@@ -474,15 +479,15 @@ impl Sonuc {
     /// Raporun saydıklarından kaçı neden yok? Hepsi buradaysa boş.
     fn nedeni(&self, dil: Lang) -> String {
         let (beklenen, yazilan, sinir) = (self.beklenen, self.yazilan, boy(self.sinir));
+        // Yazılacaklar: fazla olanlar da
+        let hepsi = yazilan + self.sigmayan;
         match (dil, self.sigmayan > 0) {
             (Lang::Tr, true) => {
-                format!(
-                    "{beklenen} kayıttan {yazilan} tanesi yazıldı, dosya {sinir} sınırına geldi"
-                )
+                format!("{hepsi} kayıttan {yazilan} tanesi yazıldı, dosya {sinir} sınırına geldi")
             }
             (Lang::Tr, false) => format!("raporda {beklenen} kayıt var, {yazilan} tanesi bulundu"),
             (Lang::En, true) => format!(
-                "{yazilan} of {beklenen} records written, the file reached its limit of {sinir}"
+                "{yazilan} of {hepsi} records written, the file reached its limit of {sinir}"
             ),
             (Lang::En, false) => {
                 format!("the report has {beklenen} records, {yazilan} were found")
@@ -492,7 +497,7 @@ impl Sonuc {
 
     /// Dosyanın ilk satırı.
     fn basligi(&self, dil: Lang) -> String {
-        let (yazilan, satir) = (self.yazilan, self.satir);
+        let (beklenen, yazilan, satir) = (self.beklenen, self.yazilan, self.satir);
         match (dil, self.eksik()) {
             (Lang::Tr, 0) if yazilan == 0 => {
                 "# TAMAM: ERROR ve üstündeki her kaydın raporda kendi satırı var; liste boş.".to_owned()
@@ -502,11 +507,11 @@ impl Sonuc {
                     .to_owned()
             }
             (Lang::Tr, 0) => format!(
-                "# TAMAM: raporda kendi satırı olmayan, ERROR ve üstündeki {yazilan} kayıt; {satir} satır."
+                "# TAMAM: raporda kendi satırı olmayan, ERROR ve üstündeki {beklenen} kayıt; {satir} satır."
             ),
             (Lang::En, 0) => format!(
                 "# COMPLETE: the {} without a separate row in the report; {}.",
-                lang::counted(yazilan, "", "record of ERROR or above", "records of ERROR or above"),
+                lang::counted(beklenen, "", "record of ERROR or above", "records of ERROR or above"),
                 lang::counted(satir, "", "line", "lines")
             ),
             (Lang::Tr, _) => format!(
@@ -522,7 +527,12 @@ impl Sonuc {
     }
 
     fn notu(&self, yol: &str) -> String {
-        let yazilan = self.yazilan;
+        let (beklenen, yazilan) = (self.beklenen, self.yazilan);
+        let fazla = match (lang::current(), self.fazla) {
+            (_, 0) => String::new(),
+            (Lang::Tr, fazla) => format!(", {fazla} kayıt fazlasıyla"),
+            (Lang::En, fazla) => format!(", with {fazla} too many"),
+        };
         match (lang::current(), self.eksik()) {
             (Lang::Tr, 0) if yazilan == 0 => {
                 format!("Not: ERROR ve üstündeki her kaydın kendi satırı var, liste boş: {yol}")
@@ -531,11 +541,13 @@ impl Sonuc {
                 "Note: every record of ERROR or above has its own row, the list is empty: {yol}"
             ),
             (Lang::Tr, 0) => {
-                format!("Not: kendi satırı olmayan {yazilan} önemli kaydın maskeli listesi: {yol}")
+                format!(
+                    "Not: kendi satırı olmayan {beklenen} önemli kaydın maskeli listesi{fazla}: {yol}"
+                )
             }
             (Lang::En, 0) => format!(
-                "Note: masked list of the {} without a separate row: {yol}",
-                lang::counted(yazilan, "", "severe record", "severe records")
+                "Note: masked list of the {} without a separate row{fazla}: {yol}",
+                lang::counted(beklenen, "", "severe record", "severe records")
             ),
             (Lang::Tr, _) => format!("Uyarı: {yol} eksik: {}.", self.nedeni(Lang::Tr)),
             (Lang::En, _) => format!("Warning: {yol} is incomplete: {}.", self.nedeni(Lang::En)),
@@ -707,6 +719,16 @@ mod testler {
         }
     }
 
+    /// Kısa, ilgisiz mesajlar: bellek dolmadan yaprak dolar, sonrakiler taşma kümesine girer.
+    fn kisa_sel() -> String {
+        (0..3_000)
+            .map(|no| {
+                let seviye = ["ERROR", "ERROR", "ERROR", "CRITICAL", "INFO"][no % 5];
+                satirla(no, &format!("{seviye}: {}", ilgisiz(no, 3)))
+            })
+            .collect()
+    }
+
     /// Hataların istisnaları, iki farklı istisnadan birini sarar: aynı mesaj iki alt gruptadır.
     fn zincirli(metin: &str) -> String {
         let mut no = 0;
@@ -725,11 +747,14 @@ mod testler {
 
     #[test]
     fn listedekiler_gorunmeyenlerin_hepsidir() {
-        let (mut karisik, mut diger) = (0, 0);
+        let (mut karisik, mut diger, mut tasan) = (0, 0, 0);
         let rastgele = (1..=6).map(rastgele_log);
         let rastgele = rastgele.chain((7..=9).map(|tohum| zincirli(&rastgele_log(tohum))));
-        for (no, metin) in rastgele.chain((1..=6).map(kelimeli_log)).enumerate() {
-            for sinir in [None, Some(900_000), Some(150_000)] {
+        let loglar = (rastgele.chain((1..=6).map(kelimeli_log)))
+            .map(|metin| (metin, [None, Some(900_000), Some(150_000)]))
+            .chain([(kisa_sel(), [None, Some(2_000_000), Some(1_250_000)])]);
+        for (no, (metin, sinirlar)) in loglar.enumerate() {
+            for sinir in sinirlar {
                 let yer = Yer::yeni();
                 let (depo, analiz, liste) = listele(&metin, &sinirli(sinir), yer.ac());
                 let durum = format!("log {no}, sınır {sinir:?}");
@@ -748,6 +773,16 @@ mod testler {
                     diger += sayim.diger;
                     beklenen += sayim.adet();
                 }
+                tasan += (depo.alt_gruplar().iter())
+                    .filter(|alt| alt.aktarildi() && !depo.digerinde(alt))
+                    .map(|alt| {
+                        if alt.seviye() >= Seviye::Error {
+                            alt.adet()
+                        } else {
+                            0
+                        }
+                    })
+                    .sum::<usize>();
                 for (seviye, adet) in depo.seviye_sayilari() {
                     satirda += if seviye >= Seviye::Error { adet } else { 0 };
                 }
@@ -774,7 +809,94 @@ mod testler {
                 assert!(yazilan.starts_with("# TAMAM: "), "{durum}: {yazilan}");
             }
         }
-        assert!(karisik > 1_000 && diger > 5_000, "{karisik} {diger}");
+        // Üç yol da gerçekten sınandı
+        let durum = format!("{karisik} {diger} {tasan}");
+        assert!(karisik > 1_000 && diger > 5_000 && tasan > 100, "{durum}");
+    }
+
+    /// İkinci tur, okunurken listeye geçen bir kaydı karışık sayılmayan bir satıra koyabilir. Liste o
+    /// zaman fazla içerir ve bunu söyler; eksik hiç içermez.
+    #[test]
+    fn ikinci_turdan_sonra_liste_eksik_kalmaz() {
+        // İlgisiz kısa mesajlar yaprağı doldurur; "giris yapamadi"lar ikinci turda birleşince yer açılır
+        let metin: String = (0..3_000)
+            .map(|no| {
+                let seviye = ["ERROR", "ERROR", "ERROR", "CRITICAL", "INFO"][(no + no / 7) % 5];
+                let mesaj = match no % 2 {
+                    1 => format!("{} giris yapamadi", ilgisiz(50_000 + no % 900, 1)),
+                    _ => ilgisiz(no, 3),
+                };
+                satirla(no, &format!("{seviye}: {mesaj}"))
+            })
+            .collect();
+        let mut fazla = 0;
+        for sinir in [1_375_000, 1_500_000, 1_750_000] {
+            let yer = Yer::yeni();
+            let (depo, analiz, liste) = listele(&metin, &sinirli(Some(sinir)), yer.ac());
+            let (metni, sonuc) = (yer.metin(), durumu(&liste));
+            let yazilan = satirlari(&metni);
+            let dogru = gorunmeyenler(&metin, &depo, &analiz);
+            for (anahtar, (adet, ilk, son)) in &dogru {
+                let bulunan = yazilan.get(anahtar);
+                assert!(
+                    bulunan.is_some_and(|b| b.0 >= *adet && b.1 <= *ilk && b.2 >= *son),
+                    "{sinir} {anahtar:?}: {bulunan:?}"
+                );
+            }
+            let adedi = |sayilar: &Sayilar| sayilar.values().map(|(adet, ..)| adet).sum::<usize>();
+            assert_eq!(sonuc.beklenen, adedi(&dogru), "{sinir}");
+            assert_eq!(sonuc.yazilan, adedi(&yazilan), "{sinir}");
+            assert_eq!(sonuc.fazla, sonuc.yazilan - sonuc.beklenen, "{sinir}");
+            assert!(sonuc.fazla > 0, "{sinir}");
+            assert!(metni.starts_with(&format!(
+                "# TAMAM: raporda kendi satırı olmayan, ERROR ve üstündeki {} kayıt; ",
+                sonuc.beklenen
+            )));
+            assert!(metni.contains(&format!("\n# {} kayıt fazladır: ", sonuc.fazla)));
+            fazla += sonuc.fazla;
+        }
+        assert!(fazla > 10, "{fazla}");
+    }
+
+    #[test]
+    fn ayni_mesajlar_birlesir_ve_siralanir() {
+        let an = |saniye: i64| DateTime::from_epoch_seconds(1_790_000_000 + saniye);
+        let satir = |seviye, mesaj, adet, ilk, son| Satir {
+            seviye,
+            mesaj,
+            benzer: false,
+            adet,
+            ilk: an(ilk),
+            son: an(son),
+        };
+        let mut satirlar = vec![
+            satir(Seviye::Error, "a", 1, 5, 9),
+            satir(Seviye::Critical, "a", 1, 7, 7),
+            satir(Seviye::Error, "a", 2, 6, 7),
+            satir(Seviye::Error, "a", 1, 2, 3),
+            satir(Seviye::Error, "c", 4, 8, 8),
+            satir(Seviye::Error, "b", 4, 1, 1),
+            satir(Seviye::Error, "d", 9, 9, 9),
+        ];
+        satirlar.push(Satir {
+            benzer: true,
+            ..satirlar[0]
+        });
+        birlestir(&mut satirlar);
+        let gorulen: Vec<_> = (satirlar.iter())
+            .map(|s| (s.seviye, s.mesaj, s.benzer, s.adet, s.ilk, s.son))
+            .collect();
+        assert_eq!(
+            gorulen,
+            [
+                (Seviye::Critical, "a", false, 1, an(7), an(7)),
+                (Seviye::Error, "d", false, 9, an(9), an(9)),
+                (Seviye::Error, "b", false, 4, an(1), an(1)),
+                (Seviye::Error, "a", false, 4, an(2), an(9)),
+                (Seviye::Error, "c", false, 4, an(8), an(8)),
+                (Seviye::Error, "a", true, 1, an(5), an(9)),
+            ]
+        );
     }
 
     /// Aynı log, hangi iş parçacığı okursa okusun ve kaç kez yazılırsa yazılsın.
@@ -847,8 +969,14 @@ mod testler {
 
     #[test]
     fn sinira_gelen_liste_bunu_soyler() {
-        // ERROR seli, sonra CRITICAL'lar: sel dosyayı doldursa da onlara yer kalır
-        let metin = dolu_bellek(120, "CRITICAL").replace("local.INFO", "local.ERROR");
+        // ERROR seli, sonra CRITICAL'lar: sel dosyayı doldursa da onlara yer kalır. Her ERROR iki kez:
+        // sığmayan bir satır iki kayıttır
+        let metin: String = (dolu_bellek(120, "CRITICAL").split_inclusive('\n'))
+            .map(|satir| match satir.contains("local.INFO") {
+                true => satir.replace("local.INFO", "local.ERROR").repeat(2),
+                false => satir.to_owned(),
+            })
+            .collect();
         let yer = Yer::yeni();
         let (_, _, tam) = listele(&metin, &sinirli(Some(300_000)), yer.ac());
         let tam = durumu(&tam);
@@ -1025,6 +1153,14 @@ mod testler {
         assert_eq!(
             sonuc(1, 1, 0).basligi(Lang::En),
             "# COMPLETE: the 1 record of ERROR or above without a separate row in the report; 1 line."
+        );
+        let fazlali = Sonuc {
+            fazla: 2,
+            ..sonuc(9, 11, 0)
+        };
+        assert_eq!(
+            fazlali.notu("list.txt"),
+            "Note: masked list of the 9 severe records without a separate row, with 2 too many: list.txt"
         );
         assert_eq!(
             sonuc(9, 4, 5).notu("list.txt"),
