@@ -207,7 +207,9 @@ fn look_for_leaks(seeds: Range<u64>) -> Missed {
                 .map(|value| {
                     texts.iter().find_map(|text| {
                         let part = leak(text, value)?;
-                        Some(text.lines().find(|line| line.contains(&part))?.to_owned())
+                        let line = text.lines().find(|line| line.contains(&part))?;
+                        // By its first and last digits a number can also be a part of a time
+                        Some(format!("{part:?} in {line}"))
                     })
                 })
                 .collect()
@@ -231,7 +233,7 @@ fn look_for_leaks(seeds: Range<u64>) -> Missed {
                     && KINDS[kind].1
                 {
                     let line: String = line.chars().take(300).collect();
-                    println!("{seed} {format:?}: {:?} in {line}", values[kind]);
+                    println!("{seed} {format:?}: {:?}: {line}", values[kind]);
                     println!("   named: {}", names[kind]);
                 }
             }
