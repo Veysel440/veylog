@@ -647,6 +647,41 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     file
 }
 
+/// A report in a format that is meant to be handed on says that there is one to share.
+#[test]
+fn a_report_to_hand_on_mentions_the_safe_one() {
+    let note = |arguments: &[&str]| {
+        let output = run(&[arguments, &["ornekler/kuyruk.log"]].concat(), None);
+        assert!(output.status.success());
+        stderr(&output)
+    };
+    for format in ["markdown", "html"] {
+        let text = note(&["--format", format]);
+        assert!(
+            text.contains("--safe") && text.lines().count() == 1,
+            "{text}"
+        );
+        let text = note(&["--format", format, "--lang", "tr"]);
+        assert!(
+            text.contains("--guvenli") && text.lines().count() == 1,
+            "{text}"
+        );
+        assert_eq!(note(&["--format", format, "--safe"]), "");
+    }
+    for format in ["text", "json"] {
+        assert_eq!(note(&["--format", format]), "");
+    }
+    // The exit code is that of the condition
+    let arguments = [
+        "--format",
+        "html",
+        "--fail-on",
+        "debug",
+        "ornekler/laravel.log",
+    ];
+    assert_eq!(run(&arguments, None).status.code(), Some(3));
+}
+
 /// A `.env` beside the log is not read unless it is named.
 #[test]
 fn the_file_is_never_looked_for() {

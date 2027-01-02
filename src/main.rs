@@ -276,6 +276,9 @@ fn main() {
     // Tamponda kalan son satırlar `flush` ile yazılır; varsa hatası da burada ortaya çıkar.
     // `and_then`: yazma başarılıysa flush'ı da dene, ilk hatayı döndür.
     yazma_sonucunu_denetle(yazildi.and_then(|()| cikti.flush()));
+    if matches!(secenekler.bicim, Bicim::Markdown | Bicim::Html) && !secenekler.rapor.guvenli {
+        eprintln!("{}", paylasma_notu());
+    }
 
     let hafizali = (secenekler.hata_ver.iter()).find(|kosul| kosul.needs() == Some("--hafiza"));
     if ozet.hafiza.as_ref().is_some_and(|hafiza| hafiza.yeni_dosya)
@@ -341,6 +344,14 @@ fn gizli_dosyalari_oku(secenekler: &mut Secenekler) {
         let bicim = &mut secenekler.rapor.satir_bicimi;
         *bicim = bicim.gizleyen(degerler);
     }
+}
+
+/// HTML ve Markdown raporlar çoğu kez başkasına verilir; `--guvenli` verilmediyse yazılır.
+fn paylasma_notu() -> &'static str {
+    lang::pick(
+        "Not: bu rapor logdan alıntılar içerir; başkasına verilecek rapor için --guvenli kullanın.",
+        "Note: this report quotes the log; for one to share, use --safe.",
+    )
 }
 
 /// Yolun son parçası: `/home/ali/magaza/laravel.log` → `laravel.log`.

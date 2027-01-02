@@ -4785,7 +4785,11 @@ fn erisim_logu_kendiliginden_okunur() {
             let cikti =
                 veylog(&[&["--hepsi", "--bicim", bicim][..], guvenli, &[yol_metni]].concat());
             assert!(cikti.status.success(), "{bicim}: {}", metin(&cikti.stderr));
-            assert_eq!(metin(&cikti.stderr), "", "{bicim}");
+            // Uyarı yoktur; başkasına verilen biçimlerde yalnızca `--guvenli`yi hatırlatan satır
+            let hatirlatma = guvenli.is_empty() && ["markdown", "html"].contains(&bicim);
+            let notlar = metin(&cikti.stderr);
+            assert_eq!(notlar.lines().count(), usize::from(hatirlatma), "{notlar}");
+            assert_eq!(notlar.contains("--guvenli"), hatirlatma, "{notlar}");
             let rapor = metin(&cikti.stdout);
             for gizli in ["203.0.113", "anahtar", "deger", "geldi", "Mozilla", " ali "] {
                 assert!(!rapor.contains(gizli), "{bicim} {guvenli:?}: {gizli}");
