@@ -145,6 +145,9 @@ in Turkish; the report around them is in English.
 
 - **Secrets are masked by default.** Passwords, tokens and keys of known shapes become `<SECRET>`
   in every format, samples included. `--mask 'ORDER=SP-[0-9]+'` adds your own rules.
+- **A secret named once is hidden everywhere.** If the log says `password=` before a value in one record,
+  the same value is hidden in its other records too, where nothing tells that it is a secret
+  ([example](#a-secret-that-the-log-names-only-once)).
 - **Your own secrets.** `--secrets-file .env` hides the passwords and keys of that file wherever they
   are in the log, also a password that looks like an ordinary word
   ([example](#the-secrets-of-your-env-file)). The file is only read if you name it.
@@ -901,6 +904,31 @@ before the fix as well: with today's log alone nobody knows how often the error 
 office hours or on working days are not called fixed every evening and weekend
 ([details](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
 
+### A secret that the log names only once
+
+`password=` tells that the value after it is a secret. Elsewhere the same value can stand alone, as in the first two
+records of this log:
+
+```text
+[2026-10-24 10:00:00] production.ERROR: giris reddedildi: kiraz-2024!
+[2026-10-24 10:05:00] production.ERROR: duplicate entry (SQL: insert into users values (42, ali, kiraz-2024!))
+[2026-10-24 10:06:00] production.INFO: kullanici olusturuldu {"id":42,"password":"kiraz-2024!"}
+```
+
+The third one names it, so it is hidden in all of them, without an option:
+
+```text
+  count  level      first     last      pattern
+      1  ERROR      10:00:00  10:00:00  giris reddedildi: <SECRET>
+      1  ERROR      10:05:00  10:05:00  duplicate entry (SQL: insert into users values (<NUM>, ali, <SECRET>))
+                                        sample: duplicate entry (SQL: insert into users values (42, ali, <SECRET>))
+      1  INFO       10:06:00  10:06:00  kullanici olusturuldu
+```
+
+Groups, counts and order stay as they are. A value that could be an ordinary word is not learned: one made only of
+letters (`kirazbahcesi`), of known words and a number (`admin-2024`), or with a space in it. For those there are the two
+options below ([the rules and what is not covered](docs/nasil-calisir.md#aynı-logdan-öğrenilen-değerler), in Turkish).
+
 ### The secrets of your .env file
 
 A password that looks like a word is in no list and has no shape. `.env` knows it. In this example the
@@ -1166,8 +1194,8 @@ cargo test
 - `--quality` counts only what leaves a trace in the log: an exception swallowed by an empty `catch` does not. Its estimate
   of errors not seen yet assumes that the next log is like this one, and that errors do not all come from one outage.
 - veylog shows what happened together, not what caused it: it does not name root causes.
-- Passwords and tokens are recognized by their shape or the name before them; one that looks like an
-  ordinary word stays. `--secrets-file .env` hides the ones your application uses, `--safe` writes only
+- Passwords and tokens are recognized by their shape or the name before them, somewhere in the log; one that
+  looks like an ordinary word stays. `--secrets-file .env` hides the ones your application uses, `--safe` writes only
   known words instead.
 - `--watch` follows one file; other reports can read several (`veylog "laravel-*.log"`).
 
@@ -1248,6 +1276,7 @@ src/
 ├── mask.rs          replaces variables with placeholders: <NUM>, <IP>, <PATH>...
 ├── secrets.rs       passwords, tokens and keys of known shapes: <SECRET>
 ├── gizli.rs         --secrets-file: reads a .env file and hides its secret values in every line
+├── ogrenme.rs       secrets that the log itself names somewhere, hidden in the whole report
 ├── safe.rs          --safe: the list of words that may stay, and proofs of what that guarantees
 ├── drain/           Drain: extracts patterns from masked messages
 │   ├── mod.rs       the tree, the clusterer with its cache and the second pass; settings
@@ -1288,6 +1317,7 @@ src/
 tests/cli.rs         end-to-end tests that run the compiled binary
 tests/safe.rs        what must not leave the log: secrets, and everything unknown with --safe
 tests/secrets_file.rs  --secrets-file: no value of the file is in any output, on generated logs
+tests/learned_secrets.rs  a secret named once is hidden everywhere, and nothing else changes
 tests/html.rs        the HTML report: its numbers, its structure and what must not be in it
 tests/tui.rs         the interface in a real (pseudo) terminal, on Unix; tui_windows.rs on Windows
 tests/accuracy.rs    clustering accuracy against the labeled set in tests/data/accuracy.txt
