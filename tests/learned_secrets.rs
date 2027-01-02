@@ -479,6 +479,97 @@ fn the_memory_file_does_not_keep_it() {
     }
 }
 
+/// The log names the secret on some days only. The error is the same one on the other days, in either
+/// order: it is not first seen, what was marked stays marked, and the file does not get the secret back.
+#[test]
+fn an_error_is_known_on_days_without_the_name_too() {
+    // Masking leaves something of the first in a pattern, and only `admin@<NUM>` of the second
+    for (number, secret) in [SECRET, "admin@12345"].into_iter().enumerate() {
+        days_with_and_without_the_name(&Folder::new(&format!("days-{number}")), secret);
+    }
+}
+
+fn days_with_and_without_the_name(folder: &Folder, secret: &str) {
+    let login =
+        |day: u32, what: &str| format!("[2026-10-{day} 10:00:00] a.ERROR: login failed: {what}\n");
+    let named =
+        |day: u32| format!("[2026-10-{day} 11:00:00] a.INFO: saved password={secret} now\n");
+    // One run of the program: its exit code, what it has not seen before and the state of every row
+    let day = |memory: &str, log: String, mark: &[&str]| -> (Option<i32>, u64, Vec<String>) {
+        let log = folder.write("day.log", log);
+        let memory = folder.0.join(memory);
+        let known = [
+            "--memory",
+            memory.to_str().unwrap(),
+            "--fail-on",
+            "first-seen",
+        ];
+        let rest = ["--level", "error", "--format", "json", &log];
+        let output = run(&[&known[..], mark, &rest].concat(), None);
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let rows = report["patterns"]["rows"].as_array().unwrap().iter();
+        let states = rows.map(|row| row["mark"]["state"].as_str().unwrap_or("").to_owned());
+        let new = report["memory"]["first_seen"]["count"].as_u64();
+        (output.status.code(), new.unwrap_or(0), states.collect())
+    };
+    let kept = |memory: &str| fs::read_to_string(folder.0.join(memory)).unwrap();
+    let known = (Some(0), 0, vec![String::new()]);
+    let marked = |state: &str| (Some(0), 0, vec![state.to_owned()]);
+    let fix = ["--fixed", "login failed"];
+
+    // Named, not named, named
+    day("a.json", login(20, secret) + &named(20), &[]);
+    let file = kept("a.json");
+    assert_eq!(leak(&file, secret), None, "{file}");
+    for log in [login(20, secret), login(20, secret) + &named(20)] {
+        assert_eq!(day("a.json", log, &[]), known);
+        assert_eq!(kept("a.json"), file);
+    }
+    // Not named, named, not named
+    day("b.json", login(20, secret), &[]);
+    for log in [login(20, secret) + &named(20), login(20, secret)] {
+        assert_eq!(day("b.json", log, &[]), known);
+        assert_eq!(kept("b.json"), file);
+    }
+    // Fixed on a day with the name or without it; it comes back only when it is seen after that
+    for (memory, first) in [("c.json", named(20)), ("d.json", String::new())] {
+        day(memory, login(20, secret) + &first, &fix);
+        for name in [named(20), String::new()] {
+            assert_eq!(day(memory, login(20, secret) + &name, &[]), marked("fixed"));
+        }
+        assert_eq!(day(memory, login(21, secret), &[]), marked("came_back"));
+        // Fixed again, on a day without the name: the later decision holds
+        assert_eq!(day(memory, login(21, secret), &fix), marked("fixed"));
+        assert_eq!(
+            day(memory, login(21, secret) + &named(21), &[]),
+            marked("fixed")
+        );
+        assert_eq!(
+            day(memory, login(22, secret) + &named(22), &[]),
+            marked("came_back")
+        );
+        let file = kept(memory);
+        assert_eq!(leak(&file, secret), None, "{file}");
+    }
+    // What is in the place of the secret is not always a secret: this is another error
+    for other in [
+        "timeout",
+        "account-locked",
+        "StockMissing",
+        "E-20245",
+        "SQLSTATE[42S02]",
+    ] {
+        for memory in ["a.json", "c.json"] {
+            let new = (Some(3), 1, vec![String::new()]);
+            assert_eq!(
+                day(memory, login(23, other), &["--memory-read-only"]),
+                new,
+                "{other}"
+            );
+        }
+    }
+}
+
 /// Names of files are in the report too.
 #[test]
 fn names_of_files_hide_it() {
