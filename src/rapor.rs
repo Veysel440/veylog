@@ -29,6 +29,7 @@ use crate::dosya_payi::DosyaPaylari;
 use crate::drain::{Cluster, Settings, Wildcard};
 use crate::duzenli::Duzenliler;
 use crate::filtre::Filtre;
+use crate::gizli;
 use crate::guven::Guven;
 use crate::hafiza::HafizaOzeti;
 use crate::hafiza::isaret::SatirIsareti;
@@ -40,6 +41,7 @@ use crate::kayit::{SatirSayilari, Seviye};
 use crate::kullanici::KullaniciSayisi;
 use crate::lang::{self, Lang};
 use crate::mask::CustomMask;
+use crate::ogrenme::Gizleyici;
 use crate::okuyucu::OrnekKaynagi;
 use crate::parmak_izi::{KonumTuru, ParmakIzi};
 use crate::satir_bicimi::SatirBicimi;
@@ -264,6 +266,27 @@ pub struct KalipSatiri {
     pub dosyalar: SatirDosyalari,
     /// Hafızadaki işareti (`Ozet::isaretle`).
     pub isaret: Option<SatirIsareti>,
+}
+
+impl KalipSatiri {
+    /// Öğrenilen gizli değerleri satırın metinlerinde gizler (`Ozet::ogrenilenleri_gizle`).
+    fn gizle(&mut self, gizleyici: &Gizleyici) {
+        let (ornek, ornekte) = gizleyici.ornegi_gizle(&self.ornek);
+        let maskeli = |metin: &str| gizleyici.maskeliyi_gizle(metin, ornekte);
+        gizli::kalibi_gizle(&mut self.kalip, &mut self.jokerler, maskeli);
+        let degerler = (self.degiskenler.iter_mut()).flat_map(|konum| &mut konum.degerler);
+        for (metin, _) in degerler.chain(&mut self.istisna_metinleri.metinler) {
+            *metin = maskeli(metin);
+        }
+        for tanik in &mut self.taniklar {
+            tanik.kalip = maskeli(&tanik.kalip);
+            tanik.sinif = tanik.sinif.as_deref().map(maskeli);
+        }
+        if let Some(izi) = &mut self.parmak_izi {
+            izi.gizle(maskeli);
+        }
+        self.ornek = ornek;
+    }
 }
 
 /// Bir satırın kayıtlarının geldiği dosyalar. Tek dosya okunduysa, ya da paylar bilinmiyorsa
@@ -968,6 +991,9 @@ pub struct Ozet {
     /// `--hafiza` verildiyse önceki raporlarla karşılaştırma; özet çıkarıldıktan sonra konur.
     pub hafiza: Option<HafizaOzeti>,
     pub ayarlar: RaporAyarlari,
+    /// Logda adıyla geçen gizli değerler (`ogrenme`): yukarıdaki metinlerde gizlendiler. Sonradan
+    /// konacak adlar ve hafıza için de gerekir.
+    pub gizleyici: Option<Arc<Gizleyici>>,
 }
 
 /// Birden çok dosya okunduysa her birinin payı.
@@ -1012,7 +1038,7 @@ impl Ozet {
         let kalite = (ayarlar.kalite).then(|| Kalite::hesapla(depo, &analiz, ayarlar));
         let susanlar = Susanlar::hesapla(depo, &analiz, &ayarlar.duzeltilmeler);
         let sayilar = depo.sayilar();
-        Ok(Ozet {
+        let mut ozet = Ozet {
             dosya,
             dosyalar: Vec::new(),
             satir_sayisi: sayilar.satir,
@@ -1042,7 +1068,38 @@ impl Ozet {
             susanlar,
             hafiza: None,
             ayarlar: ayarlar.clone(),
-        })
+            gizleyici: depo.gizleyici(),
+        };
+        ozet.ogrenilenleri_gizle();
+        Ok(ozet)
+    }
+
+    /// Öğrenilen gizli değerleri logdan gelen bütün metinlerde gizler. Hesap bitmiştir: satırlar,
+    /// sayıları ve sıraları değişmez.
+    fn ogrenilenleri_gizle(&mut self) {
+        let Some(gizleyici) = &self.gizleyici else {
+            return;
+        };
+        let yalin = |metin: &str| gizleyici.gizle(metin);
+        self.dosya = yalin(&self.dosya);
+        for satir in &mut self.analiz.satirlar {
+            satir.gizle(gizleyici);
+        }
+        for artis in (self.ani_artislar.iter_mut()).flat_map(|artislar| &mut artislar.artislar) {
+            artis.ornek = yalin(&artis.ornek);
+        }
+        let gecis = self.karsilastirma.as_mut().and_then(|k| k.gecis.as_mut());
+        if let Some(gecis) = gecis {
+            gecis.gizle(yalin);
+        }
+    }
+
+    /// Raporda yazacak dosya adını değiştirir.
+    pub fn dosyayi_koy(&mut self, ad: String) {
+        self.dosya = match &self.gizleyici {
+            Some(gizleyici) => gizleyici.gizle(&ad),
+            None => ad,
+        };
     }
 
     /// Okunan dosyaları ve her satırın kayıtlarının hangilerinden geldiğini koyar.
@@ -1058,6 +1115,11 @@ impl Ozet {
 
     /// `dosyalar`daki adlar değişti: satırlar da yenilerini yazsın.
     pub fn dosya_adlari_degisti(&mut self) {
+        if let Some(gizleyici) = &self.gizleyici {
+            for dosya in &mut self.dosyalar {
+                dosya.ad = gizleyici.gizle(&dosya.ad);
+            }
+        }
         let adlar = Arc::new(DosyaAdlari::yeni(&self.dosyalar));
         for satir in &mut self.analiz.satirlar {
             satir.dosyalar.adlar = Arc::clone(&adlar);

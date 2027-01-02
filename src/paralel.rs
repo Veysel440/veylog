@@ -43,6 +43,7 @@ use crate::kayit::{
     satir_basi,
 };
 use crate::mask::Masker;
+use crate::ogrenme::Ogrenilen;
 use crate::okuyucu::{self, OkumaSonucu, SatirOkuyucu};
 use crate::parmak_izi::{Istisna, IstisnaTaslagi, gosterilecek_metin};
 use crate::satir_bicimi::{SatirBicimi, Tanima};
@@ -123,6 +124,8 @@ pub struct Islenmis {
     pub kullanicilar: Vec<(u32, u64)>,
     /// Bozuk JSON kayıtlarının zamanları: (`kayitlar`daki sırası, zaman).
     bozuk_zamanlari: Vec<(u32, String)>,
+    /// Elenen kayıtlardan da.
+    pub ogrenilen: Ogrenilen,
     metin: Vec<u8>,
     konum: u64,
     bicim: SatirBicimi,
@@ -665,6 +668,7 @@ impl Isci {
             elenen_uclar: None,
             kullanicilar: Vec::new(),
             bozuk_zamanlari: Vec::new(),
+            ogrenilen: Ogrenilen::default(),
             konum: is.konum,
             cevirici: is.cevirici,
             isci: self,
@@ -683,6 +687,7 @@ impl Isci {
             elenen_uclar,
             kullanicilar,
             bozuk_zamanlari,
+            ogrenilen,
             ..
         } = isleyen;
         let mut elenenler = elenen_uclar.map_or(Vec::new(), |(ilk, son)| vec![ilk, son]);
@@ -700,6 +705,7 @@ impl Isci {
                 elenenler,
                 kullanicilar,
                 bozuk_zamanlari,
+                ogrenilen,
                 metin: is.metin,
                 konum: is.konum,
                 bicim: self.bicim.clone(),
@@ -729,6 +735,7 @@ struct Isleyen<'i> {
     elenen_uclar: Option<(Elenen, Elenen)>,
     kullanicilar: Vec<(u32, u64)>,
     bozuk_zamanlari: Vec<(u32, String)>,
+    ogrenilen: Ogrenilen,
     konum: u64,
     cevirici: ZoneConverter,
     isci: &'i mut Isci,
@@ -738,12 +745,14 @@ impl KayitAlici for Isleyen<'_> {
     fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
         let (zaman, dilim) = datetime::record_parts(kayit.zaman());
         let seviye = kayit.seviye();
+        self.ogrenilen.baglamdan(kayit);
         // Raporun dilimi henüz bilinmiyorsa dilimli bir kaydı ana iş parçacığı süzer
         if let Some(filtre) = &self.isci.filtre
             && (dilim.is_none() || self.cevirici.zone().is_some())
         {
             let (zaman, _) = self.cevirici.convert_parts(zaman, dilim);
             if !filtre.gecer(zaman.epoch_seconds(), seviye) {
+                self.ogrenilen.metinden(kayit.mesaj());
                 self.elenen_en_yeni = self.elenen_en_yeni.max(Some(zaman));
                 if filtre.zamana_uyar(zaman.epoch_seconds()) {
                     let yer = kucuk(self.kayitlar.len());
@@ -759,7 +768,10 @@ impl KayitAlici for Isleyen<'_> {
                 return;
             }
         }
-        let maskeli = self.isci.maskeleyici.mask(kayit.mesaj());
+        let (maskeli, adli) = self.isci.maskeleyici.mask_noting(kayit.mesaj());
+        if adli {
+            self.ogrenilen.metinden(kayit.mesaj());
+        }
         let ozet = distinct::hash(if self.isci.maskeleyici.safe {
             &maskeli
         } else {

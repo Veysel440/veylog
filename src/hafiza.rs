@@ -51,7 +51,7 @@ use std::process;
 use crate::datetime::{DateTime, is_record_time};
 use crate::depo::DIGER;
 use crate::drain::{WILDCARD_DISPLAY as WILDCARD, has_word};
-use crate::gizli::GizliDegerler;
+use crate::gizli;
 use crate::json::Json;
 use crate::json_okuyucu::{Deger, oku};
 use crate::kayit::Seviye;
@@ -364,18 +364,18 @@ impl Hafiza {
         Ok(hafiza)
     }
 
-    /// Gizli değerleri (`--gizli-dosya`) dosyanın eski gruplarında, işaretlerinde ve aranacak metinlerde
+    /// Gizli değerleri (`--gizli-dosya` ve `ogrenme`) dosyanın eski gruplarında, işaretlerinde ve aranacak metinlerde
     /// de gizler: seçenek verilmeden yazılmış bir dosya onları taşıyor olabilir. Kalıplar yeni
     /// raporunkilere benzer, bilinen hata bilinen kalır.
-    pub fn gizle(&mut self, degerler: &GizliDegerler) {
-        self.yazilan_yol = degerler.gizle(&self.yazilan_yol).into_owned();
+    pub fn gizle(&mut self, gizle: impl Fn(&str) -> String) {
+        self.yazilan_yol = gizle(&self.yazilan_yol);
         let isaretlenen = self.isaretler.iter_mut().map(|isaret| &mut isaret.grup);
         for grup in self.gruplar.iter_mut().chain(isaretlenen) {
-            grup.gizle(degerler);
+            grup.gizle(&gizle);
         }
         for islem in &mut self.secenek.islemler {
             let (Islem::Isaretle(_, metin) | Islem::Kaldir(metin)) = islem;
-            *metin = degerler.gizle(metin).into_owned();
+            *metin = gizle(metin);
         }
         // Yalnızca gizlenen değerde ayrılan gruplar artık birdir
         self.gruplar.sort_by(|a, b| a.anahtar().cmp(&b.anahtar()));
@@ -667,22 +667,12 @@ impl Grup {
         self.son = self.son.max(diger.son);
     }
 
-    fn gizle(&mut self, degerler: &GizliDegerler) {
-        // Jokerlerin yerleri kayar: aralarındaki metinler tek tek gizlenir
-        let mut kalip = String::with_capacity(self.kalip.len());
-        let mut son = 0;
-        for joker in &mut self.jokerler {
-            kalip.push_str(&degerler.gizle(&self.kalip[son..*joker]));
-            son = *joker + WILDCARD.len();
-            *joker = kalip.len();
-            kalip.push_str(WILDCARD);
-        }
-        kalip.push_str(&degerler.gizle(&self.kalip[son..]));
-        self.kalip = kalip;
+    fn gizle(&mut self, gizle: impl Fn(&str) -> String) {
+        gizli::kalibi_gizle(&mut self.kalip, &mut self.jokerler, &gizle);
         if let Some(istisna) = &mut self.istisna {
             let adlari = [&mut istisna.dosya, &mut istisna.uye].into_iter().flatten();
             for ad in adlari.chain([&mut istisna.sinif]) {
-                *ad = degerler.gizle(ad).into_owned();
+                *ad = gizle(ad);
             }
         }
     }
@@ -1469,7 +1459,7 @@ mod testler {
         let mut hafiza = hafiza(Some(&eski));
         hafiza.secenek.islemler = vec![Islem::Kaldir("sunflower ile".to_owned())];
         hafiza.yazilan_yol = "sunflower.json".to_owned();
-        hafiza.gizle(&degerler);
+        hafiza.gizle(|metin| degerler.gizle(metin).into_owned());
         let ayarlar = hafiza.ayarlar.as_ref().unwrap();
         assert_eq!(yaz(ayarlar, &hafiza.gruplar, &[]), gizlenen);
         assert_eq!(hafiza.yolu(), "<SECRET>.json");

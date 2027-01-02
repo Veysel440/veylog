@@ -52,6 +52,18 @@ pub struct Suren {
 }
 
 impl Gecis {
+    /// Adların her birini `gizle`nin verdiğiyle değiştirir.
+    pub fn gizle(&mut self, gizle: impl Fn(&str) -> String) {
+        let surenler = self.surenler.iter_mut().map(|suren| &mut suren.ad);
+        let adlar = self
+            .klasor
+            .iter_mut()
+            .chain([&mut self.eski, &mut self.yeni]);
+        for ad in adlar.chain(surenler) {
+            *ad = gizle(ad);
+        }
+    }
+
     /// Adların yerine numaralar koyar: güvenli raporda logun yolları yazmaz (`safe`).
     pub fn adsizlastir(mut self) -> Gecis {
         let mut adlar = vec![self.eski, self.yeni];

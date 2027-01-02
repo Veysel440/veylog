@@ -444,6 +444,18 @@ impl ParmakIzi {
         }
     }
 
+    /// Metinlerinin her birini `gizle`nin verdiğiyle değiştirir.
+    pub fn gizle(&mut self, gizle: impl Fn(&str) -> String) {
+        let yer = self
+            .konum
+            .iter_mut()
+            .flat_map(|yer| [Some(&mut yer.dosya), yer.uye.as_mut(), yer.metot.0.as_mut()]);
+        let metinler = yer.chain([Some(&mut self.sinif), self.konu.as_mut()]);
+        for metin in metinler.flatten() {
+            *metin = gizle(metin);
+        }
+    }
+
     /// Konumu olmayan bir hatanın konusunu mesajından bulur: ilk sınıf adı ya da veritabanının
     /// söylediği adlar (`sema_adlari`).
     pub fn konuyu_bul(&mut self, mesaj: &str) {

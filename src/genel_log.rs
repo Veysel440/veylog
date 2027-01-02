@@ -59,6 +59,8 @@ pub struct GenelKayit<'a> {
     pub json_istisna: Option<Deger<'a>>,
     /// Onun kullanıcısının özeti (`Kayit::kullanici`).
     pub json_kullanici: Option<u64>,
+    /// `Kayit::gizli_metin`.
+    pub gizli_metin: Cow<'a, str>,
 }
 
 impl<'a> GenelKayit<'a> {
@@ -76,6 +78,7 @@ impl<'a> GenelKayit<'a> {
             syslog: None,
             json_istisna: None,
             json_kullanici: None,
+            gizli_metin: Cow::Borrowed(""),
         }
     }
 
@@ -93,6 +96,7 @@ impl<'a> GenelKayit<'a> {
             syslog: None,
             json_istisna: None,
             json_kullanici: None,
+            gizli_metin: Cow::Owned(self.gizli_metin.into_owned()),
         }
     }
 }
@@ -331,18 +335,26 @@ const ISTISNA_YIGINI: [&str; 4] = ["stack", "stack_trace", "stacktrace", "backtr
 
 /// Bir zamanı ve bir mesajı olan JSON nesnesi.
 pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
-    let deger = json_okuyucu::genel_oku(satir).ok()?;
-    let Some(zaman) = ZAMAN.iter().find_map(|ad| zaman_oku(deger.alan(ad)?)) else {
-        return mongodb(&deger);
+    let (deger, gizli) = json_okuyucu::genel_oku(satir).ok()?;
+    let kayit = match ZAMAN.iter().find_map(|ad| zaman_oku(deger.alan(ad)?)) {
+        Some(zaman) => json_kaydi(&deger, zaman)?.0,
+        None => mongodb(&deger)?,
     };
-    json_kaydi(&deger, zaman).map(|(kayit, _)| kayit)
+    Some(gizli_metinli(kayit, satir, gizli))
+}
+
+fn gizli_metinli<'a>(kayit: GenelKayit<'a>, json: &'a str, gizli: bool) -> GenelKayit<'a> {
+    GenelKayit {
+        gizli_metin: Cow::Borrowed(if gizli { json } else { "" }),
+        ..kayit
+    }
 }
 
 /// syslog'daki bir mesajın tamamı seviyesi yazan bir JSON nesnesiyse kayıt. Zamanı syslog'unkidir.
 pub fn syslogdaki_json<'a>(metin: &'a str, zaman: &Cow<'a, str>) -> Option<GenelKayit<'a>> {
-    let deger = json_okuyucu::genel_oku(metin).ok()?;
+    let (deger, gizli) = json_okuyucu::genel_oku(metin).ok()?;
     let (kayit, seviyeli) = json_kaydi(&deger, zaman.clone())?;
-    seviyeli.then_some(kayit)
+    seviyeli.then(|| gizli_metinli(kayit, metin, gizli))
 }
 
 /// Zamanı bilinen bir JSON nesnesinin kaydı; seviyesi yazıyor muydu?
@@ -857,7 +869,7 @@ mod testler {
     fn okuyucu_butun_alanlari_secer() {
         for ad in ZAMAN.iter().chain(&MESAJ).chain(&SEVIYE).chain(&YIGIN) {
             let satir = format!(r#"{{"x":1,"{ad}":"a"}}"#);
-            let deger = json_okuyucu::genel_oku(&satir).unwrap();
+            let (deger, _) = json_okuyucu::genel_oku(&satir).unwrap();
             assert!(deger.alan(ad).is_some(), "{ad}");
         }
     }
