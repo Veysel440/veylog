@@ -12,6 +12,14 @@ grows with the number of records.
 
 ### Added
 
+- Severe errors that have no row of their own are announced: in a flood of different messages, or past the memory
+  limit, some records are counted in a mixed row or in `<OTHER>`. If records of ERROR or above are among them, the top
+  of the report now says how many are CRITICAL or above and how many ERROR, from when to when, and gives the command
+  that shows them: the same log read with only that level, because the level filter drops the flood before it is
+  grouped. If the flood is at that level itself, the warning says that the filter does not help. The command repeats
+  the options that decide how the log is read, and quotes file names for sh and PowerShell; for standard input,
+  `--safe` and `--mask` only the options to add are written. Text, Markdown, HTML and `--watch` have the warning, the
+  interface the number, JSON `patterns.without_own_row`. Other reports do not change.
 - A log in an unknown format gets a proposal: if no line of a file is recognized, the warning now contains options that
   veylog has tried on the lines at its beginning and its end, such as
   `--pattern "%datetime% | %level_name%%extra%| %message%" --time-format "j.n.Y H:i:s,v"`, and how many records they

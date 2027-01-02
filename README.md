@@ -1116,7 +1116,9 @@ cargo test
   logged as plain messages, share a row.
 - Not every rare error survives a flood. One that is seen once and written in the flood's own words, or
   comes after the memory limit is reached, is counted but may have no row of its own. The report marks
-  such rows as mixed.
+  such rows as mixed. If records of ERROR or above have no row of their own, a warning at the top of the
+  report says how many, from when to when, and gives the command that shows them. If the flood itself is at
+  that level, no level filter can separate them, and the warning says that instead.
 - Records without a time zone (Laravel's default format) are taken to be in the report's time
   zone; `--timezone` cannot change their times.
 - Spike detection ignores daily cycles, which is why only WARNING and above are considered. In
@@ -1160,6 +1162,7 @@ src/
 ├── kullanici.rs     how many different users a row happened to: exact up to 1024, then an estimate
 ├── lang.rs          interface language (--lang): text in the selected language, numbers and lists
 ├── girdiler.rs      several files: * and ? in names, the order of the files
+├── gorunmeyen.rs    errors with no row of their own: the warning and the command that shows them
 ├── acici.rs         reads gzip and zip files: DEFLATE without a library, checked with CRC-32
 ├── acici/           the other compressions and tar, without a library either
 │   ├── ortak.rs     what they share: the input, the window of past output, seeking

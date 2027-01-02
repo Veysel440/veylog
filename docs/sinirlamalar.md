@@ -82,6 +82,17 @@ bir iştir.
   selin kelimeleriyle yazılmış bir hata ise sayılır, kendi satırı olmaz. Tersine, selin bazı mesajları da
   gereksiz yere kendi satırını alabilir. Rapor kalan satırları
   [karışık](nasil-calisir.md#karışık-satırlar) diye işaretler.
+- [Kendi satırı olmayan hataların](nasil-calisir.md#kendi-satırı-olmayan-hatalar) uyarısı yalnızca karışık ve
+  `<DIGER>` satırlarındaki ERROR ve üstü kayıtları sayar. Şunları söylemez:
+  - Selin kendisi de ERROR ise uyarı selin kayıtlarını da sayar; kaçının nadir bir hata olduğu bilinmez. Seviye
+    filtresi onları ayırmaz, rapor da bunu yazar. Zaman aralığını daraltmak ayırabilir, ama hangi aralığın
+    yeteceği söylenmez.
+  - Gevşek bir kalıpta (`Islem <*> <*>`) toplanan farklı hatalar. Bu satır karışık sayılmaz. `--guvenli` raporda
+    bilinmeyen kelimeler `<*>` olduğu için birleşen hatalar da böyledir.
+  - WARNING ve altındaki kayıtlar.
+- Uyarıdaki komut sh ve PowerShell için yazılır. Windows'un eski komut satırında (cmd) adında `$`, `!` ya da ters
+  tırnak olan bir dosyanın komutu çalışmaz, `%AD%` biçimindeki bir ad da değişir. Log bu arada uzadıysa ya da
+  döndürüldüyse komut yeni halini okur.
 
 ## Parmak izi
 
