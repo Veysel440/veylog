@@ -628,6 +628,40 @@ fn several_files_and_a_compressed_log() {
     );
 }
 
+/// What others put around and into a line is removed before the values are looked for: Docker splits a
+/// long line anywhere, a program can begin a color inside the value, Windows writes UTF-16.
+#[test]
+fn a_value_cut_by_an_envelope_is_found() {
+    let folder = Folder::new("envelope");
+    let env = folder.write(".env", "DB_PASSWORD=kedi-Mavi7\n");
+    let docker = |text: &str| {
+        let (text, time) = (json(text), "2026-10-24T10:00:00.123456789Z");
+        format!("{{\"log\":\"{text}\",\"stream\":\"stdout\",\"time\":\"{time}\"}}\n")
+    };
+    let record = "[2026-10-24 10:00:00] a.ERROR: login with kedi-";
+    let kubernetes = "2026-10-24T10:00:00.123456789Z stdout";
+    let utf16 = format!("\u{feff}{record}Mavi7 failed\r\n");
+    let utf16: Vec<u8> = utf16.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    for (name, log) in [
+        ("docker", (docker(record) + &docker("Mavi7 failed\n")).into_bytes()),
+        (
+            "kubernetes",
+            format!("{kubernetes} P {record}\n{kubernetes} F Mavi7 failed\n").into_bytes(),
+        ),
+        (
+            "color",
+            b"\x1b[32m2026-10-24T10:00:00Z\x1b[0m ERROR login with kedi-\x1b[1mMavi7\x1b[0m failed\n"
+                .to_vec(),
+        ),
+        ("utf16", utf16),
+    ] {
+        let log = folder.write(name, log);
+        let text = written(&run(&["--all", "--secrets-file", &env, &log], None));
+        assert!(text.contains("login with <SECRET> failed"), "{name}: {text}");
+        assert!(!text.contains("Mavi7"), "{name}: {text}");
+    }
+}
+
 /// A gzip file with one stored block.
 fn gzip(data: &[u8]) -> Vec<u8> {
     let length = u16::try_from(data.len()).unwrap();
