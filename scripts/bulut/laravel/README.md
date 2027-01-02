@@ -157,12 +157,11 @@ yanlış sayılmaz.
 
 ### Sonuç
 
-1 Ocak 2027, `laravel-202701011921-e8fb2f`, `31b5628`; ani artışlar `laravel-202701012044-1c0948`, `371a721`. Üç
-veritabanında da aynı:
+2 Ocak 2027, `laravel-202701021640-4a00b6`, `c2ba19c`. Üç veritabanında da aynı:
 
 | Denetlenen | Satır | JSON |
 |---|---:|---:|
-| `duzen`: doğru dönem, saat ve sayıyla bulunan düzenli hata | 6 / 8 | 6 / 8 |
+| `duzen`: doğru dönem, saat ve sayıyla bulunan düzenli hata | 8 / 8 | 8 / 8 |
 | `duzen`: düzenli denen düzensiz hata | 0 / 8 | 0 / 8 |
 | `ayar`, `son`, `kapali`: bulunan düzenli hata | 6 / 6 | 6 / 6 |
 | `ayar`, `son`, `kapali`: düzenli denen başka hata | 0 | 0 |
@@ -172,14 +171,14 @@ veritabanında da aynı:
 | `surum`: doğru listede ve doğru kanıtla duran değişmiş hata | 10 / 10 | 8 / 10 |
 | `surum`: değişti denen değişmemiş hata | 0 / 8 | 0 / 8 |
 
-Geçişte eski sürümün son istisnası ile yeninin ilki arasında 18 dakika vardı. Tutmayan cevapların ikisi de gruplamadandır;
-beklenenler değiştirilmedi, `laravel` profili bu yüzden iki sette `KUSUR` yazar:
+Geçişte eski sürümün son istisnası ile yeninin ilki arasında 18 dakika vardı. İlk koşuda (1 Ocak,
+`laravel-202701011921-e8fb2f`) iki cevap gruplama yüzünden tutmadı. Beklenenler değiştirilmedi; biri düzeltildi, öteki
+duruyor, `laravel` profili bu yüzden `surum` setinin JSON'unda `KUSUR` yazar:
 
-- **İki zamanlanmış komut tek satırda (kusur, duruyor).** `Scheduled command ['…' 'artisan' stok:esitle] failed with exit
-  code [1].` ile aynı cümlenin `sepet:temizle` yazanı birleşiyor: komutun adı değişken sayılıyor, iki kaydın yeri de
-  yalnızca `vendor` içinde. `--duzenli` ortak satıra `her saat, :17` diyor; dört saatte bir çalışan komutun düzeni
-  görünmüyor. Komutların kendi hataları (SQL) ayrı satırlarda ve düzenleri doğru. Laravel olmadan, bu iki cümlenin 30
-  kaydıyla da yinelendi.
+- **İki zamanlanmış komut tek satırda (düzeltildi).** `Scheduled command ['…' 'artisan' stok:esitle] failed with exit
+  code [1].` ile aynı cümlenin `sepet:temizle` yazanı birleşiyordu: komutun adı değişken sayılıyordu. `--duzenli` ortak
+  satıra `her saat, :17` diyor, dört saatte bir çalışan komutun düzeni görünmüyordu (6 / 8). Komutlar artık adlarıyla
+  ayrılır; `duzen`in FGA'sı 0,914'ten 1,000'e çıktı, öteki üç setin ve `surum`un hiçbir ölçüsü değişmedi.
 - **JSON'da biri düzelen, öteki yeni çıkan iki hata tek satırda (bilinen sınır).** İkisi de `Division by zero`, aynı
   dosyada, her sürümde birer satırda. JSON'da fonksiyon yazmadığı için yeni hata, eskisinin kaymış satırı sanılıyor ve
   hiçbir listeye girmiyor ([sınırlamalar](../../../docs/sinirlamalar.md)). Yığın izi olan satır biçiminde ikisi de doğru.
