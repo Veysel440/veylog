@@ -60,7 +60,7 @@ pub struct GenelKayit<'a> {
     /// Onun kullanıcısının özeti (`Kayit::kullanici`).
     pub json_kullanici: Option<u64>,
     /// `Kayit::gizli_metin`.
-    pub gizli_metin: Cow<'a, str>,
+    pub gizli_metin: &'a str,
 }
 
 impl<'a> GenelKayit<'a> {
@@ -78,11 +78,11 @@ impl<'a> GenelKayit<'a> {
             syslog: None,
             json_istisna: None,
             json_kullanici: None,
-            gizli_metin: Cow::Borrowed(""),
+            gizli_metin: "",
         }
     }
 
-    /// Satırdan ödünç almayan, ardından gelecekler atılmış kopyası.
+    /// Satırdan ödünç almayan kopyası; ardından gelecekler ve `gizli_metin` atılmış.
     pub fn sahiplen(self) -> GenelKayit<'static> {
         GenelKayit {
             zaman: Cow::Owned(self.zaman.into_owned()),
@@ -96,7 +96,7 @@ impl<'a> GenelKayit<'a> {
             syslog: None,
             json_istisna: None,
             json_kullanici: None,
-            gizli_metin: Cow::Owned(self.gizli_metin.into_owned()),
+            gizli_metin: "",
         }
     }
 }
@@ -389,7 +389,7 @@ pub fn json_satiri(satir: &str) -> Option<GenelKayit<'_>> {
 
 fn gizli_metinli<'a>(kayit: GenelKayit<'a>, json: &'a str, gizli: bool) -> GenelKayit<'a> {
     GenelKayit {
-        gizli_metin: Cow::Borrowed(if gizli { json } else { "" }),
+        gizli_metin: if gizli { json } else { "" },
         ..kayit
     }
 }

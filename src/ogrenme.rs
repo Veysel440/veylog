@@ -117,7 +117,7 @@ fn agirligi(deger: &str) -> usize {
 
 impl Ogrenilen {
     /// Metinde adıyla geçen değerleri öğrenir.
-    #[inline]
+    #[inline(never)]
     pub fn metinden(&mut self, metin: &str) {
         for (deger, tur) in secrets::named_values(metin) {
             self.al(deger, tur);
@@ -127,7 +127,11 @@ impl Ogrenilen {
     /// Bir kaydın mesajı dışında kalanından: bağlamından, JSON satırında öteki alanlarından.
     #[inline]
     pub fn baglamdan(&mut self, kayit: &Kayit<'_>) {
-        self.metinden(kayit.gizli_aranacak());
+        let metin = kayit.gizli_aranacak();
+        // Kayıtların çoğunda boştur
+        if !metin.is_empty() {
+            self.metinden(metin);
+        }
     }
 
     #[inline(never)]
@@ -470,9 +474,18 @@ fn yer_tutuculari_degistir(metin: &str, yerine: &str) -> String {
     kalan + geri
 }
 
+// Bir kısmını yalnızca `tests/`dekiler kullanır
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/made_up.rs"]
+mod uydurma;
+
 #[cfg(test)]
 mod testler {
+    use super::uydurma::{Entry, KINDS, Random, json, named, percent, secret};
     use super::*;
+    use crate::mask::CustomMask;
+    use crate::semantic::Detect;
 
     const LISTELER: [&str; 2] = [
         include_str!("../tests/data/secrets/tuning.txt"),
@@ -565,6 +578,181 @@ mod testler {
             ("password='ab!7(xKq2'", "ab!7(xKq2"),
         ] {
             assert_eq!(ogren(metin), [beklenen], "{metin}");
+        }
+    }
+
+    /// Maskeleme bir mesajda adlı bir değer olamayacağını söylüyorsa yoktur: öğrenilenler, her mesajın
+    /// baştan sona arandığı zamankilerle aynıdır.
+    #[test]
+    fn maskelemenin_eledigi_mesajda_adli_deger_yoktur() {
+        // Değeri, adı ya da ayracı yutabilen kurallar ve adların çevresinde bakılanlar
+        const PARCALAR: [&str; 64] = [
+            "password",
+            "DB_PASSWORD",
+            "pass",
+            "Pass",
+            "token",
+            "api_key",
+            "şifre",
+            "code",
+            "session",
+            "kiraz-2024!",
+            "48213377",
+            "4111111111111111",
+            "a7Bc",
+            "a81bc81ba01cd5cae1239c5a7fd3f0e2",
+            "=",
+            ":",
+            "%3D",
+            " => ",
+            "--",
+            "-",
+            "_",
+            "://",
+            ":\\/\\/",
+            "mysql",
+            "s3",
+            "app:",
+            "@",
+            "db",
+            "https://",
+            "http://a.test/",
+            "hooks.slack.com/",
+            "/",
+            "/srv/a/b.php",
+            ".php",
+            ".php)",
+            "(View: ",
+            "C:\\",
+            "x:/",
+            "\\",
+            "?",
+            "&",
+            "%26",
+            "<",
+            ">",
+            "</",
+            "<password>",
+            "</password>",
+            "<![CDATA[",
+            "\"",
+            "'",
+            "\\\"",
+            " ",
+            "\n",
+            ",",
+            "[",
+            "]",
+            "(",
+            ")",
+            ":protected]",
+            "Bearer ",
+            "Authorization",
+            "base64:",
+            "<SECRET>",
+            "ş",
+        ];
+        let maskeleyiciler = [
+            Masker::default(),
+            Masker {
+                safe: true,
+                ..Masker::default()
+            },
+            Masker {
+                hidden_values: true,
+                ..Masker::default()
+            },
+            Masker {
+                detect: Detect {
+                    codes: true,
+                    context: true,
+                },
+                custom: [r"HER=\S+", "AD=pass|token"]
+                    .map(|kural| CustomMask::parse(kural).unwrap())
+                    .into(),
+                ..Masker::default()
+            },
+        ];
+        let mut degerliler = 0;
+        let mut bak = |mesaj: &str| {
+            let var = !secrets::named_values(mesaj).is_empty();
+            degerliler += usize::from(var);
+            for maskeleyici in &maskeleyiciler {
+                let (maskeli, adli) = maskeleyici.mask_noting(mesaj);
+                assert!(adli || !var, "{mesaj:?} → {maskeli:?}, {maskeleyici:?}");
+            }
+        };
+        let mut rastgele = Random(20_270_102);
+        for tur in (0..KINDS.len()).cycle().take(40 * KINDS.len()) {
+            let deger = secret(&mut rastgele, tur);
+            let kayit = named(&mut rastgele, &deger, [2, 3].contains(&tur));
+            let (Entry::Text(_, metin) | Entry::Json(metin)) = &kayit;
+            bak(metin);
+            let (url, kacisli) = (percent(&deger), json(&deger));
+            for ad in ["password", "DB_PASS", "pass", "api_token", "client_secret"] {
+                for metin in [
+                    format!("GET https://api.ornek.com/v1?a=1&{ad}={url}&b=2 yanıtladı"),
+                    format!("https://api.ornek.com/{ad}:{deger} yanıtladı"),
+                    format!("https://api.ornek.com/{ad} = {deger}"),
+                    format!("{ad}=https://api.ornek.com/{deger}"),
+                    format!("https://app:{url}@api.ornek.com/a yanıtladı"),
+                    format!("x://app:{url}@db açılmadı"),
+                    format!("s3:\\/\\/app:{kacisli}@kova açılmadı"),
+                    format!("/srv/{ad}={url}/a.php yok"),
+                    format!("/srv/a-{ad}={deger}/b/c.php yok"),
+                    format!("{ad}=/srv/{deger}/a.php yok"),
+                    format!("C:\\a\\{ad}={deger}\\b yok"),
+                    format!("(View: C:\\a b\\{ad}={deger} c\\d.php)"),
+                    format!("mail {ad}={deger}@ornek.com reddedildi"),
+                    format!("artisan--{ad} {deger} --sessiz"),
+                    format!("artisan --{ad} {deger} --sessiz"),
+                    format!("<SECRET>{ad}={deger}"),
+                    format!("<a:{ad}>{deger}</a:{ad}>"),
+                    format!("{}{ad}={deger}", "x ".repeat(DAMAGED_LIMIT / 2 - 7)),
+                ] {
+                    // Son kelimesi güvenli raporda okunmaz
+                    let kesik = metin.len() > DAMAGED_LIMIT;
+                    bak(if kesik {
+                        &metin[..DAMAGED_LIMIT]
+                    } else {
+                        &metin
+                    });
+                }
+            }
+        }
+        for _ in 0..40_000 {
+            let sayi = 1 + rastgele.below(9);
+            let metin: String = (0..sayi)
+                .map(|_| PARCALAR[rastgele.below(PARCALAR.len())])
+                .collect();
+            bak(&metin);
+        }
+        assert!(degerliler > 10_000, "{degerliler}");
+    }
+
+    /// Neredeyse her log yalnızca bunlardan oluşur: maskelemeden sonra bir kez daha okunmazlar.
+    #[test]
+    fn olagan_mesajlar_ikinci_kez_okunmaz() {
+        for mesaj in [
+            "Kullanıcı 381 giriş yaptı",
+            "sshd: Failed password for invalid user u5 from 10.1.2.3 port 4711 ssh2",
+            "sshd: Connection closed by authenticating user root 10.1.2.3 port 4711 [preauth]",
+            "systemd: Started session-418.scope - Session 418 of User deploy.",
+            "CRON: (root) CMD (cd /srv/magaza && php artisan schedule:run >> /dev/null 2>&1)",
+            "kernel: [418.004711] [UFW BLOCK] IN=eth0 OUT= SRC=10.1.2.3 DST=10.0.0.1 LEN=40 DPT=22",
+            "NetworkManager: <info>  [1798500418.0047] dhcp4 (eth0): new lease, address=10.1.2.3",
+            "postfix/smtpd: connect from mail5.example.com[10.1.2.3]",
+            "SQLSTATE[HY000] [1045] Access denied for user 'root'@'localhost'",
+            "Undefined array key \"token\"",
+            "GET /urunler/15?sayfa=2 500",
+        ] {
+            for safe in [false, true] {
+                let maskeleyici = Masker {
+                    safe,
+                    ..Masker::default()
+                };
+                assert!(!maskeleyici.mask_noting(mesaj).1, "{mesaj}");
+            }
         }
     }
 
