@@ -110,6 +110,7 @@ impl Random {
 
 pub const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
 pub const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+#[allow(dead_code)]
 pub const SIGNS: &str = "!@#$%^&*()-_=+[]{};:'\",.<>/?\\|`~ ";
 
 /// As PHP's `json_encode` writes it, without the quotes.
