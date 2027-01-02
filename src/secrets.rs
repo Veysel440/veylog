@@ -37,6 +37,9 @@ enum Name {
     Chosen,
     /// A program made it. A word that says how it is (`token=expired`) is therefore not one.
     Made,
+    /// As `Made`, and the same value can be used for a long time: a key or a token. Those and passwords
+    /// are remembered (`named_values`); a session or a code of a login is new every time.
+    Key,
     /// As `Made`, and the name of a scheme can stand before it: `Authorization: Token ...`.
     Authorization,
     /// A password or the result of a test: `pass=3 fail=0`. `alone`: not the end of a longer name
@@ -61,8 +64,125 @@ pub enum Setting {
 pub fn setting(name: &str) -> Option<Setting> {
     name_before(name, name.len()).map(|kind| match kind {
         Name::Chosen | Name::Pass { .. } => Setting::Chosen,
-        Name::Made | Name::Authorization | Name::Csrf | Name::Code => Setting::Made,
+        Name::Made | Name::Key | Name::Authorization | Name::Csrf | Name::Code => Setting::Made,
     })
+}
+
+/// The passwords, keys and tokens in a message or in its context that are found by their name or that
+/// stand in an address, as they are written there: encoded or escaped.
+///
+/// Called for every record, and nearly none has one: `may_name` says so without looking closely.
+#[inline]
+pub fn named_values(text: &str) -> Vec<(&str, Setting)> {
+    match may_name(text) {
+        true => look_for_named(text),
+        false => Vec::new(),
+    }
+}
+
+/// Is this the name of a field whose value `named_values` returns? Asked for every field of a JSON
+/// line, so its last two letters are looked at first.
+#[inline]
+pub fn is_remembered(name: &str) -> bool {
+    let [.., before, last] = name.as_bytes() else {
+        return false;
+    };
+    matches!(
+        (before | 0x20, last | 0x20),
+        (b'r' | b'w', b'd')
+            | (b'e', b't' | b'y')
+            | (b'e' | b'o', b'n')
+            | (b's', b'e' | b'h' | b's')
+            | (b'd' | b'r', b'e')
+            | (b'l', b'a')
+    ) && remembered(name, name.len()).is_some()
+}
+
+/// What `named_values` returns the value for that stands after the separator.
+fn remembered(text: &str, separator: usize) -> Option<Setting> {
+    match name_before(text, separator)? {
+        Name::Chosen | Name::Pass { .. } => Some(Setting::Chosen),
+        Name::Key => Some(Setting::Made),
+        Name::Made | Name::Authorization | Name::Csrf | Name::Code => None,
+    }
+}
+
+/// Could the name of a password, a key or a token be in the text, or an address with a password? All
+/// of them have one of these three letters in them: `pas`, `par`, `pwd`, `key`, `ken`, `cre`, `fre`.
+///
+/// Without an early exit and over slices of the same length, as `possible`.
+fn may_name(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let Some(length) = bytes.len().checked_sub(2) else {
+        return false;
+    };
+    let (second, third) = (&bytes[1..][..length], &bytes[2..][..length]);
+    let (mut name, mut at) = (0, 0);
+    for ((&first, &second), &third) in bytes[..length].iter().zip(second).zip(third) {
+        let is = |byte: u8, letter: u8| u8::from(byte | 0x20 == letter);
+        name |= is(first, b'p')
+            & (is(second, b'a') & (is(third, b's') | is(third, b'r'))
+                | is(second, b'w') & is(third, b'd'));
+        name |= is(first, b'k') & is(second, b'e') & (is(third, b'y') | is(third, b'n'));
+        name |= (is(first, b'c') | is(first, b'f')) & is(second, b'r') & is(third, b'e');
+        at |= u8::from(first == b'@');
+    }
+    name != 0 || at != 0 && (text.contains("://") || text.contains(JSON_SLASHES))
+}
+
+/// The `://` of an address as PHP writes it in JSON.
+const JSON_SLASHES: &str = ":\\/\\/";
+
+/// The length of the `://` at the start of the text.
+fn slashes(bytes: &[u8]) -> Option<usize> {
+    let mut forms = ["://", JSON_SLASHES].iter();
+    forms
+        .find(|slashes| bytes.starts_with(slashes.as_bytes()))
+        .map(|slashes| slashes.len())
+}
+
+#[inline(never)]
+fn look_for_named(text: &str) -> Vec<(&str, Setting)> {
+    let bytes = text.as_bytes();
+    let (mut i, mut words) = (0, Words::default());
+    let mut found: Vec<(&str, Setting)> = Vec::new();
+    while i < bytes.len() {
+        let named = |part: Option<Range<usize>>, name_end: usize| {
+            part.and_then(|part| Some((part, remembered(text, name_end)?)))
+        };
+        let part = match bytes[i] {
+            b':' | b'=' => match slashes(&bytes[i..]) {
+                Some(slashes) => user_info(bytes, i + slashes).map(|user| {
+                    let password = text[user.clone()].find(':').map_or(0, |colon| colon + 1);
+                    (user.start + password..user.end, Setting::Chosen)
+                }),
+                None => named(value(text, i, &mut words, Target::Sample), i),
+            },
+            b'%' if encoded_equals(bytes, i) => {
+                named(value(text, i, &mut words, Target::Sample), i)
+            }
+            b'<' => tag_name(text, i)
+                .and_then(|(_, name_end)| named(tag(text, i, Target::Sample), name_end)),
+            b'-' if bytes[i..].starts_with(b"--") => {
+                let end = run_end(bytes, i, is_run_byte);
+                let part = named(option(text, i..end, &mut words, Target::Sample), end);
+                if part.is_none() {
+                    i = end;
+                    continue;
+                }
+                part
+            }
+            _ => None,
+        };
+        match part {
+            Some((part, kind)) if part.end > i => {
+                found.push((&text[part.clone()], kind));
+                i = part.end;
+            }
+            _ => i += 1,
+        }
+    }
+    found
 }
 
 /// The secrets inside the value of a setting, whatever its name is: the password of an address and a
@@ -112,15 +232,15 @@ const NAMES: [(&str, Name); 50] = [
     ("dbpass", Name::Chosen),
     ("userpass", Name::Chosen),
     ("secret", Name::Chosen),
-    ("token", Name::Made),
-    ("apikey", Name::Made),
-    ("appkey", Name::Made),
-    ("accesskey", Name::Made),
+    ("token", Name::Key),
+    ("apikey", Name::Key),
+    ("appkey", Name::Key),
+    ("accesskey", Name::Key),
     ("accesskeyid", Name::Made),
-    ("secretkey", Name::Made),
-    ("privatekey", Name::Made),
-    ("encryptionkey", Name::Made),
-    ("authkey", Name::Made),
+    ("secretkey", Name::Key),
+    ("privatekey", Name::Key),
+    ("encryptionkey", Name::Key),
+    ("authkey", Name::Key),
     ("signature", Name::Made),
     ("authorization", Name::Authorization),
     ("cookie", Name::Made),
@@ -133,7 +253,7 @@ const NAMES: [(&str, Name); 50] = [
     ("authorizationcode", Name::Code),
     ("credentials", Name::Made),
     ("credential", Name::Made),
-    ("signingkey", Name::Made),
+    ("signingkey", Name::Key),
     ("cvv", Name::Made),
     ("cvv2", Name::Made),
     ("cvc", Name::Made),
@@ -1016,7 +1136,7 @@ fn hides(name: Name, value: &str, target: Target) -> bool {
     is_value(value, target)
         && match name {
             Name::Chosen => true,
-            Name::Made | Name::Authorization => !is_state(value),
+            Name::Made | Name::Key | Name::Authorization => !is_state(value),
             Name::Pass { alone } => !is_state(value) && !is_count(value, alone),
             Name::Csrf => {
                 let start = &value.as_bytes()[..value.len().min(JUDGED_LENGTH)];
@@ -1370,6 +1490,34 @@ mod tests {
     /// The messages of a list whose lines start with the sign.
     fn examples(list: &'static str, sign: &'static str) -> impl Iterator<Item = &'static str> {
         list.lines().filter_map(move |line| line.strip_prefix(sign))
+    }
+
+    /// The quick looks at a name and at a text let every name through whose value is remembered.
+    #[test]
+    fn no_remembered_name_is_missed() {
+        let names = NAMES
+            .iter()
+            .map(|(name, _)| *name)
+            .chain(["pass", "mail_pass", "DB_PASSWORD"]);
+        let mut remembered = 0;
+        for name in names {
+            let text = format!("{name}=kiraz-2024!x");
+            let found = !look_for_named(&text).is_empty();
+            assert_eq!(is_remembered(name), found, "{name}");
+            assert_eq!(is_remembered(&name.to_uppercase()), found, "{name}");
+            assert!(
+                !found || may_name(&text) && may_name(&text.to_uppercase()),
+                "{name}"
+            );
+            remembered += usize::from(found);
+        }
+        assert!(remembered > 20, "{remembered}");
+        for address in [
+            "mysql://app:kiraz-2024!x@db",
+            r"mysql:\/\/app:kiraz-2024!x@db",
+        ] {
+            assert_eq!(named_values(address), [("kiraz-2024!x", Setting::Chosen)]);
+        }
     }
 
     /// Both lists of examples: each secret is hidden, each ordinary message stays. `held-out.txt` was

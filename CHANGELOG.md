@@ -12,6 +12,15 @@ grows with the number of records.
 
 ### Added
 
+- A secret that the log names in one place is hidden where it stands without a name too: if one record has
+  `"password":"kiraz-2024!"`, then `login failed with kiraz-2024!` is written with `<SECRET>`, also when it came
+  first. It works without an option, in every format, in the interface, with `--watch` and in the `--memory` file,
+  where the error stays known and marked on days when the log does not name the secret. Passwords, keys and tokens
+  are learned from messages, contexts, the fields of JSON lines and addresses (`mysql://app:...@db`). Groups, counts
+  and order do not change, and neither does the report of a log in which nothing is learned. What could be an
+  ordinary word is not learned: values made only of letters, of known words with a number, or with a space. At most
+  300 passwords and 300 keys are remembered; if a log has more, a warning says so. `--safe` is still the report to
+  share.
 - Severe errors that have no row of their own are announced: in a flood of different messages, or past the memory
   limit, some records are counted in a mixed row or in `<OTHER>`. If records of ERROR or above are among them, the top
   of the report now says how many are CRITICAL or above and how many ERROR, from when to when, and gives the command

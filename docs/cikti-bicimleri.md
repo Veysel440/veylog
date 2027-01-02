@@ -24,7 +24,7 @@ JSON her dilde aynıdır ve İngilizcedir: alan adları, sabit değerler ve yer 
 | `<EMAIL>` | `<EPOSTA>` | e-posta adresi |
 | `<TIME>` | `<ZAMAN>` | tarih ve saat |
 | `<URL>`, `<UUID>`, `<IP>` | aynı | adres, UUID, IP adresi (IPv4, IPv6) |
-| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)); `--gizli-dosya`'nın değerleri |
+| `<SECRET>` | `<GIZLI>` | parola, jeton, anahtar ([kurallar](nasil-calisir.md#gizli-veriler)); `--gizli-dosya`'nın ve [logdan öğrenilen](nasil-calisir.md#aynı-logdan-öğrenilen-değerler) değerler |
 | `<*>` | aynı | Drain'in değişken konumu; güvenli raporda listede olmayan kelimeler |
 | `<OTHER>` | `<DIGER>` | bellek sınırından sonra hiçbir yere sığmayan kayıtların satırı ([bellek sınırı](nasil-calisir.md#bellek-sınırı)) |
 | `<FILE-1>`, `<CLASS-1>`, `<RELEASE-1>` | aynı | güvenli raporda dosya, sınıf ve sürüm adı ([güvenli rapor](nasil-calisir.md#güvenli-rapor)) |

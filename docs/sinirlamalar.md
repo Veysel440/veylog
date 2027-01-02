@@ -342,6 +342,11 @@ bir iştir.
   virgülden sonrası `ad=değer`e benzeyen bir parola (`password=ab,cd=ef`), rakamsız ya da 16 karakterden kısa bir
   `code=`, durum bildiren bir kelimeyle aynı olan bir jeton ya da `pass=` değeri (`pass=valid`) ve iki kez
   kodlanmış bir URL (`password%253D`).
+- Logun bir yerde adıyla yazdığı bir gizli değer adsız geçtiği yerlerde de gizlenir, ama sıradan bir kelime
+  olabilecek değer öğrenilmez: yalnızca harflerden oluşan (`kirazbahcesi`), bilinen kelimelerle bir sayıdan oluşan
+  (`admin-2024`) ya da boşluklu bir parola adsız geçtiği yerde kalır. Adı yalnızca devam satırlarında ya da başka bir
+  logda geçen bir değer de bilinmez; en çok 300 parola ve 300 anahtar hatırlanır
+  ([kurallar ve kapsamadıkları](nasil-calisir.md#aynı-logdan-öğrenilen-değerler)).
 - `--gizli-dosya` yalnızca dosyadan aldığı değerleri, yalnızca bütün olarak bulur. Başka bir programın kestiği,
   satırlara böldüğü ya da base64'e çevirdiği bir değer kalır; 8 karakterden kısa ve sıradan değerler de. Değer
   rakamlardan oluşuyorsa onu içeren her sayı gizlenir
@@ -455,6 +460,11 @@ bir iştir.
   (`<*> dosyası <*> için silinemedi`), bir gün yalnızca biri, ertesi gün yalnızca öteki değişirse, bir kez daha bildirilir.
   INFO bilinen bir kalıbın WARNING olması ise
   bildirilmez; yalnızca ERROR'a ve CRITICAL'a yükselmesi bildirilir.
+- Logun bir gün adıyla yazdığı için `<SECRET>` olarak hatırlanan bir parola, adı geçmediği gün de tanınır
+  ([nasıl](nasil-calisir.md#aynı-logdan-öğrenilen-değerler)). Bir hatanın adına ya da koduna benzeyen parola tanınmaz,
+  hata bir kez daha ilk kez görülmüş sayılabilir: rakamsız `kirazBahcesi`, işaretsiz `root-20245`. Mesajı yalnızca o
+  değerden oluşan ve istisnası olmayan bir kayıt da. Tersine, aynı cümlede parolanın yerine yazılmış
+  `siparis-4821` gibi bir numara yeni bir hata sayılmaz.
 - Mesajda yazılı bir `<EMAIL>` ile maskelenmiş bir adres ayırt edilmez. İkisi de yalnızca aynı yer
   tutucuyla eşleşir; yazılı bir `<EMAIL>`, oraya bir adres yazmaktan fazlasını yapmaz.
 - Hafızayı aynı anda iki çalıştırma güncellerse son yazan kalır; ötekinin ekledikleri kaybolur.

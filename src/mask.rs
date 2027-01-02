@@ -172,6 +172,9 @@ const IP: u16 = 1 << 7;
 const NUMBER: u16 = 1 << 8;
 const IPV6: u16 = 1 << 9;
 const IN_LIST: u16 = 1 << 10;
+/// Something after which `secrets::named_values` looks for a value: `=`, `:`, `%3D`, an option or an
+/// element. Not the sign of a rule.
+const NAMED: u16 = 1 << 11;
 
 /// The kinds of bytes `signs` stops at.
 const SIGN_START: u8 = 1;
@@ -179,7 +182,7 @@ const DIGIT: u8 = 1 << 1;
 
 static BYTE_KINDS: [u8; 256] = {
     let mut kinds = [0; 256];
-    let starts = b":(/@-.";
+    let starts = b":(/@-.=%<";
     let mut i = 0;
     while i < starts.len() {
         kinds[starts[i] as usize] = SIGN_START;
@@ -224,6 +227,7 @@ fn signs(message: &str) -> u16 {
                 wanted = SIGN_START;
             }
             b':' => {
+                found |= NAMED;
                 // An IPv6 address has `::`, or at least six colons (`1:2:3:4:5:6:192.0.2.1`)
                 colons += 1;
                 if colons == 6 || bytes.get(i + 1) == Some(&b':') {
@@ -255,7 +259,15 @@ fn signs(message: &str) -> u16 {
                 found |= PATH
             }
             b'@' => found |= EMAIL,
-            b'-' if bytes.get(i + 5) == Some(&b'-') => found |= UUID,
+            b'-' => {
+                if bytes.get(i + 5) == Some(&b'-') {
+                    found |= UUID;
+                }
+                if bytes.get(i + 1) == Some(&b'-') {
+                    found |= NAMED;
+                }
+            }
+            b'=' | b'%' | b'<' => found |= NAMED,
             b'.' if i > 0 && digit(i - 1) && digit(i + 1) => found |= IP,
             _ => {}
         }
@@ -573,14 +585,18 @@ pub fn mask_with(message: &str, semantic_codes: bool) -> Cow<'_, str> {
 /// them. With nothing asked for, the result is `mask`'s.
 #[allow(dead_code)]
 pub fn mask_semantic(message: &str, detect: semantic::Detect) -> Cow<'_, str> {
-    mask_all(message, detect, &[])
+    mask_all(message, signs(message), detect, &[])
 }
 
 /// `mask_semantic` with the user's rules. They run between the built-in structures and the
 /// single numbers: after the structures, so that a URL or a path with an order code in it is
 /// still one `<URL>` or `<PATH>`; before the numbers, so that they see the digits.
-fn mask_all<'t>(message: &'t str, detect: semantic::Detect, custom: &[CustomMask]) -> Cow<'t, str> {
-    let signs = signs(message);
+fn mask_all<'t>(
+    message: &'t str,
+    signs: u16,
+    detect: semantic::Detect,
+    custom: &[CustomMask],
+) -> Cow<'t, str> {
     let masked = mask_values(message, signs, detect, custom);
     if signs & IN_LIST != 0
         && let Some(shorter) = shorten_lists(&masked)
@@ -803,22 +819,32 @@ const STAND_IN: &str = "\u{fdd0}";
 
 impl Masker {
     pub fn mask<'t>(&self, message: &'t str) -> Cow<'t, str> {
+        self.mask_noting(message).0
+    }
+
+    /// `mask`; also whether `secrets::named_values` could find something in the message.
+    pub fn mask_noting<'t>(&self, message: &'t str) -> (Cow<'t, str>, bool) {
         let message = if self.safe {
             whole_words(message)
         } else {
             message
         };
-        let masked = if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
+        let (masked, signs) = if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
             let message = message.replace(secrets::PLACEHOLDER, STAND_IN);
-            let masked = mask_all(&message, self.detect, &self.custom);
-            Cow::Owned(masked.replace(STAND_IN, secrets::PLACEHOLDER))
+            let signs = signs(&message);
+            let masked = mask_all(&message, signs, self.detect, &self.custom);
+            let masked = masked.replace(STAND_IN, secrets::PLACEHOLDER);
+            (Cow::Owned(masked), signs)
         } else {
-            mask_all(message, self.detect, &self.custom)
+            let signs = signs(message);
+            (mask_all(message, signs, self.detect, &self.custom), signs)
         };
         if self.safe {
-            return Cow::Owned(safe::redact(&masked, |name| self.has_custom(name)));
+            let safe = safe::redact(&masked, |name| self.has_custom(name));
+            // The end of a long message was not looked at
+            return (Cow::Owned(safe), true);
         }
-        masked
+        (masked, signs & NAMED != 0)
     }
 
     /// Has the user a rule with this name?
@@ -1641,6 +1667,7 @@ mod tests {
                 (PATH, bytes[i] == b'/' && start),
                 (EMAIL, bytes[i] == b'@'),
                 (UUID, bytes[i] == b'-' && bytes.get(i + 5) == Some(&b'-')),
+                (NAMED, colon || b"=%<".contains(&bytes[i]) || after(i, "--")),
                 (
                     IP,
                     bytes[i] == b'.' && before.is_some_and(|b| b.is_ascii_digit()) && digit(i + 1),
@@ -1712,9 +1739,9 @@ mod tests {
 
     #[test]
     fn no_sign_is_skipped() {
-        const PIECES: [&str; 16] = [
+        const PIECES: [&str; 18] = [
             ":", "/", "\\", "(View: ", "(", "@", "-", ".", "1", "23", "a", " ", "ş", "=", "::",
-            "abcd",
+            "abcd", "%", "<",
         ];
         // All texts of up to four pieces, then longer ones
         let mut texts = vec![String::new()];
@@ -1733,7 +1760,7 @@ mod tests {
             let mut text = String::new();
             for _ in 0..12 {
                 seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                text.push_str(PIECES[(seed >> 60) as usize]);
+                text.push_str(PIECES[(seed >> 33) as usize % PIECES.len()]);
             }
             texts.push(text);
         }

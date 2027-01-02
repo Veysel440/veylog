@@ -69,6 +69,7 @@ use crate::filtre::{CozulmusFiltre, LogunSonu};
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::kullanici::Kullanicilar;
 use crate::mask::{CustomMask, Masker};
+use crate::ogrenme::{Gizleyici, Ogrenilen};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::paralel::{self, Islenmis};
 use crate::parmak_izi::{
@@ -481,16 +482,23 @@ pub struct Depo {
     kume_uyesi: Option<HashMap<u32, u32>>,
     /// `--ayri-yaz` verildiyse yazılmakta olan liste.
     liste: Option<AyriListe>,
+    /// Filtreye uymayan kayıtlardan da öğrenilir: bir parola yalnızca onlarda adıyla geçebilir.
+    ogrenilen: Ogrenilen,
 }
 
 impl KayitAlici for Depo {
     fn kayit(&mut self, kayit: &Kayit<'_>, bilgi: KayitBilgisi) {
         let seviye = kayit.seviye();
         let (yazilan, dilim) = datetime::record_parts(kayit.zaman());
+        self.ogrenilen.baglamdan(kayit);
         let Some((sira, zaman)) = self.kaydi_al(yazilan, dilim, seviye) else {
+            self.ogrenilen.metinden(kayit.mesaj());
             return;
         };
-        let maskeli = self.maskeleyici.mask(kayit.mesaj());
+        let (maskeli, adli) = self.maskeleyici.mask_noting(kayit.mesaj());
+        if adli {
+            self.ogrenilen.metinden(kayit.mesaj());
+        }
         // Güvenli raporda hiçbir sayı listede olmayan kelimelere bağlı değildir: ham mesaj yerine
         // rapora girebilecek hali sayılır
         if self.maskeleyici.safe {
@@ -652,6 +660,7 @@ impl Depo {
         if let Some(zaman) = parca.elenen_en_yeni {
             self.logun_sonu.ekle(zaman, self.son_siniri);
         }
+        self.ogrenilen.kat(&parca.ogrenilen);
         let mut yazilanlar: Vec<Option<Yazilan>> = vec![None; parca.cesitler.len()];
         let istisnalar: Vec<Istisna<'_>> =
             (parca.istisnalar.iter().map(IstisnaTaslagi::istisna)).collect();
@@ -1061,6 +1070,7 @@ impl Depo {
             butce: Butce::new(ayarlar.bellek_siniri.unwrap_or(BELLEK_SINIRI)),
             eksikler: EksikKayitlar::default(),
             taniklar: Taniklar::default(),
+            ogrenilen: Ogrenilen::default(),
             maskeli_sayaci: None,
             kume_uyesi: None,
             liste: None,
@@ -1164,6 +1174,8 @@ impl Depo {
     /// seyrek dizini yoktur. Örneği kesin olmayan bir alt grup (pencereye ilk kaydıyla
     /// girmeyen) görünümde de kesin değildir: örneği `ornekleri_tamamla` ile yeniden okunur.
     pub fn pencere(&self, filtre: CozulmusFiltre) -> (Depo, Vec<usize>) {
+        // İfade burada kurulur: her çizimde yeni bir pencere için yeniden kurulmasın
+        self.gizleyici();
         let mut columns = RecordColumns::default();
         let mut tam_sira = Vec::new();
         let mut alt_gruplar: Vec<AltGrup> = Vec::new();
@@ -1262,6 +1274,7 @@ impl Depo {
             maskeli_sayaci: self.maskeli_sayaci.clone(),
             kume_uyesi: None,
             liste: None,
+            ogrenilen: self.ogrenilen.clone(),
         };
         (depo, tam_sira)
     }
@@ -1659,6 +1672,16 @@ impl Depo {
     /// `DIGER` satırındaki mesaj türlerinden izlenenler; satır yoksa boş.
     pub fn taniklar(&self) -> &Taniklar {
         &self.taniklar
+    }
+
+    /// Logda adıyla geçen gizli değerleri raporda da gizleyen; öyle bir değer geçmediyse None.
+    pub fn gizleyici(&self) -> Option<Arc<Gizleyici>> {
+        self.ogrenilen.gizleyici(&self.maskeleyici)
+    }
+
+    #[cfg(test)]
+    pub fn ogrenilenler(&self) -> Vec<&str> {
+        self.ogrenilen.degerleri()
     }
 
     /// Alt grup `DIGER` satırında mı sayıldı (`digerine_yaz`)?

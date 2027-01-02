@@ -16,6 +16,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::Chars;
 
+use crate::mask::secrets;
+
 /// İç içe en fazla bu kadar dizi ve nesne. Okuyucu özyinelemelidir: her düzey yığında (stack)
 /// yer kaplar. Sınır olmasa `[[[[...` diye on binlerce düzey açan tek bir log satırı yığını
 /// taşırıp programı çökertebilirdi. serde_json'un sınırı da budur: 127 düzeyi okur, 128'i
@@ -100,9 +102,13 @@ pub fn oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
 /// denetlenir ama bellekte kurulmaz: bağlamında dev bir dizi taşıyan satır, ağacının
 /// kurulması için satırın kendisinin on katı bellek istemez. Satır `oku`nun okuyabildiği her
 /// satırı okur, okuyamadığını okumaz.
-pub fn kayit_oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
+///
+/// Dönen ikincisi: bir alanının adı, nerede olursa olsun, bir parolanın ya da anahtarın adı mı
+/// (`secrets::is_remembered`)?
+pub fn kayit_oku(metin: &str) -> Result<(Deger<'_>, bool), OkumaHatasi> {
     // Bir kayıt nesnedir; nesne değilse seçilen alan da yoktur
-    tamamini_oku(metin, Secim::Alanlar(KAYIT_ALANLARI)).map(|deger| deger.unwrap_or(Deger::Yok))
+    secerek_oku(metin, Secim::Alanlar(KAYIT_ALANLARI))
+        .map(|(deger, gizli)| (deger.unwrap_or(Deger::Yok), gizli))
 }
 
 /// Bir Monolog kaydının okunan alanları ve bağlamın okunan alanları.
@@ -145,10 +151,7 @@ pub fn metindeki_kullanici(metin: &str) -> Option<&str> {
     {
         return None;
     }
-    let mut okuyucu = Okuyucu {
-        kaynak: metin,
-        konum: 0,
-    };
+    let mut okuyucu = Okuyucu::yeni(metin);
     for _ in 0..2 {
         okuyucu.bosluk_atla();
         if okuyucu.siradaki() != Some(b'{') {
@@ -165,8 +168,8 @@ pub fn metindeki_kullanici(metin: &str) -> Option<&str> {
 }
 
 /// `kayit_oku` gibi, başka kütüphanelerin yazdığı bir kayıt için (`genel_log`).
-pub fn genel_oku(metin: &str) -> Result<Deger<'_>, OkumaHatasi> {
-    tamamini_oku(metin, Secim::Genel).map(|deger| deger.unwrap_or(Deger::Yok))
+pub fn genel_oku(metin: &str) -> Result<(Deger<'_>, bool), OkumaHatasi> {
+    secerek_oku(metin, Secim::Genel).map(|(deger, gizli)| (deger.unwrap_or(Deger::Yok), gizli))
 }
 
 /// `genel_log`un baktığı alanlar.
@@ -286,10 +289,7 @@ const ISTISNA_ALANLARI: &[(&str, Secim)] = &[
 /// `}` geliyorsa okunmuş sayılır: satırın sonundaki `"level":40`, 400'ün yarısı olabilir. Satır
 /// bozuk değilse, yani geçerli bir JSON değeriyse None.
 pub fn bozuk_satir(metin: &str) -> Option<Deger<'_>> {
-    let mut okuyucu = Okuyucu {
-        kaynak: metin,
-        konum: 0,
-    };
+    let mut okuyucu = Okuyucu::yeni(metin);
     if tamamini_oku(metin, Secim::Hicbiri).is_ok() || okuyucu.siradaki() != Some(b'{') {
         return None;
     }
@@ -302,16 +302,17 @@ pub fn bozuk_satir(metin: &str) -> Option<Deger<'_>> {
 const SEVIYE_ALANLARI: &[(&str, Secim)] = &[("level_name", Secim::Hepsi), ("level", Secim::Hepsi)];
 
 fn tamamini_oku(metin: &str, secim: Secim) -> Result<Option<Deger<'_>>, OkumaHatasi> {
-    let mut okuyucu = Okuyucu {
-        kaynak: metin,
-        konum: 0,
-    };
+    secerek_oku(metin, secim).map(|(deger, _)| deger)
+}
+
+fn secerek_oku(metin: &str, secim: Secim) -> Result<(Option<Deger<'_>>, bool), OkumaHatasi> {
+    let mut okuyucu = Okuyucu::yeni(metin);
     let deger = okuyucu.deger(0, secim)?;
     okuyucu.bosluk_atla();
     if okuyucu.konum < metin.len() {
         return Err(okuyucu.hata("değerden sonra fazladan karakter var"));
     }
-    Ok(deger)
+    Ok((deger, okuyucu.gizli_ad))
 }
 
 /// Bir metnin başındaki JSON değeri (`onek`).
@@ -334,10 +335,7 @@ pub fn onek(metin: &str) -> Onek {
 
 /// `onek` ve buna karar vermek için okunan bayt sayısı.
 pub fn onek_oku(metin: &str) -> (Onek, usize) {
-    let mut okuyucu = Okuyucu {
-        kaynak: metin,
-        konum: 0,
-    };
+    let mut okuyucu = Okuyucu::yeni(metin);
     let onek = match okuyucu.deger(0, Secim::Hicbiri) {
         Ok(_) => Onek::Tam(okuyucu.konum),
         // Hata metnin sonundaysa okuyucu yalnızca devamını bekliyordu
@@ -445,9 +443,19 @@ struct Okuyucu<'a> {
     kaynak: &'a str,
     /// Sıradaki baytın yeri.
     konum: usize,
+    /// Şimdiye kadar gizli bir değerin adını taşıyan bir alan okundu mu?
+    gizli_ad: bool,
 }
 
 impl<'a> Okuyucu<'a> {
+    fn yeni(kaynak: &'a str) -> Self {
+        Okuyucu {
+            kaynak,
+            konum: 0,
+            gizli_ad: false,
+        }
+    }
+
     fn siradaki(&self) -> Option<u8> {
         self.kaynak.as_bytes().get(self.konum).copied()
     }
@@ -514,6 +522,7 @@ impl<'a> Okuyucu<'a> {
                 return Err(self.hata("tırnaklı bir anahtar bekleniyordu"));
             }
             let anahtar = self.metin()?;
+            self.gizli_ad |= secrets::is_remembered(anahtar);
             self.bosluk_atla();
             if self.siradaki() != Some(b':') {
                 return Err(self.hata("`:` bekleniyordu"));
@@ -842,7 +851,7 @@ mod testler {
     fn kaydin_yalnizca_gereken_alanlari_kurulur() {
         let satir = r##"{"message":"Ödeme alınamadı","context":{"userId":2210,"sepet":[1,2,{"a":[3]}],"exception":{"class":"RuntimeException","trace":["#0 a"]}},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T09:02:13+00:00","extra":{"uid":"ab"}}"##;
         let tam = oku(satir).unwrap();
-        let secilen = kayit_oku(satir).unwrap();
+        let (secilen, _) = kayit_oku(satir).unwrap();
         // Seçilen alanlar tam okumadakiyle aynı; ötekiler hiç kurulmadı
         for ad in ["message", "level_name", "datetime"] {
             assert_eq!(secilen.alan(ad), tam.alan(ad), "{ad}");
@@ -866,11 +875,11 @@ mod testler {
             ]))
         );
         // Nesne olmayan bir kayıt: seçilecek alan yok
-        assert_eq!(kayit_oku("[1,2]"), Ok(Deger::Yok));
-        assert_eq!(kayit_oku("5"), Ok(Deger::Yok));
+        assert_eq!(kayit_oku("[1,2]"), Ok((Deger::Yok, false)));
+        assert_eq!(kayit_oku("5"), Ok((Deger::Yok, false)));
         // Bağlam nesne değilse içinden alan seçilmez
         let satir = r#"{"message":"m","context":[{"exception":1}]}"#;
-        assert_eq!(kayit_oku(satir).unwrap().alan("context"), None);
+        assert_eq!(kayit_oku(satir).unwrap().0.alan("context"), None);
     }
 
     #[test]

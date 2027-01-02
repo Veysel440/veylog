@@ -669,6 +669,58 @@ ad geliyorsa değer orada biter (`password=abc,user=x`).
 Örnek mesaj ve değerler de bu taramadan geçer. Biçime bakan her tarama gibi eksik kalabilir:
 sıradan bir kelimeye benzeyen parola (`giriş denemesi: kiraz`) tanınmaz.
 
+### Aynı logdan öğrenilen değerler
+
+Log o parolayı başka bir kayıtta adıyla yazmış olabilir: `giriş başarısız: kiraz-2024!` satırında bir şey belli etmez,
+ama `{"password":"kiraz-2024!"}` satırı onun parola olduğunu söyler. Böyle bir değer bütün raporda `<GIZLI>` olur
+(`src/ogrenme.rs`); bunun için seçenek yoktur.
+
+**Ne zaman.** Adlar log okunurken toplanır, değerler rapor çıkarılınca gizlenir: log değeri önce adsız, sonra adıyla
+yazmış olabilir. Filtreye uymayan kayıtlardan da öğrenilir. Gruplar, sayılar ve satırların sırası hesaplandıktan sonra
+olduğu için değişmez; yalnızca gizli değerde ayrılan iki satır ayrı kalır, kalıpları aynı görünür.
+
+**Hafıza dosyası.** Değer dosyaya yazılmaz, daha önce yazılmış olan silinir. Log değeri bir gün adıyla yazıp ertesi
+gün yazmasa da hata aynı hatadır, ilk kez görülmüş sayılmaz; işareti de geçerlidir. Bugünkü log değeri biliyorsa
+dosyadaki eski hali de gizlenir. Bilmiyorsa kalıpta değerin kendisi yazar: dosyadaki `<SECRET>` o zaman yerindeki
+metni de anlatır, ama yalnızca öğrenilebilecek bir değerse. `giriş başarısız: <SECRET>` biliniyorken
+`giriş başarısız: timeout`, `ApiZamanAsimi` ya da `SQLSTATE[42S02]` yazan kayıtlar yeni bir hatadır. Değerin kendisi
+saklanmadığı için aynı yerdeki başka bir parola ya da parolaya benzeyen bir numara (`siparis-4821`) ayırt edilmez,
+bilinen sayılır. Üretilmiş altı tür 900 değer iki günde iki sırayla denendi: hiçbirinde bilinen hata yeni görünmedi.
+Ayırt edilemeyip yeni sayılanlar [sınırlamalarda](sinirlamalar.md) yazar.
+
+**Nereden.** Mesajlardan, bağlamdan (`{"password":"…"}`) ve JSON satırlarının bütün alanlarından. Yalnızca parolalar
+(`password`, `sifre`, `secret`…), anahtar ve jetonlar (`api_key`, `token`…) ve adreslerdeki parolalar
+(`mysql://app:…@db`). Oturum, çerez, tek kullanımlık kod ve `Bearer` ardındaki metin alınmaz: her seferinde
+yenidirler ve çoğu biçiminden zaten tanınır.
+
+**Hangi değerler alınmaz.** Yanlış öğrenilen bir kelime bütün rapordan silinirdi:
+
+- 8 karakterden kısa, 256 bayttan uzun ya da boşluklu değerler.
+- Yalnızca harflerden ve tirelerden oluşanlar (`kirazbahcesi`): sıradan bir kelime olabilir. Anahtarlarda rakam aranır.
+- Bilinen kelimeler ve kısa sayılar çıkınca geriye dört karakter kalmayanlar: `admin-2024`, `password123`.
+- Bir programın parçası olanlar: `$yeniParola`, `Hash::make(...)`, `App\Models\User`, `/run/secrets/db`.
+
+**Yazılışlar.** `.env` değerlerindeki gibi (aşağıda): kodlanmış ve kaçışlı halleri de bulunur. Kalıpta bir parçası
+yer tutucuya dönüşen değer de (`kiraz-<SAYI>!`) bütün olarak gizlenir. Uzunluk sınırında kesilmiş bir mesajın sonunda
+yalnızca başı kalmışsa o da, en az dört karakterse.
+
+**Sınır.** En çok 300 parola ve 300 anahtar hatırlanır; işaretlerden oluşan uzun değerlerde daha az. Dolunca sonrakiler
+öğrenilmez, standart hataya bir uyarı yazılır. Listeler doluyken belleğe 3–4 MB eklenir; yalnızca işaretlerden oluşan
+"parolalar" yazılmış bir logda 24 MB (geliştirme derlemesinde ölçüldü).
+
+**Ölçüm.** Üretilmiş loglarda, kurallar yazılırken bakılmamış 300 tohumda: içinde rakam ya da işaret olan beş türden
+1.500 değerin 1.500'ü adsız geçtiği yerde görünüyordu, öğrenmeyle hiçbiri görünmedi. Yalnızca harflerden oluşan iki
+türün 600 değerinin hepsi görünmeye devam etti. Yanlış gizleme: içinde böyle bir değer geçmeyen örnek loglarla
+etiketli veride 175 raporun hiçbiri bir bayt değişmedi; örnek listelerindeki bütün değerler öğrenilmişken üç
+binden çok sıradan satırın hiçbirinde bir şey gizlenmedi. Bunlar üretilmiş ve seçilmiş verilerdir, gerçek bir logdaki oranı
+söylemez.
+
+**Kapsamadıkları.** Değerin adı yalnızca devam satırlarındaysa (bir dizinin dökümü, PostgreSQL'in `STATEMENT` satırı)
+ya da başka bir logdaysa öğrenilmez. `--izle` adı okumadan çizdiği bir raporu geri alamaz; sonraki çizimde
+gizler. Başka bir programın ortasından böldüğü bir değerin parçası kalabilir. Standart hataya yazılan uyarılarda dosyanın
+adı, komuta yazdığınız gibi kalır. Kesin güvence isteyen
+[`--guvenli`](#güvenli-rapor) kullanır.
+
 ### .env dosyasındaki değerler
 
 `--gizli-dosya .env` o parolayı da bulur, çünkü biçimine değil değerin kendisine bakar: dosyadaki gizli

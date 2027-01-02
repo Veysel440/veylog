@@ -144,6 +144,9 @@ biri kategori sayfasında, öteki ürün sayfasında oluşan iki ayrı hata.
 - **Gizli veriler kendiliğinden maskelenir.** Bilinen biçimlerdeki parola, jeton ve anahtarlar,
   örnekler dahil her biçimde `<GIZLI>` olur. `--maskele 'SIPARIS=SP-[0-9]+'` kendi kurallarınızı
   ekler.
+- **Bir kez adıyla geçen değer her yerde gizlenir.** Log bir kayıtta değerin önüne `password=` yazdıysa aynı
+  değer, gizli olduğunu söyleyen bir şeyin olmadığı öteki kayıtlarda da gizlenir
+  ([örnek](#logun-yalnızca-bir-kez-adıyla-yazdığı-değer)).
 - **Kendi gizli değerleriniz.** `--gizli-dosya .env` o dosyadaki parolaları ve anahtarları logda
   geçtikleri her yerde gizler; sıradan bir kelimeye benzeyen parolayı da
   ([örnek](#env-dosyanızdaki-gizli-değerler)). Dosya ancak siz adını verirseniz okunur.
@@ -890,6 +893,31 @@ yaklaşık sekiz saat, günde iki kez gelen için dört gün gerekir. Rapor düz
 logundan hatanın eskiden ne sıklıkta geldiği anlaşılmaz. Yalnızca mesaide ya da hafta içi gelen hatalar her akşam ve her
 hafta sonu düzelmiş sayılmaz ([ayrıntılar](docs/karsilastirma-ve-ani-artis.md#düzelmiş-mi-yalnızca-susmuş-mu)).
 
+### Logun yalnızca bir kez adıyla yazdığı değer
+
+`password=` ardından gelenin gizli olduğunu söyler. Aynı değer başka yerde tek başına da durabilir; bu logun ilk iki
+kaydında olduğu gibi:
+
+```text
+[2026-10-24 10:00:00] production.ERROR: giris reddedildi: kiraz-2024!
+[2026-10-24 10:05:00] production.ERROR: duplicate entry (SQL: insert into users values (42, ali, kiraz-2024!))
+[2026-10-24 10:06:00] production.INFO: kullanici olusturuldu {"id":42,"password":"kiraz-2024!"}
+```
+
+Üçüncü kayıt adını yazdığı için değer hepsinde gizlenir, seçenek gerekmez:
+
+```text
+  adet  seviye     ilk       son       kalıp
+     1  ERROR      10:00:00  10:00:00  giris reddedildi: <GIZLI>
+     1  ERROR      10:05:00  10:05:00  duplicate entry (SQL: insert into users values (<SAYI>, ali, <GIZLI>))
+                                       örnek: duplicate entry (SQL: insert into users values (42, ali, <SECRET>))
+     1  INFO       10:06:00  10:06:00  kullanici olusturuldu
+```
+
+Gruplar, sayılar ve sıra değişmez. Sıradan bir kelime olabilecek değer öğrenilmez: yalnızca harflerden oluşan
+(`kirazbahcesi`), bilinen kelimelerle bir sayıdan oluşan (`admin-2024`) ya da içinde boşluk olan. Onlar için aşağıdaki
+iki seçenek vardır ([kurallar ve kapsamadıkları](docs/nasil-calisir.md#aynı-logdan-öğrenilen-değerler)).
+
 ### .env dosyanızdaki gizli değerler
 
 Kelimeye benzeyen bir parolanın ne listesi vardır ne biçimi; onu `.env` bilir. Bu örnekte dosyada
@@ -1136,8 +1164,8 @@ cargo test
 - Ani artışlarda günlük döngü hesaba katılmaz; bu yüzden yalnızca WARNING ve üstüne bakılır. Yapay
   günlerde güçlü denen artışların %2–4'ü gerçek bir olay değildi; kayıtları düzensiz kümeler hâlinde gelen
   kalıplarda %23–30'u.
-- Parolalar ve jetonlar biçimlerinden ya da önlerindeki addan tanınır; sıradan bir kelimeye benzeyen
-  kalır. `--gizli-dosya .env` uygulamanızın kullandıklarını gizler, `--guvenli` yalnızca bilinen
+- Parolalar ve jetonlar biçimlerinden ya da logun bir yerinde önlerindeki addan tanınır; sıradan bir kelimeye
+  benzeyen kalır. `--gizli-dosya .env` uygulamanızın kullandıklarını gizler, `--guvenli` yalnızca bilinen
   kelimeleri yazar.
 - `--duzenli` üç tur ister: her gece çalışan bir iş için üç günlük, haftada bir çalışan için üç haftalık log. Aylık
   düzenleri bilmez, her çalışmasında saatlerce aralıksız hata yazan bir gece işini de bulmaz; yerel saate kurulmuş bir
@@ -1224,6 +1252,7 @@ src/
 ├── mask.rs          değişkenleri yer tutucularla değiştirir: <SAYI>, <IP>, <YOL>...
 ├── secrets.rs       bilinen biçimlerdeki parola, jeton ve anahtarlar: <GIZLI>
 ├── gizli.rs         --gizli-dosya: .env dosyasını okur, gizli değerlerini her satırda gizler
+├── ogrenme.rs       logun bir yerde adıyla yazdığı gizli değerler, bütün raporda gizlenir
 ├── safe.rs          --guvenli: kalabilecek kelimelerin listesi, neyi güvenceye aldığı ve ispatları
 ├── drain/           Drain: maskelenmiş mesajlardan kalıp çıkarır
 │   ├── mod.rs       ağaç, önbellekli kümeleyici ve ikinci geçiş; ayarlar
@@ -1264,6 +1293,7 @@ src/
 tests/cli.rs         derlenmiş programı çalıştıran uçtan uca testler
 tests/safe.rs        logdan çıkmaması gerekenler: gizli veriler, --guvenli ile bilinmeyen her şey
 tests/secrets_file.rs  --gizli-dosya: dosyanın hiçbir değeri hiçbir çıktıda yok, üretilmiş loglarda
+tests/learned_secrets.rs  bir kez adıyla geçen değer her yerde gizli, başka hiçbir şey değişmiyor
 tests/html.rs        HTML rapor: sayıları, yapısı ve içinde olmaması gerekenler
 tests/tui.rs         gerçek (sözde) terminalde arayüz, Unix'te; Windows'ta tui_windows.rs
 tests/accuracy.rs    etiketli kümeye (tests/data/accuracy.txt) göre kümeleme doğruluğu

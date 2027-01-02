@@ -47,6 +47,7 @@ mod markdown;
 mod mask;
 mod metin;
 mod metin_logu;
+mod ogrenme;
 mod okuyucu;
 #[cfg(test)]
 mod olay_lab;
@@ -198,7 +199,7 @@ fn main() {
         Hafiza::ac(secenek).unwrap_or_else(|hata| hafiza_hatasi(&secenek.dosya, &bicim, &hata))
     });
     if let (Some(hafiza), Some(degerler)) = (&mut hafiza, bicim.gizli()) {
-        hafiza.gizle(degerler);
+        hafiza.gizle(|metin| degerler.gizle(metin).into_owned());
     }
     if let Some(uyari) = hafiza
         .as_ref()
@@ -259,11 +260,21 @@ fn main() {
         } else {
             yalin_ad(yol)
         };
-        ozet.dosya = bicim.gizle(&ozet.dosya).into_owned();
+        ozet.dosyayi_koy(bicim.gizle(&ozet.dosya).into_owned());
         adlar
     } else {
         adlar
     };
+    if let Some(gizleyici) = &ozet.gizleyici {
+        if let Some(uyari) = gizleyici.uyari() {
+            eprintln!("{uyari}");
+        }
+        if let Some(hafiza) = &mut hafiza {
+            let satirlar = &ozet.analiz.satirlar;
+            let satirda = |gizlenen: &str| satirlar.iter().any(|satir| satir.kalip == gizlenen);
+            hafiza.gizle(|metin| gizleyici.hatirlanani_gizle(metin, satirda));
+        }
+    }
     let mut isaretlenenler = Vec::new();
     if let Some(hafiza) = &mut hafiza {
         let son = ozet.zaman_araligi.map(|(_, son)| son);
@@ -290,8 +301,8 @@ fn main() {
         ozet.dosya = STANDART_GIRDI_JSON.to_owned();
     }
     if cok_dosya && secenekler.bicim == Bicim::Json {
-        ozet.dosya = girdiler::basligi(&adlar, dosyalar.len(), Lang::En);
-        ozet.dosya = bicim.gizle(&ozet.dosya).into_owned();
+        let baslik = girdiler::basligi(&adlar, dosyalar.len(), Lang::En);
+        ozet.dosyayi_koy(bicim.gizle(&baslik).into_owned());
         for dosya in &mut ozet.dosyalar {
             if dosya.ad == standart_girdi_adi() {
                 dosya.ad = STANDART_GIRDI_JSON.to_owned();

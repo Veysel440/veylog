@@ -313,14 +313,16 @@ impl Cagri {
     /// müşterinin adı olabilir, maskesiz bir komut da onun gizlediğini gösterirdi. İçinde
     /// `--gizli-dosya`nın bir değeri geçen bir ad da yazılmaz.
     pub fn yazilabilir(self, ayarlar: &RaporAyarlari) -> Option<Arc<Cagri>> {
-        let gizlenen = |arguman: &OsString| {
-            let metin = arguman.to_string_lossy();
-            ayarlar.satir_bicimi.gizle(&metin) != metin
-        };
         let yazilir = !ayarlar.guvenli
             && ayarlar.maskeler.is_empty()
-            && !(self.secenekler.iter().chain(&self.dosyalar)).any(gizlenen);
+            && !self.geciyor(|metin| ayarlar.satir_bicimi.gizle(metin) != metin);
         yazilir.then(|| Arc::new(self))
+    }
+
+    /// Argümanlardan birinde gizlenecek bir değer var mı?
+    pub fn geciyor(&self, gizli: impl Fn(&str) -> bool) -> bool {
+        (self.secenekler.iter().chain(&self.dosyalar))
+            .any(|arguman| gizli(&arguman.to_string_lossy()))
     }
 
     /// Yazılan yollardan birinde bir klasör var mı?
@@ -1092,6 +1094,18 @@ pub(crate) mod testler {
             let mut cagri = Cagri::default();
             cagri.dosya(&ad.into());
             assert_eq!(cagri.yazilabilir(&ayarlar).is_some(), yazilir, "{ad}");
+        }
+        // Adındaki değeri log adıyla yazıyor
+        for (ad, yazilir) in [("kiraz-2024.log", false), ("app.log", true)] {
+            let mut cagri = Cagri::default();
+            cagri.dosya(&ad.into());
+            let ayarlar = RaporAyarlari {
+                cagri: Some(Arc::new(cagri)),
+                ..RaporAyarlari::default()
+            };
+            let log = satirla(0, "INFO: password=kiraz-2024 yazıldı");
+            let ozet = Ozet::metinden("log", &log, &ayarlar).unwrap();
+            assert_eq!(ozet.ayarlar.cagri.is_some(), yazilir, "{ad}");
         }
         let tirnakli = komutu(&["a\"b.log"], Lang::En);
         assert_eq!(tirnakli.is_none(), cfg!(windows), "{tirnakli:?}");
