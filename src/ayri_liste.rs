@@ -360,10 +360,12 @@ fn yerinde_gizle(dosya: &mut File, gizleyici: &Gizleyici, kesikler: &[usize]) ->
     let (mut girdi, mut cikti) = (Vec::new(), Vec::new());
     let mut kesikler = kesikler.iter().peekable();
     let mut no = 0;
+    // Baştaki boya kadar: kendi yazdığını okuyan bir döngü diski doldurana kadar bitmezdi
+    let son = dosya.metadata()?.len();
     loop {
         dosya.seek(SeekFrom::Start(okunan))?;
         let boy = Read::by_ref(dosya)
-            .take(TAMPON as u64)
+            .take(son.saturating_sub(okunan).min(TAMPON as u64))
             .read_to_end(&mut girdi)?;
         okunan += boy as u64;
         let tam = (girdi.iter().rposition(|&bayt| bayt == b'\n')).map_or(0, |yer| yer + 1);
