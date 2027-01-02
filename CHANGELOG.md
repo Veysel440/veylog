@@ -12,6 +12,15 @@ grows with the number of records.
 
 ### Added
 
+- The exceptions that an error wraps: Laravel writes them into the same record, and below the location of a row it now
+  says which (`previous exception: QueryException (Connection.php:825) ← PDOException (Connector.php:66)`), from the
+  nearest to the deepest. It is the link the log itself has written, not a guess. The groups do not change; if the
+  records of one error wrap different exceptions, the most frequent three are listed with their counts. Read from
+  Monolog's line format, on one line as well and in syslog, from its JSON and from PHP's own text of an exception.
+  Only classes and places are shown, not their messages; `--safe` numbers them. JSON: `exception.previous`.
+- "What is known" in the details of a group in the HTML report: what the comparison, the spikes, the schedules, the
+  memory and the users say about it, which was spread over the sections of the page, is now together, in the same
+  words and only for the options that were given. `Copy` takes it along.
 - A log in an unknown format gets a proposal: if no line of a file is recognized, the warning now contains options that
   veylog has tried on the lines at its beginning and its end, such as
   `--pattern "%datetime% | %level_name%%extra%| %message%" --time-format "j.n.Y H:i:s,v"`, and how many records they

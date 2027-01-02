@@ -38,6 +38,7 @@ Artanlar (sonra ≥ 2 kat sık, tesadüf ihtimali < %1): 1 (0 güçlü)
                                               örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                               kullanıcı: 5
                                               konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                              önceki istisna: ConnectException (CurlFactory.php:275)
 ```
 
 `--ilk` her bölüme ayrı uygulanır; `--siralama` bölümlerin içindeki sırayı belirler.
@@ -519,6 +520,7 @@ Ani artışlar (WARNING ve üstü, 10 dakikalık 59 dilim, puan > 3,5): 1 (1 gü
                                                       artış: 16:10–16:20 arası 6 kayıt; güçlü
                                                       örnek: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes…
                                                       konum: app/Services/OdemeServisi.php:64, tahsilEt() (ConnectionException)
+                                                      önceki istisna: ConnectException (CurlFactory.php:275)
 ```
 
 Ödeme zaman aşımı günün geri kalanında hiç görülmüyor, 16:10–16:20 diliminde ise 6 kez
