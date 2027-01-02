@@ -24,7 +24,7 @@ use crate::semantic;
 #[path = "safe.rs"]
 pub mod safe;
 #[path = "secrets.rs"]
-mod secrets;
+pub mod secrets;
 
 /// A masking rule: every part that matches the pattern is replaced with the placeholder.
 struct Rule {
@@ -792,15 +792,33 @@ pub struct Masker {
     /// Only the closed vocabulary (`--safe`): what is not on the list is `<*>`, in the patterns
     /// and in the samples (`safe`).
     pub safe: bool,
+    /// The values of a settings file are `<SECRET>` in the messages already (`gizli`).
+    pub hidden_values: bool,
 }
+
+/// Stands for `<SECRET>` while the rules run: one character that is in no text and that, unlike the
+/// angle brackets, can be part of a URL and of a path. So `https://shop.test/?key=<SECRET>&page=2` is one
+/// `<URL>`, as it is without `--secrets-file`.
+const STAND_IN: &str = "\u{fdd0}";
 
 impl Masker {
     pub fn mask<'t>(&self, message: &'t str) -> Cow<'t, str> {
+        let message = if self.safe {
+            whole_words(message)
+        } else {
+            message
+        };
+        let masked = if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
+            let message = message.replace(secrets::PLACEHOLDER, STAND_IN);
+            let masked = mask_all(&message, self.detect, &self.custom);
+            Cow::Owned(masked.replace(STAND_IN, secrets::PLACEHOLDER))
+        } else {
+            mask_all(message, self.detect, &self.custom)
+        };
         if self.safe {
-            let masked = mask_all(whole_words(message), self.detect, &self.custom);
             return Cow::Owned(safe::redact(&masked, |name| self.has_custom(name)));
         }
-        mask_all(message, self.detect, &self.custom)
+        masked
     }
 
     /// Has the user a rule with this name?
@@ -1634,6 +1652,38 @@ mod tests {
             }
         }
         found
+    }
+
+    /// A value that is hidden already is a word like any other: also in an address and a path the pattern
+    /// is the one of the message with the value.
+    #[test]
+    fn a_hidden_value_does_not_change_the_pattern() {
+        let plain = Masker::default();
+        let hiding = Masker {
+            hidden_values: true,
+            ..Masker::default()
+        };
+        for (message, expected) in [
+            (
+                "GET https://h.test/a/kiraz?k=kiraz&p=2 failed",
+                "GET <URL> failed",
+            ),
+            (
+                "cannot open /srv/kiraz/app/x.pdf now",
+                "cannot open <PATH> now",
+            ),
+            ("C:\\kiraz\\x is locked", "<PATH> is locked"),
+            (
+                "kiraz and [kiraz] 12 times",
+                "<SECRET> and [<SECRET>] <NUM> times",
+            ),
+        ] {
+            let pattern = plain.mask(message).replace("kiraz", secrets::PLACEHOLDER);
+            assert_eq!(pattern, expected);
+            let hidden = message.replace("kiraz", secrets::PLACEHOLDER);
+            assert_eq!(hiding.mask(&hidden), expected);
+        }
+        assert!(matches!(hiding.mask("no value"), Cow::Borrowed(_)));
     }
 
     #[test]

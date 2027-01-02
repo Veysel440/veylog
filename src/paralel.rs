@@ -520,9 +520,10 @@ fn bolunecek_yer(bicim: &SatirBicimi, baglam: Baglam, metin: &[u8], konum: u64) 
         let satir = &metin[yer..son];
         let satir = satir.strip_suffix(b"\r").unwrap_or(satir);
         if let Ok(satir) = std::str::from_utf8(satir)
-            && let Some(bas) = baslik_mi(bicim, satir).or_else(|| {
+            && let satir = bicim.gizle(satir)
+            && let Some(bas) = baslik_mi(bicim, &satir).or_else(|| {
                 (no < AYRISTIRILAN_SATIR)
-                    .then(|| kayit_basi(bicim, baglam, satir, konum + yer as u64))?
+                    .then(|| kayit_basi(bicim, baglam, &satir, konum + yer as u64))?
             })
         {
             return (yer, bas);
@@ -1050,6 +1051,36 @@ mod testler {
                 ("hepsi", &hepsi),
             ] {
                 ayni_mi(&log(sablonlar, 300, tohum), &varsayilan, ad);
+            }
+        }
+    }
+
+    /// Parça sınırı da gizlenmiş satırda aranır: kanalı gizli bir değer olan satır bir başlık değildir.
+    #[test]
+    fn gizli_degerler_parcalarda_da_gizlenir() {
+        let degerler = crate::gizli::metinden("DB_PASSWORD=kiraz-bahcesi\nA_SECRET=sunflower\n");
+        let ayarlar = DepoAyarlari {
+            satir_bicimi: SatirBicimi::default().gizleyen(degerler),
+            ..DepoAyarlari::default()
+        };
+        let gizli: &[&str] = &[
+            "[2026-10-24 10:$S] sunflower.ERROR: bitti $N",
+            "[2026-10-24 10:$S] production.ERROR: kiraz-bahcesi $K",
+            r#"{"message":"$K sunflower","context":{},"level":400,"level_name":"ERROR","channel":"local","datetime":"2026-10-24T10:$S+03:00","extra":{}}"#,
+        ];
+        for tohum in 0..6 {
+            for (ad, sablonlar) in [("metin", METIN), ("json", JSON), ("genel", GENEL)] {
+                let log = log(&[sablonlar, gizli].concat(), 300, tohum);
+                ayni_mi(&log, &ayarlar, ad);
+                let mut depo = Depo::new(ayarlar.clone());
+                let bicim = depo.satir_bicimi().clone();
+                let sonuc = oku_ile(&log[..], &bicim, &mut depo, 2, 700, 1).expect("bellekte");
+                let icerik = icerik(&depo, sonuc);
+                assert!(icerik.contains("<SECRET>"), "{ad}");
+                assert!(
+                    !icerik.contains("kiraz-") && !icerik.contains("sunflower"),
+                    "{ad}"
+                );
             }
         }
     }

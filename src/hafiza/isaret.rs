@@ -463,6 +463,7 @@ mod testler {
                 salt_okunur: false,
                 islemler: Vec::new(),
             },
+            yazilan_yol: "h.json".to_owned(),
             metin: None,
             ayarlar: None,
             gruplar: Vec::new(),

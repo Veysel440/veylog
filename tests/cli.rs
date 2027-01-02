@@ -3097,6 +3097,57 @@ fn izleme_kisalan_dosyayi_bastan_okur_depoyu_korur() {
     );
 }
 
+/// Sonradan eklenen satırlar ve döndürülen dosya da gizlenerek okunur; not bir kez yazılır.
+#[test]
+fn izleme_gizli_dosyadaki_degerleri_gizler() {
+    let env = gecici_dosya("izlenen.env", b"DB_PASSWORD=kiraz-bahcesi\n");
+    let ilk = "[2026-10-24 10:00:00] production.ERROR: Parola kiraz-bahcesi reddedildi\n";
+    let yol = gecici_dosya("gizli-izlenen.log", ilk.repeat(2).as_bytes());
+    let (env_metni, yol_metni) = (env.to_str().unwrap(), yol.to_str().unwrap());
+    let izlenen = Izlenen::baslat(&[
+        "--izle",
+        "--aralik",
+        "200ms",
+        "--gizli-dosya",
+        env_metni,
+        yol_metni,
+    ]);
+    izlenen.bekle("ilk dosyanın raporu", |cikti| {
+        son_cizim(cikti).contains(" · 2 kayıt · ")
+    });
+    let eklenen = "[2026-10-24 10:01:00] production.ERROR: Anahtar kiraz%2Dbahcesi süresi doldu\n";
+    (fs::OpenOptions::new().append(true).open(&yol).unwrap())
+        .write_all(eklenen.as_bytes())
+        .unwrap();
+    izlenen.bekle("eklenen kayıt", |cikti| {
+        son_cizim(cikti).contains(" · 3 kayıt · ")
+    });
+    fs::write(
+        &yol,
+        "[2026-10-24 10:02:00] production.ERROR: Yeni kiraz-bahcesi\n",
+    )
+    .unwrap();
+    izlenen.bekle("döndürme", |cikti| {
+        son_cizim(cikti).contains(" · 4 kayıt · ")
+    });
+    let (stdout, stderr) = izlenen.bitir();
+    fs::remove_file(&yol).ok();
+    fs::remove_file(&env).ok();
+    for kalip in [
+        "Parola <GIZLI> reddedildi",
+        "Anahtar <GIZLI> süresi doldu",
+        "Yeni <GIZLI>",
+    ] {
+        assert!(son_cizim(&stdout).contains(kalip), "{stdout}");
+    }
+    assert!(!(stdout + &stderr).contains("kiraz"));
+    assert_eq!(
+        stderr.matches("1 ayarın gizli değeri").count(),
+        1,
+        "{stderr}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn izleme_yeniden_adlandirilan_dosyanin_yerine_aciliani_okur() {
