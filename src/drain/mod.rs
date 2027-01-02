@@ -105,6 +105,7 @@ use std::rc::Rc;
 
 mod cluster;
 mod outliers;
+mod routes;
 #[cfg(test)]
 mod semantic_tests;
 mod shape;
@@ -115,6 +116,7 @@ mod tree;
 
 pub use cluster::{Cluster, Wildcard};
 pub use outliers::{Member, outliers};
+pub use routes::{Request, Route, tokens};
 pub use shape::has_word;
 
 use cluster::{TokenCodes, token_bounds};
@@ -501,6 +503,11 @@ impl Clusterer {
             max_children: 1 << 24,
             ..self.drain.settings.clone()
         })
+    }
+
+    /// The rows of the requests of an access log, by their paths (`routes`).
+    pub fn routes(&self, requests: &[Request<'_>]) -> Vec<Route> {
+        routes::routes(requests, self.drain.settings.max_children)
     }
 
     /// Is this cluster where a full leaf puts the messages that resemble none of its clusters? Its

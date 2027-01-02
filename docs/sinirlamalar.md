@@ -241,8 +241,11 @@ bir iştir.
   varsa (`"a": 1}, {`) okunmaz.
 - Başka bir erişim logu biçimi (`log_format` ile değiştirilmiş) ancak `combined` gibi başlıyorsa ya da
   nginx'in kendi alan adlarıyla JSON yazıyorsa okunur; sonuna eklenen alanlar (süre gibi) okunmaz.
-- Erişim logunda yolun içindeki adlar (`/urunler/kirmizi-ayakkabi`) maskelenmez: her ürün ayrı bir
-  satır olabilir. Kısa ve harfli bir kimlik de (`/u/ab12cd`) öyledir.
+- Erişim logunda yolun içindeki adlar (`/urunler/kirmizi-ayakkabi`) maskelenmez. Aynı yerde en çok yüz farklı ad varsa
+  her ürün ayrı bir satırdır; daha çoksa `GET /urunler/<*>` satırında toplanırlar ([istek
+  adresleri](nasil-calisir.md#istek-adresleri)), ama çok istenen bir ürün yine kendi satırında kalır. Ürünler ve sayfalar
+  aynı yerdeyse (`/kirmizi-ayakkabi` ile `/hakkimizda`), az istenen bir sayfa ürünlerin satırına karışır.
+- Bellek sınırına takılan bir logda adresi saklanamayan istekler `GET <*>` satırında kalır.
 - Başka kütüphanelerin JSON kayıtlarında yığın izi yalnızca bilinen alanlardan okunur
   ([liste](nasil-calisir.md#laravelin-yazmadığı-loglar)); yoksa kayıtlar mesajlarına göre gruplanır. Zamanın ve
   mesajın alan adları tanınanlardan başkaysa satır kayıt sayılmaz; `--desen` yalnızca metin

@@ -4862,6 +4862,118 @@ fn erisim_logu_kendiliginden_okunur() {
     fs::remove_file(&yol).ok();
 }
 
+/// Yüzden fazla ürünü olan bir sitenin erişim logu. Ürün adları harflidir: maske onları birleştirmez.
+fn magaza_logu(gun: usize, urun: usize, ek: &[(&str, u16)]) -> String {
+    let harf = |no: usize| char::from(b'a' + (no % 26) as u8);
+    let mut istekler = Vec::new();
+    for no in 0..urun {
+        let (a, b, c) = (harf(no / 26), harf(no), harf(no * 7 + gun));
+        istekler.push((format!("/{a}{b}{c}-kazak"), 200));
+        istekler.push((format!("/uye/x{no}y/siparis/z{}w", no * 3), 200));
+        if no % 10 == 0 {
+            istekler.push(("/sepet".to_owned(), 200));
+            istekler.push(("/css/site.css".to_owned(), 200));
+        }
+    }
+    istekler.extend(ek.iter().map(|&(adres, durum)| (adres.to_owned(), durum)));
+    (istekler.iter().enumerate())
+        .map(|(no, (adres, durum))| {
+            let (dakika, saniye) = (no / 60, no % 60);
+            format!(
+                "203.0.113.7 - - [{gun:02}/Dec/2026:10:{dakika:02}:{saniye:02} +0300] \"GET {adres} HTTP/1.1\" {durum} 12 \"-\" \"-\"\n"
+            )
+        })
+        .collect()
+}
+
+/// Çok farklı adresi olan bir logda istekler tek satırda toplanmaz: satırlar adresin bölümlerine
+/// göredir, hataların adresi kendi satırındadır ve hiçbir kayıt kaybolmaz.
+#[test]
+fn cok_adresli_erisim_logu_adreslere_gore_ayrilir() {
+    let log = magaza_logu(8, 300, &[("/odeme", 500), ("/odeme", 500)]);
+    let yol = gecici_dosya("magaza.log", log.as_bytes());
+    let yol_metni = yol.to_str().unwrap();
+    let cikti = veylog(&["--bicim", "json", "--hepsi", yol_metni]);
+    let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+    let satirlar = json["patterns"]["rows"].as_array().unwrap();
+    let mut kaliplar: Vec<(&str, u64)> = (satirlar.iter())
+        .map(|satir| {
+            (
+                satir["pattern"].as_str().unwrap(),
+                satir["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    kaliplar.sort_unstable();
+    assert_eq!(
+        kaliplar,
+        [
+            ("GET /<*>", 300),
+            ("GET /css/site.css", 30),
+            ("GET /odeme", 2),
+            ("GET /sepet", 30),
+            ("GET /uye/<*>/siparis/<*>", 300),
+        ]
+    );
+    // Değer adresin o bölümüdür, `/`siz
+    let uye = (satirlar.iter())
+        .find(|satir| satir["pattern"] == "GET /uye/<*>/siparis/<*>")
+        .unwrap();
+    assert_eq!(uye["variables"][0]["position"], 3);
+    assert_eq!(uye["variables"][0]["values"][0]["value"], "x0y");
+    assert_eq!(uye["variables"][0]["others"], 295);
+    assert_eq!(uye["variables"][1]["position"], 5);
+    assert_eq!(uye["variables"][1]["values"][1]["value"], "z3w");
+    for bicim in ["metin", "markdown", "html"] {
+        for guvenli in [&[][..], &["--guvenli"][..]] {
+            let cikti =
+                veylog(&[&["--hepsi", "--bicim", bicim][..], guvenli, &[yol_metni]].concat());
+            assert!(cikti.status.success(), "{bicim}: {}", metin(&cikti.stderr));
+            let rapor = metin(&cikti.stdout);
+            // Güvenli rapor yalnızca bildiği kelimeleri yazar
+            let acik = guvenli.is_empty();
+            assert_eq!(rapor.contains("odeme"), acik, "{bicim}\n{rapor}");
+            // HTML değerleri yazmaz
+            let degerli = acik && bicim != "html";
+            assert_eq!(rapor.contains("-kazak"), degerli, "{bicim}\n{rapor}");
+            let yanit = if acik { "HTTP 500" } else { "HTTP 5xx" };
+            assert!(rapor.contains(yanit), "{bicim} {guvenli:?}\n{rapor}");
+        }
+    }
+    fs::remove_file(&yol).ok();
+}
+
+/// Ürünler her gün başkadır; hafıza yine de yalnızca gerçekten yeni olan adresi bildirir.
+#[test]
+fn hafiza_cok_adresli_logda_yeni_adresi_bulur() {
+    let hafiza = gecici_dosya("magaza-hafiza.json", b"");
+    fs::remove_file(&hafiza).unwrap();
+    let hafiza_metni = hafiza.to_str().unwrap();
+    let ilk = magaza_logu(8, 300, &[("/odeme", 500)]);
+    let sonra = magaza_logu(9, 250, &[("/odeme", 500), ("/uye/iade/form", 500)]);
+    let mut yeniler = Vec::new();
+    for (ad, log) in [("magaza-1.log", ilk), ("magaza-2.log", sonra)] {
+        let yol = gecici_dosya(ad, log.as_bytes());
+        let cikti = veylog(&[
+            "--bicim",
+            "json",
+            "--hafiza",
+            hafiza_metni,
+            yol.to_str().unwrap(),
+        ]);
+        let json: serde_json::Value = serde_json::from_slice(&cikti.stdout).unwrap();
+        yeniler = (json["memory"]["first_seen"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter())
+        .map(|satir| satir["pattern"].as_str().unwrap().to_owned())
+        .collect();
+        fs::remove_file(&yol).ok();
+    }
+    assert_eq!(yeniler, ["GET /uye/iade/form"]);
+    fs::remove_file(&hafiza).ok();
+}
+
 /// Java, Python ve PHP'nin logları: yığın izleri kendi kaydınındır, süzme ve yeniden okuma da
 /// aynı kayıtları bulur.
 #[test]

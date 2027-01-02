@@ -675,13 +675,13 @@ impl<'d> Grup<'d> {
     /// Gruptakilerin hepsi aynı hatanındır; satırları farklı olabilir (konum fonksiyonla
     /// belirlenir). Gösterilen satır en yeni kaydınki olsun: kod değiştiyse güncel satır. Aynı
     /// andaki kayıtlardan logda sonra gelen daha yenidir. `maskeli`: alt grubun maskeli mesajı;
-    /// `jokerler`: kalıptaki `<*>`lar, artan sırada.
+    /// `jokerler`: kalıptaki `<*>`lar, artan sırada, `kume`nin.
     fn ekle(
         &mut self,
         alt_grup: &'d AltGrup,
         parmak_izi: Option<&'d ParmakIzi>,
         maskeli: &'d str,
-        jokerler: &[Wildcard],
+        (kume, jokerler): (&Cluster, &[Wildcard]),
     ) {
         if (alt_grup.son(), alt_grup.son_kayit()) >= (self.son, self.son_kayit) {
             self.parmak_izi = parmak_izi;
@@ -700,7 +700,7 @@ impl<'d> Grup<'d> {
         // Maskeli mesaj kalıpla aynı sayıda belirteçtir (Drain yalnızca aynı uzunluktakileri
         // bir kümeye koyar); belirteçler sırayla gezilir, joker konumlarındakiler sayılır
         let mut jokerler = jokerler.iter().zip(&mut self.degerler).peekable();
-        for (sira, belirtec) in maskeli.split_whitespace().enumerate() {
+        for (sira, belirtec) in kume.tokens_of(maskeli).enumerate() {
             if let Some((joker, sayac)) = jokerler.next_if(|(joker, _)| joker.index == sira) {
                 sayac.say(joker.value(belirtec), alt_grup.adet());
             }
@@ -748,7 +748,7 @@ pub fn kaliplari_cikar(depo: &Depo, ayarlar: &RaporAyarlari) -> KalipAnalizi {
             alt_grup,
             parmak_izi,
             depo.maskeli_mesaj(alt_grup.maskeli()),
-            &jokerler[kume],
+            (kumeler[kume], &jokerler[kume]),
         );
         match depo.istisna_metni(alt_grup) {
             None => {}

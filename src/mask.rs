@@ -586,7 +586,12 @@ fn mask_all<'t>(
     detect: semantic::Detect,
     custom: &[CustomMask],
 ) -> (Cow<'t, str>, bool) {
-    let signs = signs(message);
+    let mut signs = signs(message);
+    // The path of a request is not that of a file: `GET /css/app.css` would be `GET <PATH>`, and so
+    // would every other request with an extension
+    if signs & PATH != 0 && is_request(message) {
+        signs &= !PATH;
+    }
     let (masked, named) = mask_values(message, signs, detect, custom);
     if signs & IN_LIST != 0
         && let Some(shorter) = shorten_lists(&masked)
@@ -594,6 +599,27 @@ fn mask_all<'t>(
         return (Cow::Owned(shorter), named);
     }
     (masked, named)
+}
+
+/// Is the message a request, the method and the path and nothing else? So are those of an access
+/// log: `GET /cart`
+pub fn is_request(message: &str) -> bool {
+    // Most messages stop at their first byte
+    message
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_uppercase)
+        && message.split_once(' ').is_some_and(|(method, path)| {
+            path.starts_with('/') && is_method(method) && !path.contains(char::is_whitespace)
+        })
+}
+
+/// Is it the name of an HTTP method?
+pub fn is_method(name: &str) -> bool {
+    matches!(
+        name,
+        "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
+    )
 }
 
 /// `mask_all` without the lists of a query (`shorten_lists`).
@@ -1399,6 +1425,23 @@ mod tests {
             mask("values (Ayşe, 2026-10-24 09:14:20)"),
             "values (Ayşe, <TIME>)"
         );
+    }
+
+    /// The path of a request is that of a page, whatever it ends with; other values in it are masked.
+    #[test]
+    fn the_path_of_a_request_is_not_a_file() {
+        for (message, masked) in [
+            ("GET /css/app.css", "GET /css/app.css"),
+            ("POST /a/b/12/form.php", "POST /a/b/<NUM>/form.php"),
+            ("GET /u/a@b.test/x.png", "GET /u/<EMAIL>/x.png"),
+            // Not a request and nothing else
+            ("GET /css/app.css failed", "GET <PATH> failed"),
+            ("GOT /css/app.css", "GOT <PATH>"),
+            ("get /css/app.css", "get <PATH>"),
+            (" GET /css/app.css", " GET <PATH>"),
+        ] {
+            assert_eq!(mask(message), masked, "{message}");
+        }
     }
 
     #[test]

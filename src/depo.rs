@@ -68,7 +68,7 @@ use crate::drain::{self, Cluster, Clusterer, Share};
 use crate::filtre::{CozulmusFiltre, LogunSonu};
 use crate::kayit::{Kayit, KayitAlici, KayitBilgisi, SatirSayilari, Seviye};
 use crate::kullanici::Kullanicilar;
-use crate::mask::{CustomMask, Masker};
+use crate::mask::{self, CustomMask, Masker};
 use crate::ogrenme::{self, Gizleyici, Ogrenilen};
 use crate::okuyucu::{OkumaSonucu, OrnekIstegi, OrnekKaynagi, SeyrekDizin};
 use crate::paralel::{self, Islenmis};
@@ -1471,7 +1471,66 @@ impl Depo {
     /// `parmak_izleri`: alt grupların parmak izleri. İstisnası olanlara bakılmaz: rapor onları
     /// zaten parmak izleriyle ayırır, burada da ayrılsalar tek bir hata satırlara bölünürdü.
     /// Eksik alt grupların mesajları bilinmez; onlar da taşma kümesinde kalır.
+    ///
+    /// Erişim loglarının istekleri de burada, adreslerine göre ayrılır (`istekleri_ayir`).
     pub fn ayrilanlar(&self, parmak_izleri: &[Option<ParmakIzi>]) -> Ayrilanlar {
+        let istek_var = self.kumeler().iter().any(Cluster::merges_requests);
+        let mut ayrilanlar = self.selden_ayrilanlar(parmak_izleri, istek_var);
+        if istek_var {
+            self.istekleri_ayir(&mut ayrilanlar);
+        }
+        ayrilanlar
+    }
+
+    /// Drain bir isteğin adresini tek bir belirteç görür: yüzden çok farklı adresi olan bir logda
+    /// bütün istekler `GET <*>` olurdu. Saklanmış bütün istekler burada adreslerinin bölümlerine göre
+    /// satırlara ayrılır (`drain::Clusterer::routes`). Eksik alt grupların adresi bilinmez; onlar Drain'in
+    /// kümesinde kalır.
+    fn istekleri_ayir(&self, ayrilanlar: &mut Ayrilanlar) {
+        // Her maskeli mesajın `istekler`deki sırası; yoksa `AYRILMADI`
+        let mut siralar = vec![AYRILMADI; self.maskeliler.len()];
+        let mut istekler: Vec<drain::Request<'_>> = Vec::new();
+        let mut alt_gruplar: Vec<(usize, usize)> = Vec::new();
+        for (no, alt) in self.alt_gruplar.iter().enumerate() {
+            let mesaj = &self.maskeliler[alt.maskeli()];
+            if alt.eksik() || !mask::is_request(mesaj) {
+                continue;
+            }
+            let sira = &mut siralar[alt.maskeli()];
+            if *sira == AYRILMADI {
+                *sira = numara(istekler.len());
+                istekler.push(drain::Request {
+                    message: mesaj,
+                    counts: Default::default(),
+                });
+            }
+            let sira = *sira as usize;
+            istekler[sira].counts[yaprak_payi(alt.seviye()) as usize] += alt.adet;
+            alt_gruplar.push((no, sira));
+        }
+        let mut kumesi = vec![0; istekler.len()];
+        for yol in self.kumeleyici.routes(&istekler) {
+            let ilk: Rc<str> = Rc::from(istekler[yol.members[0]].message);
+            let adet = (yol.members.iter())
+                .map(|&uye| istekler[uye].counts.iter().sum::<usize>())
+                .sum();
+            for &uye in &yol.members {
+                kumesi[uye] = numara(ayrilanlar.kumeler.len());
+            }
+            (ayrilanlar.kumeler).push(Cluster::of_route(&ilk, &yol.values, adet));
+        }
+        ayrilanlar.yerler.resize(self.alt_gruplar.len(), AYRILMADI);
+        for (no, sira) in alt_gruplar {
+            ayrilanlar.yerler[no] = kumesi[sira];
+        }
+    }
+
+    /// `istek_var`: istekler `istekleri_ayir`a kalır.
+    fn selden_ayrilanlar(
+        &self,
+        parmak_izleri: &[Option<ParmakIzi>],
+        istek_var: bool,
+    ) -> Ayrilanlar {
         // Çoğu konumu joker olan, içinde ERROR ya da üstü bulunan kümeler
         let mut karma = vec![false; self.kumeler().len()];
         for alt in &self.alt_gruplar {
@@ -1489,7 +1548,10 @@ impl Depo {
             .zip(parmak_izleri)
             .enumerate()
             .filter(|(_, (alt, iz))| {
-                !alt.eksik() && iz.is_none() && (karma[alt.kume()] || self.tasma_kumesi(alt.kume()))
+                !alt.eksik()
+                    && iz.is_none()
+                    && (karma[alt.kume()] || self.tasma_kumesi(alt.kume()))
+                    && !(istek_var && mask::is_request(&self.maskeliler[alt.maskeli()]))
             })
             .map(|(no, (alt, _))| (alt.anahtar.kume, alt.anahtar.maskeli, numara(no)))
             .collect();
@@ -3557,6 +3619,51 @@ mod testler {
         // Üç yol da gerçekten sınandı
         assert!(degersiz > 1000 && diger > 1000, "{degersiz} {diger}");
         assert!(ikinci_turlu > 0);
+    }
+
+    /// Adresi saklanamayan istekler `GET <*>` satırında kalır; adresi bilinenler ayrılır, hiçbir kayıt
+    /// iki kez sayılmaz.
+    #[test]
+    fn sinirli_bellekte_istekler_bir_kez_sayilir() {
+        let harf = |no: usize| char::from(b'a' + (no % 26) as u8);
+        let log: String = (0..4_000)
+            .map(|no| {
+                let (a, b, c) = (harf(no / 676), harf(no / 26), harf(no));
+                let (adres, durum) = match no % 40 {
+                    0 => ("/odeme".to_owned(), 500),
+                    _ => (format!("/urun/{a}{b}{c}"), 200),
+                };
+                let (dakika, saniye) = (no / 60 % 60, no % 60);
+                format!(
+                    "203.0.113.7 - - [08/Dec/2026:1{}:{dakika:02}:{saniye:02} +0300] \"GET {adres} HTTP/1.1\" {durum} 1 \"-\" \"-\"\n",
+                    no / 3600
+                )
+            })
+            .collect();
+        for (sinir, hepsi_saklanir) in [(usize::MAX, true), (400_000, false)] {
+            let depo = sinirli(&log, sinir, false);
+            assert_eq!(depo.eksikler().is_none(), hepsi_saklanir);
+            let ayrilanlar = depo.ayrilanlar(&vec![None; depo.alt_gruplar().len()]);
+            let mut adetler = vec![0; ayrilanlar.kumeler.len()];
+            let mut kalan = 0;
+            for (no, alt) in depo.alt_gruplar().iter().enumerate() {
+                match ayrilanlar.kume(no) {
+                    Some(kume) => adetler[kume] += alt.adet(),
+                    None => {
+                        assert!(alt.eksik(), "{}", depo.maskeli_mesaj(alt.maskeli()));
+                        kalan += alt.adet();
+                    }
+                }
+            }
+            for (kume, adet) in ayrilanlar.kumeler.iter().zip(&adetler) {
+                assert_eq!(kume.count, *adet, "{}", kume.shown());
+            }
+            assert_eq!(adetler.iter().sum::<usize>() + kalan, 4_000);
+            assert_eq!(kalan == 0, hepsi_saklanir);
+            let mut kaliplar: Vec<_> = (ayrilanlar.kumeler.iter()).map(Cluster::shown).collect();
+            kaliplar.sort_unstable();
+            assert_eq!(kaliplar, ["GET /odeme", "GET /urun/<*>"]);
+        }
     }
 
     /// Tek kalıbın, kullanıcı adı her seferinde başka olan kayıtları.
