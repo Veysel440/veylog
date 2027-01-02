@@ -679,6 +679,10 @@ ama `{"password":"kiraz-2024!"}` satırı onun parola olduğunu söyler. Böyle 
 yazmış olabilir. Filtreye uymayan kayıtlardan da öğrenilir. Gruplar, sayılar ve satırların sırası hesaplandıktan sonra
 olduğu için değişmez; yalnızca gizli değerde ayrılan iki satır ayrı kalır, kalıpları aynı görünür.
 
+Mesajlar bunun için bir kez daha okunmaz: bir mesajda adlı bir değer olabileceğini maskeleme söyler. Yalnızca bir ad
+gördüğü ya da içindeki bir adı yutmuş olabilecek bir URL'yi, yolu değiştirdiği mesaja yeniden bakılır. Filtreye uymayan
+bir kayıt maskelenmez, onun mesajı ayrıca okunur.
+
 **Hafıza dosyası.** Değer dosyaya yazılmaz, daha önce yazılmış olan silinir. Log değeri bir gün adıyla yazıp ertesi
 gün yazmasa da hata aynı hatadır, ilk kez görülmüş sayılmaz; işareti de geçerlidir. Bugünkü log değeri biliyorsa
 dosyadaki eski hali de gizlenir. Bilmiyorsa kalıpta değerin kendisi yazar: dosyadaki `<SECRET>` o zaman yerindeki

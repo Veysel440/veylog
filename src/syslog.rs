@@ -320,7 +320,7 @@ fn json_kaydi<'a>(metin: &'a str, zaman: &Cow<'a, str>) -> Option<GenelKayit<'a>
             mesaj,
             json_istisna,
             json_kullanici,
-            gizli_metin: Cow::Borrowed(gizli_metin),
+            gizli_metin,
             ..GenelKayit::yeni(zaman.clone())
         }),
         None => genel_log::syslogdaki_json(metin, zaman),

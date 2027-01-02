@@ -146,7 +146,7 @@ pub struct Kayit<'a> {
     json_kullanici: Option<u64>,
     /// Kayıt bir JSON satırıysa ve bir alanının adı bir parolanın ya da anahtarın adıysa satırın
     /// kendisi; değilse boş (`gizli_aranacak`).
-    gizli_metin: Cow<'a, str>,
+    gizli_metin: &'a str,
     /// Mesaj PHP'nin istisna metni mi (`Log::error($e)`)?
     istisna_metni: bool,
     /// Kayıt bozuk bir JSON satırı mı? Zamanı kendisinden önceki kaydınkidir.
@@ -180,7 +180,7 @@ impl<'a> Kayit<'a> {
             json: false,
             json_istisna: None,
             json_kullanici: None,
-            gizli_metin: Cow::Borrowed(""),
+            gizli_metin: "",
             istisna_metni: false,
             bozuk: false,
             hata_durumu: None,
@@ -252,7 +252,7 @@ impl<'a> Kayit<'a> {
                 && !self.baglam.trim_ascii_end().ends_with(['}', ']'])
         };
         if self.json {
-            &self.gizli_metin
+            self.gizli_metin
         } else if yalniz_istisna() {
             ""
         } else {
@@ -846,7 +846,7 @@ impl KayitToplayici {
             self.json_govde.clear();
             self.json_govde.push_str(&kayit.govde);
             self.json_gizli.clear();
-            self.json_gizli.push_str(&kayit.gizli_metin);
+            self.json_gizli.push_str(kayit.gizli_metin);
             self.bekleyen = Bekleyen::Json(bilgi, kayit.seviye, kayit.json_kullanici);
         }
     }
@@ -938,7 +938,7 @@ impl KayitToplayici {
                     json: true,
                     json_istisna: None,
                     json_kullanici,
-                    gizli_metin: Cow::Borrowed(&self.json_gizli),
+                    gizli_metin: &self.json_gizli,
                     istisna_metni: false,
                     bozuk: false,
                     hata_durumu: None,
@@ -973,7 +973,7 @@ impl KayitToplayici {
                     json: false,
                     json_istisna: None,
                     json_kullanici: None,
-                    gizli_metin: Cow::Borrowed(""),
+                    gizli_metin: "",
                     istisna_metni: false,
                     bozuk: false,
                     hata_durumu: None,
@@ -1517,7 +1517,7 @@ fn json_satiri_ayristir(satir: &str) -> Option<Kayit<'_>> {
         json: true,
         json_istisna,
         json_kullanici,
-        gizli_metin: Cow::Borrowed(if gizli { satir } else { "" }),
+        gizli_metin: if gizli { satir } else { "" },
         istisna_metni: false,
         bozuk: false,
         hata_durumu: None,
@@ -1539,18 +1539,12 @@ type MonologKaydi<'a> = (
 /// Metnin tamamı Laravel'in JSON kaydıysa alanları (`syslog`).
 pub fn monolog_jsonu(metin: &str) -> Option<MonologKaydi<'_>> {
     let kayit = json_satiri_ayristir(metin)?;
-    let kullanici = kayit.json_kullanici;
-    let gizli = if kayit.gizli_metin.is_empty() {
-        ""
-    } else {
-        metin
-    };
     Some((
         kayit.seviye,
         kayit.govde,
         kayit.json_istisna,
-        kullanici,
-        gizli,
+        kayit.json_kullanici,
+        kayit.gizli_metin,
     ))
 }
 
@@ -1632,7 +1626,7 @@ fn bozuk_kayit<'a>(satir: &'a str, zaman: &'a str, seviye: Seviye) -> Kayit<'a> 
         json: true,
         json_istisna: None,
         json_kullanici: None,
-        gizli_metin: Cow::Borrowed(""),
+        gizli_metin: "",
         istisna_metni: false,
         bozuk: true,
         hata_durumu: None,
@@ -1742,7 +1736,7 @@ mod testler {
                 json: false,
                 json_istisna: None,
                 json_kullanici: None,
-                gizli_metin: Cow::Borrowed(""),
+                gizli_metin: "",
                 istisna_metni: false,
                 bozuk: false,
                 hata_durumu: None,
