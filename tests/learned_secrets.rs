@@ -3,7 +3,6 @@
 //! generated files. All of the secrets are made up here.
 
 use std::fmt::Write as _;
-use std::fs;
 use std::ops::Range;
 
 #[path = "support/secrets.rs"]
@@ -185,8 +184,12 @@ fn look_for_leaks(seeds: Range<u64>) -> Missed {
         let without = others(&mut random);
         let without = folder.write("without.log", log(&mut random, without));
         let mut with = others(&mut random);
+        let mut names = Vec::new();
         for (kind, value) in values.iter().enumerate() {
-            with.push(named(&mut random, value, [2, 3].contains(&kind)));
+            let entry = named(&mut random, value, [2, 3].contains(&kind));
+            let (Entry::Text(_, text) | Entry::Json(text)) = &entry;
+            names.push(text.clone());
+            with.push(entry);
         }
         let with = folder.write("with.log", log(&mut random, with));
         let shown = |text: String| -> Vec<Option<String>> {
@@ -220,6 +223,7 @@ fn look_for_leaks(seeds: Range<u64>) -> Missed {
                 {
                     let line: String = line.chars().take(300).collect();
                     println!("{seed} {format:?}: {:?} in {line}", values[kind]);
+                    println!("   named: {}", names[kind]);
                 }
             }
         }
