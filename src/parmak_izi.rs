@@ -612,7 +612,7 @@ pub struct Istisna<'k> {
     yabanci_dagitimi: Gosterilen<Option<Cow<'k, str>>>,
     /// Bu istisnanın sardıkları (`zincir`), yolları logda yazıldığı gibi. Kimliğe katılmaz, taslağa da
     /// girmez.
-    onceki: Gosterilen<Option<Zincir<'k>>>,
+    onceki: Gosterilen<Option<Box<Zincir<'k>>>>,
 }
 
 /// İstisnanın metni, logda yazıldığı gibi.
@@ -646,7 +646,7 @@ impl<'k> Istisna<'k> {
 
     /// Kaydın yazdığı önceki istisnalar; yoksa None.
     pub fn onceki(&self) -> Option<&Zincir<'k>> {
-        self.onceki.0.as_ref()
+        self.onceki.0.as_deref()
     }
 
     /// Kayıtta bir istisna yoksa None. Sırayla: JSON bağlamındaki istisna, metin biçimindeki

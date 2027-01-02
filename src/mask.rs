@@ -815,28 +815,31 @@ impl Masker {
     /// `mask`; also whether `secrets::named_values` could find something in the message. Masking
     /// reads every message anyway, so nearly all of them need no second look for that.
     pub fn mask_noting<'t>(&self, message: &'t str) -> (Cow<'t, str>, bool) {
-        let whole = message;
-        let message = if self.safe {
-            whole_words(message)
-        } else {
-            message
-        };
-        let (masked, named) = if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
+        if self.safe {
+            let words = whole_words(message);
+            let (masked, named) = self.mask_around_hidden(words);
+            let safe = safe::redact(&masked, |name| self.has_custom(name));
+            // The last word of a message that was cut was not read
+            return (Cow::Owned(safe), named || words.len() < message.len());
+        }
+        if self.hidden_values {
+            return self.mask_around_hidden(message);
+        }
+        mask_all(message, self.detect, &self.custom)
+    }
+
+    /// `mask_noting` without the safe report, with `STAND_IN` in place of the values that are hidden
+    /// already.
+    fn mask_around_hidden<'t>(&self, message: &'t str) -> (Cow<'t, str>, bool) {
+        if self.hidden_values && message.contains(secrets::PLACEHOLDER) {
             let message = message.replace(secrets::PLACEHOLDER, STAND_IN);
             let (masked, _) = mask_all(&message, self.detect, &self.custom);
             // What stands next to the stand-in is not always read as next to the placeholder:
             // `<SECRET>pass=...`
             let masked = masked.replace(STAND_IN, secrets::PLACEHOLDER);
-            (Cow::Owned(masked), true)
-        } else {
-            mask_all(message, self.detect, &self.custom)
-        };
-        if self.safe {
-            let safe = safe::redact(&masked, |name| self.has_custom(name));
-            // The last word of a message that was cut was not read
-            return (Cow::Owned(safe), named || message.len() < whole.len());
+            return (Cow::Owned(masked), true);
         }
-        (masked, named)
+        mask_all(message, self.detect, &self.custom)
     }
 
     /// Has the user a rule with this name?

@@ -28,6 +28,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::io::{self, BufRead, Cursor, Read};
+use std::num::NonZeroU32;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -115,7 +116,7 @@ pub struct Islenmis {
     /// yığın izi ise bir kaydın en uzun parçasıdır.
     pub istisnalar: Vec<IstisnaTaslagi>,
     /// İstisnaların önceki istisnaları, her biri bir kez.
-    pub zincirler: Vec<Zincir<'static>>,
+    zincirler: Vec<Zincir<'static>>,
     /// Çeşitlerin maskeli mesajları ve istisna metinleri art arda.
     pub maskeliler: String,
     /// Filtreye uymadığı için burada elenen kayıtların en yenisi, raporun saat diliminde.
@@ -155,8 +156,8 @@ pub struct Cesit {
     pub maskelendi: bool,
     /// `Islenmis::istisnalar`daki sırası.
     pub istisna: Option<u32>,
-    /// `Islenmis::zincirler`deki sırası.
-    pub zincir: Option<u32>,
+    /// `Islenmis::zincirler`deki sırası, birden başlayarak: sıfır olmayan bir sayının yokluğu yer tutmaz.
+    zincir: Option<NonZeroU32>,
     /// İstisnanın mesajın söylemediği metninin `Islenmis::maskeliler`deki yeri; yoksa boş.
     istisna_metni: Range<usize>,
 }
@@ -169,6 +170,10 @@ impl Islenmis {
     pub fn istisna_metni(&self, cesit: &Cesit) -> Option<&str> {
         let metin = &self.maskeliler[cesit.istisna_metni.clone()];
         (!metin.is_empty()).then_some(metin)
+    }
+
+    pub fn zincir(&self, cesit: &Cesit) -> Option<&Zincir<'static>> {
+        (cesit.zincir).map(|no| &self.zincirler[no.get() as usize - 1])
     }
 
     /// Kaydın girdideki yeri ve bozuk bir JSON kaydıysa zamanı.
@@ -926,20 +931,21 @@ impl Isleyen<'_> {
         no
     }
 
-    /// Zincirin parçadaki sırası, `istisna_no` gibi.
-    fn zincir_no(&mut self, zincir: &Zincir<'_>) -> u32 {
+    /// Zincirin parçadaki sırası, `istisna_no` gibi ama birden başlayarak (`Cesit::zincir`).
+    fn zincir_no(&mut self, zincir: &Zincir<'_>) -> NonZeroU32 {
         let mut ozetleyici = HizliOzet::default();
         zincir.hash(&mut ozetleyici);
         let ozet = ozetleyici.finish();
+        let birden = |no: u32| NonZeroU32::MIN.saturating_add(no);
         if let Some(&no) = self.isci.zincir_sirasi.get(&ozet)
             && self.zincirler[no as usize] == *zincir
         {
-            return no;
+            return birden(no);
         }
         let no = kucuk(self.zincirler.len());
         self.zincirler.push(zincir.sahiplen());
         self.isci.zincir_sirasi.insert(ozet, no);
-        no
+        birden(no)
     }
 }
 

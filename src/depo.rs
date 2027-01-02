@@ -163,39 +163,35 @@ impl<T: ?Sized> Ekler<T> {
     }
 }
 
-/// Kaydın bir eki.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum EkNo {
-    /// Yok; metin, kaydın mesajında zaten yazıyorsa da yoktur.
-    Yok,
-    /// Var ama saklanmadı: ekler çok ya da bellek sınırına gelindi.
-    Saklanmadi,
-    /// `Ekler::liste`deki sırası.
-    No(u32),
-}
+/// Kaydın bir eki. Dört bayttır: alt grubun anahtarında iki tane vardır, anahtar ise her kayıtla birlikte
+/// taşınır ve karşılaştırılır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EkNo(u32);
 
 impl EkNo {
-    fn var(self) -> bool {
-        self != EkNo::Yok
+    /// Yok; metin, kaydın mesajında zaten yazıyorsa da yoktur.
+    const YOK: EkNo = EkNo(0);
+    /// Var ama saklanmadı: ekler çok ya da bellek sınırına gelindi.
+    const SAKLANMADI: EkNo = EkNo(1);
+
+    /// `Ekler::liste`deki sırası verilen ek. Listede iki milyardan çok ek olamaz: her biri yüzlerce
+    /// bayttır.
+    fn no(sirasi: u32) -> EkNo {
+        EkNo(sirasi + 2)
     }
 
-    /// Alt grubun özetinde yazılan sayı.
-    fn sayi(self) -> u32 {
-        match self {
-            EkNo::Yok => 0,
-            EkNo::Saklanmadi => 1,
-            // Listede iki milyardan çok ek olamaz: her biri yüzlerce bayttır
-            EkNo::No(no) => no + 2,
-        }
+    fn var(self) -> bool {
+        self != EkNo::YOK
+    }
+
+    /// Listedeki sırası; saklanan bir ek değilse None.
+    fn sirasi(self) -> Option<usize> {
+        self.0.checked_sub(2).map(|sirasi| sirasi as usize)
     }
 
     /// Listedeki ek; `Some(None)`: saklanmadı.
     fn bul<T: ?Sized>(self, liste: &[Rc<T>]) -> Option<Option<&T>> {
-        match self {
-            EkNo::Yok => None,
-            EkNo::Saklanmadi => Some(None),
-            EkNo::No(no) => Some(Some(&liste[no as usize])),
-        }
+        (self.var()).then(|| self.sirasi().map(|sirasi| &*liste[sirasi]))
     }
 }
 
@@ -238,10 +234,10 @@ impl Hash for AltGrupAnahtari {
             | u32::from(self.satir.is_some());
         ozetleyici.write_u64(cift(self.maskeli, self.kume));
         ozetleyici.write_u64(cift(istisna, turler));
-        ozetleyici.write_u64(cift(self.metin.sayi(), self.satir.unwrap_or(0)));
+        ozetleyici.write_u64(cift(self.metin.0, self.satir.unwrap_or(0)));
         // Kayıtların çoğunda yoktur
         if self.zincir.var() {
-            ozetleyici.write_u64(u64::from(self.zincir.sayi()));
+            ozetleyici.write_u64(u64::from(self.zincir.0));
         }
     }
 }
@@ -402,11 +398,8 @@ pub struct AltGrupIstisnalari {
 impl AltGrupIstisnalari {
     /// Alt grubun kayıtlarının önceki istisnaları. None: yok; `Some(None)`: var ama saklanmadı.
     pub fn zincir(&self, alt: &AltGrup) -> Option<Option<&Zincir<'static>>> {
-        match alt.anahtar.zincir {
-            EkNo::Yok => None,
-            EkNo::Saklanmadi => Some(None),
-            EkNo::No(no) => Some(self.zincirler[no as usize].as_ref()),
-        }
+        let no = alt.anahtar.zincir;
+        (no.var()).then(|| self.zincirler[no.sirasi()?].as_ref())
     }
 }
 
@@ -693,7 +686,7 @@ impl Depo {
                 istisna: istisna.map(|no| &istisnalar[no]),
                 istisna_yeri: istisna_yeri(),
                 istisna_metni: parca.istisna_metni(cesit),
-                zincir: cesit.zincir.map(|no| &parca.zincirler[no as usize]),
+                zincir: parca.zincir(cesit),
                 mesaj: &mesaj,
             };
             let yazilan = &mut yazilanlar[kayit.cesit as usize];
@@ -1725,10 +1718,10 @@ impl Depo {
             }
         }
         for alt in &self.alt_gruplar {
-            if let EkNo::No(no) = alt.anahtar.zincir
-                && let yazilan @ None = &mut zincirler[no as usize]
+            if let Some(no) = alt.anahtar.zincir.sirasi()
+                && let yazilan @ None = &mut zincirler[no]
             {
-                let zincir = &self.zincirler.liste[no as usize];
+                let zincir = &self.zincirler.liste[no];
                 let mut zincir = koke_gore_zincir(zincir, &self.kokler);
                 if let Some(adsiz) = &mut adsiz {
                     zincir = adsiz.zinciri_uygula(&zincir);
@@ -1949,8 +1942,8 @@ impl Depo {
             kume,
             istisna,
             satir,
-            metin: EkNo::Yok,
-            zincir: EkNo::Yok,
+            metin: EkNo::YOK,
+            zincir: EkNo::YOK,
             seviye: kayit.seviye,
             eksik,
         };
@@ -1990,10 +1983,8 @@ impl Depo {
                     IstisnaNo::Taslak(no) => Some(self.taslaklar[no as usize].boy()),
                 };
                 // Kendi satırını açarsa zincir de oraya kopyalanır
-                let zincir_boyu = match zincir {
-                    EkNo::No(no) => self.zincirler.liste[no as usize].boy(),
-                    EkNo::Yok | EkNo::Saklanmadi => 0,
-                };
+                let zincir = zincir.sirasi().map(|no| &self.zincirler.liste[no]);
+                let zincir_boyu = zincir.map_or(0, |zincir| zincir.boy());
                 let istisna_boyu = istisna_boyu.map(|boy| boy + zincir_boyu);
                 let ornek_boyu = if kendi_ornegi { ornek.len() } else { 0 };
                 let joker = self.kumeleyici.clusters()[kume as usize]
@@ -2050,8 +2041,8 @@ impl Depo {
             kume: self.kumeye_koy(maskeli, kayit.seviye),
             istisna: IstisnaNo::Yok,
             satir: None,
-            metin: EkNo::Yok,
-            zincir: EkNo::Yok,
+            metin: EkNo::YOK,
+            zincir: EkNo::YOK,
             seviye: kayit.seviye,
             eksik: true,
         };
@@ -2080,7 +2071,7 @@ impl Depo {
     /// metin varsa ilk `METIN_SAYISI`, çok farklı zincir varsa ilk `ZINCIR_SAYISI` tanesi saklanır. Bu
     /// kararlar geri dönmez: aynı anahtarın aynı ekleri sonradan başka bir sonuç vermez (`Yazilan`).
     fn ekleriyle(&mut self, anahtar: AltGrupAnahtari, kayit: &HazirKayit<'_>) -> AltGrupAnahtari {
-        let saklanmadi = |var: bool| if var { EkNo::Saklanmadi } else { EkNo::Yok };
+        let saklanmadi = |var: bool| if var { EkNo::SAKLANMADI } else { EkNo::YOK };
         let eksiz = AltGrupAnahtari {
             metin: saklanmadi(kayit.istisna_metni.is_some()),
             zincir: saklanmadi(kayit.zincir.is_some()),
@@ -2095,19 +2086,19 @@ impl Depo {
         if let Some(metin) = kayit.istisna_metni {
             let metinler = &mut self.istisna_metinleri;
             if let Some(no) = metinler.bul(sahip, |bilinen| *bilinen == *metin) {
-                yeni.metin = EkNo::No(no);
+                yeni.metin = EkNo::no(no);
             } else if !dolu && metinler.sayisi(sahip) < en_cok {
                 self.butce.harca(butce::istisna_metni_payi(metin));
-                yeni.metin = EkNo::No(metinler.ekle(sahip, Rc::from(metin)));
+                yeni.metin = EkNo::no(metinler.ekle(sahip, Rc::from(metin)));
             }
         }
         if let Some(zincir) = kayit.zincir {
             let zincirler = &mut self.zincirler;
             if let Some(no) = zincirler.bul(sahip, |bilinen| bilinen == zincir) {
-                yeni.zincir = EkNo::No(no);
+                yeni.zincir = EkNo::no(no);
             } else if !dolu && zincirler.sayisi(sahip) < ZINCIR_SAYISI {
                 self.butce.harca(butce::zincir_payi(zincir.boy()));
-                yeni.zincir = EkNo::No(zincirler.ekle(sahip, Rc::new(zincir.sahiplen())));
+                yeni.zincir = EkNo::no(zincirler.ekle(sahip, Rc::new(zincir.sahiplen())));
             }
         }
         match dolu && !self.alt_grup_sirasi.contains_key(&yeni) {
@@ -4404,6 +4395,13 @@ mod testler {
             saniye / 60,
             saniye % 60
         )
+    }
+
+    /// Anahtar her kayıtla birlikte taşınır, özetlenir ve karşılaştırılır: büyümesi bütün okumayı yavaşlatır.
+    /// Önceki istisnalar eklenince 44 bayta çıkmıştı.
+    #[test]
+    fn alt_grubun_anahtari_36_bayttir() {
+        assert_eq!(size_of::<AltGrupAnahtari>(), 36);
     }
 
     /// Zincir alt grubun anahtarındadır: pencerenin sayıları da kendi kayıtlarınındır.
