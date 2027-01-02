@@ -91,8 +91,8 @@ bir iştir.
     bilinmeyen kelimeler `<*>` olduğu için birleşen hatalar da böyledir.
   - WARNING ve altındaki kayıtlar.
 - Uyarıdaki komut sh ve PowerShell için yazılır. Windows'un eski komut satırında (cmd) bir dosya adında ya da
-  desende `$`, `!` ya da ters tırnak varsa komut çalışmaz; `%PATH%` gibi bir değişken adı da değişir. Log bu arada uzadıysa ya da
-  döndürüldüyse komut yeni halini okur.
+  desende `$`, `!` ya da ters tırnak varsa komut çalışmaz; `%PATH%` gibi bir değişken adı da değişir. Log bu
+  arada uzadıysa ya da döndürüldüyse komut yeni halini okur.
 
 ## Parmak izi
 
